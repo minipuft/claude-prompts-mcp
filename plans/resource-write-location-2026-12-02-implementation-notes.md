@@ -39,6 +39,7 @@ tags: []
 | 2026-12-02 | A version row carries no location; two locations' edits of one id share one sequence inside a workspace.                                                                                                                                                                   |
 | 2026-12-02 | Working in one checkout with several workers: `dist/` is shared, so one worker builds and runs e2e; the test teardown's tree-state guard reports other workers' untracked files as failures; an eslint baseline from a HEAD copy is skewed when sibling files changed too. |
 | 2026-12-02 | Four integration files about `state.db` and the `cpm` CLI fail on an untouched `origin/main` on this machine (row 2.11); the lint ratchet fails there too (row 1.4).                                                                                                       |
+| 2026-12-02 | The planner attributed a failing lint ratchet to `origin/main` for most of the session. It was the shell's Node 26 against the pinned Node 24; the pre-push hook exposed it. Every worker's row check ran under Node 26 as well; the boundary was re-run under Node 24.    |
 
 ## Handoffs
 
