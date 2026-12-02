@@ -8,7 +8,7 @@ import {
   PromptMutationReceiptService,
   type PromptMutationReceipt,
 } from './prompt-mutation-receipt-service.js';
-import { loadPromptCopyAt, resolvePromptWriteLocation } from './prompt-write-location.js';
+import { resolvePromptUpdateBase, resolvePromptWriteLocation } from './prompt-write-location.js';
 import { leadWithForecast, versionRowDescription } from '../../../shared/call-location.js';
 import { isPreviewRequest } from '../../../shared/preview-action.js';
 import { formatRepairServingLine } from '../../../shared/quarantine-report.js';
@@ -341,16 +341,15 @@ export class PromptLifecycleProcessor {
     );
     if (!written.ok) return written.refusal;
     const { location } = written;
-    // An update edits the TARGET's copy: when the target holds its own copy and the id is served
-    // from elsewhere, that copy (not the served one) is what the call's fields merge onto.
-    const editsAnotherCopy =
-      location.forecast.editsInPlace &&
-      servedPrompt !== undefined &&
-      servedPrompt.sourceRoot !== location.root;
-    const { logger } = this.context.dependencies;
-    const currentPrompt = editsAnotherCopy
-      ? ((await loadPromptCopyAt(location.root, requestedId, logger)) ?? servedPrompt)
-      : servedPrompt;
+    // An update edits the TARGET's copy; one that cannot be loaded refuses the call.
+    const base = await resolvePromptUpdateBase(
+      location,
+      servedPrompt,
+      requestedId,
+      this.context.dependencies.logger
+    );
+    if (!base.ok) return base.refusal;
+    const currentPrompt = base.prompt;
     const repairTarget =
       currentPrompt === undefined
         ? this.resolveRepairTarget(requestedId, location.root)

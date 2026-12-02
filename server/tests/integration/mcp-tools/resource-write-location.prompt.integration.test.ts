@@ -414,6 +414,33 @@ describe('a prompt create or update lands in the location the call names', () =>
     expect(contentsUnder(projectPrompts())).toEqual(projectBefore);
   });
 
+  it('refuses an update whose target copy cannot be loaded, instead of editing the served copy', async () => {
+    await mkdir(projectPrompts(), { recursive: true });
+    await writePromptAt(projectPrompts(), 'PROJECT');
+    await writePromptAt(profilePrompts(), 'PROFILE', 'Profile Prompt');
+    const targetYaml = path.join(promptDirUnder(profilePrompts()), 'prompt.yaml');
+    await writeFile(targetYaml, `id: ${PROMPT_ID}\nname: [unclosed\n  description: : :\n`);
+    await start();
+    const before = everyLocation();
+    const rowsBefore = await versionCount();
+
+    const response = await update({ description: 'profile only', location: 'profile' });
+
+    expect(response.isError).toBe(true);
+    const text = textOf(response);
+    expect(text).toContain(`Prompt "${PROMPT_ID}" was not updated.`);
+    expect(text).toContain(`held at ${profilePrompts()} could not be loaded`);
+    expect(text).toContain("the loader's reason:");
+    expect(text).toContain(`The file it refused: ${targetYaml}.`);
+    expect(text).toContain('Nothing was written.');
+    expect(text).toContain(
+      `repair the copy at ${profilePrompts()} by hand, or name a different location.`
+    );
+    expect(text).not.toMatch(/Prompt Updated|saved|✅/);
+    expect(everyLocation()).toEqual(before);
+    expect(await versionCount()).toBe(rowsBefore);
+  });
+
   it("a patch naming a lower location that holds its own copy applies to that copy's text", async () => {
     await mkdir(projectPrompts(), { recursive: true });
     await writePromptAt(projectPrompts(), 'PROJECT');
