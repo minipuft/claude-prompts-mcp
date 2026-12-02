@@ -241,9 +241,17 @@ function describeCreation(forecast: WriteForecast): string {
     : created;
 }
 
-/** The first sentence: what happens to the id at the target. */
-function describeAction(forecast: WriteForecast, id: string, copyVerb: string): string {
+/** The first sentence: what happens to the id at the target. A create copies nothing. */
+function describeAction(
+  forecast: WriteForecast,
+  id: string,
+  copyVerb: string,
+  action: WriteAction
+): string {
   const creates = describeCreation(forecast);
+  if (action === 'create') {
+    return `"${id}" is created at ${forecast.root}${creates}.`;
+  }
   if (forecast.forksFrom !== null) {
     return `"${id}" is ${copyVerb} from ${forecast.forksFrom} into ${forecast.root}${creates}.`;
   }
@@ -253,32 +261,41 @@ function describeAction(forecast: WriteForecast, id: string, copyVerb: string): 
   return `"${id}" is created at ${forecast.root}${creates}.`;
 }
 
-/** The second sentence, when there is one: which copy is served after the write. */
-function describeServing(forecast: WriteForecast): string | undefined {
+/**
+ * The second sentence, when there is one: which copy is served after the write. An update that
+ * copies, or a create beside a lower copy, outranks that copy, so the new one is served.
+ */
+function describeServing(forecast: WriteForecast, action: WriteAction): string | undefined {
   if (forecast.outrankedBy !== null) {
     return (
       `The write lands, but this project keeps serving the copy at ${forecast.outrankedBy}, ` +
       `which ranks above ${forecast.root}.`
     );
   }
-  if (forecast.forksFrom !== null) {
+  const outranksACopy =
+    action === 'create' ? forecast.outranks.length > 0 : forecast.forksFrom !== null;
+  if (outranksACopy) {
     return `The new copy at ${forecast.root} is what is served from then on.`;
   }
   return undefined;
 }
 
+/** The write a forecast is described for: a `create` copies nothing, an `update` may. */
+export type WriteAction = 'create' | 'update';
+
 /**
  * One or two plain sentences an MCP caller reads before deciding to write: in-place edit, create, or
  * copy (`copyVerb`, default `copied`) from the location that serves the id today, whether the new
  * copy is served afterwards, and whether the folder is created. Every location is named by its
- * full path.
+ * full path. `action: 'create'` (default `update`) always says "created at", never a copy.
  */
 export function describeForecast(
   forecast: WriteForecast,
   id: string,
-  options?: { copyVerb?: 'copied' | 're-created' }
+  options?: { copyVerb?: 'copied' | 're-created'; action?: WriteAction }
 ): string {
-  const action = describeAction(forecast, id, options?.copyVerb ?? 'copied');
-  const serving = describeServing(forecast);
-  return serving === undefined ? action : `${action} ${serving}`;
+  const action = options?.action ?? 'update';
+  const lead = describeAction(forecast, id, options?.copyVerb ?? 'copied', action);
+  const serving = describeServing(forecast, action);
+  return serving === undefined ? lead : `${lead} ${serving}`;
 }

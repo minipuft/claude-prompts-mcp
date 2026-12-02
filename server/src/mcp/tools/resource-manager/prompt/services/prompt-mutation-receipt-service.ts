@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
+import { loadPromptCopyAt } from './prompt-write-location.js';
+
 import type { PromptResourceContext } from '../core/context.js';
 import type { OperationResult } from '../core/types.js';
 
@@ -54,6 +56,12 @@ export interface PromptMutationCompletion {
   reason: string;
   /** The prompts folder this call's write landed in: the location it resolved, not the default. */
   root: string;
+  /**
+   * A higher location holds the id, so this project keeps serving that copy, which this write did
+   * not change. Verification then reads the copy at `root` from disk: it answers "did the write
+   * land as asked", and the served copy cannot.
+   */
+  outranked: boolean;
 }
 
 export class PromptMutationReceiptService {
@@ -144,9 +152,10 @@ export class PromptMutationReceiptService {
   }> {
     try {
       await input.refresh();
-      const loaded = this.context
-        .getData()
-        .convertedPrompts.find((prompt) => prompt.id === input.id);
+      const { logger } = this.context.dependencies;
+      const loaded = input.outranked
+        ? await loadPromptCopyAt(input.root, input.id, logger)
+        : this.context.getData().convertedPrompts.find((prompt) => prompt.id === input.id);
       const expectedSnapshot = normalizeReloadShape(
         canonicalPromptSnapshot(input.id, input.expectedPrompt)
       );
@@ -161,8 +170,9 @@ export class PromptMutationReceiptService {
         loadedAfterRefresh: false,
         refreshStatus: 'verification_failed',
         verificationError:
-          `Prompt '${input.id}' was written but the refreshed registry did not expose ` +
-          `the expected state${mismatch}.`,
+          `Prompt '${input.id}' was written but ` +
+          (input.outranked ? `the copy at ${input.root}` : 'the refreshed registry') +
+          ` did not expose the expected state${mismatch}.`,
       };
     } catch (error) {
       return {

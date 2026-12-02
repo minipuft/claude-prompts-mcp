@@ -8,11 +8,8 @@ import {
   PromptMutationReceiptService,
   type PromptMutationReceipt,
 } from './prompt-mutation-receipt-service.js';
-import {
-  leadWithForecast,
-  resolvePromptWriteLocation,
-  versionRowDescription,
-} from './prompt-write-location.js';
+import { loadPromptCopyAt, resolvePromptWriteLocation } from './prompt-write-location.js';
+import { leadWithForecast, versionRowDescription } from '../../../shared/call-location.js';
 import { isPreviewRequest } from '../../../shared/preview-action.js';
 import { formatRepairServingLine } from '../../../shared/quarantine-report.js';
 import { withSavedLine, withWriteOutcome } from '../../../shared/saved-line.js';
@@ -155,7 +152,7 @@ export class PromptLifecycleProcessor {
 
     const promptData = prepared.draft.promptData as any;
     const { canonicalId } = prepared.draft;
-    const written = resolvePromptWriteLocation(this.context, canonicalId, args.location);
+    const written = resolvePromptWriteLocation(this.context, canonicalId, args.location, 'create');
     if (!written.ok) return written.refusal;
     const { location } = written;
     const displayName = String(promptData['name']);
@@ -290,6 +287,7 @@ export class PromptLifecycleProcessor {
       refresh: () => this.context.dependencies.onRefresh(),
       reason: `Prompt created: ${canonicalId}`,
       root: location.root,
+      outranked: location.forecast.outrankedBy !== null,
     });
     response += this.formatMutationReceipt(verification.receipt);
 
@@ -312,13 +310,13 @@ export class PromptLifecycleProcessor {
       writeResult.savedPath,
       writeResult.writtenFiles
     );
-    return leadWithForecast(saved, location, canonicalId);
+    return leadWithForecast(saved, location, canonicalId, 'create');
   }
 
   async updatePrompt(args: any): Promise<ToolResponse> {
     validateRequiredFields(args, ['id']);
 
-    const currentPrompt = this.getConvertedPrompts().find((prompt) => prompt.id === args.id);
+    const servedPrompt = this.getConvertedPrompts().find((prompt) => prompt.id === args.id);
     // The repair target: a file on disk the loader refused, whose id nothing in the catalog
     // answers to. Consulted ONLY when the catalog has no entry, so a serving prompt is never
     // redirected by a quarantined namesake — the valid resource wins unconditionally, because
@@ -335,9 +333,24 @@ export class PromptLifecycleProcessor {
     // reason `requestedId` does not already cover.
     const requestedId = String(args.id);
     const requestedLocation = (args as PromptResourceInput).location;
-    const written = resolvePromptWriteLocation(this.context, requestedId, requestedLocation);
+    const written = resolvePromptWriteLocation(
+      this.context,
+      requestedId,
+      requestedLocation,
+      'update'
+    );
     if (!written.ok) return written.refusal;
     const { location } = written;
+    // An update edits the TARGET's copy: when the target holds its own copy and the id is served
+    // from elsewhere, that copy (not the served one) is what the call's fields merge onto.
+    const editsAnotherCopy =
+      location.forecast.editsInPlace &&
+      servedPrompt !== undefined &&
+      servedPrompt.sourceRoot !== location.root;
+    const { logger } = this.context.dependencies;
+    const currentPrompt = editsAnotherCopy
+      ? ((await loadPromptCopyAt(location.root, requestedId, logger)) ?? servedPrompt)
+      : servedPrompt;
     const repairTarget =
       currentPrompt === undefined
         ? this.resolveRepairTarget(requestedId, location.root)
@@ -713,7 +726,7 @@ export class PromptLifecycleProcessor {
     if (isPreviewRequest(args)) {
       const { preExisting } = diagnosis;
       const preview = this.renderPreview(promptData, diffResult, patchedFields, preExisting);
-      return leadWithForecast(preview, location, requestedId);
+      return leadWithForecast(preview, location, requestedId, 'update');
     }
 
     // `recordEditResult` throws on persistence failure (P7-D2, OQ-P7-6), and the update ABORTS on
@@ -844,6 +857,7 @@ export class PromptLifecycleProcessor {
       refresh: () => this.context.dependencies.onRefresh(),
       reason: `Prompt updated: ${String(args.id)}`,
       root: location.root,
+      outranked: location.forecast.outrankedBy !== null,
     });
     response += this.formatMutationReceipt(verification.receipt);
     if (repairTarget !== undefined) {
@@ -869,7 +883,7 @@ export class PromptLifecycleProcessor {
       },
       result
     );
-    return leadWithForecast(outcome, location, requestedId);
+    return leadWithForecast(outcome, location, requestedId, 'update');
   }
 
   async deletePrompt(args: any): Promise<ToolResponse> {

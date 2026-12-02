@@ -10,10 +10,17 @@ import * as path from 'node:path';
 
 import {
   describeUnnamedFork,
+  forecastLine,
+  leadWithForecast,
   resolveCallLocation,
+  resolveWriteLocation,
+  versionRowDescription,
   type CallLocation,
   type CallLocationInput,
 } from '../../../../src/mcp/tools/shared/call-location.js';
+import { describeForecast } from '../../../../src/shared/utils/resource-write-location.js';
+
+import type { ToolResponse } from '../../../../src/shared/types/index.js';
 
 type Resolved = Extract<CallLocation, { ok: true }>;
 
@@ -203,15 +210,26 @@ describe('describeUnnamedFork', () => {
     };
   }
 
-  test('an unnamed write that would copy refuses with the forecast, both paths and the choices', () => {
+  test('an unnamed write that would copy refuses conditionally: served today, would copy, nothing written, choices', () => {
     const { result, project, bundled } = forkFromProject();
 
     const message = describeUnnamedFork(result, 'alpha');
 
     expect(message).not.toBeNull();
-    expect(message).toContain(`"alpha" is copied from ${bundled} into ${project}.`);
-    expect(message).toContain('Nothing was written.');
-    expect(message).toContain('must name one');
+    expect(message).toContain(
+      `"alpha" is served from ${bundled} today. This call names no location, so it would copy ` +
+        `it into ${project} (the default write folder here), and that copy would be what this ` +
+        `project serves from then on. Nothing was written. To proceed the call must name one ` +
+        `location: name the default location to make the copy at ${project} on purpose, or ` +
+        `name another location to change or create the copy there. The locations you may name:\n`
+    );
+    // Conditional throughout: it never states the copy as done.
+    expect(message).not.toContain('is copied');
+    expect(message).not.toContain('is what is served');
+    expect(message?.indexOf('served from')).toBeLessThan(message?.indexOf('would copy') ?? -1);
+    expect(message?.indexOf('would copy')).toBeLessThan(
+      message?.indexOf('Nothing was written.') ?? -1
+    );
     expect(message).toContain('- project (' + project + ') (default): does not hold "alpha"');
     expect(message).toContain('- profile (');
     expect(message).toContain('on purpose');
@@ -259,6 +277,26 @@ describe('describeUnnamedFork', () => {
     expect(describeUnnamedFork(result, 'alpha')).toBeNull();
   });
 
+  test('says the higher copy stays served when the default folder ranks below the serving one', () => {
+    const listed = folder('listed', 'alpha');
+    const profile = folder('profile');
+    const listing = {
+      locations: [
+        { path: listed, kind: 'listed' as const, source: 'paths.resources[0]' },
+        { path: profile, kind: 'profile' as const, source: 'profile folder' },
+      ],
+      writeRoot: profile,
+    };
+
+    const message = describeUnnamedFork(resolved(resolveCallLocation(input({ listing }))), 'alpha');
+
+    expect(message).toContain(
+      `would copy it into ${profile} (the default write folder here), and this project would ` +
+        `keep serving the copy at ${listed}, which ranks above it.`
+    );
+    expect(message).not.toContain('serves from then on');
+  });
+
   test('returns null when nothing forks', () => {
     const project = folder('project', 'alpha');
     const listing = {
@@ -270,5 +308,166 @@ describe('describeUnnamedFork', () => {
 
     expect(result.forecast.forksFrom).toBeNull();
     expect(describeUnnamedFork(result, 'alpha')).toBeNull();
+  });
+});
+
+/** The project-tree fork above, as the type-specific source a manager hands the shared steps. */
+function forkSource(): { source: Parameters<typeof resolveWriteLocation>[0]; project: string } {
+  const project = folder('project');
+  const profile = folder('profile');
+  const bundled = folder('bundled', 'alpha');
+  return {
+    source: {
+      listing: {
+        locations: [
+          { path: project, kind: 'project', source: 'project folder' },
+          { path: profile, kind: 'profile', source: 'profile folder' },
+          { path: bundled, kind: 'bundled', source: 'package folder' },
+        ],
+        writeRoot: project,
+      },
+      defaultRoot: project,
+      holds: fileHolds,
+    },
+    project,
+  };
+}
+
+const reply = (text: string): ToolResponse => ({
+  content: [
+    { type: 'text', text },
+    { type: 'text', text: 'second part' },
+  ],
+  isError: false,
+});
+
+describe('resolveWriteLocation', () => {
+  test('refuses an unnamed update that would copy, as one error reply carrying describeUnnamedFork', () => {
+    const { source } = forkSource();
+
+    const outcome = resolveWriteLocation(source, 'alpha', undefined, 'update');
+
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    const location = resolved(
+      resolveCallLocation({ ...source, id: 'alpha', requested: undefined })
+    );
+    expect(outcome.refusal).toEqual({
+      content: [{ type: 'text', text: describeUnnamedFork(location, 'alpha') }],
+      isError: true,
+    });
+  });
+
+  test('never refuses a create for the unnamed copy: a create copies nothing', () => {
+    const { source, project } = forkSource();
+
+    const outcome = resolveWriteLocation(source, 'alpha', undefined, 'create');
+
+    expect(outcome.ok).toBe(true);
+    if (outcome.ok) expect(outcome.location.root).toBe(project);
+  });
+
+  test('passes a location the call may not name through as an error reply', () => {
+    const { source } = forkSource();
+
+    const outcome = resolveWriteLocation(source, 'alpha', 'nowhere', 'create');
+
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) {
+      expect(outcome.refusal.isError).toBe(true);
+      expect(outcome.refusal.content[0]?.text).toContain('Cannot write to location "nowhere"');
+    }
+  });
+
+  test('accepts a named update that copies', () => {
+    const { source, project } = forkSource();
+
+    const outcome = resolveWriteLocation(source, 'alpha', 'project', 'update');
+
+    expect(outcome.ok).toBe(true);
+    if (outcome.ok) expect(outcome.location.forecast.forksFrom).not.toBeNull();
+    if (outcome.ok) expect(outcome.location.root).toBe(project);
+  });
+});
+
+describe('forecastLine and leadWithForecast', () => {
+  test('say nothing for an unnamed in-place edit in an existing folder', () => {
+    const project = folder('project', 'alpha');
+    const location = resolved(
+      resolveCallLocation(
+        input({
+          listing: {
+            locations: [{ path: project, kind: 'project', source: 'project folder' }],
+            writeRoot: project,
+          },
+        })
+      )
+    );
+
+    expect(forecastLine(location, 'alpha', 'update')).toBeNull();
+    const response = reply('✅ done');
+    expect(leadWithForecast(response, location, 'alpha', 'update')).toBe(response);
+  });
+
+  test('lead a named write with the forecast, worded for the action, keeping every part', () => {
+    const { source } = forkSource();
+    const location = resolved(
+      resolveCallLocation({ ...source, id: 'alpha', requested: 'project' })
+    );
+
+    const updateLine = forecastLine(location, 'alpha', 'update');
+    const createLine = forecastLine(location, 'alpha', 'create');
+
+    expect(updateLine).toBe(describeForecast(location.forecast, 'alpha'));
+    expect(updateLine).toContain('copied from');
+    expect(createLine).toBe(describeForecast(location.forecast, 'alpha', { action: 'create' }));
+    expect(createLine).not.toContain('copied');
+    expect(leadWithForecast(reply('✅ done'), location, 'alpha', 'create')).toEqual({
+      content: [
+        { type: 'text', text: `${createLine}\n\n✅ done` },
+        { type: 'text', text: 'second part' },
+      ],
+      isError: false,
+    });
+  });
+
+  test('lead an unnamed write that is outranked, even in place', () => {
+    const listed = folder('listed', 'alpha');
+    const profile = folder('profile', 'alpha');
+    const location = resolved(
+      resolveCallLocation(
+        input({
+          listing: {
+            locations: [
+              { path: listed, kind: 'listed', source: 'paths.resources[0]' },
+              { path: profile, kind: 'profile', source: 'profile folder' },
+            ],
+            writeRoot: profile,
+          },
+        })
+      )
+    );
+
+    expect(location.forecast.editsInPlace).toBe(true);
+    expect(forecastLine(location, 'alpha', 'update')).toContain(
+      `keeps serving the copy at ${listed}`
+    );
+  });
+});
+
+describe('versionRowDescription', () => {
+  test('names a named location, and only a named one', () => {
+    const { source, project } = forkSource();
+    const named = resolved(resolveCallLocation({ ...source, id: 'alpha', requested: 'project' }));
+    const unnamed = resolved(resolveCallLocation({ ...source, id: 'alpha', requested: undefined }));
+
+    expect(versionRowDescription('create', named)).toBe(
+      `Created via resource_manager (location: project, ${project})`
+    );
+    expect(versionRowDescription('update', named)).toBe(
+      `Update via resource_manager (location: project, ${project})`
+    );
+    expect(versionRowDescription('update', unnamed)).toBe('Update via resource_manager');
+    expect(versionRowDescription('create', unnamed)).toBe('Created via resource_manager');
   });
 });

@@ -359,3 +359,64 @@ describe('describeForecast', () => {
     expect(text).not.toContain('from then on');
   });
 });
+
+describe('describeForecast — a create', () => {
+  const forecast = (overrides: Partial<WriteForecast>): WriteForecast => ({
+    root: PROJECT,
+    kind: 'project',
+    editsInPlace: false,
+    forksFrom: null,
+    outranks: [],
+    outrankedBy: null,
+    createsLocation: false,
+    ...overrides,
+  });
+  const create = { action: 'create' } as const;
+
+  it('says created at the folder when nothing else holds the id', () => {
+    expect(describeForecast(forecast({}), 'review', create)).toBe(
+      `"review" is created at ${PROJECT}.`
+    );
+  });
+
+  it('never says copied, even beside a lower copy, and says the new one is served', () => {
+    const text = describeForecast(
+      forecast({ forksFrom: BUNDLED, outranks: [BUNDLED] }),
+      'review',
+      create
+    );
+    expect(text).toBe(
+      `"review" is created at ${PROJECT}. The new copy at ${PROJECT} is what is served from then on.`
+    );
+    expect(text).not.toContain('copied');
+  });
+
+  it('says a higher copy keeps the created one from being served', () => {
+    const text = describeForecast(
+      forecast({ root: PROFILE, kind: 'profile', forksFrom: PROJECT, outrankedBy: PROJECT }),
+      'review',
+      create
+    );
+    expect(text).toBe(
+      `"review" is created at ${PROFILE}. The write lands, but this project keeps serving the ` +
+        `copy at ${PROJECT}, which ranks above ${PROFILE}.`
+    );
+  });
+
+  it('says a created project folder becomes the default, without a copy', () => {
+    const text = describeForecast(forecast({ createsLocation: true }), 'review', create);
+    expect(text).toBe(
+      `"review" is created at ${PROJECT}; the folder ${PROJECT} does not exist yet and is ` +
+        `created, and from then on a write from this project that names no location lands in ` +
+        `the project folder.`
+    );
+  });
+
+  it('is the update wording when no action is given', () => {
+    const forked = forecast({ forksFrom: BUNDLED, outranks: [BUNDLED] });
+    expect(describeForecast(forked, 'review')).toBe(
+      describeForecast(forked, 'review', { action: 'update' })
+    );
+    expect(describeForecast(forked, 'review')).toContain(`copied from ${BUNDLED}`);
+  });
+});

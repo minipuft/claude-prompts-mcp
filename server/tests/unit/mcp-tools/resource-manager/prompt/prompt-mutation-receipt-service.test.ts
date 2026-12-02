@@ -83,6 +83,7 @@ function fixture(storedBudget?: Record<string, unknown>) {
       refresh,
       reason: 'receipt probe',
       root: prompts,
+      outranked: false,
     });
   return { complete, yamlPath, parent, getLoaded: () => converted[0] };
 }

@@ -1,25 +1,28 @@
 // @lifecycle canonical - The one caller-side step that resolves where a resource tool call writes and what that write does.
 /**
- * Call location: the single wrapper the prompt, gate, framework and category managers each call
- * once per call, so the four cannot drift on where a write lands or how a copy is announced.
+ * Call location: the one module the prompt, gate, framework and category managers each call per
+ * create or update, so the four cannot drift on where a write lands or how a copy is announced.
  *
  * `resource-write-location.ts` holds the pure decisions over a list of {@link ResourceLocationView}
- * (which folder, what the write does). This module builds that list from what a manager is handed
- * (the type's location listing, its default write folder, the id, the call's `location`, a probe
- * for "does this folder hold this id") and asks those decisions. It does filesystem probes (does a
- * folder exist, does it hold the id) and nothing else: no writes, no logging, no config reads.
+ * (which folder, what the write does). This module builds that list from a manager's
+ * {@link WriteLocationSource} (its location listing, default write folder and a probe for "does
+ * this folder hold this id"), asks those decisions, and words their outcome: the refusal, the
+ * reply's leading forecast line and the version row's description. Its only I/O is those probes.
  */
 
 import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 
 import type { ResourceLocationListing } from '#shared/types/config-manager.js';
+import type { ToolResponse } from '#shared/types/index.js';
 import type {
   ResourceLocationKind,
   ResourceLocationView,
+  WriteAction,
   WriteForecast,
 } from '#shared/utils/resource-write-location.js';
 
+import { createRowDescription, updateRowDescription } from '#modules/versioning/index.js';
 import {
   chooseWriteLocation,
   describeForecast,
@@ -50,7 +53,8 @@ export type CallLocation =
     }
   | { ok: false; refusal: string };
 
-type ResolvedLocation = Extract<CallLocation, { ok: true }>;
+/** Where one call writes: its root, the location kind, whether the call named it, the forecast. */
+export type ResolvedLocation = Extract<CallLocation, { ok: true }>;
 
 /** What the probes say about one folder; `holds` is never called on a folder that does not exist. */
 function probeFolder(
@@ -145,17 +149,100 @@ function choiceLines(locations: readonly ResourceLocationView[], id: string): st
  * location, or null when the call named one or nothing is copied.
  *
  * Copying a resource into a folder nobody asked for is the one write whose destination the caller
- * may not intend, so it stops here, writes nothing, and lists the two real choices.
+ * may not intend, so it stops here, writes nothing, and lists the two real choices. Every sentence
+ * is conditional, because nothing was copied.
  */
 export function describeUnnamedFork(location: ResolvedLocation, id: string): string | null {
-  if (location.named || location.forecast.forksFrom === null) {
+  const { forecast } = location;
+  if (location.named || forecast.forksFrom === null) {
     return null;
   }
+  const serving =
+    forecast.outrankedBy === null
+      ? 'that copy would be what this project serves from then on'
+      : `this project would keep serving the copy at ${forecast.outrankedBy}, which ranks above it`;
   return (
-    `${describeForecast(location.forecast, id)} Nothing was written. ` +
-    `This call named no location, so it must name one to proceed. ` +
-    `Name the default location to make the copy at ${location.forecast.root} on purpose, ` +
-    `or name another location to change or create the copy there. The locations you may name:\n` +
+    `"${id}" is served from ${forecast.forksFrom} today. This call names no location, so it ` +
+    `would copy it into ${forecast.root} (the default write folder here), and ${serving}. ` +
+    `Nothing was written. To proceed the call must name one location: name the default ` +
+    `location to make the copy at ${forecast.root} on purpose, or name another location to ` +
+    `change or create the copy there. The locations you may name:\n` +
     choiceLines(location.locations, id)
   );
+}
+
+/** The type-specific half of a call's location: its listing, default folder and holds probe. */
+export type WriteLocationSource = Pick<CallLocationInput, 'listing' | 'defaultRoot' | 'holds'>;
+
+export type WriteLocationOutcome =
+  { ok: true; location: ResolvedLocation } | { ok: false; refusal: ToolResponse };
+
+function refusalResponse(text: string): ToolResponse {
+  return { content: [{ type: 'text', text }], isError: true };
+}
+
+/**
+ * The folder this call writes to, or the reply that refuses it with nothing written: the refusal
+ * `chooseWriteLocation` gives a location the call may not name, or, for an `update` only,
+ * {@link describeUnnamedFork}'s for a write that names no location and would copy `id` from the
+ * location that serves it. A `create` copies nothing, so it is never refused for that.
+ */
+export function resolveWriteLocation(
+  source: WriteLocationSource,
+  id: string,
+  requested: string | undefined,
+  action: WriteAction
+): WriteLocationOutcome {
+  const location = resolveCallLocation({ ...source, id, requested });
+  if (!location.ok) {
+    return { ok: false, refusal: refusalResponse(location.refusal) };
+  }
+  const unnamedFork = action === 'update' ? describeUnnamedFork(location, id) : null;
+  if (unnamedFork !== null) {
+    return { ok: false, refusal: refusalResponse(unnamedFork) };
+  }
+  return { ok: true, location };
+}
+
+/**
+ * The forecast sentence a reply leads with, or null when there is nothing to say: the call named no
+ * location and the write edits in place or plainly creates, in a folder that already exists.
+ */
+export function forecastLine(
+  location: ResolvedLocation,
+  id: string,
+  action: WriteAction
+): string | null {
+  const { forecast } = location;
+  const notable =
+    location.named ||
+    forecast.forksFrom !== null ||
+    forecast.outrankedBy !== null ||
+    forecast.createsLocation;
+  return notable ? describeForecast(forecast, id, { action }) : null;
+}
+
+/** `response` with {@link forecastLine} as its first line, or unchanged when that is null. */
+export function leadWithForecast(
+  response: ToolResponse,
+  location: ResolvedLocation,
+  id: string,
+  action: WriteAction
+): ToolResponse {
+  const line = forecastLine(location, id, action);
+  if (line === null) return response;
+  const [first, ...rest] = response.content;
+  const lead = first === undefined ? line : `${line}\n\n${first.text}`;
+  return { ...response, content: [{ type: 'text', text: lead }, ...rest] };
+}
+
+/** The `resource_manager` version row description for a create or update, naming a named location. */
+export function versionRowDescription(action: WriteAction, location: ResolvedLocation): string {
+  const description =
+    action === 'create'
+      ? createRowDescription('resource_manager')
+      : updateRowDescription('resource_manager');
+  return location.named
+    ? `${description} (location: ${location.kind}, ${location.root})`
+    : description;
 }

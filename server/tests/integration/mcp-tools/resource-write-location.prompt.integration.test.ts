@@ -19,7 +19,7 @@
  * Classification: Integration (real resolver, real loader, real files, real SQLite).
  */
 
-import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -30,6 +30,7 @@ import {
   describeUnnamedFork,
   resolveCallLocation,
 } from '../../../src/mcp/tools/shared/call-location.js';
+import { createPromptResourceHandler } from '../../../src/mcp/tools/resource-manager/prompt/prompt-resource-handler.js';
 import { ComparisonEngine } from '../../../src/mcp/tools/resource-manager/prompt/analysis/comparison-engine.js';
 import { GateAnalyzer } from '../../../src/mcp/tools/resource-manager/prompt/analysis/gate-analyzer.js';
 import { ObjectDiffGenerator } from '../../../src/mcp/tools/resource-manager/prompt/analysis/object-diff-generator.js';
@@ -43,6 +44,7 @@ import { TextReferenceStore } from '../../../src/modules/text-refs/index.js';
 import { VersionHistoryService } from '../../../src/modules/versioning/version-history-service.js';
 import { PathResolver } from '../../../src/runtime/paths.js';
 import { createResourceFileLocator } from '../../../src/runtime/resource-roots.js';
+import { setResourceChangeLog } from '../../../src/shared/core/resource-change-log.js';
 import { describeForecast } from '../../../src/shared/utils/resource-write-location.js';
 import { parseYamlOrThrow } from '../../../src/shared/utils/yaml/yaml-parser.js';
 import { withResourceLocations } from '../../helpers/resource-locations.js';
@@ -50,7 +52,12 @@ import { testScratchPath } from '../../helpers/scratch-path.js';
 
 import type { ConvertedPrompt } from '../../../src/engine/execution/types.js';
 import type { PromptResourceContext } from '../../../src/mcp/tools/resource-manager/prompt/core/context.js';
-import type { ConfigManager, Logger, ToolResponse } from '../../../src/shared/types/index.js';
+import type {
+  ConfigManager,
+  LogChangeParams,
+  Logger,
+  ToolResponse,
+} from '../../../src/shared/types/index.js';
 import type { ResourceLocationScope } from '../../helpers/resource-locations.js';
 
 const logger: Logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
@@ -85,14 +92,18 @@ function contentsUnder(dir: string): Record<string, string> {
  * and a script tool under `tools/`. `marker` goes into the user message, so a copy can be traced
  * to the folder it came from.
  */
-async function writePromptAt(promptsRoot: string, marker: string): Promise<string> {
+async function writePromptAt(
+  promptsRoot: string,
+  marker: string,
+  name = 'Shared Prompt'
+): Promise<string> {
   const dir = path.join(promptsRoot, CATEGORY, PROMPT_ID);
   await mkdir(path.join(dir, 'tools', 'helper'), { recursive: true });
   await writeFile(
     path.join(dir, 'prompt.yaml'),
     [
       `id: ${PROMPT_ID}`,
-      'name: Shared Prompt',
+      `name: ${name}`,
       `category: ${CATEGORY}`,
       'description: the original description',
       'systemMessageFile: system-message.md',
@@ -266,10 +277,15 @@ describe('a prompt create or update lands in the location the call names', () =>
     if (!location.ok) throw new Error(location.refusal);
     expect(response.isError).toBe(true);
     expect(textOf(response)).toBe(describeUnnamedFork(location, PROMPT_ID));
-    expect(textOf(response)).toContain(
-      `"${PROMPT_ID}" is copied from ${bundledPrompts()} into ${projectPrompts()}.`
+    expect(firstLine(response)).toBe(
+      `"${PROMPT_ID}" is served from ${bundledPrompts()} today. This call names no location, so ` +
+        `it would copy it into ${projectPrompts()} (the default write folder here), and that ` +
+        `copy would be what this project serves from then on. Nothing was written. To proceed ` +
+        `the call must name one location: name the default location to make the copy at ` +
+        `${projectPrompts()} on purpose, or name another location to change or create the copy ` +
+        `there. The locations you may name:`
     );
-    expect(textOf(response)).toContain('Nothing was written.');
+    expect(textOf(response)).not.toContain('is copied');
     expect(everyLocation()).toEqual(before);
     expect(filesUnder(projectPrompts())).toEqual([]);
     expect(await versionCount()).toBe(rowsBefore);
@@ -326,7 +342,7 @@ describe('a prompt create or update lands in the location the call names', () =>
     );
   });
 
-  it('writes to the profile while the project copy keeps being served, copying from the project', async () => {
+  it('writes to the profile while the project copy keeps being served, and verifies the profile copy', async () => {
     await mkdir(projectPrompts(), { recursive: true });
     await writePromptAt(projectPrompts(), 'PROJECT');
     await start();
@@ -338,10 +354,18 @@ describe('a prompt create or update lands in the location the call names', () =>
     const response = await update({ description: 'for every project', location: 'profile' });
 
     expect(firstLine(response)).toBe(forecast);
-    // Measured, not ruled: the receipt verifies the SERVED copy, which an outranked write does not
-    // change, so this write reports a failed verification although every file landed as forecast.
-    expect(response.isError).toBe(true);
-    expect(textOf(response)).toContain('post-write verification FAILED');
+    // Verified against the copy the write landed in, not the served one it did not change.
+    expect(response.isError).toBe(false);
+    expect(textOf(response)).not.toContain('FAILED');
+    expect(textOf(response)).toContain(`✅ **Prompt Updated**: Shared Prompt (${PROMPT_ID})`);
+    expect(response.structuredContent?.['receipt']).toMatchObject({
+      refresh_status: 'loaded',
+      loaded_after_refresh: true,
+    });
+    // The served copy is still the project's, unchanged, as the forecast said.
+    const served = convertedPrompts.find((prompt) => prompt.id === PROMPT_ID);
+    expect(served?.sourceRoot).toBe(projectPrompts());
+    expect(served?.description).toBe('the original description');
     expect(firstLine(response)).toContain(
       `"${PROMPT_ID}" is copied from ${projectPrompts()} into ${profilePrompts()}.`
     );
@@ -362,6 +386,150 @@ describe('a prompt create or update lands in the location the call names', () =>
     expect(response.structuredContent?.['receipt']).toMatchObject({
       resource_root: profilePrompts(),
     });
+  });
+
+  it('an update naming a lower location that holds its own copy edits that copy, not the served one', async () => {
+    await mkdir(projectPrompts(), { recursive: true });
+    await writePromptAt(projectPrompts(), 'PROJECT');
+    await writePromptAt(profilePrompts(), 'PROFILE', 'Profile Prompt');
+    await start();
+    const target = promptDirUnder(profilePrompts());
+    const targetBefore = contentsUnder(target);
+    const yamlBefore = parseYamlOrThrow<Record<string, unknown>>(
+      readFileSync(path.join(target, 'prompt.yaml'), 'utf8')
+    );
+    const projectBefore = contentsUnder(projectPrompts());
+
+    const response = await update({ description: 'profile only', location: 'profile' });
+
+    expect(response.isError).toBe(false);
+    expect(firstLine(response)).toBe(expectedForecast(PROMPT_ID, 'profile'));
+    const yamlAfter = parseYamlOrThrow<Record<string, unknown>>(
+      readFileSync(path.join(target, 'prompt.yaml'), 'utf8')
+    );
+    expect(yamlAfter).toEqual({ ...yamlBefore, description: 'profile only' });
+    const { ['prompt.yaml']: _yaml, ...otherFilesBefore } = targetBefore;
+    const { ['prompt.yaml']: _after, ...otherFilesAfter } = contentsUnder(target);
+    expect(otherFilesAfter).toEqual(otherFilesBefore);
+    expect(contentsUnder(projectPrompts())).toEqual(projectBefore);
+  });
+
+  it("a patch naming a lower location that holds its own copy applies to that copy's text", async () => {
+    await mkdir(projectPrompts(), { recursive: true });
+    await writePromptAt(projectPrompts(), 'PROJECT');
+    await writePromptAt(profilePrompts(), 'PROFILE', 'Profile Prompt');
+    await start();
+    const target = promptDirUnder(profilePrompts());
+    const targetBefore = contentsUnder(target);
+    const projectBefore = contentsUnder(projectPrompts());
+
+    const response = await update({
+      location: 'profile',
+      patch: [{ field: 'user_message_template', old_string: 'PROFILE', new_string: 'TEAM' }],
+    });
+
+    expect(response.isError).toBe(false);
+    expect(textOf(response)).not.toContain('Prompt update blocked');
+    expect(contentsUnder(target)).toEqual({ ...targetBefore, 'user-message.md': 'TEAM body\n' });
+    expect(contentsUnder(projectPrompts())).toEqual(projectBefore);
+  });
+
+  it('a preview of an update naming a location leads with the forecast and writes nothing', async () => {
+    await mkdir(projectPrompts(), { recursive: true });
+    await start();
+    const before = everyLocation();
+    const rowsBefore = await versionCount();
+
+    const response = await lifecycle.updatePrompt({
+      action: 'preview',
+      preview_action: 'update',
+      id: PROMPT_ID,
+      description: 'previewed only',
+      location: 'profile',
+    });
+
+    expect(response.isError).not.toBe(true);
+    expect(firstLine(response)).toBe(expectedForecast(PROMPT_ID, 'profile'));
+    expect(textOf(response)).toContain('**Preview** — nothing written');
+    expect(everyLocation()).toEqual(before);
+    expect(await versionCount()).toBe(rowsBefore);
+  });
+
+  it("refuses a preview of an unnamed update that would copy with the real update's text, writing nothing", async () => {
+    await mkdir(projectPrompts(), { recursive: true });
+    await start();
+    const before = everyLocation();
+    const rowsBefore = await versionCount();
+
+    const preview = await lifecycle.updatePrompt({
+      action: 'preview',
+      preview_action: 'update',
+      id: PROMPT_ID,
+      description: 'meant for every project',
+    });
+    expect(everyLocation()).toEqual(before);
+    const real = await update({ description: 'meant for every project' });
+
+    expect(preview.isError).toBe(true);
+    expect(textOf(preview)).toBe(textOf(real));
+    expect(textOf(preview)).toContain('Nothing was written.');
+    expect(everyLocation()).toEqual(before);
+    expect(await versionCount()).toBe(rowsBefore);
+  });
+
+  it("logs the change at the file the call wrote, under the call's location", async () => {
+    await mkdir(projectPrompts(), { recursive: true });
+    await writePromptAt(projectPrompts(), 'PROJECT');
+    await start();
+    const handler = createPromptResourceHandler(
+      logger,
+      configManager,
+      undefined,
+      undefined,
+      async () => {
+        await reloadPromptData({
+          configManager,
+          promptManager: new PromptAssetManager(
+            logger,
+            new TextReferenceStore(logger),
+            new ConversationStore(logger),
+            configManager
+          ),
+          mcpToolsManager: handler,
+        });
+      },
+      async () => {}
+    );
+    handler.setDatabasePort(db);
+    handler.updateData([], convertedPrompts, []);
+    const logged: Array<Omit<LogChangeParams, 'source'>> = [];
+    setResourceChangeLog({
+      logChange: jest.fn(async (params: LogChangeParams) => {
+        logged.push(params);
+      }),
+      getChanges: async () => [],
+    });
+
+    try {
+      const response = await handler.handleAction(
+        { action: 'update', id: PROMPT_ID, description: 'profile copy', location: 'profile' },
+        {}
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+
+      const written = path.join(promptDirUnder(profilePrompts()), 'prompt.yaml');
+      expect(response.isError).toBe(false);
+      expect(response.structuredContent?.['saved']).toBe(written);
+      expect(logged).toEqual([
+        expect.objectContaining({
+          operation: 'modified',
+          resourceId: PROMPT_ID,
+          filePath: written,
+        }),
+      ]);
+    } finally {
+      setResourceChangeLog(undefined);
+    }
   });
 
   it('lands in a listed folder named by its absolute path', async () => {
