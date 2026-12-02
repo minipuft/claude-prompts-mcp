@@ -1,0 +1,493 @@
+// @lifecycle canonical - A prompt create or update lands in the location the call names, and the reply says what that did.
+/**
+ * `resource_manager` prompt `create` and `update` take a `location`: a location word (`project`,
+ * `profile`) or the absolute path of a `paths.resources` folder. The write lands there, and the
+ * reply's first line is the forecast of what that write does (`describeForecast`). An update that
+ * names no location and would copy a prompt served from another location is refused before
+ * anything is written, with the reply `describeUnnamedFork` gives. A call that names no location
+ * and edits in place answers as it always did.
+ *
+ * Measured 2026-12-02 before this: from a project with a `.claude-prompts/` folder, an update of a
+ * prompt served only from the bundled folder copied it into the project folder and edited the
+ * copy, and said so only after the write.
+ *
+ * Every case reads the reply against the disk. Driven through the real `ConfigLoader` and
+ * `PathResolver` (project discovery on, a real `paths.resources` list), the real prompt loader over
+ * every root they resolve, the real `FileOperations` writer, and a real `VersionHistoryService`
+ * over SQLite.
+ *
+ * Classification: Integration (real resolver, real loader, real files, real SQLite).
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+import { ConfigLoader } from '../../../src/infra/config/index.js';
+import { SqliteEngine } from '../../../src/infra/database/index.js';
+import {
+  describeUnnamedFork,
+  resolveCallLocation,
+} from '../../../src/mcp/tools/shared/call-location.js';
+import { ComparisonEngine } from '../../../src/mcp/tools/resource-manager/prompt/analysis/comparison-engine.js';
+import { GateAnalyzer } from '../../../src/mcp/tools/resource-manager/prompt/analysis/gate-analyzer.js';
+import { ObjectDiffGenerator } from '../../../src/mcp/tools/resource-manager/prompt/analysis/object-diff-generator.js';
+import { PromptAnalyzer } from '../../../src/mcp/tools/resource-manager/prompt/analysis/prompt-analyzer.js';
+import { FileOperations } from '../../../src/mcp/tools/resource-manager/prompt/operations/file-operations.js';
+import { PromptLifecycleProcessor } from '../../../src/mcp/tools/resource-manager/prompt/services/prompt-lifecycle-processor.js';
+import { PromptAssetManager } from '../../../src/modules/prompts/index.js';
+import { reloadPromptData } from '../../../src/modules/prompts/prompt-refresh-service.js';
+import { ConversationStore } from '../../../src/modules/text-refs/conversation.js';
+import { TextReferenceStore } from '../../../src/modules/text-refs/index.js';
+import { VersionHistoryService } from '../../../src/modules/versioning/version-history-service.js';
+import { PathResolver } from '../../../src/runtime/paths.js';
+import { createResourceFileLocator } from '../../../src/runtime/resource-roots.js';
+import { describeForecast } from '../../../src/shared/utils/resource-write-location.js';
+import { parseYamlOrThrow } from '../../../src/shared/utils/yaml/yaml-parser.js';
+import { withResourceLocations } from '../../helpers/resource-locations.js';
+import { testScratchPath } from '../../helpers/scratch-path.js';
+
+import type { ConvertedPrompt } from '../../../src/engine/execution/types.js';
+import type { PromptResourceContext } from '../../../src/mcp/tools/resource-manager/prompt/core/context.js';
+import type { ConfigManager, Logger, ToolResponse } from '../../../src/shared/types/index.js';
+import type { ResourceLocationScope } from '../../helpers/resource-locations.js';
+
+const logger: Logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
+
+const PROMPT_ID = 'shared_prompt';
+const CATEGORY = 'shelf';
+
+const textOf = (response: ToolResponse): string =>
+  response.content.map((block) => block.text).join('\n');
+const firstLine = (response: ToolResponse): string => textOf(response).split('\n')[0] ?? '';
+const lastLine = (response: ToolResponse): string =>
+  textOf(response).trimEnd().split('\n').at(-1) ?? '';
+
+/** Every file under `dir`, relative to it and sorted; `[]` when `dir` is absent. */
+function filesUnder(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(dir, path.join(entry.parentPath, entry.name)))
+    .sort();
+}
+
+/** Every file under `dir` with its bytes, so a call that wrote nothing leaves the map equal. */
+function contentsUnder(dir: string): Record<string, string> {
+  return Object.fromEntries(
+    filesUnder(dir).map((file) => [file, readFileSync(path.join(dir, file), 'utf8')])
+  );
+}
+
+/**
+ * A directory prompt with every kind of file a copy must carry: `prompt.yaml`, both message files,
+ * and a script tool under `tools/`. `marker` goes into the user message, so a copy can be traced
+ * to the folder it came from.
+ */
+async function writePromptAt(promptsRoot: string, marker: string): Promise<string> {
+  const dir = path.join(promptsRoot, CATEGORY, PROMPT_ID);
+  await mkdir(path.join(dir, 'tools', 'helper'), { recursive: true });
+  await writeFile(
+    path.join(dir, 'prompt.yaml'),
+    [
+      `id: ${PROMPT_ID}`,
+      'name: Shared Prompt',
+      `category: ${CATEGORY}`,
+      'description: the original description',
+      'systemMessageFile: system-message.md',
+      'userMessageTemplateFile: user-message.md',
+      'tools:',
+      '  - helper',
+      '',
+    ].join('\n')
+  );
+  await writeFile(path.join(dir, 'system-message.md'), 'You are careful.\n');
+  await writeFile(path.join(dir, 'user-message.md'), `${marker} body\n`);
+  await writeFile(
+    path.join(dir, 'tools', 'helper', 'tool.yaml'),
+    [
+      'id: helper',
+      'name: Helper',
+      'description: helps',
+      'script: script.py',
+      'runtime: python',
+      'timeout: 30000',
+      'enabled: true',
+      '',
+    ].join('\n')
+  );
+  await writeFile(path.join(dir, 'tools', 'helper', 'script.py'), 'print("hi")\n');
+  await writeFile(
+    path.join(dir, 'tools', 'helper', 'schema.json'),
+    '{ "type": "object", "properties": {} }\n'
+  );
+  return dir;
+}
+
+describe('a prompt create or update lands in the location the call names', () => {
+  let scratch: string;
+  let project: string;
+  let workspace: string;
+  let shared: string;
+  let packageRoot: string;
+  let locations: ResourceLocationScope;
+  let configManager: ConfigManager;
+  let db: SqliteEngine;
+  let versions: VersionHistoryService;
+  let convertedPrompts: ConvertedPrompt[];
+  let lifecycle: PromptLifecycleProcessor;
+
+  const projectPrompts = (): string =>
+    path.join(project, '.claude-prompts', 'resources', 'prompts');
+  const profilePrompts = (): string => path.join(workspace, 'resources', 'prompts');
+  const listedPrompts = (): string => path.join(shared, 'prompts');
+  const bundledPrompts = (): string => path.join(packageRoot, 'resources', 'prompts');
+  const promptDirUnder = (root: string): string => path.join(root, CATEGORY, PROMPT_ID);
+
+  /** Every location's files, so a refused call is shown to have written nothing anywhere. */
+  const everyLocation = (): Record<string, Record<string, string>> => ({
+    project: contentsUnder(project),
+    profile: contentsUnder(profilePrompts()),
+    listed: contentsUnder(listedPrompts()),
+    bundled: contentsUnder(bundledPrompts()),
+  });
+
+  async function reload(): Promise<void> {
+    const promptManager = new PromptAssetManager(
+      logger,
+      new TextReferenceStore(logger),
+      new ConversationStore(logger),
+      configManager
+    );
+    convertedPrompts = (await reloadPromptData({ configManager, promptManager })).convertedPrompts;
+  }
+
+  /** Start the server pieces over the tree as it is now; call after the fixtures are written. */
+  async function start(): Promise<void> {
+    locations = withResourceLocations({
+      workspace,
+      projectDir: project,
+      list: [shared, 'bundled'],
+    });
+    const resolver = new PathResolver({
+      cli: {},
+      packageRoot,
+      projectDiscovery: true,
+      projectLaunch: { env: { CLAUDE_PROJECT_DIR: project }, cwd: scratch },
+    });
+    const loader = new ConfigLoader(resolver.getConfigPath(), resolver);
+    await loader.loadConfig();
+    resolver.readResourceLocationsFrom(() => loader.getConfig().paths);
+    configManager = loader as unknown as ConfigManager;
+    db = await SqliteEngine.getInstance(logger, {
+      dbPath: path.join(scratch, 'runtime-state', 'state.db'),
+    });
+    await db.initialize();
+    versions = new VersionHistoryService({
+      logger,
+      configManager: {
+        getVersioningConfig: () => ({ enabled: true, autoVersion: true, maxVersions: 50 }),
+        getServerRoot: () => scratch,
+      } as unknown as ConfigManager,
+      resourceFileLocator: createResourceFileLocator(resolver),
+    });
+    versions.setDatabasePort(db);
+
+    const dependencies = { logger, configManager, onRefresh: reload, onRestart: async () => {} };
+    lifecycle = new PromptLifecycleProcessor({
+      dependencies,
+      promptAnalyzer: new PromptAnalyzer(),
+      gateAnalyzer: new GateAnalyzer(dependencies as never),
+      fileOperations: new FileOperations({ logger, configManager }),
+      getData: () => ({ convertedPrompts }),
+      versionHistoryService: versions,
+      textDiffService: new ObjectDiffGenerator(),
+      comparisonEngine: new ComparisonEngine(logger),
+    } as unknown as PromptResourceContext);
+    await reload();
+  }
+
+  const update = (fields: Record<string, unknown>): Promise<ToolResponse> =>
+    lifecycle.updatePrompt({ action: 'update', id: PROMPT_ID, ...fields });
+
+  const versionCount = async (id = PROMPT_ID): Promise<number> =>
+    (await versions.loadHistory('prompt', id))?.versions.length ?? 0;
+
+  /** The forecast the processor should lead with, read off the same listing it reads. */
+  function expectedForecast(id: string, requested: string | undefined): string {
+    const fileOperations = new FileOperations({ logger, configManager });
+    const location = resolveCallLocation({
+      listing: configManager.getResourceLocations('prompts'),
+      defaultRoot: configManager.getResolvedPromptsDirectory(),
+      id,
+      requested,
+      holds: (root, promptId) => fileOperations.holdsPrompt(root, promptId),
+    });
+    if (!location.ok) throw new Error(location.refusal);
+    return describeForecast(location.forecast, id);
+  }
+
+  beforeEach(async () => {
+    scratch = testScratchPath('resource-write-location-prompt');
+    project = path.join(scratch, 'project');
+    workspace = path.join(scratch, 'profile');
+    shared = path.join(scratch, 'shared');
+    packageRoot = path.join(scratch, 'package');
+    await mkdir(bundledPrompts(), { recursive: true });
+    await mkdir(profilePrompts(), { recursive: true });
+    // A listed folder must exist before the config naming it is read.
+    await mkdir(listedPrompts(), { recursive: true });
+    await writePromptAt(bundledPrompts(), 'BUNDLED');
+  });
+
+  afterEach(async () => {
+    locations.cleanup();
+    await db.shutdown();
+    await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  it('refuses an update that names no location and would copy a bundled-only prompt into the project', async () => {
+    await mkdir(projectPrompts(), { recursive: true });
+    await start();
+    expect(configManager.getResolvedPromptsDirectory()).toBe(projectPrompts());
+    const before = everyLocation();
+    const rowsBefore = await versionCount();
+
+    const response = await update({ description: 'meant for every project' });
+
+    const location = resolveCallLocation({
+      listing: configManager.getResourceLocations('prompts'),
+      defaultRoot: projectPrompts(),
+      id: PROMPT_ID,
+      requested: undefined,
+      holds: (root, id) => new FileOperations({ logger, configManager }).holdsPrompt(root, id),
+    });
+    if (!location.ok) throw new Error(location.refusal);
+    expect(response.isError).toBe(true);
+    expect(textOf(response)).toBe(describeUnnamedFork(location, PROMPT_ID));
+    expect(textOf(response)).toContain(
+      `"${PROMPT_ID}" is copied from ${bundledPrompts()} into ${projectPrompts()}.`
+    );
+    expect(textOf(response)).toContain('Nothing was written.');
+    expect(everyLocation()).toEqual(before);
+    expect(filesUnder(projectPrompts())).toEqual([]);
+    expect(await versionCount()).toBe(rowsBefore);
+  });
+
+  it('copies the whole subtree into the project when the update names it, and says so first', async () => {
+    await mkdir(projectPrompts(), { recursive: true });
+    await start();
+    const forecast = expectedForecast(PROMPT_ID, 'project');
+
+    const response = await update({ description: 'the project description', location: 'project' });
+
+    expect(response.isError).toBe(false);
+    expect(firstLine(response)).toBe(forecast);
+    expect(forecast).toBe(
+      `"${PROMPT_ID}" is copied from ${bundledPrompts()} into ${projectPrompts()}. ` +
+        `The new copy at ${projectPrompts()} is what is served from then on.`
+    );
+    const source = promptDirUnder(bundledPrompts());
+    const copy = promptDirUnder(projectPrompts());
+    expect(filesUnder(copy)).toEqual(filesUnder(source));
+    expect(filesUnder(copy)).toEqual(
+      expect.arrayContaining(['system-message.md', path.join('tools', 'helper', 'tool.yaml')])
+    );
+    for (const file of filesUnder(source).filter((name) => name !== 'prompt.yaml')) {
+      expect(readFileSync(path.join(copy, file), 'utf8')).toBe(
+        readFileSync(path.join(source, file), 'utf8')
+      );
+    }
+    const sourceYaml = parseYamlOrThrow<Record<string, unknown>>(
+      readFileSync(path.join(source, 'prompt.yaml'), 'utf8')
+    );
+    const copyYaml = parseYamlOrThrow<Record<string, unknown>>(
+      readFileSync(path.join(copy, 'prompt.yaml'), 'utf8')
+    );
+    expect(copyYaml).toEqual({ ...sourceYaml, description: 'the project description' });
+    // The bundle is never written.
+    expect(sourceYaml['description']).toBe('the original description');
+
+    expect(lastLine(response)).toBe(`saved: ${path.join(copy, 'prompt.yaml')}`);
+    expect(response.structuredContent?.['receipt']).toMatchObject({
+      resource_root: projectPrompts(),
+    });
+    expect(textOf(response)).toContain(`- Resource root: \`${projectPrompts()}\``);
+    expect(textOf(response)).not.toContain('now your own copy');
+    expect(convertedPrompts.find((prompt) => prompt.id === PROMPT_ID)?.sourceRoot).toBe(
+      projectPrompts()
+    );
+
+    // The version row names the location the call named.
+    const history = await versions.loadHistory('prompt', PROMPT_ID);
+    expect(history?.versions[0]?.description).toBe(
+      `Update via resource_manager (location: project, ${projectPrompts()})`
+    );
+  });
+
+  it('writes to the profile while the project copy keeps being served, copying from the project', async () => {
+    await mkdir(projectPrompts(), { recursive: true });
+    await writePromptAt(projectPrompts(), 'PROJECT');
+    await start();
+    const projectBefore = contentsUnder(projectPrompts());
+    const bundledBefore = contentsUnder(bundledPrompts());
+
+    const forecast = expectedForecast(PROMPT_ID, 'profile');
+
+    const response = await update({ description: 'for every project', location: 'profile' });
+
+    expect(firstLine(response)).toBe(forecast);
+    // Measured, not ruled: the receipt verifies the SERVED copy, which an outranked write does not
+    // change, so this write reports a failed verification although every file landed as forecast.
+    expect(response.isError).toBe(true);
+    expect(textOf(response)).toContain('post-write verification FAILED');
+    expect(firstLine(response)).toContain(
+      `"${PROMPT_ID}" is copied from ${projectPrompts()} into ${profilePrompts()}.`
+    );
+    expect(firstLine(response)).toContain(
+      `this project keeps serving the copy at ${projectPrompts()}`
+    );
+    expect(contentsUnder(projectPrompts())).toEqual(projectBefore);
+    expect(contentsUnder(bundledPrompts())).toEqual(bundledBefore);
+    // Copied from the location that serves the id (the project), not from the bundle.
+    const written = promptDirUnder(profilePrompts());
+    expect(readFileSync(path.join(written, 'user-message.md'), 'utf8')).toBe('PROJECT body\n');
+    expect(
+      parseYamlOrThrow<Record<string, unknown>>(
+        readFileSync(path.join(written, 'prompt.yaml'), 'utf8')
+      )['description']
+    ).toBe('for every project');
+    expect(lastLine(response)).toBe(`saved: ${path.join(written, 'prompt.yaml')}`);
+    expect(response.structuredContent?.['receipt']).toMatchObject({
+      resource_root: profilePrompts(),
+    });
+  });
+
+  it('lands in a listed folder named by its absolute path', async () => {
+    await mkdir(projectPrompts(), { recursive: true });
+    await start();
+
+    const forecast = expectedForecast(PROMPT_ID, shared);
+
+    const response = await update({ description: 'listed description', location: shared });
+
+    expect(firstLine(response)).toBe(forecast);
+    const written = promptDirUnder(listedPrompts());
+    expect(
+      parseYamlOrThrow<Record<string, unknown>>(
+        readFileSync(path.join(written, 'prompt.yaml'), 'utf8')
+      )['description']
+    ).toBe('listed description');
+    expect(lastLine(response)).toBe(`saved: ${path.join(written, 'prompt.yaml')}`);
+    expect(filesUnder(projectPrompts())).toEqual([]);
+    expect(filesUnder(profilePrompts())).toEqual([]);
+  });
+
+  it.each([
+    ['bundled', 'bundled'],
+    ['an unlisted folder', '/nowhere/listed'],
+  ])('refuses %s with the values it may name, writing nothing', async (_label, requested) => {
+    await mkdir(projectPrompts(), { recursive: true });
+    await start();
+    const before = everyLocation();
+    const rowsBefore = await versionCount();
+
+    const response = await update({ description: 'never lands', location: requested });
+
+    expect(response.isError).toBe(true);
+    expect(firstLine(response)).toBe(
+      `Cannot write to location "${requested}": ` +
+        (requested === 'bundled'
+          ? `${bundledPrompts()} is the server's own resources folder, which is replaced when the ` +
+            `package is upgraded, so it is never a write target by name. To make a copy of a ` +
+            `bundled resource, name another location and the write copies it there.`
+          : 'that folder is not one of the locations this server serves this type from.')
+    );
+    expect(textOf(response)).toContain(`- project — ${projectPrompts()} (default)`);
+    expect(textOf(response)).toContain(`- profile — ${profilePrompts()}`);
+    expect(textOf(response)).toContain(`- listed — ${listedPrompts()}`);
+    expect(textOf(response)).not.toContain(`- bundled — `);
+    expect(everyLocation()).toEqual(before);
+    expect(await versionCount()).toBe(rowsBefore);
+  });
+
+  it('creates .claude-prompts/ when the update names the project and it is missing, and says the default changes', async () => {
+    await start();
+    expect(existsSync(path.join(project, '.claude-prompts'))).toBe(false);
+    expect(configManager.getResolvedPromptsDirectory()).toBe(profilePrompts());
+
+    const response = await update({ description: 'start the project', location: 'project' });
+
+    expect(response.isError).toBe(false);
+    expect(firstLine(response)).toBe(
+      `"${PROMPT_ID}" is copied from ${bundledPrompts()} into ${projectPrompts()}; the folder ` +
+        `${projectPrompts()} does not exist yet and is created, and from then on a write from ` +
+        `this project that names no location lands in the project folder. ` +
+        `The new copy at ${projectPrompts()} is what is served from then on.`
+    );
+    expect(existsSync(path.join(promptDirUnder(projectPrompts()), 'prompt.yaml'))).toBe(true);
+    expect(filesUnder(profilePrompts())).toEqual([]);
+  });
+
+  it('answers an unnamed in-place update exactly as before: no forecast line', async () => {
+    await mkdir(projectPrompts(), { recursive: true });
+    await writePromptAt(projectPrompts(), 'PROJECT');
+    await start();
+
+    const response = await update({ description: 'edited in place' });
+
+    expect(response.isError).toBe(false);
+    expect(firstLine(response)).toBe(`✅ **Prompt Updated**: Shared Prompt (${PROMPT_ID})`);
+    expect(textOf(response)).not.toContain('is edited in place');
+    expect(lastLine(response)).toBe(
+      `saved: ${path.join(promptDirUnder(projectPrompts()), 'prompt.yaml')}`
+    );
+    const history = await versions.loadHistory('prompt', PROMPT_ID);
+    expect(history?.versions[0]?.description).toBe('Update via resource_manager');
+  });
+
+  it('creates under the profile when the create names it from a project tree', async () => {
+    await mkdir(projectPrompts(), { recursive: true });
+    await start();
+
+    const response = await lifecycle.createPrompt({
+      action: 'create',
+      id: 'profile_note',
+      name: 'Profile Note',
+      category: CATEGORY,
+      description: 'for every project',
+      user_message_template: 'note {{x}}',
+      location: 'profile',
+    } as never);
+
+    const written = path.join(profilePrompts(), CATEGORY, 'profile_note', 'prompt.yaml');
+    expect(response.isError).toBe(false);
+    expect(firstLine(response)).toBe(`"profile_note" is created at ${profilePrompts()}.`);
+    expect(existsSync(written)).toBe(true);
+    expect(filesUnder(projectPrompts())).toEqual([]);
+    expect(lastLine(response)).toBe(`saved: ${written}`);
+    expect((await versions.loadHistory('prompt', 'profile_note'))?.versions[0]?.description).toBe(
+      `Created via resource_manager (location: profile, ${profilePrompts()})`
+    );
+  });
+
+  it('refuses a create of an id another location already serves, writing nothing', async () => {
+    await mkdir(projectPrompts(), { recursive: true });
+    await start();
+    const before = everyLocation();
+
+    const response = await lifecycle.createPrompt({
+      action: 'create',
+      id: PROMPT_ID,
+      name: 'Shadow',
+      category: CATEGORY,
+      description: 'a second copy',
+      user_message_template: 'shadow',
+    } as never);
+
+    expect(response.isError).toBe(true);
+    expect(textOf(response)).toContain(`A prompt with ID '${PROMPT_ID}' already exists`);
+    expect(everyLocation()).toEqual(before);
+  });
+});

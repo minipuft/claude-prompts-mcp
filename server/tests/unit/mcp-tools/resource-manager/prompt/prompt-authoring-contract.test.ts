@@ -48,6 +48,7 @@ function createHarness(
     getConfigPath: () => '/workspace/config.yaml',
     getServerRoot: () => '/workspace',
     getResolvedPromptsDirectory: () => '/workspace/prompts',
+    getResourceLocations: () => undefined,
   } as unknown as ConfigManager;
   let currentVersion = options.currentVersion ?? 4;
   /** Version numbers `saveVersion` has assigned to ids that did not exist before this harness. */

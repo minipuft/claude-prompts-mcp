@@ -42,6 +42,7 @@ describe('P6.309: confirm is declared where a call deletes, refused where it can
         getConfigPath: () => '/test/config.yaml',
         getServerRoot: () => '/test',
         getResolvedPromptsDirectory: () => '/test/prompts',
+        getResourceLocations: () => undefined,
       } as unknown as ConfigManager,
       onRefresh: jest.fn(async () => {}),
       onRestart: jest.fn(async () => {}),

@@ -155,6 +155,7 @@ describe('a create or update reply ends with the file it saved', () => {
       getConfigPath: () => join(promptsDir, 'config.json'),
       getServerRoot: () => promptsDir,
       getResolvedPromptsDirectory: () => promptsDir,
+      getResourceLocations: () => undefined,
       getBundledResourceDirectory: () => undefined,
     } as unknown as ConfigManager;
     const dependencies = {
@@ -392,6 +393,7 @@ describe('a create or update reply ends with the file it saved', () => {
     const logger = createLogger();
     const configManager = {
       getResolvedPromptsDirectory: () => promptsDir,
+      getResourceLocations: () => undefined,
       getBundledResourceDirectory: () => undefined,
     } as unknown as ConfigManager;
     const versions = versionSeam();

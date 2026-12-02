@@ -223,6 +223,7 @@ async function createHarness(
     getConfigPath: () => join(promptsDir, 'config.json'),
     getServerRoot: () => promptsDir,
     getResolvedPromptsDirectory: () => promptsDir,
+    getResourceLocations: () => undefined,
     getBundledResourceDirectory: () => undefined,
   } as unknown as ConfigManager;
   const dependencies = {
@@ -745,6 +746,7 @@ function createCategoryHarness(promptsDir: string): CategoryHarness {
   const logger = createLogger();
   const configManager = {
     getResolvedPromptsDirectory: () => promptsDir,
+    getResourceLocations: () => undefined,
     getBundledResourceDirectory: () => undefined,
   } as unknown as ConfigManager;
   const versions = createVersionSeam();

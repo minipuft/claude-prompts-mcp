@@ -280,6 +280,8 @@ describe('an empty custom workspace is the write root (STDIO)', () => {
       action: 'update',
       id: BUNDLED_PROMPT_ID,
       description: 'workspace root copy-on-write probe',
+      // A copy from the bundle lands only where the call names it (an unnamed one is refused).
+      location: 'profile',
     });
     expect(updated.isError).toBe(false);
 

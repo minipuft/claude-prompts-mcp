@@ -54,6 +54,7 @@ function createProcessor(seeded: Array<Record<string, unknown>> = [REGISTERED_PR
       getConfigPath: () => '/test/config.yaml',
       getServerRoot: () => '/test',
       getResolvedPromptsDirectory: () => '/test/prompts',
+      getResourceLocations: () => undefined,
     } as unknown as ConfigManager,
     onRefresh,
     onRestart: jest.fn(async () => {}),

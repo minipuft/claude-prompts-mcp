@@ -50,6 +50,10 @@ function createProcessor(convertedPrompts: Record<string, unknown>[]) {
   const updatePromptImplementation = jest.fn(async () => ({ message: 'written' }));
   const dependencies = {
     logger,
+    configManager: {
+      getResolvedPromptsDirectory: () => '/test/prompts',
+      getResourceLocations: () => undefined,
+    },
     onRefresh: jest.fn(async () => {}),
     onRestart: jest.fn(async () => {}),
   };
