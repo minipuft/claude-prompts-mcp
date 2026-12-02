@@ -917,4 +917,120 @@ describe('a prompt create or update lands in the location the call names', () =>
     expect(textOf(response)).toContain(`A prompt with ID '${PROMPT_ID}' already exists`);
     expect(everyLocation()).toEqual(before);
   });
+
+  /**
+   * A prompt `validate` answers where its draft would land, the way a create resolves `location`,
+   * and writes nothing: no file in any location, no version row, no folder created.
+   */
+  describe('a prompt validate reports where the draft would land', () => {
+    const DRAFT_ID = 'profile_note';
+    const draft = (fields: Record<string, unknown> = {}): never =>
+      ({
+        action: 'validate',
+        id: DRAFT_ID,
+        name: 'Profile Note',
+        category: CATEGORY,
+        description: 'for every project',
+        user_message_template: 'note {{x}}',
+        ...fields,
+      }) as never;
+
+    /** What `validate` replied on HEAD for this draft, before `location` was read. */
+    const HEAD_REPLY = {
+      text:
+        `✅ **Prompt draft valid**: \`${DRAFT_ID}\`\n\n` +
+        `Nothing written; no version recorded. Re-send with action:"create" to persist it.`,
+      structured: {
+        action: 'validate',
+        valid: true,
+        normalized_id: DRAFT_ID,
+        draft: {
+          id: DRAFT_ID,
+          name: 'Profile Note',
+          category: CATEGORY,
+          description: 'for every project',
+          userMessageTemplate: 'note {{x}}',
+          arguments: [],
+          chainSteps: [],
+          tools: [],
+        },
+        current_version: 0,
+        mutated: false,
+      },
+    };
+
+    it('says the draft would land under the profile folder, and writes nothing anywhere', async () => {
+      await mkdir(projectPrompts(), { recursive: true });
+      await start();
+      const before = everyLocation();
+      const rowsBefore = await versionCount(DRAFT_ID);
+
+      const response = await lifecycle.validatePrompt(draft({ location: 'profile' }));
+
+      expect(response.isError).toBe(false);
+      expect(firstLine(response)).toBe(`"${DRAFT_ID}" would be created at ${profilePrompts()}.`);
+      // The reply that follows the line is the validate's own, unchanged.
+      expect(textOf(response)).toBe(`${firstLine(response)}\n\n${HEAD_REPLY.text}`);
+      expect(textOf(response)).not.toContain('is created');
+      expect(response.structuredContent).toEqual(HEAD_REPLY.structured);
+      expect(everyLocation()).toEqual(before);
+      expect(existsSync(path.join(profilePrompts(), CATEGORY, DRAFT_ID))).toBe(false);
+      expect(await versionCount(DRAFT_ID)).toBe(rowsBefore);
+      expect(rowsBefore).toBe(0);
+    });
+
+    it('refuses the bundled folder as a create does, with the location refusal as its reply', async () => {
+      await mkdir(projectPrompts(), { recursive: true });
+      await start();
+      const before = everyLocation();
+
+      const response = await lifecycle.validatePrompt(draft({ location: 'bundled' }));
+
+      const refusal = resolveCallLocation({
+        listing: configManager.getResourceLocations('prompts'),
+        defaultRoot: configManager.getResolvedPromptsDirectory(),
+        id: DRAFT_ID,
+        requested: 'bundled',
+        holds: (root, id) => new FileOperations({ logger, configManager }).holdsPrompt(root, id),
+      });
+      if (refusal.ok) throw new Error('the bundled folder was accepted as a write target');
+      expect(response.isError).toBe(true);
+      expect(textOf(response)).toBe(refusal.refusal);
+      expect(textOf(response)).toContain('never a write target by name');
+      expect(everyLocation()).toEqual(before);
+      expect(await versionCount(DRAFT_ID)).toBe(0);
+    });
+
+    it('says the project folder would be created and would become the default, and creates nothing', async () => {
+      await start();
+      expect(existsSync(path.join(project, '.claude-prompts'))).toBe(false);
+      expect(configManager.getResolvedPromptsDirectory()).toBe(profilePrompts());
+      const before = everyLocation();
+
+      const response = await lifecycle.validatePrompt(draft({ location: 'project' }));
+
+      expect(response.isError).toBe(false);
+      expect(firstLine(response)).toBe(
+        `"${DRAFT_ID}" would be created at ${projectPrompts()}; the folder ${projectPrompts()} ` +
+          `does not exist yet and would be created, and from then on a write from this project ` +
+          `that names no location would land in the project folder.`
+      );
+      expect(textOf(response)).not.toContain('is created');
+      expect(existsSync(path.join(project, '.claude-prompts'))).toBe(false);
+      expect(configManager.getResolvedPromptsDirectory()).toBe(profilePrompts());
+      expect(everyLocation()).toEqual(before);
+      expect(await versionCount(DRAFT_ID)).toBe(0);
+    });
+
+    it('answers a validate that names no location exactly as it did before location existed', async () => {
+      await mkdir(projectPrompts(), { recursive: true });
+      await start();
+
+      const response = await lifecycle.validatePrompt(draft());
+
+      expect(response.isError).toBe(false);
+      expect(response.content).toEqual([{ type: 'text', text: HEAD_REPLY.text }]);
+      expect(response.structuredContent).toEqual(HEAD_REPLY.structured);
+    });
+  });
 });

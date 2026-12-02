@@ -16,6 +16,7 @@ import * as path from 'node:path';
 import type { ResourceLocationListing } from '#shared/types/config-manager.js';
 import type { ToolResponse } from '#shared/types/index.js';
 import type {
+  ForecastTense,
   ResourceLocationKind,
   ResourceLocationView,
   WriteAction,
@@ -212,7 +213,8 @@ export function forecastLine(
   location: ResolvedLocation,
   id: string,
   action: WriteAction,
-  copyVerb?: 'copied' | 're-created'
+  copyVerb?: 'copied' | 're-created',
+  tense?: ForecastTense
 ): string | null {
   const { forecast } = location;
   const notable =
@@ -220,9 +222,7 @@ export function forecastLine(
     forecast.forksFrom !== null ||
     forecast.outrankedBy !== null ||
     forecast.createsLocation;
-  return notable
-    ? describeForecast(forecast, id, { action, ...(copyVerb !== undefined ? { copyVerb } : {}) })
-    : null;
+  return notable ? describeForecast(forecast, id, { action, copyVerb, tense }) : null;
 }
 
 /** `response` with {@link forecastLine} as its first line, or unchanged when that is null. */
@@ -231,9 +231,10 @@ export function leadWithForecast(
   location: ResolvedLocation,
   id: string,
   action: WriteAction,
-  copyVerb?: 'copied' | 're-created'
+  copyVerb?: 'copied' | 're-created',
+  tense?: ForecastTense
 ): ToolResponse {
-  const line = forecastLine(location, id, action, copyVerb);
+  const line = forecastLine(location, id, action, copyVerb, tense);
   if (line === null) return response;
   const [first, ...rest] = response.content;
   const lead = first === undefined ? line : `${line}\n\n${first.text}`;

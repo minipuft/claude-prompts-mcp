@@ -235,7 +235,7 @@ export const resource_managerParameters: ToolParameter[] = [
     name: 'location',
     type: 'string',
     description:
-      "Where a create or update acts: project, profile, or a paths.resources folder's absolute path (bundled only if default). Omitted: the default write folder; an update copying a resource served elsewhere is refused with the choices. Refused on other actions.",
+      "Where create, update or prompt validate acts: project, profile, or a paths.resources folder's absolute path (bundled only if default). Omitted: the default folder; an update copying a resource served elsewhere is refused with the choices. Else refused.",
     status: 'working',
     includeInDescription: false,
   },
@@ -700,6 +700,7 @@ export const resource_managerCommands: ToolCommand[] = [
       'resource_type',
       'action',
       'id',
+      'location',
       'name',
       'description',
       'category',

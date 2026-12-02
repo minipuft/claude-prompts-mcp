@@ -96,14 +96,21 @@ export const CROSS_WORKSPACE_READ_ACTIONS: ReadonlySet<ResourceAction> = new Set
 ]);
 
 /**
- * Actions that act on one listed location, and so may name it in `location`.
+ * The actions of each resource type that may name a location in `location`: a create or update acts
+ * on one listed folder, and a prompt `validate` answers where the draft it checks would land. A
+ * gate `validate` runs example files and has no draft or destination, and every other action reads
+ * no location, so the router refuses `location` there rather than ignoring it.
  *
- * Named as a set so the router's refusal message enumerates itself. `preview` is absent: it may
- * carry `location` only when its `preview_action` is one of these, which the router checks on the
- * dispatch action. Every other action reads no location, so the router refuses it rather than
- * ignoring it. Read as `ReadonlySet<string>` because that dispatch action is a plain string.
+ * One table, so the refusal message enumerates itself per type. `preview` is absent: it may carry
+ * `location` only when its `preview_action` is in the type's row, which the router checks on the
+ * dispatch action. Read as `readonly string[]` because that dispatch action is a plain string.
  */
-export const LOCATION_ACTIONS: ReadonlySet<string> = new Set<ResourceAction>(['create', 'update']);
+export const LOCATION_ACTIONS_BY_TYPE: Readonly<Record<ResourceType, readonly string[]>> = {
+  prompt: ['create', 'update', 'validate'],
+  gate: ['create', 'update'],
+  framework: ['create', 'update'],
+  category: ['create', 'update'],
+};
 
 export const PROMPT_ONLY_ACTIONS: ResourceAction[] = ['analyze_type', 'analyze_gates', 'guide'];
 /**

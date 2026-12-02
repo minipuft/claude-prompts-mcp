@@ -9,7 +9,7 @@
 import { describeParameterRefusal } from './parameter-ownership.js';
 import {
   CROSS_WORKSPACE_READ_ACTIONS,
-  LOCATION_ACTIONS,
+  LOCATION_ACTIONS_BY_TYPE,
   PROMPT_ONLY_ACTIONS,
   FRAMEWORK_ONLY_ACTIONS,
   VALIDATE_RESOURCE_TYPES,
@@ -18,7 +18,7 @@ import {
 } from './types.js';
 import {
   describePreviewRefusal,
-  PREVIEWABLE_ACTIONS,
+  PREVIEWABLE_ACTIONS_BY_TYPE,
   resolveDispatchAction,
 } from '../../shared/preview-action.js';
 
@@ -63,25 +63,29 @@ function copyGateReviewMetadata(args: ResourceManagerInput, gateArgs: GateManage
 /**
  * Why this request may not carry `location`, or `null` when it may.
  *
- * `location` names the folder a create or update acts on. On any other action it would be
- * accepted and read by nothing, so it is refused rather than ignored. A preview carries it when
- * the action it previews does.
+ * `location` names the folder a write acts on (a prompt `validate` reports where the draft would
+ * land). On any other action it would be accepted and read by nothing, so it is refused rather than
+ * ignored. A preview carries it when the action it previews does. The message lists what is valid
+ * for the type the call named.
  */
 function describeLocationRefusal(args: ResourceManagerInput): string | null {
-  if (args.location === undefined || LOCATION_ACTIONS.has(resolveDispatchAction(args))) {
+  const valid = LOCATION_ACTIONS_BY_TYPE[args.resource_type];
+  if (args.location === undefined || valid.includes(resolveDispatchAction(args))) {
     return null;
   }
   const sentAs =
     args.action === 'preview'
       ? `preview with preview_action '${String(args.preview_action)}'`
       : args.action;
-  const previewable = PREVIEWABLE_ACTIONS.filter((action) => LOCATION_ACTIONS.has(action))
+  const previewable = (PREVIEWABLE_ACTIONS_BY_TYPE[args.resource_type] ?? [])
+    .filter((action) => valid.includes(action))
     .map((action) => `'${action}'`)
     .join(' or ');
+  const onPreview = previewable === '' ? '' : `, and on preview with preview_action ${previewable}`;
   return (
-    `'location' is not read by '${sentAs}' — it is valid on ${[...LOCATION_ACTIONS].join(', ')}, ` +
-    `and on preview with preview_action ${previewable}.\n\n` +
-    `It names the folder a create or update acts on, and '${sentAs}' acts on none. ` +
+    `'location' is not read by '${sentAs}' — for ${args.resource_type} it is valid on ` +
+    `${valid.join(', ')}${onPreview}.\n\n` +
+    `It names the folder a write acts on, and '${sentAs}' acts on none. ` +
     `Drop it from this call.`
   );
 }

@@ -420,3 +420,88 @@ describe('describeForecast — a create', () => {
     expect(describeForecast(forked, 'review')).toContain(`copied from ${BUNDLED}`);
   });
 });
+
+describe("describeForecast — tense: 'would', for a call that writes nothing", () => {
+  const forecast = (overrides: Partial<WriteForecast>): WriteForecast => ({
+    root: PROJECT,
+    kind: 'project',
+    editsInPlace: false,
+    forksFrom: null,
+    outranks: [],
+    outrankedBy: null,
+    createsLocation: false,
+    ...overrides,
+  });
+  const would = { action: 'create', tense: 'would' } as const;
+  /** Every phrase a sentence about a write that ran would use. */
+  const DONE_PHRASES = [
+    ' is created',
+    ' is edited',
+    ' is copied',
+    'The write lands',
+    ' keeps serving',
+  ];
+
+  it('says would be created at the folder', () => {
+    expect(describeForecast(forecast({}), 'review', would)).toBe(
+      `"review" would be created at ${PROJECT}.`
+    );
+  });
+
+  it('says the new copy would be served beside a lower copy', () => {
+    expect(
+      describeForecast(forecast({ forksFrom: BUNDLED, outranks: [BUNDLED] }), 'review', would)
+    ).toBe(
+      `"review" would be created at ${PROJECT}. The new copy at ${PROJECT} would be what is ` +
+        `served from then on.`
+    );
+  });
+
+  it('says a higher copy would keep being served, without saying the write landed', () => {
+    const text = describeForecast(
+      forecast({ root: PROFILE, kind: 'profile', forksFrom: PROJECT, outrankedBy: PROJECT }),
+      'review',
+      would
+    );
+    expect(text).toBe(
+      `"review" would be created at ${PROFILE}. The draft would land there, but this project ` +
+        `would keep serving the copy at ${PROJECT}, which ranks above ${PROFILE}.`
+    );
+  });
+
+  it('says a missing project folder would be created and would become the default', () => {
+    const text = describeForecast(forecast({ createsLocation: true }), 'review', would);
+    expect(text).toBe(
+      `"review" would be created at ${PROJECT}; the folder ${PROJECT} does not exist yet and ` +
+        `would be created, and from then on a write from this project that names no location ` +
+        `would land in the project folder.`
+    );
+  });
+
+  it('words an update the same way: would be edited in place, would be copied', () => {
+    expect(describeForecast(forecast({ editsInPlace: true }), 'review', { tense: 'would' })).toBe(
+      `"review" would be edited in place at ${PROJECT}.`
+    );
+    expect(describeForecast(forecast({ forksFrom: BUNDLED }), 'review', { tense: 'would' })).toBe(
+      `"review" would be copied from ${BUNDLED} into ${PROJECT}. The new copy at ${PROJECT} ` +
+        `would be what is served from then on.`
+    );
+  });
+
+  it.each([
+    ['plain create', forecast({})],
+    ['create beside a lower copy', forecast({ forksFrom: BUNDLED, outranks: [BUNDLED] })],
+    ['outranked create', forecast({ outrankedBy: PROFILE })],
+    ['new folder', forecast({ createsLocation: true })],
+  ])('uses none of the past-write phrases for a %s', (_name, shape) => {
+    const text = describeForecast(shape, 'review', would);
+    for (const phrase of DONE_PHRASES) expect(text).not.toContain(phrase);
+  });
+
+  it("leaves the default tense ('done') byte-identical to the wording without the option", () => {
+    const shape = forecast({ createsLocation: true, outranks: [BUNDLED] });
+    expect(describeForecast(shape, 'review', { action: 'create', tense: 'done' })).toBe(
+      describeForecast(shape, 'review', { action: 'create' })
+    );
+  });
+});

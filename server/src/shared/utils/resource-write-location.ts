@@ -230,14 +230,30 @@ export function forecastWrite(
 }
 
 /**
+ * The verb phrases a forecast is worded with. `done` states the write as the reply to one that
+ * ran; `would` states it for a call that writes nothing (a validate), so no sentence says or
+ * implies that anything was created.
+ */
+const FORECAST_WORDS = {
+  done: { is: 'is', lands: 'lands', keeps: 'keeps', landsBut: 'The write lands, but this project' },
+  would: {
+    is: 'would be',
+    lands: 'would land',
+    keeps: 'would keep',
+    landsBut: 'The draft would land there, but this project',
+  },
+} as const;
+
+/**
  * The clause for a target folder that does not exist yet. Creating the project folder also changes
  * where a write that names no location lands from then on, so only that kind says so.
  */
-function describeCreation(forecast: WriteForecast): string {
+function describeCreation(forecast: WriteForecast, tense: ForecastTense): string {
   if (!forecast.createsLocation) return '';
-  const created = `; the folder ${forecast.root} does not exist yet and is created`;
+  const words = FORECAST_WORDS[tense];
+  const created = `; the folder ${forecast.root} does not exist yet and ${words.is} created`;
   return forecast.kind === 'project'
-    ? `${created}, and from then on a write from this project that names no location lands in the project folder`
+    ? `${created}, and from then on a write from this project that names no location ${words.lands} in the project folder`
     : created;
 }
 
@@ -246,42 +262,52 @@ function describeAction(
   forecast: WriteForecast,
   id: string,
   copyVerb: string,
-  action: WriteAction
+  action: WriteAction,
+  tense: ForecastTense
 ): string {
-  const creates = describeCreation(forecast);
+  const creates = describeCreation(forecast, tense);
+  const is = FORECAST_WORDS[tense].is;
   if (action === 'create') {
-    return `"${id}" is created at ${forecast.root}${creates}.`;
+    return `"${id}" ${is} created at ${forecast.root}${creates}.`;
   }
   if (forecast.forksFrom !== null) {
-    return `"${id}" is ${copyVerb} from ${forecast.forksFrom} into ${forecast.root}${creates}.`;
+    return `"${id}" ${is} ${copyVerb} from ${forecast.forksFrom} into ${forecast.root}${creates}.`;
   }
   if (forecast.editsInPlace) {
-    return `"${id}" is edited in place at ${forecast.root}${creates}.`;
+    return `"${id}" ${is} edited in place at ${forecast.root}${creates}.`;
   }
-  return `"${id}" is created at ${forecast.root}${creates}.`;
+  return `"${id}" ${is} created at ${forecast.root}${creates}.`;
 }
 
 /**
  * The second sentence, when there is one: which copy is served after the write. An update that
  * copies, or a create beside a lower copy, outranks that copy, so the new one is served.
  */
-function describeServing(forecast: WriteForecast, action: WriteAction): string | undefined {
+function describeServing(
+  forecast: WriteForecast,
+  action: WriteAction,
+  tense: ForecastTense
+): string | undefined {
+  const words = FORECAST_WORDS[tense];
   if (forecast.outrankedBy !== null) {
     return (
-      `The write lands, but this project keeps serving the copy at ${forecast.outrankedBy}, ` +
+      `${words.landsBut} ${words.keeps} serving the copy at ${forecast.outrankedBy}, ` +
       `which ranks above ${forecast.root}.`
     );
   }
   const outranksACopy =
     action === 'create' ? forecast.outranks.length > 0 : forecast.forksFrom !== null;
   if (outranksACopy) {
-    return `The new copy at ${forecast.root} is what is served from then on.`;
+    return `The new copy at ${forecast.root} ${words.is} what is served from then on.`;
   }
   return undefined;
 }
 
 /** The write a forecast is described for: a `create` copies nothing, an `update` may. */
 export type WriteAction = 'create' | 'update';
+
+/** Whether a forecast describes a write that ran (`done`, the default) or one a call only checks (`would`). */
+export type ForecastTense = 'done' | 'would';
 
 /**
  * How the reply of a repair (the rewrite of a file the loader refused, from what the call sends)
@@ -303,14 +329,16 @@ export function repairLead<L extends { forecast: WriteForecast }>(
  * copy (`copyVerb`, default `copied`) from the location that serves the id today, whether the new
  * copy is served afterwards, and whether the folder is created. Every location is named by its
  * full path. `action: 'create'` (default `update`) always says "created at", never a copy.
+ * `tense: 'would'` words the same facts for a call that writes nothing: "would be created at …".
  */
 export function describeForecast(
   forecast: WriteForecast,
   id: string,
-  options?: { copyVerb?: 'copied' | 're-created'; action?: WriteAction }
+  options?: { copyVerb?: 'copied' | 're-created'; action?: WriteAction; tense?: ForecastTense }
 ): string {
   const action = options?.action ?? 'update';
-  const lead = describeAction(forecast, id, options?.copyVerb ?? 'copied', action);
-  const serving = describeServing(forecast, action);
+  const tense = options?.tense ?? 'done';
+  const lead = describeAction(forecast, id, options?.copyVerb ?? 'copied', action, tense);
+  const serving = describeServing(forecast, action, tense);
   return serving === undefined ? lead : `${lead} ${serving}`;
 }

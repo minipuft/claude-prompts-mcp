@@ -107,8 +107,12 @@ export class PromptLifecycleProcessor {
       };
     }
 
-    const currentVersion = await this.getCurrentVersion(result.draft.canonicalId);
-    return {
+    const { canonicalId } = result.draft;
+    // A validate resolves `location` as a create would, and words where the draft would land.
+    const located = resolvePromptWriteLocation(this.context, canonicalId, args.location, 'create');
+    if (!located.ok) return located.refusal;
+    const currentVersion = await this.getCurrentVersion(canonicalId);
+    const reply: ToolResponse = {
       content: [
         {
           type: 'text' as const,
@@ -127,6 +131,7 @@ export class PromptLifecycleProcessor {
       },
       isError: false,
     };
+    return leadWithForecast(reply, located.location, canonicalId, 'create', undefined, 'would');
   }
 
   async createPrompt(args: PromptDraftInput): Promise<ToolResponse> {
