@@ -143,6 +143,16 @@ interface CategoryWritePlan {
   files: Array<{ relativePath: string; content: string }>;
 }
 
+/**
+ * A write's commit step, and the prompts root it lands in when that is not the write root.
+ *
+ * `root` is the location one `create` or `update` call resolved (`category-write-location.ts`);
+ * every other write leaves it unset and lands under the writable prompts root.
+ */
+interface CategoryWriteOptions extends ResourceWriteCommitOptions {
+  root?: string;
+}
+
 export class CategoryFileWriter {
   private readonly logger: Logger;
   private readonly configManager: ConfigManager;
@@ -180,14 +190,14 @@ export class CategoryFileWriter {
 
   async writeCategoryFiles(
     data: CategoryCreationData,
-    options: ResourceWriteCommitOptions = {}
+    options: CategoryWriteOptions = {}
   ): Promise<CategoryFileWriteResult> {
     // Every byte this write lands is decided here, before the transaction opens; the mutation
     // below applies the plan and decides nothing of its own, which is what keeps
     // `projectCategoryWrite` reporting the same file and the same contents.
     let plan: CategoryWritePlan;
     try {
-      plan = await this.planCategoryWrite(data);
+      plan = await this.planCategoryWrite(data, options.root);
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : String(error) };
     }
@@ -287,8 +297,11 @@ export class CategoryFileWriter {
    * Mirrors `projectGateWrite` and `projectFrameworkWrite`; it takes no `suppliedKeys` because a
    * category write has one file and nothing to narrow to.
    */
-  async projectCategoryWrite(data: CategoryCreationData): Promise<FileContentChange[]> {
-    const plan = await this.planCategoryWrite(data);
+  async projectCategoryWrite(
+    data: CategoryCreationData,
+    root?: string
+  ): Promise<FileContentChange[]> {
+    const plan = await this.planCategoryWrite(data, root);
     const prefix = path.relative(plan.categoriesRoot, plan.categoryDir);
 
     const changes: FileContentChange[] = [];
@@ -312,8 +325,12 @@ export class CategoryFileWriter {
    * share one answer. Throws when `data.id` escapes the prompts root — `categoryDir` is the
    * containment check, and both callers are responsible for a caller-supplied id.
    */
-  private async planCategoryWrite(data: CategoryCreationData): Promise<CategoryWritePlan> {
-    const categoriesRoot = this.categoriesRoot();
+  private async planCategoryWrite(
+    data: CategoryCreationData,
+    root?: string
+  ): Promise<CategoryWritePlan> {
+    // `root` is the call's resolved location; a write that names none lands in the writable root.
+    const categoriesRoot = root ?? this.categoriesRoot();
     const categoryDir = this.categoryDir(categoriesRoot, data.id);
     const yamlPath = path.join(categoryDir, CATEGORY_YAML_FILENAME);
 

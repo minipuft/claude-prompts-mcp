@@ -40,6 +40,7 @@ function createHarness(workspaceDir: string) {
     getConfigPath: () => join(workspaceDir, 'config.yaml'),
     getServerRoot: () => workspaceDir,
     getResolvedPromptsDirectory: () => promptsDir,
+    getResourceLocations: () => undefined,
   } as unknown as ConfigManager;
 
   // A REAL reload: the post-write verification and every later resolution read what the loader

@@ -35,6 +35,13 @@ function resolverAt(root: string): ResourcePathSource {
     getStylesPath: () => path.join(root, 'styles'),
     // A bundled root distinct from the writable one, so a test that confuses the two fails.
     getBundledResourceDir: (resourceType: string) => path.join(root, 'bundled', resourceType),
+    // This file asserts write destinations, not the location list; the list is one folder.
+    getResourceLocations: (resourceType: string) => ({
+      locations: [
+        { path: path.join(root, resourceType), kind: 'listed', source: 'paths.resources[0]' },
+      ],
+      writeRoot: path.join(root, resourceType),
+    }),
     // Distinct again, for the same reason: a reload that silently used the writable root
     // instead of the overlay set is the defect P6.1 fixed, and a stub returning the same
     // path either way could not tell them apart.

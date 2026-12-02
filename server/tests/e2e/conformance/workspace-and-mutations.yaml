@@ -1315,3 +1315,135 @@ scenarios:
       - tool: system_control
         args: { action: changes, operation: list, source: mcp-tool, limit: 1 }
     expect: { text_contains: '(1 of max 1)' }
+
+  # ── resource_manager `location` (create and update name where the write lands) ──────────────
+  # Layout this server lists: no project folder, so `profile` is the workspace's own `resources/`
+  # and the default write folder; `./overlay-library` is the one other listed folder. The workspace
+  # path is a fresh temp dir per run, so every row asserts the path BELOW it.
+  - id: resource-location-create-saves-under-named-location
+    claim_source: >-
+      resource_manager contract — `location` "Where create, update or prompt validate acts: project,
+      profile, or a paths.resources folder's absolute path". Here `profile` is the workspace's
+      `resources/`, and the `saved:` line names the file under it.
+    requests:
+      - tool: resource_manager
+        args:
+          resource_type: prompt
+          action: create
+          id: conformance_location_saved
+          name: Conformance Location Saved
+          category: examples
+          description: created by the conformance corpus
+          user_message_template: CONFORMANCE_LOCATION_SAVED_MARKER
+          location: profile
+    # The absent half is the other listed folder: a write that ignored the name and landed in the
+    # overlay would still print a `saved:` line, just not this one.
+    expect:
+      text_contains: '/resources/prompts/examples/conformance_location_saved/prompt.yaml'
+      text_not_contains: 'overlay-library'
+
+  - id: resource-location-create-reply-leads-with-its-effect
+    claim_source: >-
+      resource_manager contract — a create that names a location answers first with what the write
+      did to serving ("<id> is created at <folder>"), before the receipt.
+    requests:
+      - tool: resource_manager
+        args:
+          resource_type: prompt
+          action: create
+          id: conformance_location_lead
+          name: Conformance Location Lead
+          category: examples
+          description: created by the conformance corpus
+          user_message_template: CONFORMANCE_LOCATION_LEAD_MARKER
+          location: profile
+    expect: { text_contains: '"conformance_location_lead" is created at ' }
+
+  - id: resource-location-update-names-where-it-lands
+    claim_source: >-
+      resource_manager contract — `location` applies to update as to create; an update whose target
+      folder already holds the prompt edits it in place and says so.
+    requests:
+      - tool: resource_manager
+        args:
+          resource_type: prompt
+          action: create
+          id: conformance_location_update
+          name: Conformance Location Update
+          category: examples
+          description: created by the conformance corpus
+          user_message_template: CONFORMANCE_LOCATION_UPDATE_V1
+      - tool: resource_manager
+        args:
+          resource_type: prompt
+          action: update
+          id: conformance_location_update
+          user_message_template: CONFORMANCE_LOCATION_UPDATE_V2
+          location: profile
+    expect: { text_contains: '"conformance_location_update" is edited in place at ' }
+
+  - id: resource-location-refuses-an-unlisted-folder
+    claim_source: >-
+      resource_manager contract — a `location` that is not project, profile or a listed folder is
+      refused; the one message lists the values the caller may name.
+    requests:
+      - tool: resource_manager
+        args:
+          resource_type: prompt
+          action: create
+          id: conformance_location_unlisted
+          name: Conformance Location Unlisted
+          category: examples
+          description: created by the conformance corpus
+          user_message_template: CONFORMANCE_LOCATION_UNLISTED_MARKER
+          location: /nowhere/at/all
+    # Spans the reason and the start of the list so one substring pins both halves of the message.
+    expect:
+      error_contains: "this server serves this type from.\nName one of these locations by its word (project, profile)"
+
+  - id: resource-location-refusal-writes-nothing
+    claim_source: >-
+      resource_manager contract — a refused `location` writes nothing: the id the refused create
+      named is not served afterwards.
+    requests:
+      - tool: resource_manager
+        args:
+          resource_type: prompt
+          action: create
+          id: conformance_location_nothing
+          name: Conformance Location Nothing
+          category: examples
+          description: created by the conformance corpus
+          user_message_template: CONFORMANCE_LOCATION_NOTHING_MARKER
+          location: /nowhere/at/all
+      - tool: resource_manager
+        args: { resource_type: prompt, action: inspect, id: conformance_location_nothing }
+    # `prompt-create-then-inspect` shows the same inspect finding a prompt that WAS written, so this
+    # not-found is the refusal's doing and not an inspect that cannot see new prompts.
+    expect: { error_contains: 'Prompt not found: conformance_location_nothing' }
+
+  - id: resource-location-refuses-the-bundle-by-name
+    claim_source: >-
+      resource_manager contract — `location` accepts bundled "only if default"; here the server's
+      own folder is not the default write folder, so naming it is refused.
+    requests:
+      - tool: resource_manager
+        args:
+          resource_type: prompt
+          action: create
+          id: conformance_location_bundled
+          name: Conformance Location Bundled
+          category: examples
+          description: created by the conformance corpus
+          user_message_template: CONFORMANCE_LOCATION_BUNDLED_MARKER
+          location: bundled
+    expect: { error_contains: "is the server's own resources folder" }
+
+  - id: resource-location-is-refused-outside-its-scope
+    claim_source: >-
+      resource_manager contract — `location` is read by create, update and prompt validate; the
+      router refuses it on an action that writes nothing, such as `list`.
+    requests:
+      - tool: resource_manager
+        args: { resource_type: prompt, action: list, location: profile }
+    expect: { error_contains: "'location' is not read by 'list'" }

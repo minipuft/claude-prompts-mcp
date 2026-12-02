@@ -8,6 +8,10 @@
       "type": "string",
       "description": "Stable authored resource identifier"
     },
+    "location": {
+      "type": "string",
+      "description": "Where the resource is created: project, profile, or the absolute path of a folder listed in paths.resources. Omitted: the server's default write folder."
+    },
     "name": {
       "type": "string",
       "description": "Human-readable resource name"

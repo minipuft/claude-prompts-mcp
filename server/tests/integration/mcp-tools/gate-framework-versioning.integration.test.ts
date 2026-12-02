@@ -218,6 +218,7 @@ describe('Gate versioning through the real write path', () => {
 
     const configManager = {
       getGatesDirectory: () => gatesDir,
+      getResourceLocations: () => undefined,
       getBundledResourceDirectory: () => undefined,
     } as unknown as ConfigManager;
 
@@ -862,6 +863,7 @@ describe('Framework versioning through the real write path', () => {
     const configManager = {
       getServerRoot: () => tempDir,
       getFrameworksDirectory: () => path.join(tempDir, 'resources', 'frameworks'),
+      getResourceLocations: () => undefined,
       getBundledResourceDirectory: () => undefined,
     } as unknown as ConfigManager;
 
@@ -1008,6 +1010,7 @@ describe('Framework lifecycle error messages name the resolved directory (B.26)'
       configManager: {
         getServerRoot: () => packageRoot,
         getFrameworksDirectory: () => workspaceFrameworksDir,
+        getResourceLocations: () => undefined,
         getBundledResourceDirectory: () => undefined,
       } as unknown as ConfigManager,
       fileService,
@@ -1033,6 +1036,7 @@ describe('Framework lifecycle error messages name the resolved directory (B.26)'
       configManager: {
         getServerRoot: () => packageRoot,
         getFrameworksDirectory: () => workspaceFrameworksDir,
+        getResourceLocations: () => undefined,
         getBundledResourceDirectory: () => undefined,
       } as unknown as ConfigManager,
     });
@@ -1353,6 +1357,7 @@ describe('gate registry coherence — production-shaped refresh (F17)', () => {
 
     const configManager = {
       getGatesDirectory: () => gatesDir,
+      getResourceLocations: () => undefined,
       getBundledResourceDirectory: () => undefined,
     } as unknown as ConfigManager;
 
@@ -1553,6 +1558,7 @@ describe('framework create — pre-write and post-write validation must agree (G
     const configManager = {
       getServerRoot: () => tempDir,
       getFrameworksDirectory: () => path.join(tempDir, 'resources', 'frameworks'),
+      getResourceLocations: () => undefined,
       getBundledResourceDirectory: () => undefined,
     } as unknown as ConfigManager;
 
@@ -1873,6 +1879,7 @@ describe('framework registry coherence — production-shaped refresh (G2)', () =
     const configManager = {
       getServerRoot: () => tempDir,
       getFrameworksDirectory: () => path.join(tempDir, 'resources', 'frameworks'),
+      getResourceLocations: () => undefined,
       getBundledResourceDirectory: () => undefined,
       // Delete refuses the configured default; this suite deletes a framework that is not it.
       getFrameworksConfig: () => ({ defaultFramework: 'cageerf' }),

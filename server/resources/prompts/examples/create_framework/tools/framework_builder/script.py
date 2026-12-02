@@ -7,6 +7,7 @@ from typing import Any
 
 CREATE_FIELDS = (
     "id",
+    "location",
     "name",
     "description",
     "system_prompt_guidance",

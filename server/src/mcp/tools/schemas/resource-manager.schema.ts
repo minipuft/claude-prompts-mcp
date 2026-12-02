@@ -540,6 +540,12 @@ export const resourceManagerInputSchema = z
      * parameter back to local would leave the caller believing they had restored it.
      */
     source_workspace: z.string().min(1).optional().describe(describe('source_workspace')),
+    /**
+     * Which listed location a `create` or `update` acts on: a location word or the
+     * absolute path of a listed folder. `chooseWriteLocation` (`resource-write-location.ts`) owns
+     * which values resolve; the router refuses it on every other action.
+     */
+    location: z.string().min(1).optional().describe(describe('location')),
     /** [Prompt] Chain steps definition for multi-step prompts. */
     chain_steps: z
       .array(ChainStepSchema.passthrough())

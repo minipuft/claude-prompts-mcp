@@ -247,6 +247,8 @@ describe('editing a bundled resource copies it up losslessly (P1.1–P1.3)', () 
         action: 'update',
         id: 'implementation_plan',
         description: 'copy-on-write probe',
+        // A copy from the bundle lands only where the call names it (an unnamed one is refused).
+        location: 'profile',
       });
       expect(result.isError).toBe(false);
 
@@ -290,6 +292,7 @@ describe('editing a bundled resource copies it up losslessly (P1.1–P1.3)', () 
         action: 'update',
         id: 'create_framework',
         description: 'tools copy-on-write probe',
+        location: 'profile',
       });
 
       const toolFiles = (await filesUnder(bundledDir)).filter((f) => f.startsWith('tools/'));
@@ -304,19 +307,40 @@ describe('editing a bundled resource copies it up losslessly (P1.1–P1.3)', () 
       }
     }, 60_000);
 
-    it('says out loud that the edit forked the resource', async () => {
-      // Ruled by the owner 2026-08-30: copy-on-write is silent-by-default no longer. The caller
-      // now owns a detached copy and bundled updates stop reaching it — a consequence invisible
-      // from the file list alone.
-      const result = await server.call({
+    it('says, before writing, that the edit copies the resource, and copies only when named', async () => {
+      // Ruled by the owner 2026-08-30: copy-on-write is silent-by-default no longer. Since
+      // 2026-12-02 it is said BEFORE the write: an update that names no location is refused,
+      // saying where the copy would go, and one that names it leads its reply with the forecast.
+      const bundledPrompts = path.join(PACKAGE_RESOURCES, 'prompts');
+      const forecast =
+        `"triage" is copied from ${bundledPrompts} into ${wsPrompts}. ` +
+        `The new copy at ${wsPrompts} is what is served from then on.`;
+
+      const unnamed = await server.call({
         resource_type: 'prompt',
         action: 'update',
         id: 'triage',
         description: 'loud copy-on-write probe',
       });
+      expect(unnamed.isError).toBe(true);
+      expect(unnamed.text).toContain(
+        `"triage" is served from ${bundledPrompts} today. This call names no location, so it ` +
+          `would copy it into ${wsPrompts} (the default write folder here), and that copy ` +
+          `would be what this project serves from then on. Nothing was written.`
+      );
+      const triageYaml = expect.stringMatching(/(^|\/)triage\/prompt\.yaml$/);
+      expect(await filesUnder(wsPrompts)).not.toContainEqual(triageYaml);
 
-      expect(result.text).toContain('Copied');
-      expect(result.text).toContain('will no longer reach it');
+      const named = await server.call({
+        resource_type: 'prompt',
+        action: 'update',
+        id: 'triage',
+        description: 'loud copy-on-write probe',
+        location: 'profile',
+      });
+      expect(named.isError).toBe(false);
+      expect(named.text.split('\n')[0]).toBe(forecast);
+      expect(await filesUnder(wsPrompts)).toContainEqual(triageYaml);
     }, 60_000);
 
     it('updates a bundled framework instead of calling it corrupted', async () => {
@@ -325,6 +349,7 @@ describe('editing a bundled resource copies it up losslessly (P1.1–P1.3)', () 
         action: 'update',
         id: 'cageerf',
         description: 'framework copy-on-write probe',
+        location: 'profile',
       });
 
       expect(result.isError).toBe(false);
@@ -367,7 +392,7 @@ describe('editing a bundled resource copies it up losslessly (P1.1–P1.3)', () 
     );
 
     it('deletes your own copy and says the bundled one is served again', async () => {
-      // `create_framework` was forked into the workspace by the tools case above.
+      // `create_framework` was copied into the workspace by the tools case above.
       const result = await server.call({
         resource_type: 'prompt',
         action: 'delete',

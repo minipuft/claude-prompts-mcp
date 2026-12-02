@@ -41,6 +41,7 @@ export const COMMON_PARAMETERS: ReadonlySet<string> = new Set<string>([
   'confirm',
   'reason',
   'source_workspace',
+  'location',
   'preview_action',
   'version',
   'from_version',

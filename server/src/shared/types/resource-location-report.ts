@@ -15,6 +15,16 @@
 /** Why a folder is in the list: `PathResolver`'s own four kinds. */
 export type ResourceLocationKind = 'project' | 'profile' | 'listed' | 'bundled';
 
+/**
+ * One entry of a type's location list as the server reports it (structurally what
+ * `PathResolver.getResourceLocations` returns per entry).
+ */
+export interface ResourceLocationEntry {
+  path: string;
+  kind: ResourceLocationKind;
+  source: string;
+}
+
 /** The four directory-form kinds the resource index walks. */
 export type ReportedResourceKind = 'prompt' | 'gate' | 'framework' | 'style';
 

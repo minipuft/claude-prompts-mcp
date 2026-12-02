@@ -1,6 +1,6 @@
 // @lifecycle canonical - Service-layer gate file writes with verification and rollback guarantees.
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { selectSavedPath } from '../../shared/saved-line.js';
@@ -186,21 +186,56 @@ export interface GateFileWriteResult {
  * shows `gate.yaml` lines the file never holds (tutorial-rework B.20).
  */
 /**
- * A write's commit step, and the root it lands in when that is not the write root.
+ * A write's commit step, the root it lands in when that is not the default write folder, and the
+ * root the gate is served from.
  *
- * `root` is for a rollback rebuilt from a snapshot, which writes where the gate is served from
- * (`rebuildRoot` in `modules/versioning/byte-restore.ts`). Every other write leaves it unset and
- * lands under `getGatesDirectory()`.
+ * `root` is the location a create or update resolved (`gate-write-location.ts`), or, for a
+ * rollback rebuilt from a snapshot, where the gate is served from (`rebuildRoot` in
+ * `modules/versioning/byte-restore.ts`). A write that leaves it unset lands under
+ * `getGatesDirectory()`.
+ *
+ * `servedRoot` is the loader's `sourceRoot` stamp of the gate an update edits. When `root` does not
+ * hold the gate, the served gate's whole folder is copied there first and the update is applied to
+ * the copy, as prompts and frameworks are copied: `gate.yaml`, the guidance file, `examples/` and
+ * anything else the folder holds. A gate rebuilt from its fields alone left its example files
+ * behind, and the loader then refused the copy.
  */
 interface GateWriteOptions extends ResourceWriteCommitOptions {
   root?: string;
+  servedRoot?: string;
 }
 
 interface GateWritePlan {
   gatesDir: string;
   gateDir: string;
+  /** The served gate's folder, copied whole to `gateDir` before any file is written; null when none is. */
+  copySource: string | null;
   /** `gate.yaml` then `guidance.md`, as the exact bytes the write leaves. */
   files: Array<{ relativePath: string; content: string }>;
+}
+
+/**
+ * The folder a write into `gateDir` copies first: the served gate's, when `gateDir` holds no
+ * `gate.yaml` of its own and the served folder is another one. The loader reads
+ * `{sourceRoot}/{lower-cased id}/gate.yaml` (`loadFromYamlDir`).
+ */
+function resolveGateCopySource(
+  id: string,
+  gateDir: string,
+  servedRoot: string | undefined
+): string | null {
+  if (servedRoot === undefined || existsSync(path.join(gateDir, 'gate.yaml'))) return null;
+  const servedDir = resolveContainedPath(servedRoot, id.toLowerCase());
+  const elsewhere = path.resolve(servedDir) !== path.resolve(gateDir);
+  return elsewhere && existsSync(path.join(servedDir, 'gate.yaml')) ? servedDir : null;
+}
+
+/** Every file under `dir`, as paths relative to it. */
+async function filesUnder(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(dir, path.join(entry.parentPath, entry.name)));
 }
 
 export class GateFileWriter {
@@ -226,24 +261,30 @@ export class GateFileWriter {
     // Every byte this write lands is decided here, before the transaction opens; the mutation
     // below applies the plan and decides nothing of its own, which is what keeps
     // `projectGateWrite` reporting the same files and contents.
-    const plan = await this.planGateWrite(data, suppliedKeys, options.root);
-    const { gateDir } = plan;
+    const plan = await this.planGateWrite(data, suppliedKeys, options);
+    const { gateDir, copySource } = plan;
     const yamlPath = path.join(gateDir, 'gate.yaml');
 
+    // The whole transaction target is `gateDir`, so a write that fails after the copy restores
+    // the folder as it was before the call, removing it when it did not exist.
     const transactionResult = await this.mutationTransaction.run({
       targets: [{ path: gateDir, kind: 'directory' }],
       mutate: async () => {
-        const paths: string[] = [];
+        const paths: string[] = [gateDir];
         const writtenFiles: string[] = [];
+        if (copySource !== null) {
+          const copied = await filesUnder(copySource);
+          await cp(copySource, gateDir, { recursive: true });
+          writtenFiles.push(...copied.map((file) => path.join(gateDir, file)));
+        }
         await mkdir(gateDir, { recursive: true });
-        paths.push(gateDir);
 
         for (const file of plan.files) {
           const filePath = path.join(gateDir, file.relativePath);
           await writeFile(filePath, file.content, 'utf8');
-          paths.push(filePath);
-          writtenFiles.push(filePath);
+          if (!writtenFiles.includes(filePath)) writtenFiles.push(filePath);
         }
+        paths.push(...writtenFiles);
 
         return { paths, writtenFiles };
       },
@@ -301,14 +342,15 @@ export class GateFileWriter {
   async projectGateWrite(
     data: GateCreationData,
     suppliedKeys: ReadonlySet<string> = ALL_GATE_DATA_KEYS,
-    options: Pick<GateWriteOptions, 'root'> = {}
+    options: Pick<GateWriteOptions, 'root' | 'servedRoot'> = {}
   ): Promise<FileContentChange[]> {
-    const plan = await this.planGateWrite(data, suppliedKeys, options.root);
+    const plan = await this.planGateWrite(data, suppliedKeys, options);
     const prefix = path.relative(plan.gatesDir, plan.gateDir);
 
     const changes: FileContentChange[] = [];
     for (const file of plan.files) {
-      const priorPath = path.join(plan.gateDir, file.relativePath);
+      // A copy puts the served folder at `gateDir` first, so the content a file replaces is the copy's.
+      const priorPath = path.join(plan.copySource ?? plan.gateDir, file.relativePath);
       const relativePath = path.join(prefix, file.relativePath).split(path.sep).join('/');
       changes.push({
         path: relativePath,
@@ -338,18 +380,21 @@ export class GateFileWriter {
   private async planGateWrite(
     data: GateCreationData,
     suppliedKeys: ReadonlySet<string> = ALL_GATE_DATA_KEYS,
-    root?: string
+    { root, servedRoot }: Pick<GateWriteOptions, 'root' | 'servedRoot'> = {}
   ): Promise<GateWritePlan> {
-    // `root` only for a rebuilt rollback (`GateWriteOptions`); every other write lands here.
+    // `root` is the call's resolved location or a rebuilt rollback's (`GateWriteOptions`).
     const gatesDir = root ?? this.configManager.getGatesDirectory();
     // `data.id` is caller-supplied and unvalidated for path segments. Measured 2026-08-30:
     // `id: '../../ESCAPED_GATE'` wrote gate.yaml and guidance.md outside the resources root, and
     // the tool reported the write. Contained before the directory is created.
     const gateDir = resolveContainedPath(gatesDir, data.id);
-    const yamlPath = path.join(gateDir, 'gate.yaml');
+    // A copied folder is the prior state, so the update is planned against the copy's files
+    // exactly as an in-place edit is planned against the target's own.
+    const copySource = resolveGateCopySource(data.id, gateDir, servedRoot);
+    const yamlPath = path.join(copySource ?? gateDir, 'gate.yaml');
 
-    // A gate with no LOCAL gate.yaml yet — a genuine create, or the first local edit of a gate
-    // this workspace has so far only ever served from the bundled tree — needs both files
+    // A gate with no LOCAL gate.yaml yet and no copied one — a genuine create, or the first local
+    // edit of a served gate whose folder is not known to copy — needs both files
     // regardless of what `suppliedKeys` narrows to. Without this force, a guidance-only update of
     // a bundled-only gate would write `guidance.md` alone into a directory with no local
     // `gate.yaml`, and the loader — which resolves `guidanceFile` relative to whichever
@@ -384,7 +429,7 @@ export class GateFileWriter {
       files.push({ relativePath: 'guidance.md', content: ensureTrailingNewline(data.guidance) });
     }
 
-    return { gatesDir, gateDir, files };
+    return { gatesDir, gateDir, copySource, files };
   }
 
   private buildGateYaml(

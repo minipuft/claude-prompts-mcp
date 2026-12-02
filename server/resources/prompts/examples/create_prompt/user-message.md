@@ -25,7 +25,7 @@ Send the call again with the names above.
 Run the prepared `resource_manager` validation call. Validation writes no files or versions.
 {% endif %}
 
-Read the canonical validation result, fix errors, and show the complete draft. Create only when authorized; if this task already authorizes creation, do not ask again. Use the same payload with `action:"create"` only after validation succeeds. Verify the write receipt and smoke-render the loaded prompt.
+Read the canonical validation result, fix errors, and show the complete draft. Create only when authorized; if this task already authorizes creation, do not ask again. Optional `location` (`project`, `profile`, or the absolute path of a folder listed in `paths.resources`) names where the resource is created; omit it to use the server's default write folder. Use the same payload with `action:"create"` only after validation succeeds. Verify the write receipt and smoke-render the loaded prompt.
 {% else %}
 Design a prompt for:
 

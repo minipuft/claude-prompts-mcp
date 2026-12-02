@@ -337,9 +337,9 @@ const MESSAGE_FILE_POINTERS: ReadonlyArray<{ file: string; pointerKey: string }>
 /**
  * A write's commit step, and the root it lands in when that is not the write root.
  *
- * `root` is for a rollback rebuilt from a snapshot, which writes where the prompt is served from
- * (`rebuildRoot` in `modules/versioning/byte-restore.ts`). Every other write leaves it unset and
- * lands under `getResolvedPromptsDirectory()`.
+ * `root` is the location a create or update resolved (`prompt-write-location.ts`), or, for a
+ * rollback rebuilt from a snapshot, where the prompt is served from (`rebuildRoot` in
+ * `modules/versioning/byte-restore.ts`). Unset, a write lands under `getResolvedPromptsDirectory()`.
  */
 interface PromptWriteOptions extends ResourceWriteCommitOptions {
   root?: string;
@@ -511,13 +511,6 @@ export class FileOperations {
           // `promptDir` did not exist before the copy (the copy-on-write condition), so every file
           // under it now is one this call wrote.
           writtenFiles.push(...(await this.listFilesUnder(promptDir)));
-          // Said out loud, and said as a FORK rather than as a copy: the caller now owns a
-          // detached copy, and updates to the bundled original will no longer reach it. That
-          // consequence is the part a caller cannot see from the file list.
-          messages.push(
-            `Copied '${promptId}' into this resources root before editing, from ${copyOnWriteSource}`,
-            `⚠️ This is now your own copy — updates to the bundled '${promptId}' will no longer reach it`
-          );
         }
 
         // `fileSource` is a prior state too — `priorDir` alone would call this a `Created` prompt
@@ -715,7 +708,7 @@ export class FileOperations {
     writeIntent: PromptWriteIntent,
     root: string | undefined
   ): Promise<PromptWritePlan> {
-    // `root` only for a rebuilt rollback (`PromptWriteOptions`); every other write lands here.
+    // `root`: the call's resolved location or a rebuilt rollback's (`PromptWriteOptions`).
     const promptsDir = root ?? this.configManager.getResolvedPromptsDirectory();
     const effectiveCategory = slugifyCategoryDirectory(promptData.category);
     // `category` reaches this line straight from the tool payload. Validated here because
@@ -894,6 +887,14 @@ export class FileOperations {
     if (path.resolve(sourceRoot) === path.resolve(promptsDir)) return null;
     if (!existsSync(sourceRoot)) return null;
     return this.findExistingPromptDirectory(sourceRoot, promptId, targetDir);
+  }
+
+  /** Whether `root` holds `promptId`, in directory or single-file layout, under any category. */
+  holdsPrompt(root: string, promptId: string): boolean {
+    return (
+      this.findExistingPromptDirectory(root, promptId, '') !== null ||
+      this.findExistingPromptFile(root, promptId) !== null
+    );
   }
 
   private findExistingPromptDirectory(

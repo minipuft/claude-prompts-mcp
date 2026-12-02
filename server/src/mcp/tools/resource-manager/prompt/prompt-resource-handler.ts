@@ -238,9 +238,15 @@ export class PromptResourceHandler implements PromptResourceHandlerPort {
             : requestedAction === 'delete'
               ? 'removed'
               : 'modified';
+        // A create or update names the file it wrote (`saved`, under the call's location); only a
+        // write that wrote nothing, and a delete, fall back to the default write folder's path.
+        const saved: unknown = response.structuredContent?.['saved'];
         const promptsDir = this.dependencies.configManager.getResolvedPromptsDirectory();
         const category = (args['category'] as string | undefined) ?? 'general';
-        const filePath = `${promptsDir}/${slugifyCategoryDirectory(category)}/${resourceId}/prompt.yaml`;
+        const filePath =
+          typeof saved === 'string'
+            ? saved
+            : `${promptsDir}/${slugifyCategoryDirectory(category)}/${resourceId}/prompt.yaml`;
         void logMcpToolChange(this.logger, {
           operation,
           resourceType: 'prompt',

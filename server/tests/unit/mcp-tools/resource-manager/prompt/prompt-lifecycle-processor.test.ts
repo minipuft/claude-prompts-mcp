@@ -28,6 +28,7 @@ const createTestConfigManager = (promptsDir = '/test/prompts') =>
     getConfigPath: () => '/test/config.yaml',
     getServerRoot: () => '/test',
     getResolvedPromptsDirectory: () => promptsDir,
+    getResourceLocations: () => undefined,
   }) as unknown as ConfigManager;
 
 const createTestVersionHistory = (autoVersion = false) => ({
