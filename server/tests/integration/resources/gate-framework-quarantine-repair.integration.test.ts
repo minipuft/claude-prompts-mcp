@@ -177,6 +177,7 @@ describe('a gate file the loader refused is reachable and repairable (P4.15)', (
       gateManager,
       configManager: stubConfig({
         getGatesDirectory: () => writable,
+        getResourceLocations: () => undefined,
         getBundledResourceDirectory: () => bundled,
         getServerRoot: () => dbRoot,
       }),
@@ -616,6 +617,7 @@ describe('a framework file the loader refused is reachable and repairable (P4.15
       frameworkManager,
       configManager: stubConfig({
         getFrameworksDirectory: () => writable,
+        getResourceLocations: () => undefined,
         getBundledResourceDirectory: () => bundled,
         getServerRoot: () => writable,
       }),

@@ -186,11 +186,12 @@ export interface GateFileWriteResult {
  * shows `gate.yaml` lines the file never holds (tutorial-rework B.20).
  */
 /**
- * A write's commit step, and the root it lands in when that is not the write root.
+ * A write's commit step, and the root it lands in when that is not the default write folder.
  *
- * `root` is for a rollback rebuilt from a snapshot, which writes where the gate is served from
- * (`rebuildRoot` in `modules/versioning/byte-restore.ts`). Every other write leaves it unset and
- * lands under `getGatesDirectory()`.
+ * `root` is the location a create or update resolved (`gate-write-location.ts`), or, for a
+ * rollback rebuilt from a snapshot, where the gate is served from (`rebuildRoot` in
+ * `modules/versioning/byte-restore.ts`). A write that leaves it unset lands under
+ * `getGatesDirectory()`.
  */
 interface GateWriteOptions extends ResourceWriteCommitOptions {
   root?: string;
@@ -340,7 +341,7 @@ export class GateFileWriter {
     suppliedKeys: ReadonlySet<string> = ALL_GATE_DATA_KEYS,
     root?: string
   ): Promise<GateWritePlan> {
-    // `root` only for a rebuilt rollback (`GateWriteOptions`); every other write lands here.
+    // `root` is the call's resolved location or a rebuilt rollback's (`GateWriteOptions`).
     const gatesDir = root ?? this.configManager.getGatesDirectory();
     // `data.id` is caller-supplied and unvalidated for path segments. Measured 2026-08-30:
     // `id: '../../ESCAPED_GATE'` wrote gate.yaml and guidance.md outside the resources root, and

@@ -30,7 +30,10 @@ async function createdData(enabled: boolean | undefined): Promise<Record<string,
       getQuarantine: () => ({ byId: () => [] }),
     },
     fileService: { frameworkExists: () => false },
-    configManager: { getFrameworksDirectory: () => '/nowhere' },
+    configManager: {
+      getFrameworksDirectory: () => '/nowhere',
+      getResourceLocations: () => undefined,
+    },
   } as unknown as FrameworkResourceContext;
 
   await new FrameworkLifecycleProcessor(ctx, validator).handleCreate({

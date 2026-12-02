@@ -506,6 +506,8 @@ describe('a rollback rebuilt from a snapshot writes where the resource is served
         action: 'update',
         id: FRAMEWORK_ID,
         description: 'updated description',
+        // An update that copies a framework served from another location names where the copy goes.
+        location: 'profile',
       });
 
       expect(response.isError).toBe(false);

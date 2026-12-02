@@ -133,6 +133,7 @@ describe('GateToolHandler', () => {
 
     const configManager = {
       getGatesDirectory: () => gatesDir,
+      getResourceLocations: () => undefined,
       // No bundled tree in this fixture: the stub answers "no distinct bundled source".
       getBundledResourceDirectory: () => undefined,
       getVersioningConfig: () => ({ mode: 'off', maxVersions: 50 }),
@@ -806,6 +807,7 @@ describe('GateToolHandler — refusals and failure reports', () => {
   function buildHandler(): GateToolHandler {
     const configManager = {
       getGatesDirectory: () => gatesDir,
+      getResourceLocations: () => undefined,
       getBundledResourceDirectory: () => bundledDir,
       getVersioningConfig: () => versioning,
       getServerRoot: () => root,

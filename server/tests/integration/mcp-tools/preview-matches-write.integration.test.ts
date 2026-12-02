@@ -632,6 +632,7 @@ async function createGateHarness(gatesDir: string): Promise<GateHarness> {
   const logger = createLogger();
   const configManager = {
     getGatesDirectory: () => gatesDir,
+    getResourceLocations: () => undefined,
     getBundledResourceDirectory: () => undefined,
   } as unknown as ConfigManager;
   const writer = new GateFileWriter({ logger, configManager });
@@ -671,6 +672,7 @@ async function createGateHarness(gatesDir: string): Promise<GateHarness> {
 const frameworkConfig = (frameworksDir: string, bundledDir?: string): ConfigManager =>
   ({
     getFrameworksDirectory: () => frameworksDir,
+    getResourceLocations: () => undefined,
     getBundledResourceDirectory: () => bundledDir,
   }) as unknown as ConfigManager;
 

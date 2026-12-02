@@ -218,6 +218,7 @@ describe('a create or update reply ends with the file it saved', () => {
     const logger = createLogger();
     const configManager = {
       getGatesDirectory: () => gatesDir,
+      getResourceLocations: () => undefined,
       getBundledResourceDirectory: () => undefined,
     } as unknown as ConfigManager;
     const loaded = new Map<string, Record<string, unknown>>();
@@ -298,6 +299,7 @@ describe('a create or update reply ends with the file it saved', () => {
     const logger = createLogger();
     const configManager = {
       getFrameworksDirectory: () => frameworksDir,
+      getResourceLocations: () => undefined,
       getBundledResourceDirectory: () => undefined,
       getFrameworksConfig: () => ({ defaultFramework: 'some-other-framework' }),
     } as unknown as ConfigManager;

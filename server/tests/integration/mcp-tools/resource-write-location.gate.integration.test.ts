@@ -1,0 +1,563 @@
+// @lifecycle canonical - A gate create or update lands in the location the call names, and the reply says what that did.
+/**
+ * `resource_manager` gate `create` and `update` take a `location`: a location word (`project`,
+ * `profile`) or the absolute path of a `paths.resources` folder. The write lands there, and the
+ * reply's first line is the forecast of what that write does (`describeForecast`). An update that
+ * names no location and would re-create a gate served from another location is refused before
+ * anything is written, with the reply `describeUnnamedFork` gives. A call that names no location
+ * and edits in place or plainly creates answers as it always did.
+ *
+ * A gate served from another location is not copied as a folder: the writer rebuilds `gate.yaml`
+ * and `guidance.md` from the loaded definition, so the forecast says `re-created`.
+ *
+ * Every case reads the reply against the disk. Driven through the real `ConfigLoader` and
+ * `PathResolver` (project discovery on, a real `paths.resources` list), the real gate loader and
+ * registry over every root they resolve (the production `resolveResourceRoots` wiring), the real
+ * `GateFileWriter`, and a real `VersionHistoryService` over SQLite.
+ *
+ * Classification: Integration (real resolver, real loader, real files, real SQLite).
+ */
+
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+import { createGateManager } from '../../../src/engine/gates/gate-manager.js';
+import { ConfigLoader } from '../../../src/infra/config/index.js';
+import { SqliteEngine } from '../../../src/infra/database/index.js';
+import { GateToolHandler } from '../../../src/mcp/tools/gate-manager/core/manager.js';
+import {
+  describeUnnamedFork,
+  resolveCallLocation,
+} from '../../../src/mcp/tools/shared/call-location.js';
+import { VersionHistoryService } from '../../../src/modules/versioning/version-history-service.js';
+import { PathResolver } from '../../../src/runtime/paths.js';
+import {
+  createLoaderRootsSource,
+  createResourceFileLocator,
+  resolveResourceRoots,
+} from '../../../src/runtime/resource-roots.js';
+import { setResourceChangeLog } from '../../../src/shared/core/resource-change-log.js';
+import { describeForecast } from '../../../src/shared/utils/resource-write-location.js';
+import { parseYamlOrThrow } from '../../../src/shared/utils/yaml/yaml-parser.js';
+import { withResourceLocations } from '../../helpers/resource-locations.js';
+import { testScratchPath } from '../../helpers/scratch-path.js';
+
+import type { GateManagerInput } from '../../../src/mcp/tools/gate-manager/core/types.js';
+import type {
+  ConfigManager,
+  LogChangeParams,
+  Logger,
+  ToolResponse,
+} from '../../../src/shared/types/index.js';
+import type { ResourceLocationScope } from '../../helpers/resource-locations.js';
+
+const logger: Logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
+
+const GATE_ID = 'shared-gate';
+
+const textOf = (response: ToolResponse): string =>
+  response.content.map((block) => block.text).join('\n');
+const firstLine = (response: ToolResponse): string => textOf(response).split('\n')[0] ?? '';
+const lastLine = (response: ToolResponse): string =>
+  textOf(response).trimEnd().split('\n').at(-1) ?? '';
+
+/** Every file under `dir`, relative to it and sorted; `[]` when `dir` is absent. */
+function filesUnder(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(dir, path.join(entry.parentPath, entry.name)))
+    .sort();
+}
+
+/** Every file under `dir` with its bytes, so a call that wrote nothing leaves the map equal. */
+function contentsUnder(dir: string): Record<string, string> {
+  return Object.fromEntries(
+    filesUnder(dir).map((file) => [file, readFileSync(path.join(dir, file), 'utf8')])
+  );
+}
+
+const yamlOf = (file: string): Record<string, unknown> =>
+  parseYamlOrThrow<Record<string, unknown>>(readFileSync(file, 'utf8'));
+
+/**
+ * A gate with fields beyond the four a copy always carries (`severity`, a pass criterion), so a
+ * write that rebuilt the file from a different gate's fields shows. `marker` goes into the
+ * guidance, so a copy can be traced to the folder it came from.
+ */
+async function writeGateAt(
+  gatesRoot: string,
+  marker: string,
+  fields: { name?: string; severity?: string } = {}
+): Promise<string> {
+  const dir = path.join(gatesRoot, GATE_ID);
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    path.join(dir, 'gate.yaml'),
+    [
+      `id: ${GATE_ID}`,
+      `name: ${fields.name ?? 'Shared Gate'}`,
+      'type: validation',
+      'description: the original description',
+      'guidanceFile: guidance.md',
+      `severity: ${fields.severity ?? 'high'}`,
+      'pass_criteria:',
+      '  - type: inline_guidance',
+      `    text: ${marker} reminder`,
+      '',
+    ].join('\n')
+  );
+  await writeFile(path.join(dir, 'guidance.md'), `${marker} guidance\n`);
+  return dir;
+}
+
+describe('a gate create or update lands in the location the call names', () => {
+  let scratch: string;
+  let project: string;
+  let workspace: string;
+  let shared: string;
+  let packageRoot: string;
+  let locations: ResourceLocationScope;
+  let configManager: ConfigManager;
+  let db: SqliteEngine;
+  let versions: VersionHistoryService;
+  let handler: GateToolHandler;
+  let resolver: PathResolver;
+
+  const projectGates = (): string => path.join(project, '.claude-prompts', 'resources', 'gates');
+  const profileGates = (): string => path.join(workspace, 'resources', 'gates');
+  const listedGates = (): string => path.join(shared, 'gates');
+  const bundledGates = (): string => path.join(packageRoot, 'resources', 'gates');
+  const gateDirUnder = (root: string): string => path.join(root, GATE_ID);
+
+  /** Every location's files, so a refused call is shown to have written nothing anywhere. */
+  const everyLocation = (): Record<string, Record<string, string>> => ({
+    project: contentsUnder(project),
+    profile: contentsUnder(profileGates()),
+    listed: contentsUnder(listedGates()),
+    bundled: contentsUnder(bundledGates()),
+  });
+
+  /** Start the server pieces over the tree as it is now; call after the fixtures are written. */
+  async function start(): Promise<void> {
+    locations = withResourceLocations({
+      workspace,
+      projectDir: project,
+      list: [shared, 'bundled'],
+    });
+    resolver = new PathResolver({
+      cli: {},
+      packageRoot,
+      projectDiscovery: true,
+      projectLaunch: { env: { CLAUDE_PROJECT_DIR: project }, cwd: scratch },
+    });
+    const loader = new ConfigLoader(resolver.getConfigPath(), resolver);
+    await loader.loadConfig();
+    resolver.readResourceLocationsFrom(() => loader.getConfig().paths);
+    configManager = loader as unknown as ConfigManager;
+    db = await SqliteEngine.getInstance(logger, {
+      dbPath: path.join(scratch, 'runtime-state', 'state.db'),
+    });
+    await db.initialize();
+    versions = new VersionHistoryService({
+      logger,
+      configManager: {
+        getVersioningConfig: () => ({ enabled: true, autoVersion: true, maxVersions: 50 }),
+        getServerRoot: () => scratch,
+      } as unknown as ConfigManager,
+      resourceFileLocator: createResourceFileLocator(resolver),
+    });
+    versions.setDatabasePort(db);
+
+    // The production wiring (`module-initializer.ts`): the primary at its own rank inside the
+    // whole lookup order, and the roots source for a project folder created late.
+    const roots = resolveResourceRoots(resolver, 'gates', resolver.getGatesPath());
+    const gateManager = await createGateManager(logger, {
+      registryConfig: {
+        loaderConfig: {
+          ...(roots.primary !== undefined ? { gatesDir: roots.primary } : {}),
+          additionalGatesDirs: roots.lookupDirs,
+          rootsSource: createLoaderRootsSource(resolver, 'gates'),
+        },
+      },
+    });
+    handler = new GateToolHandler({
+      logger,
+      gateManager,
+      configManager,
+      onRefresh: async () => {},
+      resourceFileLocator: createResourceFileLocator(resolver),
+    });
+    handler.setDatabasePort(db);
+  }
+
+  const call = (args: GateManagerInput): Promise<ToolResponse> => handler.handleAction(args, {});
+  const update = (fields: Partial<GateManagerInput>): Promise<ToolResponse> =>
+    call({ action: 'update', id: GATE_ID, ...fields } as GateManagerInput);
+
+  const versionCount = async (id = GATE_ID): Promise<number> =>
+    (await versions.loadHistory('gate', id))?.versions.length ?? 0;
+
+  /** The forecast the handler should lead with, read off the same listing it reads. */
+  function expectedForecast(
+    id: string,
+    requested: string | undefined,
+    action: 'create' | 'update' = 'update'
+  ): string {
+    const location = resolveCallLocation({
+      listing: configManager.getResourceLocations('gates'),
+      defaultRoot: configManager.getGatesDirectory(),
+      id,
+      requested,
+      holds: (root, gateId) => existsSync(path.join(root, gateId, 'gate.yaml')),
+    });
+    if (!location.ok) throw new Error(location.refusal);
+    return describeForecast(location.forecast, id, { copyVerb: 're-created', action });
+  }
+
+  beforeEach(async () => {
+    scratch = testScratchPath('resource-write-location-gate');
+    project = path.join(scratch, 'project');
+    workspace = path.join(scratch, 'profile');
+    shared = path.join(scratch, 'shared');
+    packageRoot = path.join(scratch, 'package');
+    await mkdir(bundledGates(), { recursive: true });
+    await mkdir(profileGates(), { recursive: true });
+    // A listed folder must exist before the config naming it is read.
+    await mkdir(listedGates(), { recursive: true });
+    await writeGateAt(bundledGates(), 'BUNDLED');
+  });
+
+  afterEach(async () => {
+    locations.cleanup();
+    await db.shutdown();
+    await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  it('refuses an update that names no location and would re-create a bundled-only gate in the project', async () => {
+    await mkdir(projectGates(), { recursive: true });
+    await start();
+    expect(configManager.getGatesDirectory()).toBe(projectGates());
+    const before = everyLocation();
+    const rowsBefore = await versionCount();
+
+    const response = await update({ description: 'meant for every project' });
+
+    const location = resolveCallLocation({
+      listing: configManager.getResourceLocations('gates'),
+      defaultRoot: projectGates(),
+      id: GATE_ID,
+      requested: undefined,
+      holds: (root, id) => existsSync(path.join(root, id, 'gate.yaml')),
+    });
+    if (!location.ok) throw new Error(location.refusal);
+    expect(response.isError).toBe(true);
+    expect(textOf(response)).toBe(describeUnnamedFork(location, GATE_ID));
+    expect(firstLine(response)).toBe(
+      `"${GATE_ID}" is served from ${bundledGates()} today. This call names no location, so ` +
+        `it would copy it into ${projectGates()} (the default write folder here), and that ` +
+        `copy would be what this project serves from then on. Nothing was written. To proceed ` +
+        `the call must name one location: name the default location to make the copy at ` +
+        `${projectGates()} on purpose, or name another location to change or create the copy ` +
+        `there. The locations you may name:`
+    );
+    expect(everyLocation()).toEqual(before);
+    expect(filesUnder(projectGates())).toEqual([]);
+    expect(await versionCount()).toBe(rowsBefore);
+  });
+
+  it('re-creates both gate files in the project when the update names it, and says re-created first', async () => {
+    await mkdir(projectGates(), { recursive: true });
+    await start();
+    const forecast = expectedForecast(GATE_ID, 'project');
+    const bundledBefore = contentsUnder(bundledGates());
+
+    const response = await update({ description: 'the project description', location: 'project' });
+
+    expect(response.isError).toBe(false);
+    expect(firstLine(response)).toBe(forecast);
+    expect(forecast).toBe(
+      `"${GATE_ID}" is re-created from ${bundledGates()} into ${projectGates()}. ` +
+        `The new copy at ${projectGates()} is what is served from then on.`
+    );
+    expect(textOf(response)).not.toContain('copied');
+    const written = gateDirUnder(projectGates());
+    expect(filesUnder(written)).toEqual(['gate.yaml', 'guidance.md']);
+    expect(yamlOf(path.join(written, 'gate.yaml'))).toMatchObject({
+      id: GATE_ID,
+      name: 'Shared Gate',
+      description: 'the project description',
+    });
+    expect(readFileSync(path.join(written, 'guidance.md'), 'utf8')).toBe('BUNDLED guidance\n');
+    // The bundle is never written.
+    expect(contentsUnder(bundledGates())).toEqual(bundledBefore);
+    expect(lastLine(response)).toBe(`saved: ${path.join(written, 'gate.yaml')}`);
+    expect(textOf(response)).toContain(path.join(written, 'guidance.md'));
+
+    const served = await call({ action: 'inspect', id: GATE_ID });
+    expect(textOf(served)).toContain('the project description');
+
+    // The version row names the location the call named.
+    const history = await versions.loadHistory('gate', GATE_ID);
+    expect(history?.versions[0]?.description).toBe(
+      `Update via resource_manager (location: project, ${projectGates()})`
+    );
+  });
+
+  it('writes to the profile while the project copy keeps being served, as a success', async () => {
+    await mkdir(projectGates(), { recursive: true });
+    await writeGateAt(projectGates(), 'PROJECT');
+    await start();
+    const projectBefore = contentsUnder(projectGates());
+    const bundledBefore = contentsUnder(bundledGates());
+    const forecast = expectedForecast(GATE_ID, 'profile');
+
+    const response = await update({ description: 'for every project', location: 'profile' });
+
+    expect(firstLine(response)).toBe(forecast);
+    expect(firstLine(response)).toContain(
+      `"${GATE_ID}" is re-created from ${projectGates()} into ${profileGates()}.`
+    );
+    expect(firstLine(response)).toContain(
+      `this project keeps serving the copy at ${projectGates()}`
+    );
+    // A write that a higher location outranks is a success, verified against what it wrote.
+    expect(response.isError).toBe(false);
+    expect(textOf(response)).toContain(`✅ Gate '${GATE_ID}' updated successfully`);
+    expect(textOf(response)).not.toMatch(/failed|could not be reloaded|not found/i);
+    expect(textOf(response)).toContain('🔄 Gate reloaded');
+    // The project copy is still what is served, unchanged, as the forecast said.
+    expect(contentsUnder(projectGates())).toEqual(projectBefore);
+    expect(contentsUnder(bundledGates())).toEqual(bundledBefore);
+    expect(textOf(await call({ action: 'inspect', id: GATE_ID }))).toContain(
+      'the original description'
+    );
+    const written = gateDirUnder(profileGates());
+    expect(yamlOf(path.join(written, 'gate.yaml'))['description']).toBe('for every project');
+    // Re-created from the loaded gate that serves the id (the project's), not the bundle's.
+    expect(readFileSync(path.join(written, 'guidance.md'), 'utf8')).toBe('PROJECT guidance\n');
+    expect(lastLine(response)).toBe(`saved: ${path.join(written, 'gate.yaml')}`);
+    expect((await versions.loadHistory('gate', GATE_ID))?.versions[0]?.description).toBe(
+      `Update via resource_manager (location: profile, ${profileGates()})`
+    );
+  });
+
+  it('an update naming a lower location that holds its own copy edits that copy, with nothing of the served copy', async () => {
+    await mkdir(projectGates(), { recursive: true });
+    await writeGateAt(projectGates(), 'PROJECT', { name: 'Project Gate', severity: 'critical' });
+    await writeGateAt(profileGates(), 'PROFILE', { name: 'Profile Gate', severity: 'low' });
+    await start();
+    const target = gateDirUnder(profileGates());
+    const targetBefore = contentsUnder(target);
+    const yamlBefore = yamlOf(path.join(target, 'gate.yaml'));
+    const projectBefore = contentsUnder(projectGates());
+
+    const response = await update({ description: 'profile only', location: 'profile' });
+
+    expect(response.isError).toBe(false);
+    expect(firstLine(response)).toBe(expectedForecast(GATE_ID, 'profile'));
+    expect(yamlOf(path.join(target, 'gate.yaml'))).toEqual({
+      ...yamlBefore,
+      description: 'profile only',
+    });
+    const after = contentsUnder(target);
+    const { ['gate.yaml']: _yamlBefore, ...otherFilesBefore } = targetBefore;
+    const { ['gate.yaml']: yamlText, ...otherFilesAfter } = after;
+    expect(otherFilesAfter).toEqual(otherFilesBefore);
+    // Nothing of the served (project) copy leaked into the target's.
+    expect(yamlText).not.toContain('Project Gate');
+    expect(yamlText).not.toContain('critical');
+    expect(contentsUnder(projectGates())).toEqual(projectBefore);
+  });
+
+  it("a guidance-only update naming a lower location that holds its own copy keeps that copy's gate.yaml byte-identical", async () => {
+    await mkdir(projectGates(), { recursive: true });
+    await writeGateAt(projectGates(), 'PROJECT', { name: 'Project Gate' });
+    await writeGateAt(profileGates(), 'PROFILE', { name: 'Profile Gate', severity: 'low' });
+    await start();
+    const target = gateDirUnder(profileGates());
+    const yamlBefore = readFileSync(path.join(target, 'gate.yaml'), 'utf8');
+
+    const response = await update({ guidance: 'profile guidance, revised', location: 'profile' });
+
+    expect(response.isError).toBe(false);
+    expect(readFileSync(path.join(target, 'gate.yaml'), 'utf8')).toBe(yamlBefore);
+    expect(readFileSync(path.join(target, 'guidance.md'), 'utf8')).toBe(
+      'profile guidance, revised\n'
+    );
+    expect(lastLine(response)).toBe(`saved: ${path.join(target, 'guidance.md')}`);
+  });
+
+  it("logs the change at the file the call wrote, under the call's location", async () => {
+    await mkdir(projectGates(), { recursive: true });
+    await writeGateAt(projectGates(), 'PROJECT');
+    await start();
+    const logged: Array<Omit<LogChangeParams, 'source'>> = [];
+    setResourceChangeLog({
+      logChange: jest.fn(async (params: LogChangeParams) => {
+        logged.push(params);
+      }),
+      getChanges: async () => [],
+    });
+
+    try {
+      const updated = await update({ description: 'profile copy', location: 'profile' });
+      const created = await call({
+        action: 'create',
+        id: 'profile-note',
+        name: 'Profile Note',
+        description: 'for every project',
+        guidance: 'Check it.',
+        location: 'profile',
+      } as GateManagerInput);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      const updatedFile = path.join(gateDirUnder(profileGates()), 'gate.yaml');
+      const createdFile = path.join(profileGates(), 'profile-note', 'gate.yaml');
+      expect(updated.isError).toBe(false);
+      expect(created.isError).toBe(false);
+      expect(logged).toEqual([
+        expect.objectContaining({
+          operation: 'modified',
+          resourceId: GATE_ID,
+          filePath: updatedFile,
+        }),
+        expect.objectContaining({
+          operation: 'added',
+          resourceId: 'profile-note',
+          filePath: createdFile,
+        }),
+      ]);
+    } finally {
+      setResourceChangeLog(undefined);
+    }
+  });
+
+  it('lands in a listed folder named by its absolute path', async () => {
+    await mkdir(projectGates(), { recursive: true });
+    await start();
+    const forecast = expectedForecast(GATE_ID, shared);
+
+    const response = await update({ description: 'listed description', location: shared });
+
+    expect(response.isError).toBe(false);
+    expect(firstLine(response)).toBe(forecast);
+    const written = gateDirUnder(listedGates());
+    expect(yamlOf(path.join(written, 'gate.yaml'))['description']).toBe('listed description');
+    expect(lastLine(response)).toBe(`saved: ${path.join(written, 'gate.yaml')}`);
+    expect(filesUnder(projectGates())).toEqual([]);
+    expect(filesUnder(profileGates())).toEqual([]);
+  });
+
+  it.each([
+    ['bundled', 'bundled'],
+    ['an unlisted folder', '/nowhere/listed'],
+  ])('refuses %s with the values it may name, writing nothing', async (_label, requested) => {
+    await mkdir(projectGates(), { recursive: true });
+    await start();
+    const before = everyLocation();
+    const rowsBefore = await versionCount();
+
+    const response = await update({ description: 'never lands', location: requested });
+
+    expect(response.isError).toBe(true);
+    expect(firstLine(response)).toBe(
+      `Cannot write to location "${requested}": ` +
+        (requested === 'bundled'
+          ? `${bundledGates()} is the server's own resources folder, which is replaced when the ` +
+            `package is upgraded, so it is never a write target by name. To make a copy of a ` +
+            `bundled resource, name another location and the write copies it there.`
+          : 'that folder is not one of the locations this server serves this type from.')
+    );
+    expect(textOf(response)).toContain(`- project — ${projectGates()} (default)`);
+    expect(textOf(response)).toContain(`- profile — ${profileGates()}`);
+    expect(textOf(response)).toContain(`- listed — ${listedGates()}`);
+    expect(textOf(response)).not.toContain(`- bundled — `);
+    expect(everyLocation()).toEqual(before);
+    expect(await versionCount()).toBe(rowsBefore);
+  });
+
+  it('creates .claude-prompts/ when the update names the project and it is missing, and says the default changes', async () => {
+    await start();
+    expect(existsSync(path.join(project, '.claude-prompts'))).toBe(false);
+    expect(configManager.getGatesDirectory()).toBe(profileGates());
+
+    const response = await update({ description: 'start the project', location: 'project' });
+
+    expect(response.isError).toBe(false);
+    expect(firstLine(response)).toBe(
+      `"${GATE_ID}" is re-created from ${bundledGates()} into ${projectGates()}; the folder ` +
+        `${projectGates()} does not exist yet and is created, and from then on a write from ` +
+        `this project that names no location lands in the project folder. ` +
+        `The new copy at ${projectGates()} is what is served from then on.`
+    );
+    expect(existsSync(path.join(gateDirUnder(projectGates()), 'gate.yaml'))).toBe(true);
+    expect(filesUnder(profileGates())).toEqual([]);
+  });
+
+  it('answers an unnamed in-place update exactly as before: no forecast line, no location in the row', async () => {
+    await mkdir(projectGates(), { recursive: true });
+    await writeGateAt(projectGates(), 'PROJECT');
+    await start();
+
+    const response = await update({ description: 'edited in place' });
+
+    expect(response.isError).toBe(false);
+    expect(firstLine(response)).toBe(`✅ Gate '${GATE_ID}' updated successfully`);
+    expect(textOf(response)).not.toContain('is edited in place');
+    expect(lastLine(response)).toBe(
+      `saved: ${path.join(gateDirUnder(projectGates()), 'gate.yaml')}`
+    );
+    const history = await versions.loadHistory('gate', GATE_ID);
+    expect(history?.versions[0]?.description).toBe('Update via resource_manager');
+  });
+
+  it('creates under the profile when the create names it from a project tree', async () => {
+    await mkdir(projectGates(), { recursive: true });
+    await start();
+
+    const response = await call({
+      action: 'create',
+      id: 'profile-note',
+      name: 'Profile Note',
+      description: 'for every project',
+      guidance: 'Check it.',
+      location: 'profile',
+    } as GateManagerInput);
+
+    const written = path.join(profileGates(), 'profile-note', 'gate.yaml');
+    expect(response.isError).toBe(false);
+    expect(firstLine(response)).toBe(`"profile-note" is created at ${profileGates()}.`);
+    expect(existsSync(written)).toBe(true);
+    expect(filesUnder(projectGates())).toEqual([]);
+    expect(lastLine(response)).toBe(`saved: ${written}`);
+    expect((await versions.loadHistory('gate', 'profile-note'))?.versions[0]?.description).toBe(
+      `Created via resource_manager (location: profile, ${profileGates()})`
+    );
+  });
+
+  it('a plain create that names no location answers as before and writes the default folder', async () => {
+    await mkdir(projectGates(), { recursive: true });
+    await start();
+
+    const response = await call({
+      action: 'create',
+      id: 'plain-note',
+      name: 'Plain Note',
+      description: 'plain',
+      guidance: 'Check it.',
+    } as GateManagerInput);
+
+    expect(response.isError).toBe(false);
+    expect(firstLine(response)).toBe("✅ Gate 'plain-note' created successfully");
+    expect(existsSync(path.join(projectGates(), 'plain-note', 'gate.yaml'))).toBe(true);
+    expect(lastLine(response)).toBe(
+      `saved: ${path.join(projectGates(), 'plain-note', 'gate.yaml')}`
+    );
+    expect((await versions.loadHistory('gate', 'plain-note'))?.versions[0]?.description).toBe(
+      'Created via resource_manager'
+    );
+  });
+});

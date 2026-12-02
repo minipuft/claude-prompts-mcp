@@ -207,11 +207,13 @@ export function resolveWriteLocation(
 /**
  * The forecast sentence a reply leads with, or null when there is nothing to say: the call named no
  * location and the write edits in place or plainly creates, in a folder that already exists.
+ * `copyVerb` names a copy of a type that re-creates its files from a loaded definition: `re-created`.
  */
 export function forecastLine(
   location: ResolvedLocation,
   id: string,
-  action: WriteAction
+  action: WriteAction,
+  copyVerb?: 'copied' | 're-created'
 ): string | null {
   const { forecast } = location;
   const notable =
@@ -219,7 +221,9 @@ export function forecastLine(
     forecast.forksFrom !== null ||
     forecast.outrankedBy !== null ||
     forecast.createsLocation;
-  return notable ? describeForecast(forecast, id, { action }) : null;
+  return notable
+    ? describeForecast(forecast, id, { action, ...(copyVerb !== undefined ? { copyVerb } : {}) })
+    : null;
 }
 
 /** `response` with {@link forecastLine} as its first line, or unchanged when that is null. */
@@ -227,9 +231,10 @@ export function leadWithForecast(
   response: ToolResponse,
   location: ResolvedLocation,
   id: string,
-  action: WriteAction
+  action: WriteAction,
+  copyVerb?: 'copied' | 're-created'
 ): ToolResponse {
-  const line = forecastLine(location, id, action);
+  const line = forecastLine(location, id, action, copyVerb);
   if (line === null) return response;
   const [first, ...rest] = response.content;
   const lead = first === undefined ? line : `${line}\n\n${first.text}`;

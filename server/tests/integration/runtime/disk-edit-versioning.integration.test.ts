@@ -74,6 +74,7 @@ const DB_PATH = path.join(TEST_DIR, 'runtime-state', 'state.db');
 const configManager = {
   getResolvedPromptsDirectory: () => PROMPTS,
   getGatesDirectory: () => GATES,
+  getResourceLocations: () => undefined,
   getFrameworksDirectory: () => FRAMEWORKS,
   getVersioningConfig: () => ({ enabled: true, autoVersion: true, maxVersions: 50 }),
   getServerRoot: () => TEST_DIR,
@@ -598,15 +599,17 @@ describe('a disk edit records a version, or its refusal, before the reload', () 
   it('(i) a category created through resource_manager is recorded by the tool, and the watcher that sees its file adds nothing', async () => {
     await writePrompt('in_made', 'BODY');
     const registration = registrationFor(new DiskEditVersionRecorder(versions, live));
+    // A create resolves its location from the type's listing; this tree names none.
+    const categoryConfig = {
+      ...configManager,
+      getResourceLocations: () => undefined,
+    } as unknown as CategoryResourceContext['configManager'];
     const ctx: CategoryResourceContext = {
       logger,
-      configManager: configManager as unknown as CategoryResourceContext['configManager'],
+      configManager: categoryConfig,
       textDiffService: new ObjectDiffGenerator(),
       versionHistoryService: versions,
-      categoryFileService: new CategoryFileWriter({
-        logger,
-        configManager: configManager as unknown as CategoryResourceContext['configManager'],
-      }),
+      categoryFileService: new CategoryFileWriter({ logger, configManager: categoryConfig }),
     };
 
     const created = await new CategoryLifecycleProcessor(ctx).handleCreate({

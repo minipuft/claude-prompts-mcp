@@ -431,6 +431,25 @@ describe('forecastLine and leadWithForecast', () => {
     });
   });
 
+  test('word a copy as re-created when the type asks, and as copied when it does not', () => {
+    const { source } = forkSource();
+    const location = resolved(
+      resolveCallLocation({ ...source, id: 'alpha', requested: 'project' })
+    );
+
+    const recreated = forecastLine(location, 'alpha', 'update', 're-created');
+
+    expect(recreated).toBe(
+      describeForecast(location.forecast, 'alpha', { copyVerb: 're-created' })
+    );
+    expect(recreated).toContain('is re-created from');
+    expect(recreated).not.toContain('copied');
+    expect(forecastLine(location, 'alpha', 'update')).toContain('is copied from');
+    const led = leadWithForecast(reply('✅ done'), location, 'alpha', 'update', 're-created');
+    expect(led.content[0]?.text).toBe(`${recreated}\n\n✅ done`);
+    expect(led.content[1]).toEqual({ type: 'text', text: 'second part' });
+  });
+
   test('lead an unnamed write that is outranked, even in place', () => {
     const listed = folder('listed', 'alpha');
     const profile = folder('profile', 'alpha');

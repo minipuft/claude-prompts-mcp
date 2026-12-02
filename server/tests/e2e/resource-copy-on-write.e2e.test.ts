@@ -349,6 +349,7 @@ describe('editing a bundled resource copies it up losslessly (P1.1–P1.3)', () 
         action: 'update',
         id: 'cageerf',
         description: 'framework copy-on-write probe',
+        location: 'profile',
       });
 
       expect(result.isError).toBe(false);

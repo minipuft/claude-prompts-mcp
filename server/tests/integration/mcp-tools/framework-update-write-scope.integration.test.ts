@@ -274,6 +274,7 @@ function createHarness(frameworksDir: string): Harness {
   } as unknown as Logger;
   const configManager = {
     getFrameworksDirectory: () => frameworksDir,
+    getResourceLocations: () => undefined,
     getBundledResourceDirectory: () => undefined,
   } as unknown as ConfigManager;
   const writer = new FrameworkFileWriter({ logger, configManager });

@@ -85,9 +85,9 @@ interface PlannedFrameworkFile {
  * A write's commit step, the root it lands in when that is not the write root, and the root the
  * framework is served from.
  *
- * `root` is for a rollback rebuilt from a snapshot, which writes where the framework is served
- * from (`rebuildRoot` in `modules/versioning/byte-restore.ts`). Every other write leaves it unset
- * and lands under `getFrameworksDirectory()`.
+ * `root` is the folder the write lands in: the one a create or update resolved from its `location`,
+ * or, for a rollback rebuilt from a snapshot, where the framework is served from (`rebuildRoot` in
+ * `modules/versioning/byte-restore.ts`). Unset, a write lands under `getFrameworksDirectory()`.
  *
  * `servedRoot` is the loader's `sourceRoot` stamp, and only says where the framework's current
  * files are: an update of a framework in a `paths.resources` folder copies that folder's files into
@@ -286,10 +286,11 @@ export class FrameworkFileWriter {
    * Check if a framework exists on the filesystem
    *
    * @param id - Framework identifier
+   * @param root - The frameworks folder to look in; the write root when omitted
    * @returns true if framework.yaml exists for this ID
    */
-  frameworkExists(id: string): boolean {
-    const frameworkDir = this.getFrameworkDir(id);
+  frameworkExists(id: string, root?: string): boolean {
+    const frameworkDir = this.getFrameworkDir(id, root);
     const frameworkPath = join(frameworkDir, 'framework.yaml');
     return existsSync(frameworkPath);
   }
@@ -298,10 +299,11 @@ export class FrameworkFileWriter {
    * Delete a framework directory from the filesystem
    *
    * @param id - Framework identifier
+   * @param root - The frameworks folder the directory is in; the write root when omitted
    * @returns true if deletion succeeded
    */
-  async deleteFramework(id: string): Promise<boolean> {
-    const frameworkDir = this.getFrameworkDir(id);
+  async deleteFramework(id: string, root?: string): Promise<boolean> {
+    const frameworkDir = this.getFrameworkDir(id, root);
 
     if (!existsSync(frameworkDir)) {
       return false;
@@ -493,10 +495,6 @@ export class FrameworkFileWriter {
               .filter((entry) => entry.isFile())
               .map((entry) => join(entry.parentPath, entry.name))
           );
-          this.logger.info(
-            `Copied framework '${data.id}' from ${copyOnWriteSource} into ${frameworkDir} before editing — ` +
-              'this is now a separate copy, and updates to the bundled framework will not reach it'
-          );
         }
 
         await mkdir(frameworkDir, { recursive: true });
@@ -581,12 +579,8 @@ export class FrameworkFileWriter {
     existingData: ExistingFrameworkData | null | undefined,
     { root, servedRoot }: Pick<FrameworkWriteOptions, 'root' | 'servedRoot'>
   ): FrameworkWritePlan {
-    // `root` only for a rebuilt rollback (`FrameworkWriteOptions`); every other write lands in the
-    // write root.
-    const frameworkDir =
-      root !== undefined
-        ? resolveContainedPath(root, data.id.toLowerCase())
-        : this.getFrameworkDir(data.id);
+    // `root` is the folder this call writes to (`FrameworkWriteOptions`); the write root when unset.
+    const frameworkDir = this.getFrameworkDir(data.id, root);
 
     // P1.2 — copy the whole source subtree up before editing, when the framework lives in the
     // bundled tree and the write goes elsewhere. Same reasoning as prompts: the files below are
@@ -916,12 +910,15 @@ export class FrameworkFileWriter {
     return existsSync(join(bundled, 'framework.yaml')) ? bundled : null;
   }
 
-  public getFrameworkDir(id: string): string {
+  public getFrameworkDir(
+    id: string,
+    root: string = this.configManager.getFrameworksDirectory()
+  ): string {
     // Single choke point for every framework path, so containment holds for write, delete and
     // versioning alike. Measured 2026-08-30: `id: '../../ESCAPED_FW'` wrote framework.yaml,
     // phases.yaml and system-prompt.md outside the resources root, reported as created, with a
     // benign-id control succeeding beside it.
-    return resolveContainedPath(this.configManager.getFrameworksDirectory(), id.toLowerCase());
+    return resolveContainedPath(root, id.toLowerCase());
   }
 
   private needsPhasesFile(data: Partial<FrameworkCreationData>): boolean {

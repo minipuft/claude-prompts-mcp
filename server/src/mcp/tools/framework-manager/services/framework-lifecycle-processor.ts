@@ -6,6 +6,13 @@ import * as path from 'node:path';
 
 import { reregisterFramework } from './framework-reregistration.js';
 import { frameworkSnapshotContract } from './framework-snapshot-contract.js';
+import {
+  describeRegistration,
+  frameworkCopyRoot,
+  repairRowDescription,
+  resolveFrameworkWriteLocation,
+} from './framework-write-location.js';
+import { leadWithForecast, versionRowDescription } from '../../shared/call-location.js';
 import { isPreviewRequest } from '../../shared/preview-action.js';
 import { formatRepairServingLine } from '../../shared/quarantine-report.js';
 import { withSavedLine, withWriteOutcome } from '../../shared/saved-line.js';
@@ -19,12 +26,7 @@ import type { FrameworkResourceContext } from '../core/context.js';
 import type { FrameworkManagerInput, FrameworkCreationData } from '../core/types.js';
 
 import { purgeHistoryOnDelete } from '#modules/versioning/delete-purge.js';
-import {
-  createRowDescription,
-  updateRowDescription,
-  describeVersionRecord,
-  projectWriteModel,
-} from '#modules/versioning/index.js';
+import { describeVersionRecord, projectWriteModel } from '#modules/versioning/index.js';
 import { resolveContainedPath } from '#shared/utils/path-containment.js';
 import { currentRequestStateScope } from '#shared/utils/request-state-scope.js';
 import { preferredRepairTarget } from '#shared/utils/resource-quarantine.js';
@@ -74,8 +76,12 @@ export class FrameworkLifecycleProcessor {
     const derivedType =
       framework !== undefined && framework !== '' ? framework : id.toUpperCase().replace(/-/g, '_');
 
+    const written = resolveFrameworkWriteLocation(this.ctx, id, args.location, 'create');
+    if (!written.ok) return written.refusal;
+    const { location } = written;
+
     // Comprehensive existence check across all state sources
-    const exists = this.checkFrameworkExists(id);
+    const exists = this.checkFrameworkExists(id, location.root);
     if (exists.inAnySource) {
       return this.error(
         `Framework '${id}' already exists in: ${exists.sources.join(', ')}. Use update action to modify.`
@@ -143,14 +149,15 @@ export class FrameworkLifecycleProcessor {
                   frameworkData as unknown as Record<string, unknown>,
                   frameworkSnapshotContract.projectedFields
                 ),
-                { description: createRowDescription('resource_manager'), diff_summary: '' }
+                { description: versionRowDescription('create', location), diff_summary: '' }
               );
             },
           }
         : {};
 
     // Atomic create with rollback on failure
-    const result = await this.createFrameworkAtomic(id, frameworkData, commitOptions);
+    const { root } = location;
+    const result = await this.createFrameworkAtomic(id, frameworkData, commitOptions, root);
     if (!result.success) {
       return this.error(`Failed to create framework: ${result.error}`);
     }
@@ -158,11 +165,12 @@ export class FrameworkLifecycleProcessor {
     // Trigger refresh for any dependent systems
     await this.ctx.onRefresh?.();
 
-    return withSavedLine(
+    const saved = withSavedLine(
       this.success(this.validationService.formatSuccess(id, validation, result.paths ?? [])),
       result.savedPath,
       result.writtenFiles
     );
+    return leadWithForecast(saved, location, id, 'create');
   }
 
   async handleUpdate(args: FrameworkManagerInput): Promise<ToolResponse> {
@@ -186,11 +194,15 @@ export class FrameworkLifecycleProcessor {
       return this.error(`Framework '${id}' not found. Use create action to add new framework.`);
     }
 
-    // Read the files from where the framework is served (the loader's `sourceRoot` stamp): a
-    // framework in a `paths.resources` folder is in neither root the file service looks in by
-    // itself, so without it this read found nothing and the update was refused as corrupted. The
-    // write still lands in the write root, copying the served files in first (`servedRoot`).
-    const servedRoot = existingFramework.sourceRoot;
+    const written = resolveFrameworkWriteLocation(this.ctx, id, args.location, 'update');
+    if (!written.ok) return written.refusal;
+    const { location } = written;
+
+    // Read the files from the target's own copy when it holds one, else from where the framework is
+    // served (`frameworkCopyRoot`): a framework in a `paths.resources` folder is in neither root the
+    // file service looks in by itself. The write lands in the call's root (`root`), copying the
+    // served files in first when that root holds none (`servedRoot`).
+    const servedRoot = frameworkCopyRoot(location, existingFramework.sourceRoot);
     const existingData = await this.ctx.fileService.loadExistingFramework(id, servedRoot);
     if (existingData === null) {
       return this.error(`Failed to load framework files for '${id}'. Files may be corrupted.`);
@@ -229,7 +241,10 @@ export class FrameworkLifecycleProcessor {
     // is resolved from the plan the writer applies, with the arguments the writer is handed below,
     // so both name the files the write lands in and the lines that change in them.
     const diffResult = this.ctx.textDiffService.generateFileChangeDiff(
-      await this.ctx.fileService.projectFrameworkWrite(frameworkData, existingData, { servedRoot })
+      await this.ctx.fileService.projectFrameworkWrite(frameworkData, existingData, {
+        servedRoot,
+        root: location.root,
+      })
     );
 
     // Auto-versioning — go-forward: version N holds the state edit N produced, matching prompts
@@ -257,7 +272,7 @@ export class FrameworkLifecycleProcessor {
                 beforeState,
                 afterState,
                 {
-                  description: updateRowDescription('resource_manager'),
+                  description: versionRowDescription('update', location),
                   diff_summary: `+${diffResult.stats.additions}/-${diffResult.stats.deletions}`,
                 }
               );
@@ -273,6 +288,7 @@ export class FrameworkLifecycleProcessor {
     const result = await this.ctx.fileService.writeFrameworkFiles(frameworkData, existingData, {
       ...commitOptions,
       servedRoot,
+      root: location.root,
     });
 
     if (!result.success) {
@@ -308,14 +324,10 @@ export class FrameworkLifecycleProcessor {
     // Reports what happened rather than asserting it. Not an error either way: the files ARE
     // written, so returning a failure would be its own lie — but the caller has to learn that the
     // edit is not live yet from this response, not from the next action returning stale content.
-    response += registered
-      ? `🔄 Re-registered in the framework registry — the new content is live in this process`
-      : `⚠️ Written to disk but NOT re-registered in this server process. The files on disk are ` +
-        `what you asked for; until this resolves, the framework serves its previous content. ` +
-        `\`action: "reload"\` retries the same registration and will fail the same way unless the ` +
-        `cause was transient — check the server log for the reason, then restart.`;
+    response += describeRegistration(registered, location);
 
-    return withWriteOutcome(this.success(response), result);
+    const outcome = withWriteOutcome(this.success(response), result);
+    return leadWithForecast(outcome, location, id, 'update');
   }
 
   /**
@@ -341,6 +353,11 @@ export class FrameworkLifecycleProcessor {
     target: QuarantinedResource
   ): Promise<ToolResponse> {
     const id = String(args.id);
+    // A repair supplies the whole framework, so it copies nothing a caller could not intend: never
+    // refused as a fork, and it leads with the forecast only when the call named its location.
+    const written = resolveFrameworkWriteLocation(this.ctx, id, args.location, 'create');
+    if (!written.ok) return written.refusal;
+    const { location } = written;
 
     if (args.name === undefined || args.name === '') {
       return this.error(
@@ -388,7 +405,7 @@ export class FrameworkLifecycleProcessor {
                 id,
                 afterState,
                 {
-                  description: 'Repair of quarantined framework via resource_manager',
+                  description: repairRowDescription(location),
                   // Empty, and it means something: there is no prior loadable state to diff
                   // against, so a `+n/-n` here would be measured against a fiction.
                   diff_summary: '',
@@ -402,11 +419,11 @@ export class FrameworkLifecycleProcessor {
           }
         : {};
 
-    const result = await this.ctx.fileService.writeFrameworkFiles(
-      frameworkData,
-      null,
-      commitOptions
-    );
+    const { root } = location;
+    const result = await this.ctx.fileService.writeFrameworkFiles(frameworkData, null, {
+      ...commitOptions,
+      root,
+    });
     if (!result.success) {
       return this.error(`Failed to repair framework: ${result.error}`);
     }
@@ -416,11 +433,10 @@ export class FrameworkLifecycleProcessor {
     // to produce, which is the assertion the row turns on.
     await this.reregister(id);
 
-    const writtenPath = path.join(this.ctx.fileService.getFrameworkDir(id), 'framework.yaml');
-    // The root that write resolved through — `getFrameworkDir` is `getFrameworksDirectory()` plus
-    // the id, and this is the same directory `resolveRepairTarget` prefers. Named so
-    // `formatRepairOutcome` can compare the served stamp against it.
-    const writtenRoot = this.ctx.configManager.getFrameworksDirectory();
+    // `root` is the folder this call wrote to, which `formatRepairOutcome` compares the served stamp
+    // against; `resolveRepairTarget` still prefers the write root, so a named other root reads as
+    // "the refused file was in another root".
+    const writtenPath = path.join(this.ctx.fileService.getFrameworkDir(id, root), 'framework.yaml');
 
     // Says what was recorded and why it carries no diff. The previous wording — "No version was
     // recorded" — became a lie the moment the record above was added, and a version line is the
@@ -436,16 +452,17 @@ export class FrameworkLifecycleProcessor {
           : `📜 The repaired state already matches version ${versionOutcome.version}, so no new ` +
             `version was recorded (use \`action:"history"\` to view).\n`;
 
-    return withSavedLine(
+    const repaired = withSavedLine(
       this.success(
         `Repair written for quarantined framework '${target.id}'\n\n` +
           `📁 Files written:\n${result.paths?.map((p) => `  - ${p}`).join('\n')}\n\n` +
           versionLine +
-          this.formatRepairOutcome(target, writtenPath, writtenRoot)
+          this.formatRepairOutcome(target, writtenPath, root)
       ),
       result.savedPath,
       result.writtenFiles
     );
+    return location.named ? leadWithForecast(repaired, location, id, 'create') : repaired;
   }
 
   /**
@@ -795,7 +812,10 @@ export class FrameworkLifecycleProcessor {
   /**
    * Comprehensive existence check across all framework state sources.
    */
-  private checkFrameworkExists(id: string): {
+  private checkFrameworkExists(
+    id: string,
+    root: string
+  ): {
     inAnySource: boolean;
     sources: string[];
     filesystem: boolean;
@@ -805,7 +825,7 @@ export class FrameworkLifecycleProcessor {
     const normalizedId = id.toLowerCase();
     const sources: string[] = [];
 
-    const fsExists = this.ctx.fileService.frameworkExists(normalizedId);
+    const fsExists = this.ctx.fileService.frameworkExists(normalizedId, root);
     if (fsExists) sources.push('filesystem');
 
     const registry = this.ctx.frameworkManager.getFrameworkRegistry();
@@ -873,17 +893,17 @@ export class FrameworkLifecycleProcessor {
   private async createFrameworkAtomic(
     id: string,
     frameworkData: FrameworkCreationData,
-    commitOptions: ResourceWriteCommitOptions = {}
+    commitOptions: ResourceWriteCommitOptions = {},
+    root?: string
   ): Promise<FrameworkFileResult> {
     const normalizedId = id.toLowerCase();
     const registry = this.ctx.frameworkManager.getFrameworkRegistry();
 
     // Step 1: Write files to disk
-    const writeResult = await this.ctx.fileService.writeFrameworkFiles(
-      frameworkData,
-      null,
-      commitOptions
-    );
+    const writeResult = await this.ctx.fileService.writeFrameworkFiles(frameworkData, null, {
+      ...commitOptions,
+      root,
+    });
     if (!writeResult.success) {
       return { success: false, error: `File write failed: ${writeResult.error}` };
     }
@@ -900,12 +920,12 @@ export class FrameworkLifecycleProcessor {
       // "files rolled back" told the operator the disk was clean while a half-written framework
       // directory could still be sitting there — the orphan state task 3.2 exists to make
       // recoverable.
-      const removed = await this.ctx.fileService.deleteFramework(normalizedId);
+      const removed = await this.ctx.fileService.deleteFramework(normalizedId, root);
       return {
         success: false,
         error: removed
           ? 'Registry registration failed - files rolled back'
-          : `Registry registration failed, AND the files could not be removed — ${this.ctx.fileService.getFrameworkDir(normalizedId)} may still exist. Delete it before retrying.`,
+          : `Registry registration failed, AND the files could not be removed — ${this.ctx.fileService.getFrameworkDir(normalizedId, root)} may still exist. Delete it before retrying.`,
       };
     }
 
@@ -913,13 +933,13 @@ export class FrameworkLifecycleProcessor {
     const frameworkResult = await this.ctx.frameworkManager.registerFramework(id);
     if (!frameworkResult) {
       const unregistered = registry.unregisterGuide(normalizedId);
-      const removed = await this.ctx.fileService.deleteFramework(normalizedId);
+      const removed = await this.ctx.fileService.deleteFramework(normalizedId, root);
       return {
         success: false,
         error:
           unregistered && removed
             ? 'Framework registration failed - registry and files rolled back'
-            : `Framework registration failed, and rollback was incomplete: ${unregistered ? 'guide unregistered' : 'guide NOT unregistered'}, ${removed ? 'files removed' : `files NOT removed (${this.ctx.fileService.getFrameworkDir(normalizedId)} may still exist)`}.`,
+            : `Framework registration failed, and rollback was incomplete: ${unregistered ? 'guide unregistered' : 'guide NOT unregistered'}, ${removed ? 'files removed' : `files NOT removed (${this.ctx.fileService.getFrameworkDir(normalizedId, root)} may still exist)`}.`,
       };
     }
 

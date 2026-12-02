@@ -45,6 +45,8 @@ const createMockConfigManager = (): ConfigManager =>
     getServerRoot: jest.fn().mockReturnValue('/test/server'),
     getConfigPath: jest.fn().mockReturnValue('/test/server/config.json'),
     getConfig: jest.fn().mockReturnValue({}),
+    getFrameworksDirectory: jest.fn().mockReturnValue('/test/server/resources/frameworks'),
+    getResourceLocations: jest.fn().mockReturnValue(undefined),
     getFrameworksConfig: jest.fn().mockReturnValue({ enabled: true }),
     getGatesConfig: jest.fn().mockReturnValue({}),
     getChainSessionConfig: jest.fn().mockReturnValue(null),
