@@ -95,6 +95,20 @@ export const CROSS_WORKSPACE_READ_ACTIONS: ReadonlySet<ResourceAction> = new Set
   'compare',
 ]);
 
+/**
+ * Actions that act on one listed location, and so may name it in `location`.
+ *
+ * Named as a set so the router's refusal message enumerates itself. `preview` is absent: it may
+ * carry `location` only when its `preview_action` is one of these, which the router checks on the
+ * dispatch action. Every other action reads no location, so the router refuses it rather than
+ * ignoring it. Read as `ReadonlySet<string>` because that dispatch action is a plain string.
+ */
+export const LOCATION_ACTIONS: ReadonlySet<string> = new Set<ResourceAction>([
+  'create',
+  'update',
+  'delete',
+]);
+
 export const PROMPT_ONLY_ACTIONS: ResourceAction[] = ['analyze_type', 'analyze_gates', 'guide'];
 /**
  * The types `validate` answers for: a prompt validates a creation draft, a gate runs the examples

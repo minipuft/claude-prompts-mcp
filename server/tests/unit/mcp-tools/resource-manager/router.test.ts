@@ -876,6 +876,118 @@ describe('ResourceManagerRouter', () => {
     });
   });
 
+  /**
+   * `location` names the folder a create, update or delete acts on. On any other action nothing
+   * reads it, so it is refused by name rather than accepted and ignored; on the three it reaches
+   * each handler under its own name, value untouched.
+   */
+  describe('location action scope and pass-through', () => {
+    const handlerFor = (
+      resourceType: 'prompt' | 'gate' | 'framework' | 'category'
+    ): (typeof mockGateManager)['handleAction'] =>
+      ({
+        prompt: mockPromptResourceHandler.handleAction,
+        gate: mockGateManager.handleAction,
+        framework: mockFrameworkManager.handleAction,
+        category: mockCategoryManager.handleAction,
+      })[resourceType];
+
+    const RESOURCE_TYPES = ['prompt', 'gate', 'framework', 'category'] as const;
+
+    test.each(
+      RESOURCE_TYPES.flatMap((resourceType) =>
+        (['list', 'inspect', 'history'] as const).map((action) => [resourceType, action] as const)
+      )
+    )('refuses location on %s %s and never dispatches', async (resourceType, action) => {
+      const response = await router.handleAction(
+        {
+          resource_type: resourceType,
+          action,
+          ...(action === 'list' ? {} : { id: 'target' }),
+          location: 'project',
+        } as ResourceManagerInput,
+        {}
+      );
+
+      expect(response.isError).toBe(true);
+      const text = response.content[0]!.text;
+      expect(text).toContain("'location'");
+      expect(text).toContain(`'${action}'`);
+      expect(text).toContain('valid on create, update, delete');
+      expect(handlerFor(resourceType)).not.toHaveBeenCalled();
+    });
+
+    test.each(
+      RESOURCE_TYPES.flatMap((resourceType) =>
+        (['create', 'update', 'delete'] as const).map((action) => [resourceType, action] as const)
+      )
+    )('forwards location unchanged to the %s handler on %s', async (resourceType, action) => {
+      const location = '/home/someone/shared-resources';
+      const response = await router.handleAction(
+        {
+          resource_type: resourceType,
+          action,
+          id: 'target',
+          ...(action === 'delete' ? { confirm: true } : {}),
+          location,
+        } as ResourceManagerInput,
+        {}
+      );
+
+      expect(response.isError).toBe(false);
+      expect(handlerFor(resourceType)).toHaveBeenCalledWith(
+        expect.objectContaining({ action, location }),
+        {}
+      );
+    });
+
+    test.each(['prompt', 'gate', 'framework'] as const)(
+      'refuses location on %s preview of a rollback',
+      async (resourceType) => {
+        const response = await router.handleAction(
+          {
+            resource_type: resourceType,
+            action: 'preview',
+            preview_action: 'rollback',
+            id: 'target',
+            version: 1,
+            location: 'profile',
+          } as ResourceManagerInput,
+          {}
+        );
+
+        expect(response.isError).toBe(true);
+        const text = response.content[0]!.text;
+        expect(text).toContain("'location'");
+        expect(text).toContain("preview with preview_action 'rollback'");
+        expect(handlerFor(resourceType)).not.toHaveBeenCalled();
+      }
+    );
+
+    // The control for the refusal above: a preview of an action that reads `location` carries it.
+    test.each([
+      ['prompt', 'update'],
+      ['gate', 'delete'],
+    ] as const)('forwards location on %s preview of %s', async (resourceType, previewAction) => {
+      const response = await router.handleAction(
+        {
+          resource_type: resourceType,
+          action: 'preview',
+          preview_action: previewAction,
+          id: 'target',
+          location: 'profile',
+        } as ResourceManagerInput,
+        {}
+      );
+
+      expect(response.isError).toBe(false);
+      expect(handlerFor(resourceType)).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'preview', location: 'profile' }),
+        {}
+      );
+    });
+  });
+
   describe('error handling', () => {
     test('catches and formats handler errors', async () => {
       mockPromptResourceHandler.handleAction.mockRejectedValueOnce(new Error('Handler error'));

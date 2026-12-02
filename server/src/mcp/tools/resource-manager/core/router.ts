@@ -9,13 +9,14 @@
 import { describeParameterRefusal } from './parameter-ownership.js';
 import {
   CROSS_WORKSPACE_READ_ACTIONS,
+  LOCATION_ACTIONS,
   PROMPT_ONLY_ACTIONS,
   FRAMEWORK_ONLY_ACTIONS,
   VALIDATE_RESOURCE_TYPES,
   DESTRUCTIVE_ACTIONS,
   HANDLER_OWNED_CONFIRMATION,
 } from './types.js';
-import { describePreviewRefusal } from '../../shared/preview-action.js';
+import { describePreviewRefusal, resolveDispatchAction } from '../../shared/preview-action.js';
 
 import type { ResourceType } from '#modules/versioning/types.js';
 import type { Logger, ToolResponse } from '#shared/types/index.js';
@@ -53,6 +54,34 @@ function copyGateReviewMetadata(args: ResourceManagerInput, gateArgs: GateManage
   if (args.calibration_suite_id !== undefined) {
     gateArgs.calibration_suite_id = args.calibration_suite_id;
   }
+}
+
+/**
+ * Why this request may not carry `location`, or `null` when it may.
+ *
+ * `location` names the folder a create, update or delete acts on. On any other action it would be
+ * accepted and read by nothing, so it is refused rather than ignored. A preview carries it when
+ * the action it previews does.
+ */
+function describeLocationRefusal(args: ResourceManagerInput): string | null {
+  if (args.location === undefined || LOCATION_ACTIONS.has(resolveDispatchAction(args))) {
+    return null;
+  }
+  const sentAs =
+    args.action === 'preview'
+      ? `preview with preview_action '${String(args.preview_action)}'`
+      : args.action;
+  return (
+    `'location' is not read by '${sentAs}' — it is valid on ${[...LOCATION_ACTIONS].join(', ')}, ` +
+    `and on preview with preview_action 'update' or 'delete'.\n\n` +
+    `It names the folder a create, update or delete acts on, and '${sentAs}' acts on none. ` +
+    `Drop it from this call.`
+  );
+}
+
+/** Forward the caller's `location` under its own name, adding no key when it was not sent. */
+function forwardLocation(args: ResourceManagerInput, target: { location?: string }): void {
+  if (args.location !== undefined) target.location = args.location;
 }
 
 /**
@@ -149,6 +178,11 @@ export class ResourceManagerRouter {
           `two histories. Use action:"history" or action:"compare" with 'source_workspace' to ` +
           `inspect it, then apply the change in that workspace.`
       );
+    }
+
+    const locationRefusal = describeLocationRefusal(args);
+    if (locationRefusal !== null) {
+      return this.createErrorResponse(locationRefusal);
     }
 
     this.logger.debug(`[ResourceManager] Routing ${resource_type}:${action}`, {
@@ -296,6 +330,7 @@ export class ResourceManagerRouter {
       skip_version: args.skip_version,
       limit: args.limit,
       source_workspace: args.source_workspace,
+      location: args.location,
     };
 
     return await this.promptResourceHandler.handleAction(
@@ -356,6 +391,7 @@ export class ResourceManagerRouter {
     if (args.source_workspace !== undefined) {
       gateArgs.source_workspace = args.source_workspace;
     }
+    forwardLocation(args, gateArgs);
     if (args.reason) {
       gateArgs.reason = args.reason;
     }
@@ -444,6 +480,7 @@ export class ResourceManagerRouter {
     if (args.source_workspace !== undefined) {
       frameworkArgs.source_workspace = args.source_workspace;
     }
+    forwardLocation(args, frameworkArgs);
     if (args.reason) {
       frameworkArgs.reason = args.reason;
     }
@@ -542,6 +579,7 @@ export class ResourceManagerRouter {
     if (args.source_workspace !== undefined) {
       categoryArgs.source_workspace = args.source_workspace;
     }
+    forwardLocation(args, categoryArgs);
     if (args.reason) {
       categoryArgs.reason = args.reason;
     }

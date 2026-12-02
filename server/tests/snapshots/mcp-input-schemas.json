@@ -2026,6 +2026,11 @@
         "description": "<present>",
         "type": "number"
       },
+      "location": {
+        "description": "<present>",
+        "minLength": 1,
+        "type": "string"
+      },
       "mcp_prompt_mode": {
         "description": "<present>",
         "enum": [

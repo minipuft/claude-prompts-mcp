@@ -129,6 +129,13 @@
       "includeInDescription": false
     },
     {
+      "name": "location",
+      "type": "string",
+      "description": "Where a create, update or delete acts: project, profile, or a paths.resources folder's absolute path (bundled only if default). Omitted: the default write folder; an update copying a resource served elsewhere is refused with the choices. Refused on other actions.",
+      "status": "working",
+      "includeInDescription": false
+    },
+    {
       "name": "preview_action",
       "type": "enum[update|delete|rollback]",
       "description": "Required with `action:\"preview\"`, and refused without it — it names WHICH mutation is being previewed. `update` (prompt only): returns the resulting text bodies and the diff, for a full update or a `patch`. `rollback` (prompt|gate|framework): returns the diff between the current state and the version you would restore, and still refuses a version whose snapshot is incomplete. `delete` (prompt|gate|framework): reports what would be removed, including the prompts that reference it. A preview writes nothing, records no version, and needs no `confirm` — it is not a destructive action. `update` is refused for gate and framework, which have no update preview path and would perform the update.",
@@ -570,6 +577,7 @@
         "resource_type",
         "action",
         "id",
+        "location",
         "name",
         "description",
         "category",
@@ -599,6 +607,7 @@
         "resource_type",
         "action",
         "id",
+        "location",
         "name",
         "description",
         "category",
@@ -665,6 +674,7 @@
         "resource_type",
         "action",
         "id",
+        "location",
         "name",
         "type",
         "gate_type",
@@ -689,6 +699,7 @@
         "resource_type",
         "action",
         "id",
+        "location",
         "name",
         "type",
         "gate_type",
@@ -723,6 +734,7 @@
         "resource_type",
         "action",
         "id",
+        "location",
         "name",
         "description",
         "register_with_mcp",
@@ -736,6 +748,7 @@
         "resource_type",
         "action",
         "id",
+        "location",
         "name",
         "description",
         "register_with_mcp",
@@ -755,6 +768,7 @@
         "resource_type",
         "action",
         "id",
+        "location",
         "name",
         "framework",
         "description",
@@ -784,6 +798,7 @@
         "resource_type",
         "action",
         "id",
+        "location",
         "name",
         "framework",
         "description",
@@ -844,7 +859,14 @@
     {
       "id": "common:delete",
       "summary": "Delete a resource (with confirmation).",
-      "parameters": ["resource_type", "action", "id", "confirm", "full_restart"]
+      "parameters": [
+        "resource_type",
+        "action",
+        "id",
+        "location",
+        "confirm",
+        "full_restart"
+      ]
     },
     {
       "id": "common:history",
