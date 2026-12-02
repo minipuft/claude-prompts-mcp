@@ -18,6 +18,16 @@ import type {
   TransportMode,
 } from './core-config.js';
 import type { InjectionConfig } from './injection.js';
+import type { ResourceLocationEntry } from '../utils/resource-write-location.js';
+
+/**
+ * A resource type's location list as `PathResolver` derives it: every folder that serves the
+ * type, highest precedence first, and `writeRoot`, the folder a write lands in.
+ */
+export interface ResourceLocationListing {
+  locations: readonly ResourceLocationEntry[];
+  writeRoot: string;
+}
 
 export interface ConfigSchemaValidationResult {
   /** 'valid' = AJV accepted the config. 'invalid' = AJV rejected it. 'unavailable' = the schema
@@ -127,6 +137,11 @@ export interface ConfigManager {
    * Undefined when no path source is injected, meaning "no distinct bundled source".
    */
   getBundledResourceDirectory(resourceType: string): string | undefined;
+  /**
+   * The folders serving a resource type, highest precedence first, plus the folder a write lands
+   * in. Undefined when no path source is injected — "unknown", never a guessed list.
+   */
+  getResourceLocations(resourceType: string): ResourceLocationListing | undefined;
   getOverlayResourceDirectories(resourceType: string, primaryDir?: string): string[];
   /** The writable runtime state directory (`state.db`, `verify-state.db`). Never the package. */
   getRuntimeStateDirectory(): string;
