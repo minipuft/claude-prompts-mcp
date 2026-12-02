@@ -6,13 +6,11 @@ import * as path from 'node:path';
 import { callerSuppliedGateKeys, ensureTrailingNewline } from './gate-file-writer.js';
 import { gateSnapshotContract } from './gate-snapshot-contract.js';
 import {
-  carriedServedGateKeys,
-  gateLeadWithForecast,
   gateToEdit,
   repairRowDescription,
   resolveGateWriteLocation,
 } from './gate-write-location.js';
-import { versionRowDescription } from '../../shared/call-location.js';
+import { leadWithForecast, versionRowDescription } from '../../shared/call-location.js';
 import { isPreviewRequest } from '../../shared/preview-action.js';
 import { formatRepairServingLine } from '../../shared/quarantine-report.js';
 import { withSavedLine, withWriteOutcome } from '../../shared/saved-line.js';
@@ -31,6 +29,7 @@ import { logMcpToolChange } from '#shared/core/resource-change-log.js';
 import { resolveContainedPath } from '#shared/utils/path-containment.js';
 import { currentRequestStateScope } from '#shared/utils/request-state-scope.js';
 import { preferredRepairTarget } from '#shared/utils/resource-quarantine.js';
+import { repairLead } from '#shared/utils/resource-write-location.js';
 
 export class GateLifecycleProcessor {
   constructor(private readonly ctx: GateResourceContext) {}
@@ -59,7 +58,7 @@ export class GateLifecycleProcessor {
     if (!description) return this.error('Gate description is required for create action');
     if (!guidance) return this.error('Gate guidance is required for create action');
 
-    const written = resolveGateWriteLocation(this.ctx.configManager, id, args.location, 'create');
+    const written = resolveGateWriteLocation(this.ctx, id, args.location, 'create');
     if (!written.ok) return written.refusal;
     const { location } = written;
 
@@ -178,7 +177,7 @@ export class GateLifecycleProcessor {
         result.savedPath,
         result.writtenFiles
       );
-      return gateLeadWithForecast(unregistered, location, id, 'create');
+      return leadWithForecast(unregistered, location, id, 'create');
     }
 
     const created = withSavedLine(
@@ -190,7 +189,7 @@ export class GateLifecycleProcessor {
       result.savedPath,
       result.writtenFiles
     );
-    return gateLeadWithForecast(created, location, id, 'create');
+    return leadWithForecast(created, location, id, 'create');
   }
 
   async handleUpdate(args: GateManagerInput): Promise<ToolResponse> {
@@ -218,7 +217,7 @@ export class GateLifecycleProcessor {
     // repair is, so a refused file elsewhere never reads as "served from" there.
     const served = this.ctx.gateManager.has(id);
     const action = served ? 'update' : 'create';
-    const written = resolveGateWriteLocation(this.ctx.configManager, id, args.location, action);
+    const written = resolveGateWriteLocation(this.ctx, id, args.location, action);
     if (!written.ok) return written.refusal;
     const { location } = written;
 
@@ -281,8 +280,6 @@ export class GateLifecycleProcessor {
       blockResponseOnFail,
       evaluation: evaluation ?? existingDefinition.evaluation,
     };
-    // A copy re-created where none is held carries every served setting the call did not send.
-    Object.assign(gateData, carriedServedGateKeys(location, existingGate, id, gateData));
 
     // The union of fields THIS call actually supplied, as opposed to `gateData` above — which
     // already carries every field merged with its existing value, so it cannot itself say which
@@ -314,6 +311,7 @@ export class GateLifecycleProcessor {
     const diffResult = this.ctx.textDiffService.generateFileChangeDiff(
       await this.ctx.gateFileService.projectGateWrite(gateData, suppliedKeys, {
         root: location.root,
+        servedRoot: existingDefinition.sourceRoot,
       })
     );
 
@@ -352,9 +350,11 @@ export class GateLifecycleProcessor {
           }
         : {};
 
+    // A target that does not hold the gate receives the served gate's whole folder first.
     const result = await this.ctx.gateFileService.writeGateFiles(gateData, suppliedKeys, {
       ...commitOptions,
       root: location.root,
+      servedRoot: existingDefinition.sourceRoot,
     });
     if (!result.success) {
       return this.error(`Failed to update gate: ${result.error}`);
@@ -384,7 +384,7 @@ export class GateLifecycleProcessor {
         `its previous content. See the server log.`;
 
     const outcome = withWriteOutcome(this.success(response), result);
-    return gateLeadWithForecast(outcome, location, id, 'update');
+    return leadWithForecast(outcome, location, id, 'update');
   }
 
   /**
@@ -532,9 +532,8 @@ export class GateLifecycleProcessor {
       result.savedPath,
       result.writtenFiles
     );
-    // A repair copies nothing: it edits the refused file it holds, or creates the gate.
-    const leadAction = location.forecast.editsInPlace ? 'update' : 'create';
-    return gateLeadWithForecast(repaired, location, String(args.id), leadAction);
+    const lead = repairLead(location, target.root);
+    return leadWithForecast(repaired, lead.location, String(args.id), lead.action);
   }
 
   /**

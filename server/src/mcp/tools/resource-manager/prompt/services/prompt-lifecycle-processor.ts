@@ -55,6 +55,7 @@ import { canonicalPromptSnapshot, describeVersionRecord } from '#modules/version
 import { ToolResponse } from '#shared/types/index.js';
 import { PromptError } from '#shared/utils/index.js';
 import { preferredRepairTarget } from '#shared/utils/resource-quarantine.js';
+import { repairLead } from '#shared/utils/resource-write-location.js';
 
 export class PromptLifecycleProcessor {
   private readonly context: PromptResourceContext;
@@ -344,7 +345,6 @@ export class PromptLifecycleProcessor {
     );
     if (!written.ok) return written.refusal;
     const { location } = written;
-    const leadAction = action === 'create' && !location.forecast.editsInPlace ? 'create' : 'update';
     // An update edits the TARGET's copy, or repairs it when the server refused it.
     const base = await resolvePromptUpdateBase(
       location,
@@ -359,6 +359,10 @@ export class PromptLifecycleProcessor {
       (currentPrompt === undefined
         ? this.resolveRepairTarget(requestedId, location.root)
         : undefined);
+    const lead =
+      repairTarget === undefined
+        ? ({ location, action } as const)
+        : repairLead(location, repairTarget.root);
 
     // P4.59 — an id that is neither loaded nor quarantined is refused HERE, before any patch or
     // diagnosis logic runs. Without this, `updatePrompt` fell through to the same path a repair
@@ -730,7 +734,7 @@ export class PromptLifecycleProcessor {
     if (isPreviewRequest(args)) {
       const { preExisting } = diagnosis;
       const preview = this.renderPreview(promptData, diffResult, patchedFields, preExisting);
-      return leadWithForecast(preview, location, requestedId, leadAction);
+      return leadWithForecast(preview, lead.location, requestedId, lead.action);
     }
 
     // `recordEditResult` throws on persistence failure (P7-D2, OQ-P7-6), and the update ABORTS on
@@ -887,7 +891,7 @@ export class PromptLifecycleProcessor {
       },
       result
     );
-    return leadWithForecast(outcome, location, requestedId, leadAction);
+    return leadWithForecast(outcome, lead.location, requestedId, lead.action);
   }
 
   async deletePrompt(args: any): Promise<ToolResponse> {

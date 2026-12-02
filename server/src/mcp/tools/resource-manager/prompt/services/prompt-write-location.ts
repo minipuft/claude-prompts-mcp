@@ -4,8 +4,8 @@
  * `mcp/tools/shared/call-location.ts`, which owns everything that is not about prompts (the
  * refusal, the reply's forecast line, the version row's description).
  *
- * `promptLocationSource` names the prompt type's location list, default write folder and holds
- * probe; {@link resolvePromptWriteLocation} resolves one call through it;
+ * `promptLocationSource` names the prompt type's location list, default write folder and probes;
+ * {@link resolvePromptWriteLocation} resolves one call through it;
  * {@link loadPromptCopyAt} reads the copy one location holds; and {@link resolvePromptUpdateBase}
  * decides which copy an update starts from: the target's own copy, the repair of the target's
  * refused file, or a refusal when that file is neither loadable nor quarantined.
@@ -21,7 +21,7 @@ import {
 } from '../../../shared/call-location.js';
 
 import type { ConvertedPrompt } from '#engine/execution/types.js';
-import type { ConfigManager, Logger, ToolResponse } from '#shared/types/index.js';
+import type { Logger, ToolResponse } from '#shared/types/index.js';
 import type { QuarantinedResource, QuarantineView } from '#shared/utils/resource-quarantine.js';
 import type { WriteAction } from '#shared/utils/resource-write-location.js';
 import type { PromptResourceContext } from '../core/context.js';
@@ -30,15 +30,33 @@ import type { FileOperations } from '../operations/file-operations.js';
 import { PromptConverter } from '#modules/prompts/converter.js';
 import { PromptLoader } from '#modules/prompts/loader.js';
 
-/** The prompt type's location list, default write folder and holds probe. */
+/** The quarantine record of the prompt file `root` holds for `id`, when the server refused it. */
+function refusedPromptAt(
+  quarantine: QuarantineView | undefined,
+  root: string,
+  id: string
+): QuarantinedResource | undefined {
+  return (quarantine?.byId(id) ?? []).find(
+    (record) => path.resolve(record.root) === path.resolve(root)
+  );
+}
+
+/**
+ * The prompt type's location list, default write folder and probes. A folder holds a prompt when
+ * its copy is not one the server quarantined: a refused file serves nothing, so it is never named
+ * as where the prompt is served, and an update there is that file's repair.
+ */
 function promptLocationSource(
-  configManager: ConfigManager,
+  dependencies: Pick<PromptResourceContext['dependencies'], 'configManager' | 'quarantine'>,
   fileOperations: Pick<FileOperations, 'holdsPrompt'>
 ): WriteLocationSource {
+  const refused = (root: string, id: string): boolean =>
+    refusedPromptAt(dependencies.quarantine, root, id) !== undefined;
   return {
-    listing: configManager.getResourceLocations('prompts'),
-    defaultRoot: configManager.getResolvedPromptsDirectory(),
-    holds: (root, id) => fileOperations.holdsPrompt(root, id),
+    listing: dependencies.configManager.getResourceLocations('prompts'),
+    defaultRoot: dependencies.configManager.getResolvedPromptsDirectory(),
+    holds: (root, id) => fileOperations.holdsPrompt(root, id) && !refused(root, id),
+    refused,
   };
 }
 
@@ -49,7 +67,7 @@ export function resolvePromptWriteLocation(
   requested: string | undefined,
   action: WriteAction
 ): WriteLocationOutcome {
-  const source = promptLocationSource(context.dependencies.configManager, context.fileOperations);
+  const source = promptLocationSource(context.dependencies, context.fileOperations);
   return resolveWriteLocation(source, id, requested, action);
 }
 
@@ -116,14 +134,13 @@ export async function resolvePromptUpdateBase(
   dependencies: { logger: Logger; quarantine?: QuarantineView | undefined }
 ): Promise<PromptUpdateBase> {
   const servedFrom = served?.sourceRoot;
+  // A refused copy does not hold the prompt for the forecast, so its record is read here.
+  const repairTarget = refusedPromptAt(dependencies.quarantine, location.root, id);
   const editsAnotherCopy =
-    location.forecast.editsInPlace &&
+    (location.forecast.editsInPlace || repairTarget !== undefined) &&
     servedFrom !== undefined &&
     path.resolve(servedFrom) !== path.resolve(location.root);
   if (!editsAnotherCopy) return { ok: true, prompt: served };
-  const repairTarget = (dependencies.quarantine?.byId(id) ?? []).find(
-    (record) => path.resolve(record.root) === path.resolve(location.root)
-  );
   if (repairTarget !== undefined) return { ok: true, prompt: undefined, repairTarget };
   let failure: { reason: string | undefined; file: string | undefined };
   try {

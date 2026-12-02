@@ -8,7 +8,7 @@ import { reregisterFramework } from './framework-reregistration.js';
 import { frameworkSnapshotContract } from './framework-snapshot-contract.js';
 import {
   describeRegistration,
-  frameworkCopyRoot,
+  frameworkUpdateBase,
   repairRowDescription,
   resolveFrameworkWriteLocation,
 } from './framework-write-location.js';
@@ -30,6 +30,7 @@ import { describeVersionRecord, projectWriteModel } from '#modules/versioning/in
 import { resolveContainedPath } from '#shared/utils/path-containment.js';
 import { currentRequestStateScope } from '#shared/utils/request-state-scope.js';
 import { preferredRepairTarget } from '#shared/utils/resource-quarantine.js';
+import { repairLead } from '#shared/utils/resource-write-location.js';
 
 /**
  * Optional framework fields that can be copied directly from input to framework data.
@@ -198,15 +199,13 @@ export class FrameworkLifecycleProcessor {
     if (!written.ok) return written.refusal;
     const { location } = written;
 
-    // Read the files from the target's own copy when it holds one, else from where the framework is
-    // served (`frameworkCopyRoot`): a framework in a `paths.resources` folder is in neither root the
-    // file service looks in by itself. The write lands in the call's root (`root`), copying the
-    // served files in first when that root holds none (`servedRoot`).
-    const servedRoot = frameworkCopyRoot(location, existingFramework.sourceRoot);
-    const existingData = await this.ctx.fileService.loadExistingFramework(id, servedRoot);
-    if (existingData === null) {
-      return this.error(`Failed to load framework files for '${id}'. Files may be corrupted.`);
-    }
+    // The files of the copy this update edits (`frameworkUpdateBase`), or the repair of the target's
+    // refused copy, or a refusal. The write lands in `location.root`, copying `servedRoot` first
+    // when that root holds no copy.
+    const base = await frameworkUpdateBase(this.ctx, location, id, existingFramework.sourceRoot);
+    if (base.kind === 'repair') return await this.repairQuarantinedFramework(args, base.target);
+    if (base.kind === 'refused') return base.refusal;
+    const { servedRoot, existingData } = base;
 
     // Capture before state for versioning
     const beforeState = frameworkSnapshotContract.project(id, existingData);
@@ -462,7 +461,8 @@ export class FrameworkLifecycleProcessor {
       result.savedPath,
       result.writtenFiles
     );
-    return location.named ? leadWithForecast(repaired, location, id, 'create') : repaired;
+    const lead = repairLead(location, target.root);
+    return leadWithForecast(repaired, lead.location, id, lead.action);
   }
 
   /**

@@ -126,20 +126,15 @@ export function resolveCallLocation(input: CallLocationInput): CallLocation {
   };
 }
 
-/** How a call names a view: its word, or its absolute path for a `listed` entry. */
-function nameOf(view: ResourceLocationView): string {
-  return view.kind === 'listed' ? view.path : view.kind;
-}
-
 /** One line per location a call may name; the bundle only when it is the default write folder. */
 function choiceLines(locations: readonly ResourceLocationView[], id: string): string {
   return locations
     .filter((view) => view.kind !== 'bundled' || view.defaultWrite)
     .map((view) => {
-      const where = view.kind === 'listed' ? '' : ` (${view.path})`;
+      const name = view.kind === 'listed' ? view.path : `${view.kind} (${view.path})`;
       const marker = view.defaultWrite ? ' (default)' : '';
       const holding = view.holdsResource ? `already holds "${id}"` : `does not hold "${id}"`;
-      return `- ${nameOf(view)}${where}${marker}: ${holding}`;
+      return `- ${name}${marker}: ${holding}`;
     })
     .join('\n');
 }
@@ -171,8 +166,10 @@ export function describeUnnamedFork(location: ResolvedLocation, id: string): str
   );
 }
 
-/** The type-specific half of a call's location: its listing, default folder and holds probe. */
-export type WriteLocationSource = Pick<CallLocationInput, 'listing' | 'defaultRoot' | 'holds'>;
+/** A type's listing, default folder, holds probe, and whether a folder holds a refused copy. */
+export type WriteLocationSource = Pick<CallLocationInput, 'listing' | 'defaultRoot' | 'holds'> & {
+  refused?: (root: string, id: string) => boolean;
+};
 
 export type WriteLocationOutcome =
   { ok: true; location: ResolvedLocation } | { ok: false; refusal: ToolResponse };
@@ -185,7 +182,8 @@ function refusalResponse(text: string): ToolResponse {
  * The folder this call writes to, or the reply that refuses it with nothing written: the refusal
  * `chooseWriteLocation` gives a location the call may not name, or, for an `update` only,
  * {@link describeUnnamedFork}'s for a write that names no location and would copy `id` from the
- * location that serves it. A `create` copies nothing, so it is never refused for that.
+ * location that serves it. A `create` copies nothing, and an update of a folder holding a refused
+ * copy is that copy's repair, so neither is refused for that.
  */
 export function resolveWriteLocation(
   source: WriteLocationSource,
@@ -197,7 +195,8 @@ export function resolveWriteLocation(
   if (!location.ok) {
     return { ok: false, refusal: refusalResponse(location.refusal) };
   }
-  const unnamedFork = action === 'update' ? describeUnnamedFork(location, id) : null;
+  const repairs = source.refused?.(location.root, id) === true;
+  const unnamedFork = action === 'update' && !repairs ? describeUnnamedFork(location, id) : null;
   if (unnamedFork !== null) {
     return { ok: false, refusal: refusalResponse(unnamedFork) };
   }
@@ -243,7 +242,7 @@ export function leadWithForecast(
 
 /** Refuses an update whose target holds a copy the loader cannot load and never quarantined. */
 export function unloadableCopyRefusal(
-  label: 'Prompt' | 'Gate',
+  label: 'Prompt' | 'Gate' | 'Framework',
   id: string,
   root: string,
   failure: { reason: string | undefined; file: string | undefined }

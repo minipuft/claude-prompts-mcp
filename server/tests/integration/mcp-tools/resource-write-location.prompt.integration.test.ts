@@ -498,6 +498,152 @@ describe('a prompt create or update lands in the location the call names', () =>
     expect(written).not.toContain('the original description');
   });
 
+  /**
+   * A refused copy serves nothing, so for the forecast its location does not hold the prompt: it is
+   * never named as where the prompt is served, and an update that names it is that file's repair,
+   * with the outcome a repair of a refused file in the default folder has.
+   */
+  it('an unnamed update from the project, with a refused copy in the profile, is refused naming the bundled folder as where the prompt is served', async () => {
+    await mkdir(projectPrompts(), { recursive: true });
+    await writePromptAt(profilePrompts(), 'PROFILE', 'Profile Prompt');
+    await writeFile(path.join(promptDirUnder(profilePrompts()), 'prompt.yaml'), UNPARSEABLE);
+    await start();
+    expect(convertedPrompts.find((prompt) => prompt.id === PROMPT_ID)?.sourceRoot).toBe(
+      bundledPrompts()
+    );
+    expect(dependencies.quarantine?.byId(PROMPT_ID)).toHaveLength(1);
+    const before = everyLocation();
+    const rowsBefore = await versionCount();
+
+    const response = await update({ description: 'meant for every project' });
+
+    expect(response.isError).toBe(true);
+    expect(firstLine(response)).toBe(
+      `"${PROMPT_ID}" is served from ${bundledPrompts()} today. This call names no location, so ` +
+        `it would copy it into ${projectPrompts()} (the default write folder here), and that ` +
+        `copy would be what this project serves from then on. Nothing was written. To proceed ` +
+        `the call must name one location: name the default location to make the copy at ` +
+        `${projectPrompts()} on purpose, or name another location to change or create the copy ` +
+        `there. The locations you may name:`
+    );
+    expect(textOf(response)).toContain(
+      `- profile (${profilePrompts()}): does not hold "${PROMPT_ID}"`
+    );
+    expect(textOf(response)).not.toContain(`served from ${profilePrompts()}`);
+    expect(everyLocation()).toEqual(before);
+    expect(await versionCount()).toBe(rowsBefore);
+  });
+
+  /**
+   * The repair of a refused copy has one outcome wherever the file is: the default folder with
+   * nothing else serving the prompt, or a named location whose prompt the bundle serves.
+   */
+  describe.each([
+    ['the default folder, the prompt served from nowhere else', 'default'],
+    ['the profile, named, the prompt served from the bundle', 'profile'],
+  ])('the repair of a refused copy in %s', (_label, at) => {
+    const targetRoot = (): string => (at === 'default' ? projectPrompts() : profilePrompts());
+    const targetYaml = (): string => path.join(promptDirUnder(targetRoot()), 'prompt.yaml');
+    const named = at === 'default' ? {} : { location: at };
+
+    beforeEach(async () => {
+      await mkdir(projectPrompts(), { recursive: true });
+      if (at === 'default') await rm(bundledPrompts(), { recursive: true, force: true });
+      await writePromptAt(targetRoot(), 'TARGET', 'Target Prompt');
+      await writeFile(targetYaml(), UNPARSEABLE);
+    });
+
+    it('refuses a partial body whole, naming the quarantined file, writing nothing', async () => {
+      await start();
+      const before = everyLocation();
+      const rowsBefore = await versionCount();
+
+      const response = await update({ description: 'partial', ...named });
+
+      expect(response.isError).toBe(true);
+      const text = textOf(response);
+      expect(
+        text.startsWith('❌ **Prompt update blocked** — the resulting prompt is invalid:')
+      ).toBe(true);
+      expect(text).toContain(
+        `🚧 \`${PROMPT_ID}\` is quarantined — the file at \`${targetYaml()}\``
+      );
+      expect(text).toContain('a repair has to supply the whole prompt');
+      expect(text).not.toMatch(/could not be loaded|is served from/);
+      expect(everyLocation()).toEqual(before);
+      expect(await versionCount()).toBe(rowsBefore);
+    });
+
+    it('repairs the file from a whole body: it loads, one version row, the bundle untouched', async () => {
+      await start();
+      const bundledBefore = contentsUnder(bundledPrompts());
+
+      const response = await update({
+        name: 'Repaired Prompt',
+        description: 'repaired',
+        user_message_template: 'REPAIRED body',
+        ...named,
+      });
+
+      expect(response.isError).toBe(false);
+      if (at !== 'default') {
+        expect(firstLine(response)).toBe(
+          `"${PROMPT_ID}" is edited in place at ${profilePrompts()}.`
+        );
+      } else {
+        expect(firstLine(response)).toBe(`✅ **Prompt Updated**: Repaired Prompt (${PROMPT_ID})`);
+      }
+      expect(textOf(response)).toContain(
+        `🩹 **Repaired**: \`${targetYaml()}\` now loads and its quarantine record is cleared.`
+      );
+      expect(
+        parseYamlOrThrow<Record<string, unknown>>(readFileSync(targetYaml(), 'utf8'))
+      ).toMatchObject({ name: 'Repaired Prompt', description: 'repaired' });
+      expect(dependencies.quarantine?.byId(PROMPT_ID)).toEqual([]);
+      expect(contentsUnder(bundledPrompts())).toEqual(bundledBefore);
+      expect(filesUnder(at === 'default' ? profilePrompts() : projectPrompts())).toEqual([]);
+      // A prompt repair records no version row on this branch: its update records one only over
+      // a loaded prior state (`beforeContent`), and a refused copy has none.
+      expect(await versionCount()).toBe(0);
+    });
+  });
+
+  it('with nothing serving the prompt and a refused copy in a listed folder, an unnamed whole-body update writes the project and leaves that copy untouched', async () => {
+    await mkdir(projectPrompts(), { recursive: true });
+    await rm(bundledPrompts(), { recursive: true, force: true });
+    await writePromptAt(listedPrompts(), 'LISTED', 'Listed Prompt');
+    const refusedYaml = path.join(promptDirUnder(listedPrompts()), 'prompt.yaml');
+    await writeFile(refusedYaml, UNPARSEABLE);
+    await start();
+    const listedBefore = contentsUnder(listedPrompts());
+
+    const response = await update({
+      name: 'Project Prompt',
+      description: 'written in the project',
+      user_message_template: 'PROJECT body',
+    });
+
+    expect(response.isError).toBe(false);
+    // Nothing serves the prompt and the refused copy holds nothing, so the write is a plain create
+    // in the default folder, which an unnamed call does not lead with a forecast for.
+    expect(firstLine(response)).toBe(`✅ **Prompt Updated**: Project Prompt (${PROMPT_ID})`);
+    expect(textOf(response)).toContain(
+      `🚧 **The refused file was in another root and was not touched.** This repair wrote your ` +
+        `copy under \`${projectPrompts()}\`; \`${refusedYaml}\` stays quarantined.`
+    );
+    const written = promptDirUnder(projectPrompts());
+    expect(lastLine(response)).toBe(`saved: ${path.join(written, 'prompt.yaml')}`);
+    expect(
+      parseYamlOrThrow<Record<string, unknown>>(
+        readFileSync(path.join(written, 'prompt.yaml'), 'utf8')
+      )
+    ).toMatchObject({ name: 'Project Prompt', description: 'written in the project' });
+    expect(contentsUnder(listedPrompts())).toEqual(listedBefore);
+    expect(filesUnder(profilePrompts())).toEqual([]);
+    // As for every prompt repair on this branch: no version row (see the repair cases above).
+    expect(await versionCount()).toBe(0);
+  });
+
   it('refuses an update whose target copy cannot be loaded and was never quarantined, instead of editing the served copy', async () => {
     await mkdir(projectPrompts(), { recursive: true });
     await writePromptAt(projectPrompts(), 'PROJECT');

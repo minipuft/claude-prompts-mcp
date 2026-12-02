@@ -284,6 +284,21 @@ function describeServing(forecast: WriteForecast, action: WriteAction): string |
 export type WriteAction = 'create' | 'update';
 
 /**
+ * How the reply of a repair (the rewrite of a file the loader refused, from what the call sends)
+ * describes its write. A repair copies nothing: it edits the refused file in place when that file
+ * is in the target folder (`refusedRoot`), and otherwise creates the id there. Returns `location`
+ * with its forecast saying so, and the action to describe it as.
+ */
+export function repairLead<L extends { forecast: WriteForecast }>(
+  location: L,
+  refusedRoot: string
+): { location: L; action: WriteAction } {
+  const inPlace = path.resolve(refusedRoot) === path.resolve(location.forecast.root);
+  const forecast = { ...location.forecast, editsInPlace: inPlace, forksFrom: null };
+  return { location: { ...location, forecast }, action: inPlace ? 'update' : 'create' };
+}
+
+/**
  * One or two plain sentences an MCP caller reads before deciding to write: in-place edit, create, or
  * copy (`copyVerb`, default `copied`) from the location that serves the id today, whether the new
  * copy is served afterwards, and whether the folder is created. Every location is named by its

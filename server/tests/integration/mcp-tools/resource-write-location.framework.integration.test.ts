@@ -244,7 +244,7 @@ describe('a framework create or update lands in the location the call names', ()
   /** The call's resolved location, read off the same listing the processor reads. */
   function locationOf(id: string, requested: string | undefined) {
     const location = resolveCallLocation({
-      ...frameworkLocationSource(configManager),
+      ...frameworkLocationSource(configManager, frameworkManager.getQuarantine()),
       id,
       requested,
     });
@@ -618,6 +618,98 @@ describe('a framework create or update lands in the location the call names', ()
     expect((await versions.loadHistory('framework', 'broken_fw'))?.versions[0]?.description).toBe(
       `Repair of quarantined framework via resource_manager (location: profile, ${profileFrameworks()})`
     );
+  });
+
+  /**
+   * The copy held at the call's location, when the framework is served from another one, has three
+   * outcomes, as a prompt's and a gate's do: it loads and the update edits it (the case above), the
+   * server quarantined it and the update is that file's repair, or it cannot be loaded and has no
+   * quarantine record and the update is refused with nothing written.
+   */
+  describe('a target copy the loader refuses, the framework served from the project', () => {
+    const REFUSED = `id: ${FRAMEWORK_ID}\nname: Broken\n`;
+    const targetYaml = (): string =>
+      path.join(frameworkDirUnder(profileFrameworks()), 'framework.yaml');
+
+    beforeEach(async () => {
+      await mkdir(projectFrameworks(), { recursive: true });
+      await writeFrameworkAt(projectFrameworks(), 'PROJECT', 'Project Framework');
+      await writeFrameworkAt(profileFrameworks(), 'PROFILE', 'Profile Framework');
+    });
+
+    it('a whole-body update naming the location repairs that file, edited in place, with nothing of the served copy', async () => {
+      await writeFile(targetYaml(), REFUSED);
+      await start();
+      expect(frameworkManager.getQuarantine().byId(FRAMEWORK_ID)).toHaveLength(1);
+      const projectBefore = contentsUnder(projectFrameworks());
+
+      const response = await update({
+        name: 'Repaired Framework',
+        system_prompt_guidance: 'think in repaired steps',
+        phases: [{ id: 'plan', name: 'Plan', description: 'Lay out the steps' }],
+        framework_gates: [PLAN_GATE],
+        location: 'profile',
+      });
+
+      expect(response.isError).toBe(false);
+      expect(firstLine(response)).toBe(
+        `"${FRAMEWORK_ID}" is edited in place at ${profileFrameworks()}. The write lands, but ` +
+          `this project keeps serving the copy at ${projectFrameworks()}, which ranks above ` +
+          `${profileFrameworks()}.`
+      );
+      expect(textOf(response)).toContain(
+        `Repair written for quarantined framework '${FRAMEWORK_ID}'`
+      );
+      expect(textOf(response)).not.toContain('corrupted');
+      expect(yamlAt(targetYaml())).toMatchObject({ name: 'Repaired Framework' });
+      expect(readFileSync(targetYaml(), 'utf8')).not.toMatch(/PROJECT|Project Framework/);
+      expect(contentsUnder(projectFrameworks())).toEqual(projectBefore);
+      expect(
+        (await versions.loadHistory('framework', FRAMEWORK_ID))?.versions[0]?.description
+      ).toBe(
+        `Repair of quarantined framework via resource_manager (location: profile, ${profileFrameworks()})`
+      );
+    });
+
+    it('a partial update naming the location is the repair, refused whole, writing nothing', async () => {
+      await writeFile(targetYaml(), REFUSED);
+      await start();
+      const before = everyLocation();
+      const rowsBefore = await versionCount();
+
+      const response = await update({ description: 'profile only', location: 'profile' });
+
+      expect(response.isError).toBe(true);
+      expect(textOf(response)).toContain(
+        `Framework '${FRAMEWORK_ID}' is quarantined — the file at ${targetYaml()}`
+      );
+      expect(textOf(response)).toContain('Missing: name.');
+      expect(textOf(response)).not.toMatch(/corrupted|could not be loaded/);
+      expect(everyLocation()).toEqual(before);
+      expect(await versionCount()).toBe(rowsBefore);
+    });
+
+    it('refuses an update whose target copy cannot be loaded and was never quarantined, writing nothing', async () => {
+      await start();
+      // Broken after the server loaded it, so the server holds no quarantine record of the file.
+      await writeFile(targetYaml(), REFUSED);
+      const before = everyLocation();
+      const rowsBefore = await versionCount();
+
+      const response = await update({ description: 'profile only', location: 'profile' });
+
+      expect(response.isError).toBe(true);
+      const text = textOf(response);
+      expect(text).toContain(`Framework "${FRAMEWORK_ID}" was not updated.`);
+      expect(text).toContain(`held at ${profileFrameworks()} could not be loaded`);
+      expect(text).toContain("the loader's reason:");
+      expect(text).toContain(
+        `repair the copy at ${profileFrameworks()} by hand, or name a different location.`
+      );
+      expect(text).not.toMatch(/updated successfully|corrupted|saved:/);
+      expect(everyLocation()).toEqual(before);
+      expect(await versionCount()).toBe(rowsBefore);
+    });
   });
 
   it('refuses a create of an id another location already serves, writing nothing', async () => {
