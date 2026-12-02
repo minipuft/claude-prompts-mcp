@@ -16,7 +16,11 @@ import {
   DESTRUCTIVE_ACTIONS,
   HANDLER_OWNED_CONFIRMATION,
 } from './types.js';
-import { describePreviewRefusal, resolveDispatchAction } from '../../shared/preview-action.js';
+import {
+  describePreviewRefusal,
+  PREVIEWABLE_ACTIONS,
+  resolveDispatchAction,
+} from '../../shared/preview-action.js';
 
 import type { ResourceType } from '#modules/versioning/types.js';
 import type { Logger, ToolResponse } from '#shared/types/index.js';
@@ -59,7 +63,7 @@ function copyGateReviewMetadata(args: ResourceManagerInput, gateArgs: GateManage
 /**
  * Why this request may not carry `location`, or `null` when it may.
  *
- * `location` names the folder a create, update or delete acts on. On any other action it would be
+ * `location` names the folder a create or update acts on. On any other action it would be
  * accepted and read by nothing, so it is refused rather than ignored. A preview carries it when
  * the action it previews does.
  */
@@ -71,10 +75,13 @@ function describeLocationRefusal(args: ResourceManagerInput): string | null {
     args.action === 'preview'
       ? `preview with preview_action '${String(args.preview_action)}'`
       : args.action;
+  const previewable = PREVIEWABLE_ACTIONS.filter((action) => LOCATION_ACTIONS.has(action))
+    .map((action) => `'${action}'`)
+    .join(' or ');
   return (
     `'location' is not read by '${sentAs}' — it is valid on ${[...LOCATION_ACTIONS].join(', ')}, ` +
-    `and on preview with preview_action 'update' or 'delete'.\n\n` +
-    `It names the folder a create, update or delete acts on, and '${sentAs}' acts on none. ` +
+    `and on preview with preview_action ${previewable}.\n\n` +
+    `It names the folder a create or update acts on, and '${sentAs}' acts on none. ` +
     `Drop it from this call.`
   );
 }

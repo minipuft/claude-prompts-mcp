@@ -541,7 +541,7 @@ export const resourceManagerInputSchema = z
      */
     source_workspace: z.string().min(1).optional().describe(describe('source_workspace')),
     /**
-     * Which listed location a `create`, `update` or `delete` acts on: a location word or the
+     * Which listed location a `create` or `update` acts on: a location word or the
      * absolute path of a listed folder. `chooseWriteLocation` (`resource-write-location.ts`) owns
      * which values resolve; the router refuses it on every other action.
      */

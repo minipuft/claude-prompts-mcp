@@ -102,7 +102,7 @@ export interface GateManagerInput {
   /** Workspace whose version history to READ. Honoured by `history`/`compare`; the router
    * refuses it on `rollback`. */
   source_workspace?: string;
-  /** The location a `create`, `update` or `delete` acts on, as the caller named it. */
+  /** The location a `create` or `update` acts on, as the caller named it. */
   location?: string;
   reason?: string;
   /** Skip automatic version saving for this update */

@@ -877,9 +877,9 @@ describe('ResourceManagerRouter', () => {
   });
 
   /**
-   * `location` names the folder a create, update or delete acts on. On any other action nothing
-   * reads it, so it is refused by name rather than accepted and ignored; on the three it reaches
-   * each handler under its own name, value untouched.
+   * `location` names the folder a create or update acts on. On any other action nothing reads it
+   * (a delete naming a location is a later tier's), so it is refused by name rather than accepted
+   * and ignored; on the two it reaches each handler under its own name, value untouched.
    */
   describe('location action scope and pass-through', () => {
     const handlerFor = (
@@ -896,7 +896,9 @@ describe('ResourceManagerRouter', () => {
 
     test.each(
       RESOURCE_TYPES.flatMap((resourceType) =>
-        (['list', 'inspect', 'history'] as const).map((action) => [resourceType, action] as const)
+        (['list', 'inspect', 'history', 'delete'] as const).map(
+          (action) => [resourceType, action] as const
+        )
       )
     )('refuses location on %s %s and never dispatches', async (resourceType, action) => {
       const response = await router.handleAction(
@@ -904,6 +906,7 @@ describe('ResourceManagerRouter', () => {
           resource_type: resourceType,
           action,
           ...(action === 'list' ? {} : { id: 'target' }),
+          ...(action === 'delete' ? { confirm: true } : {}),
           location: 'project',
         } as ResourceManagerInput,
         {}
@@ -913,13 +916,13 @@ describe('ResourceManagerRouter', () => {
       const text = response.content[0]!.text;
       expect(text).toContain("'location'");
       expect(text).toContain(`'${action}'`);
-      expect(text).toContain('valid on create, update, delete');
+      expect(text).toContain('valid on create, update, and on preview');
       expect(handlerFor(resourceType)).not.toHaveBeenCalled();
     });
 
     test.each(
       RESOURCE_TYPES.flatMap((resourceType) =>
-        (['create', 'update', 'delete'] as const).map((action) => [resourceType, action] as const)
+        (['create', 'update'] as const).map((action) => [resourceType, action] as const)
       )
     )('forwards location unchanged to the %s handler on %s', async (resourceType, action) => {
       const location = '/home/someone/shared-resources';
@@ -928,7 +931,6 @@ describe('ResourceManagerRouter', () => {
           resource_type: resourceType,
           action,
           id: 'target',
-          ...(action === 'delete' ? { confirm: true } : {}),
           location,
         } as ResourceManagerInput,
         {}
@@ -941,51 +943,56 @@ describe('ResourceManagerRouter', () => {
       );
     });
 
-    test.each(['prompt', 'gate', 'framework'] as const)(
-      'refuses location on %s preview of a rollback',
-      async (resourceType) => {
-        const response = await router.handleAction(
-          {
-            resource_type: resourceType,
-            action: 'preview',
-            preview_action: 'rollback',
-            id: 'target',
-            version: 1,
-            location: 'profile',
-          } as ResourceManagerInput,
-          {}
-        );
-
-        expect(response.isError).toBe(true);
-        const text = response.content[0]!.text;
-        expect(text).toContain("'location'");
-        expect(text).toContain("preview with preview_action 'rollback'");
-        expect(handlerFor(resourceType)).not.toHaveBeenCalled();
-      }
-    );
-
-    // The control for the refusal above: a preview of an action that reads `location` carries it.
-    test.each([
-      ['prompt', 'update'],
-      ['gate', 'delete'],
-    ] as const)('forwards location on %s preview of %s', async (resourceType, previewAction) => {
+    test.each(
+      (['prompt', 'gate', 'framework'] as const).flatMap((resourceType) =>
+        (['rollback', 'delete'] as const).map(
+          (previewAction) => [resourceType, previewAction] as const
+        )
+      )
+    )('refuses location on %s preview of %s', async (resourceType, previewAction) => {
       const response = await router.handleAction(
         {
           resource_type: resourceType,
           action: 'preview',
           preview_action: previewAction,
           id: 'target',
+          ...(previewAction === 'rollback' ? { version: 1 } : {}),
           location: 'profile',
         } as ResourceManagerInput,
         {}
       );
 
-      expect(response.isError).toBe(false);
-      expect(handlerFor(resourceType)).toHaveBeenCalledWith(
-        expect.objectContaining({ action: 'preview', location: 'profile' }),
-        {}
-      );
+      expect(response.isError).toBe(true);
+      const text = response.content[0]!.text;
+      expect(text).toContain("'location'");
+      expect(text).toContain(`preview with preview_action '${previewAction}'`);
+      expect(text).toContain("on preview with preview_action 'update'.");
+      expect(handlerFor(resourceType)).not.toHaveBeenCalled();
     });
+
+    // The control for the refusal above: a preview of an action that reads `location` carries it.
+    // Only a prompt previews an update; the other types preview delete and rollback alone.
+    test.each([['prompt', 'update']] as const)(
+      'forwards location on %s preview of %s',
+      async (resourceType, previewAction) => {
+        const response = await router.handleAction(
+          {
+            resource_type: resourceType,
+            action: 'preview',
+            preview_action: previewAction,
+            id: 'target',
+            location: 'profile',
+          } as ResourceManagerInput,
+          {}
+        );
+
+        expect(response.isError).toBe(false);
+        expect(handlerFor(resourceType)).toHaveBeenCalledWith(
+          expect.objectContaining({ action: 'preview', location: 'profile' }),
+          {}
+        );
+      }
+    );
   });
 
   describe('error handling', () => {

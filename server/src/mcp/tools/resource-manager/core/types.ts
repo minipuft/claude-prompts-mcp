@@ -103,11 +103,7 @@ export const CROSS_WORKSPACE_READ_ACTIONS: ReadonlySet<ResourceAction> = new Set
  * dispatch action. Every other action reads no location, so the router refuses it rather than
  * ignoring it. Read as `ReadonlySet<string>` because that dispatch action is a plain string.
  */
-export const LOCATION_ACTIONS: ReadonlySet<string> = new Set<ResourceAction>([
-  'create',
-  'update',
-  'delete',
-]);
+export const LOCATION_ACTIONS: ReadonlySet<string> = new Set<ResourceAction>(['create', 'update']);
 
 export const PROMPT_ONLY_ACTIONS: ResourceAction[] = ['analyze_type', 'analyze_gates', 'guide'];
 /**
