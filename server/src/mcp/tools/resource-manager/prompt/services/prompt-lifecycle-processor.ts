@@ -333,27 +333,32 @@ export class PromptLifecycleProcessor {
     // reason `requestedId` does not already cover.
     const requestedId = String(args.id);
     const requestedLocation = (args as PromptResourceInput).location;
+    // An id nothing serves is repaired or unknown, never copied: resolved as the framework repair
+    // is. A repair's forecast says "edited in place" or "created", never "copied".
+    const action = servedPrompt === undefined ? 'create' : 'update';
     const written = resolvePromptWriteLocation(
       this.context,
       requestedId,
       requestedLocation,
-      'update'
+      action
     );
     if (!written.ok) return written.refusal;
     const { location } = written;
-    // An update edits the TARGET's copy; one that cannot be loaded refuses the call.
+    const leadAction = action === 'create' && !location.forecast.editsInPlace ? 'create' : 'update';
+    // An update edits the TARGET's copy, or repairs it when the server refused it.
     const base = await resolvePromptUpdateBase(
       location,
       servedPrompt,
       requestedId,
-      this.context.dependencies.logger
+      this.context.dependencies
     );
     if (!base.ok) return base.refusal;
     const currentPrompt = base.prompt;
     const repairTarget =
-      currentPrompt === undefined
+      base.repairTarget ??
+      (currentPrompt === undefined
         ? this.resolveRepairTarget(requestedId, location.root)
-        : undefined;
+        : undefined);
 
     // P4.59 — an id that is neither loaded nor quarantined is refused HERE, before any patch or
     // diagnosis logic runs. Without this, `updatePrompt` fell through to the same path a repair
@@ -725,7 +730,7 @@ export class PromptLifecycleProcessor {
     if (isPreviewRequest(args)) {
       const { preExisting } = diagnosis;
       const preview = this.renderPreview(promptData, diffResult, patchedFields, preExisting);
-      return leadWithForecast(preview, location, requestedId, 'update');
+      return leadWithForecast(preview, location, requestedId, leadAction);
     }
 
     // `recordEditResult` throws on persistence failure (P7-D2, OQ-P7-6), and the update ABORTS on
@@ -882,7 +887,7 @@ export class PromptLifecycleProcessor {
       },
       result
     );
-    return leadWithForecast(outcome, location, requestedId, 'update');
+    return leadWithForecast(outcome, location, requestedId, leadAction);
   }
 
   async deletePrompt(args: any): Promise<ToolResponse> {

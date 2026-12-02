@@ -4,7 +4,7 @@
  * `mcp/tools/shared/call-location.ts`, which owns everything that is not about categories (the
  * refusal, the reply's forecast line, the version row's description).
  *
- * {@link categoryLocationSource} names the category type's location list, default write folder
+ * `categoryLocationSource` names the category type's location list, default write folder
  * and holds probe; {@link resolveCategoryWriteLocation} resolves one call through it;
  * {@link readDeclarationToEdit} reads the declaration an update starts from; and
  * {@link carriedDeclarationKeys} carries the keys the writer preserves across a copy.
@@ -33,7 +33,7 @@ import type { CategoryCreationData } from '../core/types.js';
 import { resolveContainedPath } from '#shared/utils/path-containment.js';
 
 /** The category type's location list, default write folder and holds probe. */
-export function categoryLocationSource(configManager: ConfigManager): WriteLocationSource {
+function categoryLocationSource(configManager: ConfigManager): WriteLocationSource {
   return {
     listing: configManager.getResourceLocations('prompts'),
     defaultRoot: configManager.getResolvedPromptsDirectory(),

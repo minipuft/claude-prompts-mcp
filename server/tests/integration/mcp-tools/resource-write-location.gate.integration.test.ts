@@ -23,6 +23,10 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import {
+  GATE_YAML_PROJECTED_KEYS,
+  PRESERVED_GATE_YAML_KEYS,
+} from '../../../src/engine/gates/core/gate-yaml-keys.js';
 import { createGateManager } from '../../../src/engine/gates/gate-manager.js';
 import { ConfigLoader } from '../../../src/infra/config/index.js';
 import { SqliteEngine } from '../../../src/infra/database/index.js';
@@ -40,7 +44,7 @@ import {
 } from '../../../src/runtime/resource-roots.js';
 import { setResourceChangeLog } from '../../../src/shared/core/resource-change-log.js';
 import { describeForecast } from '../../../src/shared/utils/resource-write-location.js';
-import { parseYamlOrThrow } from '../../../src/shared/utils/yaml/yaml-parser.js';
+import { parseYamlOrThrow, serializeYaml } from '../../../src/shared/utils/yaml/yaml-parser.js';
 import { withResourceLocations } from '../../helpers/resource-locations.js';
 import { testScratchPath } from '../../helpers/scratch-path.js';
 
@@ -112,6 +116,29 @@ async function writeGateAt(
   await writeFile(path.join(dir, 'guidance.md'), `${marker} guidance\n`);
   return dir;
 }
+
+/**
+ * A gate that declares a non-default value for EVERY key the gate schema declares (bar `guidance`,
+ * which lives in `guidance.md`), so a re-created copy that drops or defaults any of them shows.
+ */
+const EVERY_KEY_GATE: Record<string, unknown> = {
+  id: GATE_ID,
+  name: 'Every Key Gate',
+  type: 'validation',
+  description: 'the original description',
+  guidanceFile: 'guidance.md',
+  subject: 'code-quality',
+  severity: 'high',
+  enforcementMode: 'advisory',
+  gate_type: 'category',
+  pass_criteria: [{ type: 'inline_guidance', text: 'BUNDLED reminder' }],
+  retry_config: { max_attempts: 4, improvement_hints: false, preserve_context: false },
+  activation: { prompt_categories: ['shelf'], explicit_request: true },
+  calibration_suite_id: 'suite-7',
+  evaluation: { mode: 'judge', model: 'haiku', strict: false },
+  blockResponseOnFail: true,
+  examples: [{ file: 'examples/pass.md', expect: 'pass' }],
+};
 
 describe('a gate create or update lands in the location the call names', () => {
   let scratch: string;
@@ -559,5 +586,138 @@ describe('a gate create or update lands in the location the call names', () => {
     expect((await versions.loadHistory('gate', 'plain-note'))?.versions[0]?.description).toBe(
       'Created via resource_manager'
     );
+  });
+
+  it('re-creates gate.yaml with every served setting the call did not send, key by key', async () => {
+    // Every schema-declared key bar `guidance`: the projected keys plus the preserved ones, which
+    // `gate-yaml-keys.ts` derives from the schema walk. The fixture must cover them all, so a key
+    // added to the schema fails here until the fixture declares it and a re-created copy carries it.
+    const declared: string[] = [...GATE_YAML_PROJECTED_KEYS, ...PRESERVED_GATE_YAML_KEYS];
+    expect(Object.keys(EVERY_KEY_GATE).sort()).toEqual([...declared].sort());
+    const servedDir = gateDirUnder(bundledGates());
+    await writeFile(path.join(servedDir, 'gate.yaml'), serializeYaml(EVERY_KEY_GATE));
+    await mkdir(path.join(servedDir, 'examples'), { recursive: true });
+    await writeFile(path.join(servedDir, 'examples', 'pass.md'), 'A passing reply.\n');
+    await mkdir(projectGates(), { recursive: true });
+    await start();
+    const bundledBefore = contentsUnder(bundledGates());
+
+    const response = await update({ description: 'the project description', location: 'project' });
+
+    expect(response.isError).toBe(false);
+    const served = yamlOf(path.join(servedDir, 'gate.yaml'));
+    const recreated = yamlOf(path.join(gateDirUnder(projectGates()), 'gate.yaml'));
+    // `examples` is the one key left out: its files are not re-created, and the loader refuses a
+    // gate whose example file is missing (`NOT_RE_CREATED_KEYS` in gate-write-location.ts).
+    const { examples: _examples, ...carried } = served;
+    for (const key of declared) {
+      const expected =
+        key === 'description' ? 'the project description' : (carried[key] as unknown);
+      expect({ key, value: recreated[key] }).toEqual({ key, value: expected });
+    }
+    expect(recreated).toEqual({ ...carried, description: 'the project description' });
+    // The re-created copy loads and is what is served, with no refused file beside it.
+    const inspected = textOf(await call({ action: 'inspect', id: GATE_ID }));
+    expect(inspected).toContain('the project description');
+    expect(inspected).not.toContain('failed to load');
+    expect(contentsUnder(bundledGates())).toEqual(bundledBefore);
+  });
+
+  /**
+   * An update that names (or defaults to) a location holding a refused `gate.yaml` is the repair of
+   * that file, whichever location it is in: it starts from nothing, so a partial body is refused
+   * with the quarantine named and the missing fields listed, and nothing is written.
+   */
+  it.each([
+    ['the default folder, the id served from nowhere else', 'default'],
+    ['a named location, the id served from the project', 'profile'],
+  ])(
+    'a partial update of a refused gate.yaml in %s is the repair, refused whole',
+    async (_label, at) => {
+      await mkdir(projectGates(), { recursive: true });
+      await writeGateAt(projectGates(), 'PROJECT');
+      const targetRoot = at === 'default' ? projectGates() : profileGates();
+      if (at === 'default') await rm(bundledGates(), { recursive: true, force: true });
+      else await writeGateAt(profileGates(), 'PROFILE');
+      const targetYaml = path.join(gateDirUnder(targetRoot), 'gate.yaml');
+      await writeFile(targetYaml, `id: ${GATE_ID}\nname: [unclosed\n`);
+      await start();
+      const before = everyLocation();
+      const rowsBefore = await versionCount();
+
+      const response = await update({
+        description: 'profile only',
+        ...(at === 'default' ? {} : { location: at }),
+      });
+
+      expect(response.isError).toBe(true);
+      const text = textOf(response);
+      expect(text).toContain(`Gate '${GATE_ID}' is quarantined — the file at ${targetYaml}`);
+      expect(text).toContain('Missing: name, guidance.');
+      expect(text).not.toContain('could not be loaded');
+      expect(text).not.toContain('PROJECT');
+      expect(everyLocation()).toEqual(before);
+      expect(await versionCount()).toBe(rowsBefore);
+    }
+  );
+
+  it('a whole-body update naming a location that holds a refused gate.yaml repairs that file, with nothing of the served copy', async () => {
+    await mkdir(projectGates(), { recursive: true });
+    await writeGateAt(projectGates(), 'PROJECT', { name: 'Project Gate', severity: 'critical' });
+    await writeGateAt(profileGates(), 'PROFILE');
+    const target = gateDirUnder(profileGates());
+    await writeFile(path.join(target, 'gate.yaml'), `id: ${GATE_ID}\nname: [unclosed\n`);
+    await start();
+    const projectBefore = contentsUnder(projectGates());
+    const bundledBefore = contentsUnder(bundledGates());
+
+    const response = await update({
+      name: 'Repaired Gate',
+      description: 'repaired in the profile',
+      guidance: 'Repaired guidance',
+      location: 'profile',
+    });
+
+    expect(response.isError).toBe(false);
+    expect(firstLine(response)).toBe(expectedForecast(GATE_ID, 'profile'));
+    expect(textOf(response)).toContain(`Repair written for quarantined gate '${GATE_ID}'`);
+    expect(yamlOf(path.join(target, 'gate.yaml'))).toMatchObject({
+      name: 'Repaired Gate',
+      description: 'repaired in the profile',
+    });
+    expect(contentsUnder(projectGates())).toEqual(projectBefore);
+    expect(contentsUnder(bundledGates())).toEqual(bundledBefore);
+    const written = Object.values(contentsUnder(target)).join('\n');
+    expect(written).not.toMatch(/PROJECT|Project Gate|critical/);
+    expect((await versions.loadHistory('gate', GATE_ID))?.versions[0]?.description).toBe(
+      `Repair of quarantined gate via resource_manager (location: profile, ${profileGates()})`
+    );
+  });
+
+  it('refuses an update whose target gate.yaml cannot be loaded and was never quarantined, writing nothing', async () => {
+    await mkdir(projectGates(), { recursive: true });
+    await writeGateAt(projectGates(), 'PROJECT');
+    await writeGateAt(profileGates(), 'PROFILE');
+    await start();
+    // Broken after the server loaded it, so the server holds no quarantine record of the file.
+    const targetYaml = path.join(gateDirUnder(profileGates()), 'gate.yaml');
+    await writeFile(targetYaml, `id: ${GATE_ID}\nname: [unclosed\n`);
+    const before = everyLocation();
+    const rowsBefore = await versionCount();
+
+    const response = await update({ description: 'profile only', location: 'profile' });
+
+    expect(response.isError).toBe(true);
+    const text = textOf(response);
+    expect(text).toContain(`Gate "${GATE_ID}" was not updated.`);
+    expect(text).toContain(`held at ${profileGates()} could not be loaded`);
+    expect(text).toContain("the loader's reason:");
+    expect(text).toContain(`The file it refused: ${targetYaml}.`);
+    expect(text).toContain(
+      `repair the copy at ${profileGates()} by hand, or name a different location.`
+    );
+    expect(text).not.toMatch(/updated successfully|saved:/);
+    expect(everyLocation()).toEqual(before);
+    expect(await versionCount()).toBe(rowsBefore);
   });
 });

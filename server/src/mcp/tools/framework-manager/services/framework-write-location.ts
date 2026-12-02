@@ -15,6 +15,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
+  locationRowSuffix,
   resolveWriteLocation,
   type ResolvedLocation,
   type WriteLocationOutcome,
@@ -89,8 +90,5 @@ export function describeRegistration(registered: boolean, location: ResolvedLoca
 
 /** The version row description of a repair of a quarantined framework, naming a named location. */
 export function repairRowDescription(location: ResolvedLocation): string {
-  const description = 'Repair of quarantined framework via resource_manager';
-  return location.named
-    ? `${description} (location: ${location.kind}, ${location.root})`
-    : description;
+  return `Repair of quarantined framework via resource_manager${locationRowSuffix(location)}`;
 }

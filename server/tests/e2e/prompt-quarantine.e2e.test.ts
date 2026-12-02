@@ -401,10 +401,16 @@ describe('a prompt that fails to load is quarantined, not lost (P4.9)', () => {
       // (`file-operations.ts:238`), and `validate:resource-path-containment` fails that file the
       // moment the guard is removed. Calling this a containment test would measure a property it
       // does not observe, and would disagree with a correct claim about the guard.
+      //
+      // A WHOLE body, because this is a repair of the refused workspace copy: it starts from
+      // nothing, never from the bundled copy the id is served from, so a partial body is refused
+      // as an invalid prompt before the category is read.
       const result = await server.resource({
         resource_type: 'prompt',
         action: 'update',
         id: BUNDLED_ID,
+        name: 'Escape Attempt',
+        description: 'escape attempt',
         category: '../../ESCAPED',
         user_message_template: 'escape attempt',
       });

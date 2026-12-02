@@ -241,13 +241,30 @@ export function leadWithForecast(
   return { ...response, content: [{ type: 'text', text: lead }, ...rest] };
 }
 
+/** Refuses an update whose target holds a copy the loader cannot load and never quarantined. */
+export function unloadableCopyRefusal(
+  label: 'Prompt' | 'Gate',
+  id: string,
+  root: string,
+  failure: { reason: string | undefined; file: string | undefined }
+): ToolResponse {
+  const why = failure.reason === undefined ? '' : ` (the loader's reason: ${failure.reason})`;
+  const file = failure.file === undefined ? '' : ` The file it refused: ${failure.file}.`;
+  return refusalResponse(
+    `${label} "${id}" was not updated. The copy of it held at ${root} could not be loaded${why}.` +
+      `${file} Nothing was written. This update edits the copy at ${root}, and the project ` +
+      `serves a different copy, so it will not start from the served copy instead. To go on, ` +
+      `repair the copy at ${root} by hand, or name a different location.`
+  );
+}
+
+/** What a version row description ends with: ` (location: <kind>, <root>)` for a named location, else nothing. */
+export function locationRowSuffix(location: ResolvedLocation): string {
+  return location.named ? ` (location: ${location.kind}, ${location.root})` : '';
+}
+
 /** The `resource_manager` version row description for a create or update, naming a named location. */
 export function versionRowDescription(action: WriteAction, location: ResolvedLocation): string {
-  const description =
-    action === 'create'
-      ? createRowDescription('resource_manager')
-      : updateRowDescription('resource_manager');
-  return location.named
-    ? `${description} (location: ${location.kind}, ${location.root})`
-    : description;
+  const row = action === 'create' ? createRowDescription : updateRowDescription;
+  return `${row('resource_manager')}${locationRowSuffix(location)}`;
 }

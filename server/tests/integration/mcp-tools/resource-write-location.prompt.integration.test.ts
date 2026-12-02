@@ -148,6 +148,7 @@ describe('a prompt create or update lands in the location the call names', () =>
   let versions: VersionHistoryService;
   let convertedPrompts: ConvertedPrompt[];
   let lifecycle: PromptLifecycleProcessor;
+  let dependencies: PromptResourceContext['dependencies'];
 
   const projectPrompts = (): string =>
     path.join(project, '.claude-prompts', 'resources', 'prompts');
@@ -172,6 +173,8 @@ describe('a prompt create or update lands in the location the call names', () =>
       configManager
     );
     convertedPrompts = (await reloadPromptData({ configManager, promptManager })).convertedPrompts;
+    // The loader's live quarantine, bound as `PromptResourceHandler.setQuarantine` binds it.
+    dependencies.quarantine = promptManager.getQuarantine();
   }
 
   /** Start the server pieces over the tree as it is now; call after the fixtures are written. */
@@ -205,7 +208,7 @@ describe('a prompt create or update lands in the location the call names', () =>
     });
     versions.setDatabasePort(db);
 
-    const dependencies = { logger, configManager, onRefresh: reload, onRestart: async () => {} };
+    dependencies = { logger, configManager, onRefresh: reload, onRestart: async () => {} };
     lifecycle = new PromptLifecycleProcessor({
       dependencies,
       promptAnalyzer: new PromptAnalyzer(),
@@ -414,13 +417,96 @@ describe('a prompt create or update lands in the location the call names', () =>
     expect(contentsUnder(projectPrompts())).toEqual(projectBefore);
   });
 
-  it('refuses an update whose target copy cannot be loaded, instead of editing the served copy', async () => {
+  /** A `prompt.yaml` the loader refuses (it does not parse), so the server quarantines it. */
+  const UNPARSEABLE = `id: ${PROMPT_ID}\nname: [unclosed\n  description: : :\n`;
+
+  /**
+   * An update that names (or defaults to) a location holding a refused copy is the repair of that
+   * file, whichever location it is in: it starts from nothing, so a partial body is refused as an
+   * invalid prompt with the quarantine named, and nothing is written. Measured 2026-12-02 for the
+   * default folder (the repair path as it stood) and required identical for a named location
+   * whose id is served from another one.
+   */
+  it.each([
+    ['the default folder, the id served from nowhere else', 'default'],
+    ['a named location, the id served from the project', 'profile'],
+  ])(
+    'a partial update of a refused copy in %s is the repair, refused whole',
+    async (_label, at) => {
+      await mkdir(projectPrompts(), { recursive: true });
+      await writePromptAt(projectPrompts(), 'PROJECT');
+      const targetRoot = at === 'default' ? projectPrompts() : profilePrompts();
+      if (at === 'default') await rm(bundledPrompts(), { recursive: true, force: true });
+      else await writePromptAt(profilePrompts(), 'PROFILE', 'Profile Prompt');
+      const targetYaml = path.join(promptDirUnder(targetRoot), 'prompt.yaml');
+      await writeFile(targetYaml, UNPARSEABLE);
+      await start();
+      const before = everyLocation();
+      const rowsBefore = await versionCount();
+
+      const response = await update({
+        description: 'profile only',
+        ...(at === 'default' ? {} : { location: at }),
+      });
+
+      expect(response.isError).toBe(true);
+      const text = textOf(response);
+      expect(
+        text.startsWith('❌ **Prompt update blocked** — the resulting prompt is invalid:')
+      ).toBe(true);
+      expect(text).toContain(`🚧 \`${PROMPT_ID}\` is quarantined — the file at \`${targetYaml}\``);
+      expect(text).toContain('a repair has to supply the whole prompt');
+      expect(text).not.toContain('could not be loaded');
+      expect(text).not.toContain('PROJECT');
+      expect(everyLocation()).toEqual(before);
+      expect(await versionCount()).toBe(rowsBefore);
+    }
+  );
+
+  it('a whole-body update naming a location that holds a refused copy repairs that file, with nothing of the served copy', async () => {
+    await mkdir(projectPrompts(), { recursive: true });
+    await writePromptAt(projectPrompts(), 'PROJECT');
+    await writePromptAt(profilePrompts(), 'PROFILE', 'Profile Prompt');
+    const target = promptDirUnder(profilePrompts());
+    await writeFile(path.join(target, 'prompt.yaml'), UNPARSEABLE);
+    await start();
+    const projectBefore = contentsUnder(projectPrompts());
+    const bundledBefore = contentsUnder(bundledPrompts());
+
+    const response = await update({
+      name: 'Repaired Prompt',
+      description: 'repaired in the profile',
+      user_message_template: 'REPAIRED body',
+      location: 'profile',
+    });
+
+    expect(response.isError).toBe(false);
+    expect(firstLine(response)).toBe(expectedForecast(PROMPT_ID, 'profile'));
+    expect(textOf(response)).toContain('Repaired');
+    const repaired = parseYamlOrThrow<Record<string, unknown>>(
+      readFileSync(path.join(target, 'prompt.yaml'), 'utf8')
+    );
+    expect(repaired).toMatchObject({
+      name: 'Repaired Prompt',
+      description: 'repaired in the profile',
+    });
+    // The served copy is untouched, and none of its content reached the repaired file.
+    expect(contentsUnder(projectPrompts())).toEqual(projectBefore);
+    expect(contentsUnder(bundledPrompts())).toEqual(bundledBefore);
+    const written = Object.values(contentsUnder(target)).join('\n');
+    expect(written).not.toContain('PROJECT');
+    expect(written).not.toContain('the original description');
+  });
+
+  it('refuses an update whose target copy cannot be loaded and was never quarantined, instead of editing the served copy', async () => {
     await mkdir(projectPrompts(), { recursive: true });
     await writePromptAt(projectPrompts(), 'PROJECT');
     await writePromptAt(profilePrompts(), 'PROFILE', 'Profile Prompt');
     const targetYaml = path.join(promptDirUnder(profilePrompts()), 'prompt.yaml');
-    await writeFile(targetYaml, `id: ${PROMPT_ID}\nname: [unclosed\n  description: : :\n`);
+    await writeFile(targetYaml, UNPARSEABLE);
     await start();
+    // A server whose loader holds no record of the file: the refused copy is not a repair target.
+    delete dependencies.quarantine;
     const before = everyLocation();
     const rowsBefore = await versionCount();
 

@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { callerSuppliedGateKeys, ensureTrailingNewline } from './gate-file-writer.js';
 import { gateSnapshotContract } from './gate-snapshot-contract.js';
 import {
+  carriedServedGateKeys,
   gateLeadWithForecast,
   gateToEdit,
   repairRowDescription,
@@ -213,11 +214,15 @@ export class GateLifecycleProcessor {
 
     if (!id) return this.error('Gate ID is required for update action');
 
-    const written = resolveGateWriteLocation(this.ctx.configManager, id, args.location, 'update');
+    // A gate nothing serves is repaired or unknown, never copied: resolved as the framework
+    // repair is, so a refused file elsewhere never reads as "served from" there.
+    const served = this.ctx.gateManager.has(id);
+    const action = served ? 'update' : 'create';
+    const written = resolveGateWriteLocation(this.ctx.configManager, id, args.location, action);
     if (!written.ok) return written.refusal;
     const { location } = written;
 
-    if (!this.ctx.gateManager.has(id)) {
+    if (!served) {
       // The registry has no entry — which is also true of a gate file the loader REFUSED, and that
       // file is the one `resource_manager` is the only sanctioned way to fix. Sending an operator
       // to `create` there is a dead end: `handleCreate` refuses nothing (the registry does not
@@ -236,7 +241,10 @@ export class GateLifecycleProcessor {
       return this.error(`Failed to retrieve gate '${id}'`);
     }
     // The call edits the TARGET location's own copy when it holds one, not the served one.
-    const existingGate = gateToEdit(servedGate, location, id);
+    const base = gateToEdit(servedGate, location, id, this.ctx.gateManager);
+    if (base.kind === 'repair') return this.repairQuarantinedGate(args, base.target, location);
+    if (base.kind === 'refused') return base.refusal;
+    const existingGate = base.gate;
     // Raw on-disk definition (not the normalizing getActivationRules()/getPassCriteria()
     // accessors, which default absent fields to {}/[] — that would fabricate an
     // `activation: {}` or `pass_criteria: []` key on every update that never set one).
@@ -273,6 +281,8 @@ export class GateLifecycleProcessor {
       blockResponseOnFail,
       evaluation: evaluation ?? existingDefinition.evaluation,
     };
+    // A copy re-created where none is held carries every served setting the call did not send.
+    Object.assign(gateData, carriedServedGateKeys(location, existingGate, id, gateData));
 
     // The union of fields THIS call actually supplied, as opposed to `gateData` above — which
     // already carries every field merged with its existing value, so it cannot itself say which
@@ -522,7 +532,9 @@ export class GateLifecycleProcessor {
       result.savedPath,
       result.writtenFiles
     );
-    return gateLeadWithForecast(repaired, location, String(args.id), 'update');
+    // A repair copies nothing: it edits the refused file it holds, or creates the gate.
+    const leadAction = location.forecast.editsInPlace ? 'update' : 'create';
+    return gateLeadWithForecast(repaired, location, String(args.id), leadAction);
   }
 
   /**
