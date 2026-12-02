@@ -7,6 +7,7 @@ from typing import Any
 
 CREATE_FIELDS = (
     "id",
+    "location",
     "name",
     "type",
     "gate_type",

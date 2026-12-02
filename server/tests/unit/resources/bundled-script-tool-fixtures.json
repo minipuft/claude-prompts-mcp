@@ -3,6 +3,7 @@
     "emitsResourceManagerCall": false,
     "input": {
       "id": "probe-framework",
+      "location": "profile",
       "name": "Probe Framework",
       "enabled": false,
       "description": "A framework used only to exercise the builder's output mapping.",
@@ -163,6 +164,7 @@
     "emitsResourceManagerCall": false,
     "input": {
       "id": "probe-gate",
+      "location": "profile",
       "name": "Probe Gate",
       "type": "validation",
       "description": "A gate used only to exercise the builder's output mapping",
@@ -193,6 +195,7 @@
     "emitsResourceManagerCall": true,
     "input": {
       "id": "probe_prompt",
+      "location": "profile",
       "name": "Probe Prompt",
       "category": "examples",
       "description": "A prompt used only to exercise the builder's output mapping",
