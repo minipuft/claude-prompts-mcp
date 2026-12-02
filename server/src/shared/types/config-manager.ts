@@ -18,7 +18,7 @@ import type {
   TransportMode,
 } from './core-config.js';
 import type { InjectionConfig } from './injection.js';
-import type { ResourceLocationEntry } from '../utils/resource-write-location.js';
+import type { ResourceLocationEntry } from './resource-location-report.js';
 
 /**
  * A resource type's location list as `PathResolver` derives it: every folder that serves the

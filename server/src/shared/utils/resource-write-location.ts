@@ -19,19 +19,12 @@
 
 import * as path from 'node:path';
 
-import type { ResourceLocationKind } from '../types/resource-location-report.js';
+import type {
+  ResourceLocationEntry,
+  ResourceLocationKind,
+} from '../types/resource-location-report.js';
 
 export type { ResourceLocationKind } from '../types/resource-location-report.js';
-
-/**
- * One entry of a type's location list as the server reports it (structurally what
- * `PathResolver.getResourceLocations` returns per entry).
- */
-export interface ResourceLocationEntry {
-  path: string;
-  kind: ResourceLocationKind;
-  source: string;
-}
 
 /** An entry plus what one call needs to know about it. The list is ordered HIGHEST precedence first. */
 export interface ResourceLocationView extends ResourceLocationEntry {
