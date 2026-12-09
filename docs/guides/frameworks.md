@@ -8,7 +8,7 @@ Frameworks are reasoning frameworks that the server injects into your prompts. T
 | ----------------------- | --------------------------------------------------- | ------------------------------- |
 | **Unstructured output** | Phase-based reasoning (Context, Analysis, Goals...) | Consistent, reviewable sections |
 | **Skipped thinking**    | Framework gates with validation criteria            | Each phase checked for depth    |
-| **One-size-fits-all**   | 8 built-in + custom creation                        | Match the framework to the task |
+| **One-size-fits-all**   | Built-in and custom frameworks                      | Match the framework to the task |
 
 > [!TIP]
 > **Quick start:** Run `system_control(action: "framework", operation: "switch", framework: "cageerf")` to activate a framework. Every prompt after that receives CAGEERF phase guidance automatically.
@@ -17,14 +17,59 @@ Frameworks are reasoning frameworks that the server injects into your prompts. T
 
 ## Built-in Frameworks
 
-| ID        | Name          | Best For                                 | Phases                                                                   |
-| --------- | ------------- | ---------------------------------------- | ------------------------------------------------------------------------ |
-| `cageerf` | C.A.G.E.E.R.F | General-purpose structured reasoning     | Context, Analysis, Goals, Execution, Evaluation, Refinement              |
-| `react`   | ReACT         | Iterative reasoning + action loops       | Reason, Act, Observe (repeat)                                            |
-| `5w1h`    | 5W1H          | Investigative analysis                   | Who, What, When, Where, Why, How                                         |
-| `scamper` | SCAMPER       | Creative ideation and brainstorming      | Substitute, Combine, Adapt, Modify, Put to other use, Eliminate, Reverse |
-| `focus`   | FOCUS         | Problem-solving with root cause analysis | Find, Organize, Clarify, Understand, Solution                            |
-| `verify`  | V.E.R.I.F.Y   | Resume audit against a documented bio    | Voice, Evidence, Resonance, Inspect, Field isolation, Yield              |
+| ID          | Name                | Best For                                     | Phases                                                                   |
+| ----------- | ------------------- | -------------------------------------------- | ------------------------------------------------------------------------ |
+| `cageerf`   | C.A.G.E.E.R.F       | General-purpose structured reasoning         | Context, Analysis, Goals, Execution, Evaluation, Refinement              |
+| `react`     | ReACT               | Iterative reasoning + action loops           | Reason, Act, Observe (repeat)                                            |
+| `5w1h`      | 5W1H                | Investigative analysis                       | Who, What, When, Where, Why, How                                         |
+| `scamper`   | SCAMPER             | Creative ideation and brainstorming          | Substitute, Combine, Adapt, Modify, Put to other use, Eliminate, Reverse |
+| `focus`     | FOCUS               | Problem-solving with root cause analysis     | Find, Organize, Clarify, Understand, Solution                            |
+| `editorial` | Editorial Direction | Silent demos, storyboards and wordless films | Set the intention, Test the source, Read the cut, Compare a revision     |
+| `verify`    | V.E.R.I.F.Y         | Resume audit against a documented bio        | Voice, Evidence, Resonance, Inspect, Field isolation, Yield              |
+
+### Review a showcase with Editorial Direction
+
+`^EDITORIAL` applies to any prompt. With only the package installed:
+
+```text
+^EDITORIAL >>design_muse challenge:"Plan a silent 30-second demo of creating and reusing one prompt"
+```
+
+The staged calls below use the `>>showcase_story`, `>>showcase_motion` and `>>showcase_review` prompts. They are not in the package; load them from a workspace or project that carries them.
+
+For a staged production, start with the existing demo and its evidence. List the capabilities it shows, including which ones a shorter example leaves out. For each capability, choose a hero beat, a companion demo, or a reason to defer it.
+
+```text
+^EDITORIAL >>showcase_story script_first:true brief:"Draft the silent script for the README showcase." context:"Use the current README hero and its recorded session and server trace as the coverage baseline."
+```
+
+Stop at the script. Each beat has a stable ID, the words the viewer will read, the action they will see, and the evidence for it. Review coverage and wording together. Once the owner selects a revision, pass that script (or a path the client can read) and its chosen beat IDs to motion. Replace the bracketed fields with the actual selection.
+
+```text
+^EDITORIAL >>showcase_motion script_first:true selected_script_revision:"[selected revision]" brief:"Write the movement, edit and transition sheet for the selected beats." context:"[Who selected this revision, script path or text, and chosen beat IDs]."
+```
+
+Use a beat's proposed output interval to teach one idea. For example, let the viewer find Claude's edit and see the server refuse it. Introduce “gate” beside that check, then reuse the word when the repaired version passes. Assign time to locate the subject, read the changed line and register the result. A later silent trial asks “What kept the first edit out of review?” Record the viewer's answer and the cue they point to before adjusting the hold.
+
+At the narrowest delivery width, plan a specimen with the caption type and field color beside the native result, then check consecutive export frames for the caption’s entrance, fully readable hold and release.
+
+Review the motion sheet against those IDs before capturing or rendering the first attempt. The editor records the selection and carries it between calls.
+
+Before committing to a treatment, name what the audience should notice on first glance and what they should understand after playback. Try the hardest beat at the narrowest intended width. If the viewer has to chase fragments of a command across a pan, try a shorter real request, record at the intended width, or narrow the claim before composing the full cut.
+
+```text
+^EDITORIAL >>showcase_story brief:"Plan a silent demo of creating and reusing one prompt."
+^EDITORIAL >>showcase_motion brief:"Stage the save and submission for a 360px embed." context:"Use the storyboard and the original session recording."
+^EDITORIAL >>showcase_review brief:"Show a new user how a failed test changes the next step" context:"Review assets/demos/hero-demo.gif at 720px and 360px."
+```
+
+The reviewer works as a film editor and information designer. In a demo, follow an input through the operation to the first frame that proves the outcome. In a wordless film, follow a gesture or an object across the cut and look for the consequence. A change of material can keep the same object recognizable, as the tiles do in [LCSlates’ mosaic study](https://x.com/LCSlates/status/2102503027340988559).
+
+For a product demo, first compare the same task in the ordinary client. Cover editorial titles and enlarged quotations in place at delivery width. On a quick look at the opening and a decisive beat, locate the user's action and its visible result in the native interface. If only the overlay reveals a required step, mark fidelity `FAILS` and restage it. Missing reference or viewing evidence leaves fidelity `UNPROVEN`.
+
+Record the revision, interval, display width and evidence for editing, motion, hierarchy, pacing and information. Give two results in **Grades**. For the artifact, assess the essential cues named in the brief. Any observed failure among them sends the cut back for revision, even if another cue remains untested. Track secondary defects under their own criteria. For the audience, record the viewer's account and viewing conditions separately. Carry an owner's observed difficulty forward; a first-view comprehension claim needs an unbriefed viewer's unaided account after one normal-speed pass, and a timing claim needs the observed interval. Practice with [four matched 360px frames and the rejected cut's overlay test](../examples/editorial/README.md).
+
+The framework works on its own. Where `>>showcase_review` is loaded, the bare review prompt includes the five criteria; `>>showcase_story` and `>>showcase_motion` are separate prompt resources for the staged calls.
 
 ---
 
