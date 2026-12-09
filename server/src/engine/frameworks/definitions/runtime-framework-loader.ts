@@ -23,7 +23,7 @@ import {
   type FrameworkSchemaValidationResult,
   type PhasesFileYaml,
 } from './framework-schema.js';
-import { isShippedFrameworkId } from './shipped-frameworks.js';
+import { isRequiredFrameworkId } from './shipped-frameworks.js';
 
 import type { FrameworkResourceDefinition } from './framework-definition-types.js';
 
@@ -64,16 +64,13 @@ export interface RuntimeFrameworkLoaderConfig {
    */
   rootsSource?: LoaderRootsSource;
   /**
-   * The package's own frameworks folder, read for the `SHIPPED_FRAMEWORK_IDS` and nothing
+   * The package's own frameworks folder, read for the `REQUIRED_FRAMEWORK_IDS` and nothing
    * else when the lookup order does not hold it.
    *
-   * The six shipped frameworks are run-required — `FrameworkRegistry.loadBuiltInGuides` refuses
-   * startup without each — so they load from the package even when a `paths.resources` list
-   * leaves `"bundled"` out and the lookup order holds no bundle (R3c). Only those six: a further
-   * framework in the bundle is not served from this folder, and a lookup root holding a shipped id
-   * still outranks it. When the lookup order already holds this folder (no list, or a list naming
-   * `"bundled"`), it is read there, at its position, and this setting adds nothing. Unset, the
-   * loader reads only its lookup order.
+   * The registry needs these six guides to start. When `paths.resources` omits `"bundled"`,
+   * the loader still looks here for the required ids (R3c). Lookup roots retain precedence.
+   * When the list includes this folder, its position determines precedence. Without this
+   * setting the loader reads its lookup order alone.
    */
   shippedFrameworksDir?: string;
   /** Enable caching of loaded definitions (default: true) */
@@ -194,7 +191,7 @@ export class RuntimeFrameworkLoader {
     const shippedDir = this.shippedDirOutsideLookup();
     if (shippedDir !== undefined) {
       for (const id of discoverNestedYamlDirectories(shippedDir, 'framework.yaml')) {
-        if (isShippedFrameworkId(id)) idSet.add(id.toLowerCase());
+        if (isRequiredFrameworkId(id)) idSet.add(id.toLowerCase());
       }
     }
 
@@ -340,14 +337,14 @@ export class RuntimeFrameworkLoader {
   }
 
   /**
-   * The roots holding this id, highest precedence first: the lookup order, then — for a shipped id
+   * The roots holding this id, highest precedence first: the lookup order, then — for a required id
    * only — the package's folder when the lookup order does not hold it ({@link
    * RuntimeFrameworkLoaderConfig.shippedFrameworksDir}).
    */
   private entryRootsFor(id: string): string[] {
     const roots = resourceEntryRoots(this.lookupDirs, id, 'framework.yaml');
     const shippedDir = this.shippedDirOutsideLookup();
-    if (shippedDir === undefined || !isShippedFrameworkId(id)) return roots;
+    if (shippedDir === undefined || !isRequiredFrameworkId(id)) return roots;
     return [...roots, ...resourceEntryRoots([shippedDir], id, 'framework.yaml')];
   }
 
