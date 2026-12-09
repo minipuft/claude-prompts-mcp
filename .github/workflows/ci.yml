@@ -491,15 +491,18 @@ jobs:
         timeout-minutes: 5
 
   e2e:
-    name: E2E (Node ${{ matrix.node }})
+    name: E2E (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/2)
     needs: [classify, build]
     if: ${{ needs.classify.outputs.scope == 'full' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      # Same versions as the `test` job, for the same reasons recorded there.
+      # Same versions as the `test` job, for the same reasons recorded there. Each version runs
+      # the suite in two halves split by file size (server/tests/helpers/size-balanced-sequencer.cjs):
+      # unsharded, the e2e step took ~8.5 min and was the longest job in every full run.
       matrix:
         node: ["22.13.0", "24"]
+        shard: [1, 2]
     defaults:
       run:
         working-directory: server
@@ -532,7 +535,7 @@ jobs:
           path: server/dist/
 
       - name: E2E tests
-        run: npm run test:e2e
+        run: npm run test:e2e -- --shard=${{ matrix.shard }}/2
 
   # ============================================================
   # Stage 4: Test aggregator
