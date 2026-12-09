@@ -7,8 +7,8 @@
  * built-in load list and the MCP deletion guard — and both had gone stale against a tree that
  * shipped eight. Measured 2026-09-07: `resources/frameworks/` held `5w1h`, `cageerf`, `focus`,
  * `liquescent`, `radiant`, `react`, `scamper`, `verify`, while both literals named only the first
- * four in load order. The package now ships six — `liquescent` and `radiant` are CloudySky-specific
- * and live in that project's `.claude-prompts/resources/frameworks/` — and the shape of the
+ * four in load order. Since then, `liquescent` and `radiant` have become CloudySky-specific
+ * and live in that project's `.claude-prompts/resources/frameworks/`. The shape of the
  * failure is unchanged. Two consequences, and the second is destructive:
  *
  *   · `focus`, `liquescent`, `radiant` and `verify` loaded through the discovery pass rather than
@@ -29,7 +29,8 @@
  *
  * Adding a framework to the package means adding it here in the same commit. The gate says so.
  */
-export const SHIPPED_FRAMEWORK_IDS = [
+// Startup and bundle-free profiles require these definitions.
+export const REQUIRED_FRAMEWORK_IDS = [
   '5w1h',
   'cageerf',
   'focus',
@@ -37,6 +38,12 @@ export const SHIPPED_FRAMEWORK_IDS = [
   'scamper',
   'verify',
 ] as const;
+
+export const SHIPPED_FRAMEWORK_IDS = [...REQUIRED_FRAMEWORK_IDS, 'editorial'] as const;
+
+export function isRequiredFrameworkId(id: string): boolean {
+  return REQUIRED_FRAMEWORK_IDS.some((required) => required === id.toLowerCase());
+}
 
 /** Case-insensitive membership, because ids arrive from callers in whatever case they typed. */
 export function isShippedFrameworkId(id: string): boolean {

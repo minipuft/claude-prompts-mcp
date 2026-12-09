@@ -33,6 +33,13 @@ scenarios:
     requests: [{ tool: prompt_engine, args: { command: '^VERIFY >>minimal_prompt' } }]
     expect: { ok: true }
 
+  # Shipped but not required: it must still be selectable in a default install. text_contains
+  # on the re-run footer, not ok: true, so a prefix that silently fails to apply cannot pass.
+  - id: framework-editorial
+    claim_source: 'resources/frameworks/editorial — shipped (SHIPPED_FRAMEWORK_IDS), therefore selectable'
+    requests: [{ tool: prompt_engine, args: { command: '^EDITORIAL >>minimal_prompt' } }]
+    expect: { text_contains: '^editorial' }
+
   # ── B3: casing. The tool description shows ^CAGEERF; the directory holds `cageerf`. ──────
   # Whichever form is unsupported becomes an explicit row rather than folklore.
   - id: framework-lowercase-id

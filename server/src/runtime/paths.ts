@@ -834,7 +834,7 @@ export class PathResolver {
    *
    * With no `paths.resources` list the bundle is the lowest-precedence location, so the bundled
    * definitions are always present and a workspace entry with the same id still wins. A list that
-   * leaves `"bundled"` out removes it (R3c); the six shipped frameworks still load from here.
+   * leaves `"bundled"` out removes it (R3c); the six required frameworks still load from here.
    */
   getBundledResourceDir(resourceType: string): string {
     return join(this.config.packageRoot, 'resources', resourceType);

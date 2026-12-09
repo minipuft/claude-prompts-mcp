@@ -4,8 +4,8 @@
  * Two rules, each pinned against the loaders that serve from the list rather than against the list
  * alone:
  *
- *  - A list that leaves `"bundled"` out removes the bundle from every type's lookup, and the six
- *    shipped frameworks still load from the package — those six and no others.
+ *  - A list that leaves `"bundled"` out removes the bundle from every type's lookup, while the six
+ *    required frameworks still load from the package.
  *  - A list that names `"bundled"` serves it AT THAT POSITION for every kind. Prompts merge lowest
  *    first (`loadPromptsAcrossRoots`), the flat-layout kinds look up highest first; before this
  *    the prompt merge took the bundle first whatever the list said, so a list naming `"bundled"`
@@ -20,7 +20,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { RuntimeFrameworkLoader } from '../../../src/engine/frameworks/definitions/runtime-framework-loader.js';
-import { SHIPPED_FRAMEWORK_IDS } from '../../../src/engine/frameworks/definitions/shipped-frameworks.js';
+import { FrameworkRegistry } from '../../../src/engine/frameworks/definitions/registry.js';
+import { noopLogger } from '../../../src/infra/logging/index.js';
 import { ConfigLoader } from '../../../src/infra/config/index.js';
 import {
   loadPromptsAcrossRoots,
@@ -36,7 +37,7 @@ import { isolateResourceLocations } from '../../helpers/resource-locations.js';
 
 const locations = isolateResourceLocations();
 
-/** The package's real frameworks folder: the six shipped definitions, valid by construction. */
+/** The package's real frameworks folder: the shipped definitions, valid by construction. */
 const REAL_FRAMEWORKS = path.resolve(process.cwd(), 'resources', 'frameworks');
 
 let dir: string;
@@ -194,42 +195,54 @@ describe('the shipped frameworks load from the package when the list leaves "bun
   beforeEach(() => {
     const frameworks = bundledOf('frameworks');
     cpSync(REAL_FRAMEWORKS, frameworks, { recursive: true });
-    // A seventh framework in the bundle: on disk, valid, and not one of the six.
-    cpSync(path.join(frameworks, 'focus'), path.join(frameworks, 'seventh'), { recursive: true });
-    const yamlPath = path.join(frameworks, 'seventh', 'framework.yaml');
+    // A valid extra framework on disk exercises discovery beyond the declared shipped set.
+    cpSync(path.join(frameworks, 'focus'), path.join(frameworks, 'extra'), { recursive: true });
+    const yamlPath = path.join(frameworks, 'extra', 'framework.yaml');
     writeFileSync(
       yamlPath,
       readFileSync(yamlPath, 'utf8')
-        .replace(/^id: focus$/m, 'id: seventh')
-        .replace(/^name: .*$/m, 'name: Seventh')
+        .replace(/^id: focus$/m, 'id: extra')
+        .replace(/^name: .*$/m, 'name: Extra')
     );
   });
 
   /** The framework loader exactly as the composition root configures it (`initializeModules`). */
-  async function frameworkLoaderFor(list: string[]): Promise<RuntimeFrameworkLoader> {
+  async function frameworkRootsFor(list: string[]) {
     const resolver = await resolverWith(list);
     const roots = resolveResourceRoots(resolver, 'frameworks', resolver.getFrameworksPath());
-    return new RuntimeFrameworkLoader({
+    return {
       frameworksDir: roots.primary as string,
       additionalFrameworksDirs: roots.lookupDirs,
       shippedFrameworksDir: resolver.getBundledResourceDir('frameworks'),
-    });
+    };
   }
 
-  it('serves the six, and not the seventh bundled framework', async () => {
-    const loader = await frameworkLoaderFor(['./custom']);
+  it('starts with the six required frameworks when the bundle is excluded', async () => {
+    const config = await frameworkRootsFor(['./custom']);
+    const loader = new RuntimeFrameworkLoader(config);
+    const registry = new FrameworkRegistry(noopLogger, { runtimeLoaderConfig: config });
+    await registry.initialize();
+    expect(registry.hasGuide('editorial')).toBe(false);
+    const required = ['5w1h', 'cageerf', 'focus', 'react', 'scamper', 'verify'];
 
-    expect(loader.discoverFrameworks()).toEqual([...SHIPPED_FRAMEWORK_IDS].sort());
-    for (const id of SHIPPED_FRAMEWORK_IDS) {
+    expect(loader.discoverFrameworks()).toEqual(required);
+    for (const id of required) {
       expect(loader.loadFramework(id)?.id.toLowerCase()).toBe(id);
     }
-    expect(loader.loadFramework('seventh')).toBeUndefined();
+    expect(loader.loadFramework('editorial')).toBeUndefined();
+    expect(loader.loadFramework('extra')).toBeUndefined();
   });
 
-  it('CONTROL: serves the seventh too once the list names "bundled"', async () => {
-    const loader = await frameworkLoaderFor(['./custom', 'bundled']);
+  it('CONTROL: serves the extra framework too once the list names "bundled"', async () => {
+    const config = await frameworkRootsFor(['./custom', 'bundled']);
+    const loader = new RuntimeFrameworkLoader(config);
+    const registry = new FrameworkRegistry(noopLogger, { runtimeLoaderConfig: config });
+    await registry.initialize();
+    expect(
+      registry.getGuideEntries().find((entry) => entry.guide.frameworkId === 'editorial')?.isBuiltIn
+    ).toBe(true);
 
-    expect(loader.discoverFrameworks()).toContain('seventh');
-    expect(loader.loadFramework('seventh')?.name).toBe('Seventh');
+    expect(loader.discoverFrameworks()).toContain('extra');
+    expect(loader.loadFramework('extra')?.name).toBe('Extra');
   });
 });
