@@ -34,6 +34,7 @@ import type { ConfigFile } from '#shared/types/config-file.js';
 import type {
   ConfigSchemaValidationResult,
   ConfigValueWithSource,
+  ResourceLocationListing,
 } from '#shared/types/config-manager.js';
 
 // Imported from the defining module rather than the barrel: all four are new to this file in row
@@ -713,6 +714,14 @@ export interface ResourcePathSource {
    */
   getBundledResourceDir(resourceType: string): string;
   /**
+   * The folders that serve a resource type, highest precedence first, plus `writeRoot`, the folder
+   * a write lands in — `PathResolver`'s one derivation of both.
+   *
+   * On the port because tool code under `mcp/tools/` reaches path data only through this loader
+   * and cannot import `runtime/`; without it each tool would re-derive the list from config.
+   */
+  getResourceLocations(resourceType: string): ResourceLocationListing;
+  /**
    * Every location of a type's list except `primaryDir` that exists now, LOWEST precedence first:
    * the project, profile and `paths.resources` folders, and the bundle at its own position — last
    * in precedence with no list, where the list names `"bundled"`, absent when a list leaves it out.
@@ -1278,6 +1287,17 @@ export class ConfigLoader extends EventEmitter implements ConfigManager {
    */
   getBundledResourceDirectory(resourceType: string): string | undefined {
     return this.resourcePaths?.getBundledResourceDir(resourceType);
+  }
+
+  /**
+   * The location list for a resource type, or undefined when no path source is injected.
+   *
+   * Undefined rather than a guessed list, for the reason `getBundledResourceDirectory` gives: the
+   * only honest answer without a `PathResolver` is "unknown", and a guess would name folders the
+   * server does not serve.
+   */
+  getResourceLocations(resourceType: string): ResourceLocationListing | undefined {
+    return this.resourcePaths?.getResourceLocations(resourceType);
   }
 
   /**

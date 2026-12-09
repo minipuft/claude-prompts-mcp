@@ -110,5 +110,9 @@ arguments:
     type: number
     description: Desired phase count; derive phases from the concept
     required: false
+  - name: location
+    type: string
+    description: "Where the resource is created: project, profile, or the absolute path of a folder listed in paths.resources. Omitted: the server's default write folder."
+    required: false
 tools:
   - framework_builder

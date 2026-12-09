@@ -13,6 +13,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 
 import { ConfigLoader, type ResourcePathSource } from '../../../../src/infra/config/index.js';
+import type { ResourceLocationListing } from '../../../../src/shared/types/config-manager.js';
 import { PathSettingError } from '../../../../src/shared/utils/path-setting.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -369,6 +370,9 @@ describe('paths.writeTarget in the config file', () => {
       getScriptsPath: unused,
       getStylesPath: unused,
       getBundledResourceDir: unused,
+      getResourceLocations: () => {
+        throw new Error('not read by loadConfig');
+      },
       getOverlayResourceDirs: () => [],
       getRuntimeStatePath: unused,
       getStateDatabasePath: unused,
@@ -439,5 +443,57 @@ describe('paths.writeTarget in the config file', () => {
     await expect(refusal).rejects.toThrow(
       /sets "paths\.writeTarget" to .*no-such-profile.*, and that path/
     );
+  });
+});
+
+describe('getResourceLocations on the loader', () => {
+  const listing: ResourceLocationListing = {
+    locations: [
+      { path: '/lib/prompts', kind: 'listed', source: 'paths.resources[0]' },
+      { path: '/pkg/prompts', kind: 'bundled', source: 'bundled' },
+    ],
+    writeRoot: '/lib/prompts',
+  };
+
+  /** A port whose only member this test reads is `getResourceLocations`. */
+  function listingFrom(
+    read: (resourceType: string) => ResourceLocationListing
+  ): ResourcePathSource {
+    const unused = (): never => {
+      throw new Error('not read by getResourceLocations');
+    };
+    return {
+      getPromptsPath: unused,
+      getGatesPath: unused,
+      getFrameworksPath: unused,
+      getScriptsPath: unused,
+      getStylesPath: unused,
+      getBundledResourceDir: unused,
+      getResourceLocations: read,
+      getOverlayResourceDirs: unused,
+      getRuntimeStatePath: unused,
+      getStateDatabasePath: unused,
+      getProfileResourcesDir: unused,
+    };
+  }
+
+  it("returns the path source's list and write root for the type asked about", () => {
+    const asked: string[] = [];
+    const loader = new ConfigLoader(
+      '/unused/config.json',
+      listingFrom((resourceType) => {
+        asked.push(resourceType);
+        return listing;
+      })
+    );
+
+    expect(loader.getResourceLocations('prompts')).toEqual(listing);
+    expect(asked).toEqual(['prompts']);
+  });
+
+  it('returns undefined, not a guessed list, when no path source is injected', () => {
+    const loader = new ConfigLoader('/unused/config.json');
+
+    expect(loader.getResourceLocations('prompts')).toBeUndefined();
   });
 });

@@ -74,6 +74,7 @@ const DB_PATH = path.join(TEST_DIR, 'runtime-state', 'state.db');
 const configManager = {
   getResolvedPromptsDirectory: () => PROMPTS,
   getGatesDirectory: () => GATES,
+  getResourceLocations: () => undefined,
   getFrameworksDirectory: () => FRAMEWORKS,
   getVersioningConfig: () => ({ enabled: true, autoVersion: true, maxVersions: 50 }),
   getServerRoot: () => TEST_DIR,
@@ -598,15 +599,17 @@ describe('a disk edit records a version, or its refusal, before the reload', () 
   it('(i) a category created through resource_manager is recorded by the tool, and the watcher that sees its file adds nothing', async () => {
     await writePrompt('in_made', 'BODY');
     const registration = registrationFor(new DiskEditVersionRecorder(versions, live));
+    // A create resolves its location from the type's listing; this tree names none.
+    const categoryConfig = {
+      ...configManager,
+      getResourceLocations: () => undefined,
+    } as unknown as CategoryResourceContext['configManager'];
     const ctx: CategoryResourceContext = {
       logger,
-      configManager: configManager as unknown as CategoryResourceContext['configManager'],
+      configManager: categoryConfig,
       textDiffService: new ObjectDiffGenerator(),
       versionHistoryService: versions,
-      categoryFileService: new CategoryFileWriter({
-        logger,
-        configManager: configManager as unknown as CategoryResourceContext['configManager'],
-      }),
+      categoryFileService: new CategoryFileWriter({ logger, configManager: categoryConfig }),
     };
 
     const created = await new CategoryLifecycleProcessor(ctx).handleCreate({
@@ -631,6 +634,64 @@ describe('a disk edit records a version, or its refusal, before the reload', () 
     expect(history[0]?.snapshot).toEqual(
       projectCategorySnapshot('made', { id: 'made', name: 'Made', description: 'made by the tool' })
     );
+  });
+
+  it('(j) a second edit before the catalog reloads records one row, with no bridge of the stale catalog entry', async () => {
+    await writePrompt('twice', 'OLD BODY');
+    await reloadPrompts();
+    const registration = registrationFor(new DiskEditVersionRecorder(versions, live));
+    const companion = path.join(promptDir('twice'), 'user-message.md');
+
+    await writeFile(companion, 'FIRST EDIT');
+    await fileEvent(registration, companion, 'modified');
+    // No `reloadPrompts()`: the observer batches reloads, so the catalog still serves OLD BODY
+    // when the next event for this prompt is recorded.
+    await writeFile(companion, 'SECOND EDIT');
+    await fileEvent(registration, companion, 'modified');
+
+    // OLD BODY is bridged once, as the never-versioned state the first edit replaced. Bridged
+    // again it would sit between the two edits as a state that was never live there.
+    const history = await historyOf('prompt', 'twice');
+    expect(
+      history.map((entry) => [entry.snapshot['userMessageTemplate'], entry.description])
+    ).toEqual([
+      ['SECOND EDIT', 'Update via filesystem'],
+      ['FIRST EDIT', 'Update via filesystem'],
+      ['OLD BODY', 'Bridge: prior live state (era transition or out-of-band edit)'],
+    ]);
+  });
+
+  it("(k) a row another writer commits after the recorder's read is not followed by a bridge or a second row for the same bytes", async () => {
+    await writePrompt('raced', 'OLD BODY');
+    await reloadPrompts();
+    const registration = registrationFor(new DiskEditVersionRecorder(versions, live));
+    const companion = path.join(promptDir('raced'), 'user-message.md');
+    await writeFile(companion, 'SERVED');
+    await fileEvent(registration, companion, 'modified');
+    await reloadPrompts();
+
+    // `cpm rollback` beside a running server: it writes the file, the watcher reads the newest
+    // row (still SERVED), and `cpm` commits its row for the bytes before the watcher writes.
+    await writeFile(companion, 'RESTORED');
+    const compare = versions.compareWithLatest.bind(versions);
+    const spy = jest
+      .spyOn(versions, 'compareWithLatest')
+      .mockImplementationOnce(async (type, id, snapshot) => {
+        const answer = await compare(type, id, snapshot);
+        await versions.saveVersion(type, id, snapshot, { description: 'Rollback to v1' });
+        return answer;
+      });
+    await fileEvent(registration, companion, 'modified');
+    spy.mockRestore();
+
+    const history = await historyOf('prompt', 'raced');
+    expect(
+      history.map((entry) => [entry.snapshot['userMessageTemplate'], entry.description])
+    ).toEqual([
+      ['RESTORED', 'Rollback to v1'],
+      ['SERVED', 'Update via filesystem'],
+      ['OLD BODY', 'Bridge: prior live state (era transition or out-of-band edit)'],
+    ]);
   });
 
   // Row 2.5 asks for style versioning or the reason it cannot be. It is not a bounded addition:

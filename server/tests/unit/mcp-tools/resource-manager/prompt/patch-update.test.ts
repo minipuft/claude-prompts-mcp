@@ -66,6 +66,7 @@ function createProcessor(
     getConfigPath: () => '/test/config.yaml',
     getServerRoot: () => '/test',
     getResolvedPromptsDirectory: () => '/test/prompts',
+    getResourceLocations: () => undefined,
   } as unknown as ConfigManager;
   const dependencies = {
     logger,

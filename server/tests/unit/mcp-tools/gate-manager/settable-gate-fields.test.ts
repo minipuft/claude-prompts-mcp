@@ -78,6 +78,7 @@ describe('settable gate fields (P4.4)', () => {
     } as unknown as Logger;
     configManager = {
       getGatesDirectory: () => gatesDir,
+      getResourceLocations: () => undefined,
       getBundledResourceDirectory: () => undefined,
       getVersioningConfig: () => ({ enabled: false, autoVersion: false, maxVersions: 1 }),
     } as unknown as ConfigManager;

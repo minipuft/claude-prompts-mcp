@@ -32,6 +32,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 import { hashBytes } from '../../../src/shared/utils/hash.js';
+import { ResourceQuarantine } from '../../../src/shared/utils/resource-quarantine.js';
 import { CategoryFileWriter } from '../../../src/mcp/tools/category-manager/services/category-file-writer.js';
 import { CategoryLifecycleProcessor } from '../../../src/mcp/tools/category-manager/services/category-lifecycle-processor.js';
 import { categorySnapshotContract } from '../../../src/mcp/tools/category-manager/services/category-snapshot-contract.js';
@@ -223,6 +224,7 @@ async function createHarness(
     getConfigPath: () => join(promptsDir, 'config.json'),
     getServerRoot: () => promptsDir,
     getResolvedPromptsDirectory: () => promptsDir,
+    getResourceLocations: () => undefined,
     getBundledResourceDirectory: () => undefined,
   } as unknown as ConfigManager;
   const dependencies = {
@@ -591,6 +593,11 @@ class DiskGateRegistry {
 
   constructor(private readonly gatesDir: string) {}
 
+  /** No gate file here is refused: every one this harness writes loads. */
+  getQuarantine(): ResourceQuarantine {
+    return new ResourceQuarantine();
+  }
+
   has(id: string): boolean {
     return this.gates.has(id);
   }
@@ -631,6 +638,7 @@ async function createGateHarness(gatesDir: string): Promise<GateHarness> {
   const logger = createLogger();
   const configManager = {
     getGatesDirectory: () => gatesDir,
+    getResourceLocations: () => undefined,
     getBundledResourceDirectory: () => undefined,
   } as unknown as ConfigManager;
   const writer = new GateFileWriter({ logger, configManager });
@@ -670,6 +678,7 @@ async function createGateHarness(gatesDir: string): Promise<GateHarness> {
 const frameworkConfig = (frameworksDir: string, bundledDir?: string): ConfigManager =>
   ({
     getFrameworksDirectory: () => frameworksDir,
+    getResourceLocations: () => undefined,
     getBundledResourceDirectory: () => bundledDir,
   }) as unknown as ConfigManager;
 
@@ -710,6 +719,7 @@ function createFrameworkHarness(frameworksDir: string, bundledDir?: string): Fra
       getFramework: (id: string) => (id === FRAMEWORK_ID ? { id } : undefined),
       getFrameworkRegistry: () => ({ getRuntimeLoader: () => ({ clearCache: () => undefined }) }),
       registerFramework: () => Promise.resolve(true),
+      getQuarantine: () => new ResourceQuarantine(),
     },
     configManager,
     fileService: writer,
@@ -745,6 +755,7 @@ function createCategoryHarness(promptsDir: string): CategoryHarness {
   const logger = createLogger();
   const configManager = {
     getResolvedPromptsDirectory: () => promptsDir,
+    getResourceLocations: () => undefined,
     getBundledResourceDirectory: () => undefined,
   } as unknown as ConfigManager;
   const versions = createVersionSeam();

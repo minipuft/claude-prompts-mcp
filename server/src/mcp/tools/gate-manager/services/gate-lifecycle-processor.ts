@@ -5,6 +5,12 @@ import * as path from 'node:path';
 
 import { callerSuppliedGateKeys, ensureTrailingNewline } from './gate-file-writer.js';
 import { gateSnapshotContract } from './gate-snapshot-contract.js';
+import {
+  gateToEdit,
+  repairRowDescription,
+  resolveGateWriteLocation,
+} from './gate-write-location.js';
+import { leadWithForecast, versionRowDescription } from '../../shared/call-location.js';
 import { isPreviewRequest } from '../../shared/preview-action.js';
 import { formatRepairServingLine } from '../../shared/quarantine-report.js';
 import { withSavedLine, withWriteOutcome } from '../../shared/saved-line.js';
@@ -12,21 +18,18 @@ import { withSavedLine, withWriteOutcome } from '../../shared/saved-line.js';
 import type { GateExampleReport } from '#engine/gates/services/gate-example-runner.js';
 import type { ToolResponse } from '#shared/types/index.js';
 import type { QuarantinedResource } from '#shared/utils/resource-quarantine.js';
+import type { ResolvedLocation } from '../../shared/call-location.js';
 import type { GateResourceContext } from '../core/context.js';
 import type { GateManagerInput, GateCreationData } from '../core/types.js';
 
 import { runGateExamples } from '#engine/gates/services/gate-example-runner.js';
 import { purgeHistoryOnDelete } from '#modules/versioning/delete-purge.js';
-import {
-  createRowDescription,
-  updateRowDescription,
-  describeVersionRecord,
-  projectWriteModel,
-} from '#modules/versioning/index.js';
+import { describeVersionRecord, projectWriteModel } from '#modules/versioning/index.js';
 import { logMcpToolChange } from '#shared/core/resource-change-log.js';
 import { resolveContainedPath } from '#shared/utils/path-containment.js';
 import { currentRequestStateScope } from '#shared/utils/request-state-scope.js';
 import { preferredRepairTarget } from '#shared/utils/resource-quarantine.js';
+import { repairLead } from '#shared/utils/resource-write-location.js';
 
 export class GateLifecycleProcessor {
   constructor(private readonly ctx: GateResourceContext) {}
@@ -55,6 +58,10 @@ export class GateLifecycleProcessor {
     if (!description) return this.error('Gate description is required for create action');
     if (!guidance) return this.error('Gate guidance is required for create action');
 
+    const written = resolveGateWriteLocation(this.ctx, id, args.location, 'create');
+    if (!written.ok) return written.refusal;
+    const { location } = written;
+
     if (this.ctx.gateManager.has(id)) {
       return this.error(`Gate '${id}' already exists. Use update action to modify.`);
     }
@@ -70,7 +77,7 @@ export class GateLifecycleProcessor {
     // namesake in another root. The refusal names the refused file and the verb that repairs it,
     // because "already exists" alone would send the operator looking for a gate `inspect` cannot
     // show them.
-    const quarantined = this.resolveRepairTarget(id);
+    const quarantined = this.resolveRepairTarget(id, location.root);
     if (quarantined !== undefined) {
       return this.error(
         `Gate '${id}' already exists on disk, but the file at ${quarantined.path} failed to ` +
@@ -121,7 +128,7 @@ export class GateLifecycleProcessor {
                   { ...gateData, guidance: ensureTrailingNewline(gateData.guidance) },
                   gateSnapshotContract.projectedFields
                 ),
-                { description: createRowDescription('resource_manager'), diff_summary: '' }
+                { description: versionRowDescription('create', location), diff_summary: '' }
               );
             },
           }
@@ -131,11 +138,10 @@ export class GateLifecycleProcessor {
     // against — so `suppliedKeys` is left at the writer's own default (every gate-data key)
     // rather than computing one, the same convention `updatePromptImplementation`'s create
     // caller uses in `prompt-lifecycle-processor.ts`.
-    const result = await this.ctx.gateFileService.writeGateFiles(
-      gateData,
-      undefined,
-      commitOptions
-    );
+    const result = await this.ctx.gateFileService.writeGateFiles(gateData, undefined, {
+      ...commitOptions,
+      root: location.root,
+    });
     if (!result.success) {
       return this.error(`Failed to create gate: ${result.error}`);
     }
@@ -152,7 +158,7 @@ export class GateLifecycleProcessor {
     const registered = await this.ctx.gateManager.reload(id);
 
     await this.ctx.onRefresh?.();
-    this.trackChange('added', id);
+    this.trackChange('added', id, result.savedPath);
 
     const filesWritten = `📁 Files created:\n${result.paths?.map((p) => `  - ${p}`).join('\n')}`;
 
@@ -160,7 +166,7 @@ export class GateLifecycleProcessor {
     // caller has to learn that the gate is not usable yet, and from what to do next rather than
     // from the next action failing.
     if (!registered) {
-      return withSavedLine(
+      const unregistered = withSavedLine(
         this.success(
           `⚠️ Gate '${id}' was written to disk but is NOT active in this server process\n\n` +
             `${filesWritten}\n\n` +
@@ -171,9 +177,10 @@ export class GateLifecycleProcessor {
         result.savedPath,
         result.writtenFiles
       );
+      return leadWithForecast(unregistered, location, id, 'create');
     }
 
-    return withSavedLine(
+    const created = withSavedLine(
       this.success(
         `✅ Gate '${id}' created successfully\n\n` +
           `${filesWritten}\n\n` +
@@ -182,6 +189,7 @@ export class GateLifecycleProcessor {
       result.savedPath,
       result.writtenFiles
     );
+    return leadWithForecast(created, location, id, 'create');
   }
 
   async handleUpdate(args: GateManagerInput): Promise<ToolResponse> {
@@ -205,24 +213,37 @@ export class GateLifecycleProcessor {
 
     if (!id) return this.error('Gate ID is required for update action');
 
-    if (!this.ctx.gateManager.has(id)) {
+    // A gate nothing serves is repaired or unknown, never copied: resolved as the framework
+    // repair is, so a refused file elsewhere never reads as "served from" there.
+    const served = this.ctx.gateManager.has(id);
+    const action = served ? 'update' : 'create';
+    const written = resolveGateWriteLocation(this.ctx, id, args.location, action);
+    if (!written.ok) return written.refusal;
+    const { location } = written;
+
+    if (!served) {
       // The registry has no entry — which is also true of a gate file the loader REFUSED, and that
       // file is the one `resource_manager` is the only sanctioned way to fix. Sending an operator
       // to `create` there is a dead end: `handleCreate` refuses nothing (the registry does not
       // have it) and then writes over the broken file with no acknowledgement that it was broken,
       // so the one response that could have said what is wrong says nothing. Consulted ONLY on
       // this branch, so a registered gate is never redirected by a quarantined namesake.
-      const repairTarget = this.resolveRepairTarget(id);
+      const repairTarget = this.resolveRepairTarget(id, location.root);
       if (repairTarget !== undefined) {
-        return await this.repairQuarantinedGate(args, repairTarget);
+        return await this.repairQuarantinedGate(args, repairTarget, location);
       }
       return this.error(`Gate '${id}' not found. Use create action to add new gate.`);
     }
 
-    const existingGate = this.ctx.gateManager.get(id);
-    if (!existingGate) {
+    const servedGate = this.ctx.gateManager.get(id);
+    if (!servedGate) {
       return this.error(`Failed to retrieve gate '${id}'`);
     }
+    // The call edits the TARGET location's own copy when it holds one, not the served one.
+    const base = gateToEdit(servedGate, location, id, this.ctx.gateManager);
+    if (base.kind === 'repair') return this.repairQuarantinedGate(args, base.target, location);
+    if (base.kind === 'refused') return base.refusal;
+    const existingGate = base.gate;
     // Raw on-disk definition (not the normalizing getActivationRules()/getPassCriteria()
     // accessors, which default absent fields to {}/[] — that would fabricate an
     // `activation: {}` or `pass_criteria: []` key on every update that never set one).
@@ -288,7 +309,10 @@ export class GateLifecycleProcessor {
     // is resolved from the plan the writer applies, with the payload and scope the writer is
     // handed below, so both name exactly the files the write lands in and the lines that change.
     const diffResult = this.ctx.textDiffService.generateFileChangeDiff(
-      await this.ctx.gateFileService.projectGateWrite(gateData, suppliedKeys)
+      await this.ctx.gateFileService.projectGateWrite(gateData, suppliedKeys, {
+        root: location.root,
+        servedRoot: existingDefinition.sourceRoot,
+      })
     );
 
     // Auto-versioning — go-forward: version N holds the state edit N produced, so the newest
@@ -314,7 +338,7 @@ export class GateLifecycleProcessor {
                 beforeState,
                 afterState,
                 {
-                  description: updateRowDescription('resource_manager'),
+                  description: versionRowDescription('update', location),
                   diff_summary: `+${diffResult.stats.additions}/-${diffResult.stats.deletions}`,
                 }
               );
@@ -326,11 +350,12 @@ export class GateLifecycleProcessor {
           }
         : {};
 
-    const result = await this.ctx.gateFileService.writeGateFiles(
-      gateData,
-      suppliedKeys,
-      commitOptions
-    );
+    // A target that does not hold the gate receives the served gate's whole folder first.
+    const result = await this.ctx.gateFileService.writeGateFiles(gateData, suppliedKeys, {
+      ...commitOptions,
+      root: location.root,
+      servedRoot: existingDefinition.sourceRoot,
+    });
     if (!result.success) {
       return this.error(`Failed to update gate: ${result.error}`);
     }
@@ -339,7 +364,7 @@ export class GateLifecycleProcessor {
     // unconditional `🔄 Gate reloaded` on that branch is the same false claim `handleCreate`
     // branches on twelve lines up.
     const reloaded = await this.ctx.gateManager.reload(id);
-    this.trackChange('modified', id);
+    this.trackChange('modified', id, result.savedPath);
 
     let response =
       `✅ Gate '${id}' updated successfully\n\n` +
@@ -358,7 +383,8 @@ export class GateLifecycleProcessor {
       : `⚠️ Files written, but the gate could not be reloaded into this process — it still holds ` +
         `its previous content. See the server log.`;
 
-    return withWriteOutcome(this.success(response), result);
+    const outcome = withWriteOutcome(this.success(response), result);
+    return leadWithForecast(outcome, location, id, 'update');
   }
 
   /**
@@ -381,7 +407,8 @@ export class GateLifecycleProcessor {
    */
   private async repairQuarantinedGate(
     args: GateManagerInput,
-    target: QuarantinedResource
+    target: QuarantinedResource,
+    location: ResolvedLocation
   ): Promise<ToolResponse> {
     // Coalesced to `''` up front so the three fields are plain strings from here on: the refusal
     // below is the only thing that distinguishes absent from supplied, and once it has not fired
@@ -442,7 +469,7 @@ export class GateLifecycleProcessor {
                 String(args.id),
                 afterState,
                 {
-                  description: 'Repair of quarantined gate via resource_manager',
+                  description: repairRowDescription(location),
                   // Empty, and it means something: there is no prior loadable state to diff
                   // against, so a `+n/-n` here would be measured against a fiction.
                   diff_summary: '',
@@ -460,11 +487,10 @@ export class GateLifecycleProcessor {
     // create and rollback do, so there is no narrower scope to compute. Passed explicitly because
     // main added this parameter ahead of `options` after this call was written, and the commit
     // options were silently arriving as the supplied-key set.
-    const result = await this.ctx.gateFileService.writeGateFiles(
-      gateData,
-      undefined,
-      commitOptions
-    );
+    const result = await this.ctx.gateFileService.writeGateFiles(gateData, undefined, {
+      ...commitOptions,
+      root: location.root,
+    });
     if (!result.success) {
       return this.error(`Failed to repair gate: ${result.error}`);
     }
@@ -474,12 +500,12 @@ export class GateLifecycleProcessor {
     // the outcome line would report the state the write was ASKED to produce rather than the one
     // the loader observed, which is the whole assertion the row turns on.
     await this.ctx.gateManager.reload(String(args.id));
-    this.trackChange('modified', String(args.id));
+    this.trackChange('modified', String(args.id), result.savedPath);
 
-    // The root a gate write resolves through — the same one `resolveRepairTarget` prefers, and the
+    // The root this call's write landed in — the same one `resolveRepairTarget` prefers, and the
     // one `formatRepairOutcome` compares the served stamp against. Named once rather than reached
     // for twice, so the path reported and the root ranked cannot describe different directories.
-    const writtenRoot = this.ctx.configManager.getGatesDirectory();
+    const writtenRoot = location.root;
     const writtenPath = path.join(writtenRoot, String(args.id).toLowerCase(), 'gate.yaml');
 
     // Says what was recorded and why it carries no diff. The previous wording — "No version was
@@ -496,7 +522,7 @@ export class GateLifecycleProcessor {
           : `📜 The repaired state already matches version ${versionOutcome.version}, so no new ` +
             `version was recorded (use \`action:"history"\` to view).\n`;
 
-    return withSavedLine(
+    const repaired = withSavedLine(
       this.success(
         `🩺 Repair written for quarantined gate '${target.id}'\n\n` +
           `📁 Files written:\n${result.paths?.map((p) => `  - ${p}`).join('\n')}\n\n` +
@@ -506,21 +532,23 @@ export class GateLifecycleProcessor {
       result.savedPath,
       result.writtenFiles
     );
+    const lead = repairLead(location, target.root);
+    return leadWithForecast(repaired, lead.location, String(args.id), lead.action);
   }
 
   /**
    * The quarantine record an unqualified `update` on this id means, if any.
    *
-   * WRITABLE root first: `preferredRepairTarget` prefers the primary because that is the root a
-   * `resource_manager` write lands in, so an operator repairing `foo` means the copy they can
-   * actually edit rather than the bundled one they cannot. That root is also the highest in
+   * WRITABLE root first: `preferredRepairTarget` prefers `writeRoot` because that is the root this
+   * call's write lands in, so an operator repairing `foo` means the copy they can actually edit
+   * rather than the bundled one they cannot. That root is also the highest in
    * `shared/utils/resource-root-lookup.ts` §resourceRootPrecedence, but the preference is stated by
    * where a write lands, so it would survive a change to that order.
    */
-  private resolveRepairTarget(id: string): QuarantinedResource | undefined {
+  private resolveRepairTarget(id: string, writeRoot: string): QuarantinedResource | undefined {
     const records = this.ctx.gateManager.getQuarantine().byId(id.toLowerCase());
     if (records.length === 0) return undefined;
-    return preferredRepairTarget(records, this.ctx.configManager.getGatesDirectory());
+    return preferredRepairTarget(records, writeRoot);
   }
 
   /**
@@ -760,10 +788,15 @@ export class GateLifecycleProcessor {
     };
   }
 
-  private trackChange(operation: 'added' | 'modified' | 'removed', id: string): void {
+  private trackChange(
+    operation: 'added' | 'modified' | 'removed',
+    id: string,
+    writtenPath?: string
+  ): void {
     try {
       const gatesDir = this.ctx.configManager.getGatesDirectory();
-      const filePath = `${gatesDir}/${id}/gate.yaml`;
+      // A create or update names the file it wrote; a delete, the default folder's.
+      const filePath = writtenPath ?? `${gatesDir}/${id}/gate.yaml`;
       void logMcpToolChange(this.ctx.logger, {
         operation,
         resourceType: 'gate',

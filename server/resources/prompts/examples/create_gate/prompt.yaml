@@ -111,3 +111,7 @@ arguments:
     description: Opaque public calibration suite association; not a path or
       private-case lookup.
     required: false
+  - name: location
+    type: string
+    description: "Where the resource is created: project, profile, or the absolute path of a folder listed in paths.resources. Omitted: the server's default write folder."
+    required: false

@@ -18,6 +18,13 @@
  * bridge row carries no file tree for the reason `recordEditResult` states, so a rollback to it
  * restores through the resource's snapshot contract rather than byte for byte.
  *
+ * THE CATALOG IS BRIDGED ONLY WHILE NO ROW HOLDS ITS STATE. The observer reloads the catalog in a
+ * batch, seconds after the edit, and this recorder runs before that reload; so a second event for
+ * the same resource, or a `cpm` write recorded in between, finds the catalog BEHIND the history.
+ * Bridging it then records a state as "prior live" that was not live, and puts it between the
+ * produced state and the row that already holds it, so the same bytes are recorded twice. A
+ * state some row holds is already rollback-reachable, which is the bridge's whole purpose.
+ *
  * A CATEGORY HAS NO REGISTRY THAT CAN ANSWER, so its prior state is the last bytes seen. The
  * catalog's `Category` substitutes a formatted name and a generated description for the ones a
  * `category.yaml` leaves out, and adds a category for a directory with no file at all, so a
@@ -255,7 +262,7 @@ export class DiskEditVersionRecorder implements DiskEditVersioning {
   constructor(
     private readonly versions: Pick<
       VersionHistoryService,
-      'saveVersion' | 'commitEdit' | 'deleteHistory' | 'compareWithLatest'
+      'saveVersion' | 'commitEdit' | 'deleteHistory' | 'compareWithLatest' | 'holdsSnapshot'
     >,
     private readonly live: LiveResources
   ) {}
@@ -266,6 +273,21 @@ export class DiskEditVersionRecorder implements DiskEditVersioning {
       const text = readIfPresent(entryPath);
       if (text !== undefined) this.lastSeenCategories.set(resourceId, text);
     }
+  }
+
+  /**
+   * The catalog state, when no row holds it yet: the only prior state a disk edit bridges
+   * (header: THE CATALOG IS BRIDGED ONLY WHILE NO ROW HOLDS ITS STATE). Held by an older row, it
+   * is the catalog that is behind the history, and bridging it would record a state that was
+   * not live before this edit.
+   */
+  private async unrecordedPrior(
+    resourceType: DiskEditResourceType,
+    resourceId: string,
+    prior: Record<string, unknown> | undefined
+  ): Promise<Record<string, unknown> | undefined> {
+    if (prior === undefined) return undefined;
+    return (await this.versions.holdsSnapshot(resourceType, resourceId, prior)) ? undefined : prior;
   }
 
   /**
@@ -316,8 +338,9 @@ export class DiskEditVersionRecorder implements DiskEditVersioning {
     );
     if (latest === 'same') return { kind: 'unchanged' };
 
+    const unrecordedPrior = await this.unrecordedPrior(resourceType, resourceId, prior);
     const result =
-      prior === undefined
+      unrecordedPrior === undefined
         ? await this.versions.saveVersion(resourceType, resourceId, produced.snapshot, {
             // `added` with history already recorded is a file the catalog has not loaded yet
             // (a `cpm create` then a hand edit, inside one debounce): an update of that history.
@@ -326,9 +349,13 @@ export class DiskEditVersionRecorder implements DiskEditVersioning {
                 ? createRowDescription('filesystem')
                 : updateRowDescription('filesystem'),
           })
-        : await this.versions.commitEdit(resourceType, resourceId, prior, produced.snapshot, {
-            description: updateRowDescription('filesystem'),
-          });
+        : await this.versions.commitEdit(
+            resourceType,
+            resourceId,
+            unrecordedPrior,
+            produced.snapshot,
+            { description: updateRowDescription('filesystem') }
+          );
 
     return result.recorded
       ? { kind: 'recorded', version: result.version ?? 0 }

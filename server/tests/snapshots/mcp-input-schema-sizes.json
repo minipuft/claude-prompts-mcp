@@ -1,6 +1,6 @@
 {
   "prompt_engine": {
-    "bytes": 17526,
+    "bytes": 17394,
     "ceiling": 18000
   },
   "system_control": {
@@ -8,7 +8,7 @@
     "ceiling": 8000
   },
   "resource_manager": {
-    "bytes": 38619,
+    "bytes": 38979,
     "ceiling": 39000
   }
 }

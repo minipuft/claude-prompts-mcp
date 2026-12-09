@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
+import { loadPromptCopyAt } from './prompt-write-location.js';
+
 import type { PromptResourceContext } from '../core/context.js';
 import type { OperationResult } from '../core/types.js';
 
@@ -26,10 +28,10 @@ export interface PromptMutationReceipt {
    * The prompts directory the write landed in — `affected_files` are all beneath it.
    *
    * With a workspace overlaying the bundled tree, "where prompts come from" and "where a write
-   * goes" stopped being one place, so the receipt has to say which. It resolves through the same
-   * `getResolvedPromptsDirectory()` call `FileOperations` writes through, which is what keeps the
-   * two from drifting; a test binds the receipt's value to the actual file paths rather than
-   * trusting that they agree.
+   * goes" stopped being one place, so the receipt has to say which. It is the root the call
+   * resolved and handed `FileOperations` as the write's `root`, which is what keeps the two from
+   * drifting; a test binds the receipt's value to the actual file paths rather than trusting that
+   * they agree.
    */
   resource_root: string;
   affected_files: string[];
@@ -52,6 +54,14 @@ export interface PromptMutationCompletion {
   fullRestart: boolean;
   refresh: () => Promise<void>;
   reason: string;
+  /** The prompts folder this call's write landed in: the location it resolved, not the default. */
+  root: string;
+  /**
+   * A higher location holds the id, so this project keeps serving that copy, which this write did
+   * not change. Verification then reads the copy at `root` from disk: it answers "did the write
+   * land as asked", and the served copy cannot.
+   */
+  outranked: boolean;
 }
 
 export class PromptMutationReceiptService {
@@ -87,7 +97,7 @@ export class PromptMutationReceiptService {
     if (Object.keys(declaredCaps).length > 0) {
       try {
         const parentYaml = resolveContainedPath(
-          this.context.dependencies.configManager.getResolvedPromptsDirectory(),
+          input.root,
           `${slugifyCategoryDirectory(String(input.expectedPrompt['category'] ?? 'general'))}/${input.id}/prompt.yaml`
         );
         if (!(input.operation.affectedFiles ?? []).some((file) => resolve(file) === parentYaml)) {
@@ -123,7 +133,7 @@ export class PromptMutationReceiptService {
       id: input.id,
       config_path: config.getConfigPath(),
       server_root: config.getServerRoot(),
-      resource_root: config.getResolvedPromptsDirectory(),
+      resource_root: input.root,
       affected_files: input.operation.affectedFiles ?? [],
       refresh_status: refreshResult.refreshStatus,
       loaded_after_refresh: refreshResult.loadedAfterRefresh,
@@ -142,9 +152,10 @@ export class PromptMutationReceiptService {
   }> {
     try {
       await input.refresh();
-      const loaded = this.context
-        .getData()
-        .convertedPrompts.find((prompt) => prompt.id === input.id);
+      const { logger } = this.context.dependencies;
+      const loaded = input.outranked
+        ? await loadPromptCopyAt(input.root, input.id, logger)
+        : this.context.getData().convertedPrompts.find((prompt) => prompt.id === input.id);
       const expectedSnapshot = normalizeReloadShape(
         canonicalPromptSnapshot(input.id, input.expectedPrompt)
       );
@@ -159,8 +170,9 @@ export class PromptMutationReceiptService {
         loadedAfterRefresh: false,
         refreshStatus: 'verification_failed',
         verificationError:
-          `Prompt '${input.id}' was written but the refreshed registry did not expose ` +
-          `the expected state${mismatch}.`,
+          `Prompt '${input.id}' was written but ` +
+          (input.outranked ? `the copy at ${input.root}` : 'the refreshed registry') +
+          ` did not expose the expected state${mismatch}.`,
       };
     } catch (error) {
       return {

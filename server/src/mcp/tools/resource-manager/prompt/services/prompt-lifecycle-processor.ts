@@ -8,6 +8,8 @@ import {
   PromptMutationReceiptService,
   type PromptMutationReceipt,
 } from './prompt-mutation-receipt-service.js';
+import { resolvePromptUpdateBase, resolvePromptWriteLocation } from './prompt-write-location.js';
+import { leadWithForecast, versionRowDescription } from '../../../shared/call-location.js';
 import { isPreviewRequest } from '../../../shared/preview-action.js';
 import { formatRepairServingLine } from '../../../shared/quarantine-report.js';
 import { withSavedLine, withWriteOutcome } from '../../../shared/saved-line.js';
@@ -49,15 +51,11 @@ import type { PromptResourceInput } from '../../core/types.js';
 
 import { PromptReferenceValidator } from '#engine/execution/reference/index.js';
 import { purgeHistoryOnDelete } from '#modules/versioning/delete-purge.js';
-import {
-  createRowDescription,
-  updateRowDescription,
-  canonicalPromptSnapshot,
-  describeVersionRecord,
-} from '#modules/versioning/index.js';
+import { canonicalPromptSnapshot, describeVersionRecord } from '#modules/versioning/index.js';
 import { ToolResponse } from '#shared/types/index.js';
 import { PromptError } from '#shared/utils/index.js';
 import { preferredRepairTarget } from '#shared/utils/resource-quarantine.js';
+import { repairLead } from '#shared/utils/resource-write-location.js';
 
 export class PromptLifecycleProcessor {
   private readonly context: PromptResourceContext;
@@ -109,8 +107,12 @@ export class PromptLifecycleProcessor {
       };
     }
 
-    const currentVersion = await this.getCurrentVersion(result.draft.canonicalId);
-    return {
+    const { canonicalId } = result.draft;
+    // A validate resolves `location` as a create would, and words where the draft would land.
+    const located = resolvePromptWriteLocation(this.context, canonicalId, args.location, 'create');
+    if (!located.ok) return located.refusal;
+    const currentVersion = await this.getCurrentVersion(canonicalId);
+    const reply: ToolResponse = {
       content: [
         {
           type: 'text' as const,
@@ -129,6 +131,7 @@ export class PromptLifecycleProcessor {
       },
       isError: false,
     };
+    return leadWithForecast(reply, located.location, canonicalId, 'create', undefined, 'would');
   }
 
   async createPrompt(args: PromptDraftInput): Promise<ToolResponse> {
@@ -155,6 +158,9 @@ export class PromptLifecycleProcessor {
 
     const promptData = prepared.draft.promptData as any;
     const { canonicalId } = prepared.draft;
+    const written = resolvePromptWriteLocation(this.context, canonicalId, args.location, 'create');
+    if (!written.ok) return written.refusal;
+    const { location } = written;
     const displayName = String(promptData['name']);
     const description = String(promptData['description']);
 
@@ -180,7 +186,7 @@ export class PromptLifecycleProcessor {
                   'prompt',
                   canonicalId,
                   normalizeReloadShape(canonicalPromptSnapshot(canonicalId, promptData)),
-                  { description: createRowDescription('resource_manager'), diff_summary: '' }
+                  { description: versionRowDescription('create', location), diff_summary: '' }
                 );
               } catch (error) {
                 versionFailure = error instanceof Error ? error.message : String(error);
@@ -200,7 +206,7 @@ export class PromptLifecycleProcessor {
         ALL_PROMPT_DATA_KEYS,
         undefined,
         NO_WRITE_INTENT,
-        commitOptions
+        { ...commitOptions, root: location.root }
       );
     } catch (error) {
       if (versionFailure === undefined) throw error;
@@ -286,10 +292,12 @@ export class PromptLifecycleProcessor {
       fullRestart: args.full_restart === true,
       refresh: () => this.context.dependencies.onRefresh(),
       reason: `Prompt created: ${canonicalId}`,
+      root: location.root,
+      outranked: location.forecast.outrankedBy !== null,
     });
     response += this.formatMutationReceipt(verification.receipt);
 
-    return withSavedLine(
+    const saved = withSavedLine(
       {
         content: [
           {
@@ -308,12 +316,13 @@ export class PromptLifecycleProcessor {
       writeResult.savedPath,
       writeResult.writtenFiles
     );
+    return leadWithForecast(saved, location, canonicalId, 'create');
   }
 
   async updatePrompt(args: any): Promise<ToolResponse> {
     validateRequiredFields(args, ['id']);
 
-    const currentPrompt = this.getConvertedPrompts().find((prompt) => prompt.id === args.id);
+    const servedPrompt = this.getConvertedPrompts().find((prompt) => prompt.id === args.id);
     // The repair target: a file on disk the loader refused, whose id nothing in the catalog
     // answers to. Consulted ONLY when the catalog has no entry, so a serving prompt is never
     // redirected by a quarantined namesake — the valid resource wins unconditionally, because
@@ -329,8 +338,36 @@ export class PromptLifecycleProcessor {
     // `String(args.id)` call site would be a second unsafe access on the same `any` for no
     // reason `requestedId` does not already cover.
     const requestedId = String(args.id);
+    const requestedLocation = (args as PromptResourceInput).location;
+    // An id nothing serves is repaired or unknown, never copied: resolved as the framework repair
+    // is. A repair's forecast says "edited in place" or "created", never "copied".
+    const action = servedPrompt === undefined ? 'create' : 'update';
+    const written = resolvePromptWriteLocation(
+      this.context,
+      requestedId,
+      requestedLocation,
+      action
+    );
+    if (!written.ok) return written.refusal;
+    const { location } = written;
+    // An update edits the TARGET's copy, or repairs it when the server refused it.
+    const base = await resolvePromptUpdateBase(
+      location,
+      servedPrompt,
+      requestedId,
+      this.context.dependencies
+    );
+    if (!base.ok) return base.refusal;
+    const currentPrompt = base.prompt;
     const repairTarget =
-      currentPrompt === undefined ? this.resolveRepairTarget(requestedId) : undefined;
+      base.repairTarget ??
+      (currentPrompt === undefined
+        ? this.resolveRepairTarget(requestedId, location.root)
+        : undefined);
+    const lead =
+      repairTarget === undefined
+        ? ({ location, action } as const)
+        : repairLead(location, repairTarget.root);
 
     // P4.59 — an id that is neither loaded nor quarantined is refused HERE, before any patch or
     // diagnosis logic runs. Without this, `updatePrompt` fell through to the same path a repair
@@ -691,7 +728,8 @@ export class PromptLifecycleProcessor {
         promptData,
         suppliedKeys,
         currentPrompt?.sourceRoot,
-        writeIntent
+        writeIntent,
+        { root: location.root }
       )
     );
 
@@ -699,7 +737,9 @@ export class PromptLifecycleProcessor {
     // record and the write, so neither happens. It is the operator's pre-check that an anchor
     // matched before a version is spent.
     if (isPreviewRequest(args)) {
-      return this.renderPreview(promptData, diffResult, patchedFields, diagnosis.preExisting);
+      const { preExisting } = diagnosis;
+      const preview = this.renderPreview(promptData, diffResult, patchedFields, preExisting);
+      return leadWithForecast(preview, lead.location, requestedId, lead.action);
     }
 
     // `recordEditResult` throws on persistence failure (P7-D2, OQ-P7-6), and the update ABORTS on
@@ -735,7 +775,7 @@ export class PromptLifecycleProcessor {
                   beforeContent as unknown as Record<string, unknown>,
                   { ...promptData },
                   {
-                    description: updateRowDescription('resource_manager'),
+                    description: versionRowDescription('update', location),
                     diff_summary: `+${diffResult.stats.additions}/-${diffResult.stats.deletions}`,
                   }
                 );
@@ -761,7 +801,7 @@ export class PromptLifecycleProcessor {
         suppliedKeys,
         currentPrompt?.sourceRoot ?? repairTarget?.root,
         writeIntent,
-        commitOptions
+        { ...commitOptions, root: location.root }
       );
     } catch (error) {
       if (versionFailure === undefined) throw error;
@@ -829,13 +869,15 @@ export class PromptLifecycleProcessor {
       fullRestart: args.full_restart === true,
       refresh: () => this.context.dependencies.onRefresh(),
       reason: `Prompt updated: ${String(args.id)}`,
+      root: location.root,
+      outranked: location.forecast.outrankedBy !== null,
     });
     response += this.formatMutationReceipt(verification.receipt);
     if (repairTarget !== undefined) {
-      response += this.formatRepairOutcome(repairTarget);
+      response += this.formatRepairOutcome(repairTarget, location.root);
     }
 
-    return withWriteOutcome(
+    const outcome = withWriteOutcome(
       {
         content: [
           {
@@ -854,6 +896,7 @@ export class PromptLifecycleProcessor {
       },
       result
     );
+    return leadWithForecast(outcome, lead.location, requestedId, lead.action);
   }
 
   async deletePrompt(args: any): Promise<ToolResponse> {
@@ -971,19 +1014,16 @@ export class PromptLifecycleProcessor {
   /**
    * The quarantine record an unqualified `update` on this id means, if any.
    *
-   * WRITABLE root first: `preferredRepairTarget` prefers the primary because that is the root a
-   * `resource_manager` write lands in, so an operator repairing `foo` edits the copy they can
+   * WRITABLE root first: `preferredRepairTarget` prefers `writeRoot` because that is the root this
+   * call's write lands in, so an operator repairing `foo` edits the copy they can
    * actually edit rather than the bundled one they cannot. That root is also the highest in
    * `shared/utils/resource-root-lookup.ts` §resourceRootPrecedence, but the preference is stated by
    * where a write lands, so it would survive a change to that order.
    */
-  private resolveRepairTarget(id: string): QuarantinedResource | undefined {
+  private resolveRepairTarget(id: string, writeRoot: string): QuarantinedResource | undefined {
     const records = this.context.dependencies.quarantine?.byId(id) ?? [];
     if (records.length === 0) return undefined;
-    return preferredRepairTarget(
-      records,
-      this.context.dependencies.configManager.getResolvedPromptsDirectory()
-    );
+    return preferredRepairTarget(records, writeRoot);
   }
 
   /**
@@ -996,8 +1036,8 @@ export class PromptLifecycleProcessor {
    * it load?" answerable only by a second call.
    *
    * THREE OUTCOMES, NOT TWO — the gate and framework twins had this split and prompts did not.
-   * A prompt write always lands under `getResolvedPromptsDirectory()` (`planPromptWrite` composes
-   * `promptDir` from it; `sourceRoot` only selects a subtree to copy IN, never where to write),
+   * A prompt write lands under the call's resolved root (`planPromptWrite` composes `promptDir`
+   * from it; `sourceRoot` only selects a subtree to copy IN, never where to write),
    * so a refused file in another root is left exactly as broken while a working copy appears in
    * the primary. Two outcomes reported that as `Still quarantined … the prompt remains absent
    * from the catalog`, and the second clause was false: the prompt was in the catalog, served
@@ -1008,11 +1048,10 @@ export class PromptLifecycleProcessor {
    * stamp `PromptLoader` wrote. `formatRepairServingLine` is the one renderer allowed to turn that
    * into a sentence, so this and the two twins cannot drift.
    */
-  private formatRepairOutcome(repairTarget: QuarantinedResource): string {
+  private formatRepairOutcome(repairTarget: QuarantinedResource, writtenRoot: string): string {
     const stillRefused = (this.context.dependencies.quarantine?.byId(repairTarget.id) ?? []).some(
       (record) => record.path === repairTarget.path
     );
-    const writtenRoot = this.context.dependencies.configManager.getResolvedPromptsDirectory();
     const servedFrom = this.getConvertedPrompts().find(
       (prompt) => prompt.id === repairTarget.id
     )?.sourceRoot;

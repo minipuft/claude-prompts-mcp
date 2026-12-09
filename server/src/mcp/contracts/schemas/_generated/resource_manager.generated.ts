@@ -40,6 +40,7 @@ export type resource_managerParamName =
   | 'argument_updates'
   | 'patch'
   | 'source_workspace'
+  | 'location'
   | 'preview_action'
   | 'tool_operation'
   | 'tool_ids'
@@ -227,6 +228,14 @@ export const resource_managerParameters: ToolParameter[] = [
     type: 'string',
     description:
       "[Versioning] Read version history belonging to a DIFFERENT workspace. `state.db` is one file shared by every project on the machine, isolated by workspace id alone, so another checkout's history is already present and merely filtered out. READ-ONLY and scope-local-on-write: honoured by `history` and `compare`; every other action REJECTS it rather than ignoring it, because a snapshot recorded elsewhere describes files that may not exist here and version numbering is per-workspace. Inspect with it, then apply the change in that workspace.",
+    status: 'working',
+    includeInDescription: false,
+  },
+  {
+    name: 'location',
+    type: 'string',
+    description:
+      "Where create, update or prompt validate acts: project, profile, or a paths.resources folder's absolute path (bundled only if default). Omitted: the default folder; an update copying a resource served elsewhere is refused with the choices. Else refused.",
     status: 'working',
     includeInDescription: false,
   },
@@ -691,6 +700,7 @@ export const resource_managerCommands: ToolCommand[] = [
       'resource_type',
       'action',
       'id',
+      'location',
       'name',
       'description',
       'category',
@@ -719,6 +729,7 @@ export const resource_managerCommands: ToolCommand[] = [
       'resource_type',
       'action',
       'id',
+      'location',
       'name',
       'description',
       'category',
@@ -749,6 +760,7 @@ export const resource_managerCommands: ToolCommand[] = [
       'resource_type',
       'action',
       'id',
+      'location',
       'name',
       'description',
       'category',
@@ -814,6 +826,7 @@ export const resource_managerCommands: ToolCommand[] = [
       'resource_type',
       'action',
       'id',
+      'location',
       'name',
       'type',
       'gate_type',
@@ -839,6 +852,7 @@ export const resource_managerCommands: ToolCommand[] = [
       'resource_type',
       'action',
       'id',
+      'location',
       'name',
       'type',
       'gate_type',
@@ -878,6 +892,7 @@ export const resource_managerCommands: ToolCommand[] = [
       'resource_type',
       'action',
       'id',
+      'location',
       'name',
       'description',
       'register_with_mcp',
@@ -893,6 +908,7 @@ export const resource_managerCommands: ToolCommand[] = [
       'resource_type',
       'action',
       'id',
+      'location',
       'name',
       'description',
       'register_with_mcp',
@@ -915,6 +931,7 @@ export const resource_managerCommands: ToolCommand[] = [
       'resource_type',
       'action',
       'id',
+      'location',
       'name',
       'framework',
       'description',
@@ -945,6 +962,7 @@ export const resource_managerCommands: ToolCommand[] = [
       'resource_type',
       'action',
       'id',
+      'location',
       'name',
       'framework',
       'description',

@@ -133,6 +133,8 @@ export interface FrameworkManagerInput {
   /** Workspace whose version history to READ. Honoured by `history`/`compare`; the router
    * refuses it on `rollback`. */
   source_workspace?: string;
+  /** The location a `create` or `update` acts on, as the caller named it. */
+  location?: string;
   reason?: string;
 
   // Advanced framework fields (not advertised in tool description for token efficiency)

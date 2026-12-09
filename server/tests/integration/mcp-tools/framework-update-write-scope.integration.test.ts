@@ -26,6 +26,7 @@ import { FrameworkLifecycleProcessor } from '../../../src/mcp/tools/framework-ma
 import { frameworkSnapshotContract } from '../../../src/mcp/tools/framework-manager/services/framework-snapshot-contract.js';
 import { FrameworkVersioningProcessor } from '../../../src/mcp/tools/framework-manager/services/framework-versioning-processor.js';
 import { ObjectDiffGenerator } from '../../../src/mcp/tools/resource-manager/prompt/analysis/object-diff-generator.js';
+import { ResourceQuarantine } from '../../../src/shared/utils/resource-quarantine.js';
 import { parseYamlOrThrow } from '../../../src/shared/utils/yaml/yaml-parser.js';
 
 import type { FrameworkResourceContext } from '../../../src/mcp/tools/framework-manager/core/context.js';
@@ -274,6 +275,7 @@ function createHarness(frameworksDir: string): Harness {
   } as unknown as Logger;
   const configManager = {
     getFrameworksDirectory: () => frameworksDir,
+    getResourceLocations: () => undefined,
     getBundledResourceDirectory: () => undefined,
   } as unknown as ConfigManager;
   const writer = new FrameworkFileWriter({ logger, configManager });
@@ -287,6 +289,7 @@ function createHarness(frameworksDir: string): Harness {
       getFramework: (id: string) => (id === FRAMEWORK_ID ? { id } : undefined),
       getFrameworkRegistry: () => ({ getRuntimeLoader: () => ({ clearCache: () => undefined }) }),
       registerFramework: () => Promise.resolve(true),
+      getQuarantine: () => new ResourceQuarantine(),
     },
     configManager,
     fileService: writer,

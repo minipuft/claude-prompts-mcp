@@ -3,8 +3,14 @@ import { existsSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { readCategoryYamlDocument, CATEGORY_YAML_FILENAME } from './category-file-writer.js';
+import { CATEGORY_YAML_FILENAME } from './category-file-writer.js';
 import { categorySnapshotContract } from './category-snapshot-contract.js';
+import {
+  carriedDeclarationKeys,
+  readDeclarationToEdit,
+  resolveCategoryWriteLocation,
+} from './category-write-location.js';
+import { leadWithForecast, versionRowDescription } from '../../shared/call-location.js';
 import { isPreviewRequest } from '../../shared/preview-action.js';
 import { withSavedLine, withWriteOutcome } from '../../shared/saved-line.js';
 
@@ -14,12 +20,7 @@ import type { CategoryCreationData, CategoryManagerInput } from '../core/types.j
 
 import { discoverYamlPromptsInCategory } from '#modules/prompts/category-maintenance.js';
 import { purgeHistoryOnDelete } from '#modules/versioning/delete-purge.js';
-import {
-  createRowDescription,
-  updateRowDescription,
-  describeVersionRecord,
-  projectWriteModel,
-} from '#modules/versioning/index.js';
+import { describeVersionRecord, projectWriteModel } from '#modules/versioning/index.js';
 import { resolveContainedPath } from '#shared/utils/path-containment.js';
 
 export class CategoryLifecycleProcessor {
@@ -38,7 +39,15 @@ export class CategoryLifecycleProcessor {
       return this.error('Category description is required for create action');
     }
 
-    const located = this.locate(id);
+    const outcome = resolveCategoryWriteLocation(
+      this.ctx.configManager,
+      id,
+      args.location,
+      'create'
+    );
+    if (!outcome.ok) return outcome.refusal;
+    const { location } = outcome;
+    const located = this.locate(id, location.root);
     if (!located.ok) return this.error(located.error);
 
     // The RESOURCE is `category.yaml`, not the directory, and `create` refuses only when the
@@ -86,16 +95,16 @@ export class CategoryLifecycleProcessor {
                 categoryData as unknown as Record<string, unknown>,
                 categorySnapshotContract.projectedFields
               ),
-              { description: createRowDescription('resource_manager'), diff_summary: '' }
+              { description: versionRowDescription('create', location), diff_summary: '' }
             );
           },
         }
       : {};
 
-    const result = await this.ctx.categoryFileService.writeCategoryFiles(
-      categoryData,
-      commitOptions
-    );
+    const result = await this.ctx.categoryFileService.writeCategoryFiles(categoryData, {
+      ...commitOptions,
+      root: location.root,
+    });
     if (!result.success) {
       return this.error(`Failed to create category: ${result.error}`);
     }
@@ -109,7 +118,7 @@ export class CategoryLifecycleProcessor {
 
     const filesWritten = `📁 Files created:\n${result.paths?.map((p) => `  - ${p}`).join('\n')}`;
 
-    return withSavedLine(
+    const reply = withSavedLine(
       this.success(
         `✅ Category '${id}' created successfully\n\n` +
           `${filesWritten}\n\n` +
@@ -123,6 +132,7 @@ export class CategoryLifecycleProcessor {
       result.savedPath,
       result.writtenFiles
     );
+    return leadWithForecast(reply, location, id, 'create');
   }
 
   async handleUpdate(args: CategoryManagerInput): Promise<ToolResponse> {
@@ -132,10 +142,19 @@ export class CategoryLifecycleProcessor {
       return this.error('Category ID is required for update action');
     }
 
-    const located = this.locate(id);
+    const outcome = resolveCategoryWriteLocation(
+      this.ctx.configManager,
+      id,
+      args.location,
+      'update'
+    );
+    if (!outcome.ok) return outcome.refusal;
+    const { location } = outcome;
+    const located = this.locate(id, location.root);
     if (!located.ok) return this.error(located.error);
 
-    const declared = await readCategoryYamlDocument(located.yamlPath, this.ctx.logger);
+    // The target's own declaration, or the served one it is re-created from when it holds none.
+    const declared = await readDeclarationToEdit(location, located.yamlPath, id, this.ctx.logger);
     if (declared === undefined) {
       return this.error(this.describeMissingDeclaration(id, located));
     }
@@ -154,9 +173,9 @@ export class CategoryLifecycleProcessor {
       // Deliberately NOT defaulted from `declared`, unlike the two above. These are preserved
       // keys: `resolvePreservedCategoryYamlFields` already falls back to the on-disk value when
       // the caller omits them, and reading them here would work by coincidence while defeating
-      // the preservation path the moment the two disagree.
-      registerWithMcp,
-      mcpPromptMode,
+      // the preservation path the moment the two disagree. The one exception is a declaration
+      // re-created at a location holding none: there is no file to fall back to.
+      ...carriedDeclarationKeys(location, declared, { registerWithMcp, mcpPromptMode }),
     };
 
     // The state this edit will PRODUCE. `categoryData` resolves every projected field already,
@@ -175,7 +194,7 @@ export class CategoryLifecycleProcessor {
     // so both name the file the write lands in and the lines that change there. Read before the
     // write, because the projection's "before" side is the file as it still is.
     const diffResult = this.ctx.textDiffService.generateFileChangeDiff(
-      await this.ctx.categoryFileService.projectCategoryWrite(categoryData)
+      await this.ctx.categoryFileService.projectCategoryWrite(categoryData, location.root)
     );
 
     // Auto-versioning runs as the writer transaction's `commit` step, not ahead of it (P4.2 /
@@ -193,7 +212,7 @@ export class CategoryLifecycleProcessor {
                 beforeState,
                 afterState,
                 {
-                  description: updateRowDescription('resource_manager'),
+                  description: versionRowDescription('update', location),
                   diff_summary: `+${diffResult.stats.additions}/-${diffResult.stats.deletions}`,
                 }
               );
@@ -205,10 +224,10 @@ export class CategoryLifecycleProcessor {
           }
         : {};
 
-    const result = await this.ctx.categoryFileService.writeCategoryFiles(
-      categoryData,
-      commitOptions
-    );
+    const result = await this.ctx.categoryFileService.writeCategoryFiles(categoryData, {
+      ...commitOptions,
+      root: location.root,
+    });
     if (!result.success) {
       return this.error(`Failed to update category: ${result.error}`);
     }
@@ -229,7 +248,13 @@ export class CategoryLifecycleProcessor {
 
     response += `🔄 Prompt data reloaded`;
 
-    return withWriteOutcome(this.success(response), result);
+    return leadWithForecast(
+      withWriteOutcome(this.success(response), result),
+      location,
+      id,
+      'update',
+      're-created'
+    );
   }
 
   async handleDelete(args: CategoryManagerInput): Promise<ToolResponse> {
@@ -351,11 +376,11 @@ export class CategoryLifecycleProcessor {
    * outside the resources root.
    */
   private locate(
-    id: string
+    id: string,
+    root = this.ctx.configManager.getResolvedPromptsDirectory()
   ):
     | { ok: true; root: string; categoryDir: string; yamlPath: string }
     | { ok: false; error: string } {
-    const root = this.ctx.configManager.getResolvedPromptsDirectory();
     try {
       const categoryDir = resolveContainedPath(root, id);
       return {
