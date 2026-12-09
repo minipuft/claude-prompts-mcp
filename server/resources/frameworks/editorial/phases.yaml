@@ -1,0 +1,63 @@
+phases:
+  - id: intention
+    name: Set the intention
+    description: Choose one audience and viewing job. State the opening's focal cue
+      and the intended takeaway after playback.
+  - id: source
+    name: Test the source
+    description: Prototype the hardest beat with the actual source or staged
+      material at the narrowest intended placement.
+  - id: cut
+    name: Read the cut
+    description: Inspect first-look cues, follow the delivered sequence, then
+      examine intervals against the brief.
+  - id: revision
+    name: Compare a revision
+    description: Decide whether the primary viewing job holds, then vary one
+      editorial choice under matched conditions.
+executionSteps:
+  - id: intention
+    name: Set the intention
+    action: Choose one viewing job and its decisive cues at the intended delivery
+      size. Cite any reference property, transfer and boundary.
+    frameworkPhase: Set the intention
+    expected_output: A first-glance target and a separate question the viewer could
+      answer after playback.
+  - id: source
+    name: Test the source
+    action: Try the hardest beat at the narrowest placement. Follow a native
+      interaction through submission and response, or stage the gesture and
+      changed state of a wordless film.
+    frameworkPhase: Test the source
+    dependencies:
+      - intention
+    expected_output: A source reference, the visible cues, and a decision to use the
+      source, restage it or narrow the claim. A planned proof names the evidence
+      still owed.
+  - id: cut
+    name: Read the cut
+    action: Take the quick look before detailed inspection. Mask product-demo copy
+      in place and follow the restored cut at playback speed. Record any
+      observed owner response and the actual method.
+    frameworkPhase: Read the cut
+    dependencies:
+      - source
+    expected_output: A finding per criterion with width, interval and evidence,
+      including what remains unproven.
+  - id: revision
+    name: Compare a revision
+    action: Give a judgment for the primary viewing job. Restage a known failed
+      required cue. Compare one change and state the result that would favor the
+      original.
+    frameworkPhase: Compare a revision
+    dependencies:
+      - cut
+    expected_output: A primary artifact verdict with the status of its essential cues, a separate audience observation with width and exposure, and the next comparison.
+processingSteps:
+  - id: viewing_question
+    name: Establish the viewing question
+    description: Identify the intended viewer, their first-glance target, the
+      playback takeaway, and the visible cue both depend on.
+    frameworkBasis: Set the intention
+    order: 1
+    required: true

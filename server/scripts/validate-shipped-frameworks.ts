@@ -77,7 +77,7 @@ export function findDivergences(
         id,
         detail:
           `is declared in SHIPPED_FRAMEWORK_IDS but has no resources/frameworks/${id}/framework.yaml, ` +
-          `so the registry will throw FATAL at startup`,
+          `so the package cannot serve the declared framework`,
       });
     }
   }

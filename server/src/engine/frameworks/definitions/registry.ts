@@ -13,7 +13,11 @@ import {
   getDefaultRuntimeLoader,
   type RuntimeFrameworkLoaderConfig,
 } from './runtime-framework-loader.js';
-import { SHIPPED_FRAMEWORK_IDS } from './shipped-frameworks.js';
+import {
+  REQUIRED_FRAMEWORK_IDS,
+  isRequiredFrameworkId,
+  isShippedFrameworkId,
+} from './shipped-frameworks.js';
 import { FrameworkGuide } from '../types/index.js';
 
 import { Logger } from '#infra/logging/index.js';
@@ -305,7 +309,11 @@ export class FrameworkRegistry {
       const guide = createGenericGuide(definition);
 
       // Register the guide (will replace if exists)
-      const success = await this.registerGuide(guide, false, 'yaml-runtime');
+      const success = await this.registerGuide(
+        guide,
+        isShippedFrameworkId(guide.frameworkId),
+        'yaml-runtime'
+      );
 
       if (success) {
         this.logger.info(`Dynamically loaded and registered framework: ${id}`);
@@ -329,12 +337,6 @@ export class FrameworkRegistry {
   private async loadBuiltInGuides(): Promise<void> {
     this.logger.debug('Loading built-in framework guides from YAML...');
 
-    // Required built-in framework IDs. Every framework the package ships is required and is
-    // registered as built-in — this list held four of the eight on disk until 2026-09-07, so the
-    // other four registered through the discovery pass below and every `isBuiltIn` reader called
-    // them operator-created. `validate:shipped-frameworks` fails when the set drifts again.
-    const builtInIds: string[] = [...SHIPPED_FRAMEWORK_IDS];
-
     // Fail-fast: RuntimeFrameworkLoader is required
     if (!this.runtimeLoader) {
       throw new Error('RuntimeFrameworkLoader required. YAML loading is mandatory.');
@@ -342,7 +344,7 @@ export class FrameworkRegistry {
 
     let loadedCount = 0;
 
-    for (const id of builtInIds) {
+    for (const id of REQUIRED_FRAMEWORK_IDS) {
       const definition = this.runtimeLoader.loadFramework(id);
 
       if (!definition) {
@@ -366,14 +368,18 @@ export class FrameworkRegistry {
 
     // Discover and load additional frameworks from YAML
     const discoveredIds = this.runtimeLoader.discoverFrameworks();
-    const additionalIds = discoveredIds.filter((id) => !builtInIds.includes(id));
+    const additionalIds = discoveredIds.filter((id) => !isRequiredFrameworkId(id));
 
     for (const id of additionalIds) {
       try {
         const definition = this.runtimeLoader.loadFramework(id);
         if (definition) {
           const guide = createGenericGuide(definition);
-          const success = await this.registerGuide(guide, false, 'yaml-runtime');
+          const success = await this.registerGuide(
+            guide,
+            isShippedFrameworkId(guide.frameworkId),
+            'yaml-runtime'
+          );
           if (success) {
             this.logger.info(`Discovered additional framework from YAML: ${id}`);
           }

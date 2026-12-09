@@ -23,7 +23,7 @@ import type { FrameworkGuide } from '../../../../src/engine/frameworks/types/ind
 // The 5 bundled frameworks that declare `guards:` in phases.yaml. The phase-guard declaration
 // contract plan (plans/phase-guard-declaration-contract-2026-08-15.md) measured 7; `liquescent`
 // and `radiant` have since left the bundle for cloudySky's project workspace, where
-// `cpm validate --all` covers them. `verify` is the sixth shipped framework and declares none.
+// `cpm validate --all` covers them. `verify` and `editorial` declare none.
 const GUARDED_BUNDLED_FRAMEWORK_IDS = ['5w1h', 'cageerf', 'focus', 'react', 'scamper'];
 
 describe('YAML Framework Loading', () => {
