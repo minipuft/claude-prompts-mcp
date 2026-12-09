@@ -13,6 +13,8 @@ module.exports = {
   // cleanup hook, and for why it watches the whole tree rather than `server/resources` alone.
   globalSetup: '<rootDir>/tests/helpers/tree-state-guard.setup.cjs',
   globalTeardown: '<rootDir>/tests/helpers/tree-state-guard.teardown.cjs',
+  // Only `--shard` runs (CI's e2e legs) reach it; see the file for why the split is by size.
+  testSequencer: '<rootDir>/tests/helpers/size-balanced-sequencer.cjs',
   transform: {
     '^.+\\.ts$': ['ts-jest', {
       useESM: true,
