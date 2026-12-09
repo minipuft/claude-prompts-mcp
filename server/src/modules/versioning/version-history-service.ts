@@ -230,6 +230,34 @@ export class VersionHistoryService {
   }
 
   /**
+   * Whether ANY recorded row of this resource holds `snapshot`, newest or not.
+   *
+   * For the disk-edit recorder, whose prior state is the catalog entry: the catalog is reloaded
+   * seconds after a write (the observer batches reloads), so a row another writer committed in
+   * that time leaves the catalog BEHIND the history. A state some row already holds is
+   * rollback-reachable, which is all a bridge row exists to guarantee, so the recorder bridges
+   * the catalog state only when this answers `false`.
+   *
+   * `false` when versioning is disabled. Throws when the database refuses the read.
+   */
+  async holdsSnapshot(
+    resourceType: ResourceType,
+    resourceId: string,
+    snapshot: Record<string, unknown>
+  ): Promise<boolean> {
+    if (!this.getConfig().enabled) return false;
+    const tenantId = resolveContinuityScopeId(this.effectiveScope());
+    const identity = snapshotIdentity(JSON.stringify(snapshot));
+    return this.getDb()
+      .query<{ snapshot: string }>(
+        `SELECT snapshot FROM version_history
+         WHERE tenant_id = ? AND resource_type = ? AND resource_id = ?`,
+        [tenantId, resourceType, resourceId]
+      )
+      .some((row) => snapshotIdentity(row.snapshot) === identity);
+  }
+
+  /**
    * Save a version snapshot before an update.
    *
    * **Throws on persistence failure.** `version_history` is a DURABLE table whose rows nothing
