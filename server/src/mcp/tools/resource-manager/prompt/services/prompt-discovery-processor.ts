@@ -1,6 +1,8 @@
 // @lifecycle canonical - Prompt discovery and analysis operations.
 
+import { resolvePromptWriteLocation } from './prompt-write-location.js';
 import { promptResourceMetadata } from '../../../../metadata/definitions/prompt-resource.js';
+import { formatWriteForecast, inspectLocations } from '../../../shared/inspect-locations.js';
 import {
   formatQuarantineSection,
   formatQuarantinedInspect,
@@ -419,13 +421,18 @@ export class PromptDiscoveryProcessor {
       }
     }
 
+    const refused = this.context.dependencies.quarantine?.byId(prompt.id) ?? [];
+    const located = inspectLocations(
+      (action) => resolvePromptWriteLocation(this.context, prompt.id, undefined, action),
+      prompt.id,
+      { refused }
+    );
+    response += formatWriteForecast(located);
+
     // Announce the fallback. The served definition is correct and the operator asked about it —
     // but if a nearer file for the same id failed to load, their edit to that file is inert, and
     // nothing else in this response would tell them. Empty for every healthy prompt.
-    response += formatShadowedNote(
-      this.context.dependencies.quarantine?.byId(prompt.id) ?? [],
-      (prompt as { sourceRoot?: string }).sourceRoot
-    );
+    response += formatShadowedNote(refused, (prompt as { sourceRoot?: string }).sourceRoot);
 
     return {
       content: [{ type: 'text' as const, text: response }],
@@ -439,16 +446,10 @@ export class PromptDiscoveryProcessor {
         server_root: this.context.dependencies.configManager.getServerRoot(),
         resource_root: this.context.dependencies.configManager.getResolvedPromptsDirectory(),
         // Where this prompt was LOADED from, which is not always where a write to it would GO
-        // (P1.1). `resource_root` is the write destination — the highest-precedence writable root
-        // — while `source_root` is the root the served copy actually came from. When they differ,
-        // the prompt is resident in the bundled fallback and editing it will copy it up.
+        // (P1.1): `resource_root` is the default write folder, `source_root` the root the served
+        // copy came from. `write_forecast` says what a write that names no location does.
         source_root: prompt.sourceRoot,
-        // Stated rather than left for the caller to derive by comparing two absolute paths, since
-        // the whole point is that the difference is easy to miss.
-        edit_copies_on_write:
-          prompt.sourceRoot !== undefined &&
-          prompt.sourceRoot !==
-            this.context.dependencies.configManager.getResolvedPromptsDirectory(),
+        ...located,
       },
       isError: false,
     };

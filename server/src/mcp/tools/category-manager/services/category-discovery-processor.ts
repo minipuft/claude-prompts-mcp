@@ -3,6 +3,8 @@ import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 
 import { CATEGORY_YAML_FILENAME, readCategoryYamlDocument } from './category-file-writer.js';
+import { resolveCategoryWriteLocation } from './category-write-location.js';
+import { formatWriteForecast, inspectLocations } from '../../shared/inspect-locations.js';
 
 import type { ToolResponse } from '#shared/types/index.js';
 import type { CategoryResourceContext } from '../core/context.js';
@@ -108,7 +110,18 @@ export class CategoryDiscoveryProcessor {
       ...this.describeDeclaration(view, declared),
     ];
 
-    return this.success(`🗂️ Category: ${view.id}\n\n📋 Details:\n${detail.join('\n')}`);
+    const located = inspectLocations(
+      (action) => resolveCategoryWriteLocation(this.ctx.configManager, id, undefined, action),
+      id,
+      { copyVerb: 're-created' }
+    );
+    const response = this.success(
+      `🗂️ Category: ${view.id}\n\n📋 Details:\n${detail.join('\n')}${formatWriteForecast(located)}`
+    );
+    return {
+      ...response,
+      structuredContent: { action: 'inspect', resource_type: 'category', id, ...located },
+    };
   }
 
   private describeDeclaration(

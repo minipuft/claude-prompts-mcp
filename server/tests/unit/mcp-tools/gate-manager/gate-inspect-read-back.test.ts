@@ -29,6 +29,12 @@ import type { GateManager } from '../../../../src/engine/gates/gate-manager.js';
 import type { GateResourceContext } from '../../../../src/mcp/tools/gate-manager/core/context.js';
 import type { GateManagerInput } from '../../../../src/mcp/tools/gate-manager/core/types.js';
 
+// `handleInspect` reports the location list, read through the config port: none is declared here.
+const NO_LOCATIONS_CONFIG = {
+  getResourceLocations: () => undefined,
+  getGatesDirectory: () => '/nonexistent/gates',
+};
+
 function buildProcessor(definitions: Map<string, GateDefinitionYaml>): GateDiscoveryProcessor {
   const guides = new Map(
     Array.from(definitions.entries()).map(([id, def]) => [
@@ -45,7 +51,7 @@ function buildProcessor(definitions: Map<string, GateDefinitionYaml>): GateDisco
     // measure only the severity/enforcementMode read-back they were written for.
     getQuarantine: () => EMPTY_QUARANTINE_VIEW,
   } as unknown as GateManager;
-  const ctx = { gateManager } as unknown as GateResourceContext;
+  const ctx = { gateManager, configManager: NO_LOCATIONS_CONFIG } as unknown as GateResourceContext;
   return new GateDiscoveryProcessor(ctx);
 }
 
@@ -300,7 +306,10 @@ describe('list names the tier the criteria require', () => {
       getStats: () => ({ totalGates: guides.length, enabledGates: guides.length }),
       getQuarantine: () => EMPTY_QUARANTINE_VIEW,
     } as unknown as GateManager;
-    return new GateDiscoveryProcessor({ gateManager } as unknown as GateResourceContext);
+    return new GateDiscoveryProcessor({
+      gateManager,
+      configManager: NO_LOCATIONS_CONFIG,
+    } as unknown as GateResourceContext);
   }
 
   it('lists each gate under the tier its criteria require, not its authored type', async () => {
@@ -358,7 +367,10 @@ describe('GateDiscoveryProcessor — list and inspect boundaries', () => {
       }),
       getQuarantine: () => quarantine,
     } as unknown as GateManager;
-    return new GateDiscoveryProcessor({ gateManager } as unknown as GateResourceContext);
+    return new GateDiscoveryProcessor({
+      gateManager,
+      configManager: NO_LOCATIONS_CONFIG,
+    } as unknown as GateResourceContext);
   }
 
   const textOf = (result: { content: unknown[] }): string =>

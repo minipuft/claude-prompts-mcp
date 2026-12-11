@@ -232,8 +232,16 @@ describe('editing a bundled resource copies it up losslessly (P1.1–P1.3)', () 
       expect(bundled.structured['source_root']).toBe(path.join(PACKAGE_RESOURCES, 'prompts'));
 
       // And the consequence is stated rather than left to a comparison of two absolute paths.
-      expect(workspaceResident.structured['edit_copies_on_write']).toBe(false);
-      expect(bundled.structured['edit_copies_on_write']).toBe(true);
+      expect(workspaceResident.structured['write_forecast']).toMatchObject({
+        root: wsPrompts,
+        editsInPlace: true,
+        forksFrom: null,
+      });
+      expect(bundled.structured['write_forecast']).toMatchObject({
+        root: wsPrompts,
+        editsInPlace: false,
+        forksFrom: path.join(PACKAGE_RESOURCES, 'prompts'),
+      });
     });
   });
 

@@ -107,22 +107,22 @@ as `create_prompt`, still load from the install folder, alongside yours.
 To ask the server where a prompt lives, send:
 
 ```text
-Inspect the release_note prompt and tell me its resource_root, source_root and edit_copies_on_write.
+Inspect the release_note prompt and tell me its resource_root, source_root and write_forecast.
 ```
 
 Claude calls `resource_manager` with `action:"inspect"`. The reply carries these
 fields:
 
-| Field                  | What it tells you                                                                |
-| ---------------------- | -------------------------------------------------------------------------------- |
-| `resource_root`        | The directory the server writes new and changed prompts to                       |
-| `source_root`          | The directory this prompt was loaded from                                        |
-| `edit_copies_on_write` | `true` when the two differ; a change then copies the prompt into `resource_root` |
+| Field            | What it tells you                                                                 |
+| ---------------- | --------------------------------------------------------------------------------- |
+| `resource_root`  | The directory the server writes new and changed prompts to                        |
+| `source_root`    | The directory this prompt was loaded from                                         |
+| `write_forecast` | Whether a change would edit this prompt in place or copy it; `summary` says which |
 
 For `release_note`, `resource_root` and `source_root` are both
-`<plugin data>/resources/prompts`, so `edit_copies_on_write` is `false`. The
-reply also carries `server_root`, the server's directory inside the install
-folder, which changes when the plugin updates.
+`<plugin data>/resources/prompts`, so `write_forecast` says the prompt would be
+edited in place. The reply also carries `server_root`, the server's directory
+inside the install folder, which changes when the plugin updates.
 
 ## 3. Run your prompt
 

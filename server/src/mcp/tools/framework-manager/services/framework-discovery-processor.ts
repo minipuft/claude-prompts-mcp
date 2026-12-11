@@ -1,6 +1,8 @@
 // @lifecycle canonical - Framework discovery operations: list, inspect.
 
 import { renderAdvancedFrameworkFields } from './framework-advanced-field-summary.js';
+import { resolveFrameworkWriteLocation } from './framework-write-location.js';
+import { formatWriteForecast, inspectLocations } from '../../shared/inspect-locations.js';
 import {
   formatQuarantineSection,
   formatQuarantinedInspect,
@@ -147,17 +149,23 @@ export class FrameworkDiscoveryProcessor {
       this.ctx.logger.debug(`Could not load framework data for validation: ${id}`, { error });
     }
 
+    const refused = this.ctx.frameworkManager.getQuarantine().byId(framework.id.toLowerCase());
+    const located = inspectLocations(
+      (action) => resolveFrameworkWriteLocation(this.ctx, id, undefined, action),
+      id,
+      { refused }
+    );
     // Announce the fallback. The served definition is correct and the operator asked about it —
     // but if a file for the same id failed to load, their edit to that file is inert, and nothing
     // else in this response would tell them. Empty for every healthy framework.
     const shadowedNote = formatShadowedNote(
-      this.ctx.frameworkManager.getQuarantine().byId(framework.id.toLowerCase()),
+      refused,
       // The root serving what the operator is reading — the loader's own stamp, so the claim
       // "repairing that file will change what this id serves" can be checked before acting on it.
       framework.sourceRoot
     );
 
-    return this.success(
+    const response = this.success(
       `Framework: ${framework.name}\n\n` +
         `Details:\n` +
         `  ID: ${framework.id}\n` +
@@ -167,8 +175,13 @@ export class FrameworkDiscoveryProcessor {
         `  Description: ${framework.description || '(none)'}` +
         `${validationInfo}` +
         `${advancedFieldsInfo}` +
+        formatWriteForecast(located) +
         shadowedNote
     );
+    return {
+      ...response,
+      structuredContent: { action: 'inspect', resource_type: 'framework', id, ...located },
+    };
   }
 
   private success(text: string): ToolResponse {
