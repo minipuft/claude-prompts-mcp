@@ -993,7 +993,8 @@
           "switch",
           "history",
           "rollback",
-          "compare"
+          "compare",
+          "copy"
         ],
         "type": "string"
       },
@@ -1833,6 +1834,11 @@
           "type": "object"
         },
         "type": "array"
+      },
+      "from_location": {
+        "description": "<present>",
+        "minLength": 1,
+        "type": "string"
       },
       "from_version": {
         "description": "<present>",

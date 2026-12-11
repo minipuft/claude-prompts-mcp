@@ -13,6 +13,7 @@ import {
 import { MockLogger } from '../../../helpers/test-helpers.js';
 
 import {
+  COPY_RESOURCE_TYPES,
   DESTRUCTIVE_ACTIONS,
   HANDLER_OWNED_CONFIRMATION,
   LOCATION_ACTIONS_BY_TYPE,
@@ -920,7 +921,7 @@ describe('ResourceManagerRouter', () => {
       expect(text).toContain(`'${action}'`);
       expect(text).toContain(
         resourceType === 'prompt'
-          ? 'for prompt it is valid on create, update, validate, and on preview with preview_action'
+          ? 'for prompt it is valid on create, update, validate, copy, and on preview with preview_action'
           : `for ${resourceType} it is valid on create, update.`
       );
       expect(handlerFor(resourceType)).not.toHaveBeenCalled();
@@ -985,11 +986,19 @@ describe('ResourceManagerRouter', () => {
     });
 
     // The scope table and the published contract are two views of one fact: a (type, action) pair
-    // that may carry `location` is declared on its command, and no other command declares it.
+    // that may carry `location` is declared on its command, and no other command declares it. A
+    // `common:` command declares it for every type the router lets run that action: `copy` runs
+    // for the types in COPY_RESOURCE_TYPES and is refused as not available for the rest.
     test('LOCATION_ACTIONS_BY_TYPE is exactly the commands whose contract declares location', () => {
       const declared = resource_managerCommands
         .filter((command) => command.parameters?.includes('location'))
-        .map((command) => command.id)
+        .flatMap((command) => {
+          const [scope, action] = command.id.split(':') as [string, string];
+          if (scope !== 'common') return [command.id];
+          return RESOURCE_TYPES.filter(
+            (type) => action !== 'copy' || COPY_RESOURCE_TYPES.includes(type)
+          ).map((type) => `${type}:${action}`);
+        })
         .sort();
       const scoped = Object.entries(LOCATION_ACTIONS_BY_TYPE)
         .flatMap(([type, actions]) => actions.map((action) => `${type}:${action}`))
@@ -1102,6 +1111,109 @@ describe('ResourceManagerRouter', () => {
           expect.objectContaining({ action: 'preview', location: 'profile' }),
           {}
         );
+      }
+    );
+  });
+
+  /**
+   * `copy` places a copy of a prompt in the location `location` names, read from `from_location`
+   * or the location serving it. `from_location` is read by prompt `copy` alone, so every other
+   * action and type refuses it by name through the ownership table. Gate, framework and category
+   * have no copy yet, and say so before dispatch.
+   */
+  describe('copy and from_location', () => {
+    const RESOURCE_TYPES = ['prompt', 'gate', 'framework', 'category'] as const;
+    const handlerFor = (
+      resourceType: (typeof RESOURCE_TYPES)[number]
+    ): (typeof mockGateManager)['handleAction'] =>
+      ({
+        prompt: mockPromptResourceHandler.handleAction,
+        gate: mockGateManager.handleAction,
+        framework: mockFrameworkManager.handleAction,
+        category: mockCategoryManager.handleAction,
+      })[resourceType];
+
+    test('forwards location and from_location unchanged to the prompt handler on copy', async () => {
+      const response = await router.handleAction(
+        {
+          resource_type: 'prompt',
+          action: 'copy',
+          id: 'target',
+          location: 'profile',
+          from_location: 'project',
+        } as ResourceManagerInput,
+        {}
+      );
+
+      expect(response.isError).toBe(false);
+      expect(mockPromptResourceHandler.handleAction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'copy',
+          id: 'target',
+          location: 'profile',
+          from_location: 'project',
+        }),
+        {}
+      );
+    });
+
+    test.each(
+      RESOURCE_TYPES.flatMap((resourceType) =>
+        (
+          [
+            'create',
+            'update',
+            'delete',
+            'list',
+            'inspect',
+            'history',
+            'rollback',
+            'compare',
+          ] as const
+        ).map((action) => [resourceType, action] as const)
+      )
+    )('refuses from_location on %s %s and never dispatches', async (resourceType, action) => {
+      const response = await router.handleAction(
+        {
+          resource_type: resourceType,
+          action,
+          ...(action === 'list' ? {} : { id: 'target' }),
+          confirm: true,
+          ...(action === 'rollback' ? { version: 1 } : {}),
+          ...(action === 'compare' ? { from_version: 1, to_version: 2 } : {}),
+          from_location: 'project',
+        } as ResourceManagerInput,
+        {}
+      );
+
+      expect(response.isError).toBe(true);
+      const text = response.content[0]!.text;
+      expect(text).toContain(
+        resourceType === 'prompt'
+          ? `'from_location' is not read by resource_type:"prompt" action:"${action}" — only by action:"copy"`
+          : `'from_location' is not a parameter of resource_type:"${resourceType}" — it is read only by resource_type:"prompt"`
+      );
+      expect(handlerFor(resourceType)).not.toHaveBeenCalled();
+    });
+
+    test.each(['gate', 'framework', 'category'] as const)(
+      'refuses copy on a %s as not available yet and never dispatches',
+      async (resourceType) => {
+        const response = await router.handleAction(
+          {
+            resource_type: resourceType,
+            action: 'copy',
+            id: 'target',
+            location: 'profile',
+          } as ResourceManagerInput,
+          {}
+        );
+
+        expect(response.isError).toBe(true);
+        expect(response.content[0]!.text).toBe(
+          `❌ Action "copy" is not available for resource_type: "${resourceType}" yet.`
+        );
+        expect(handlerFor(resourceType)).not.toHaveBeenCalled();
       }
     );
   });

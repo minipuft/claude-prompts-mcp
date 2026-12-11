@@ -46,7 +46,7 @@ function refusedPromptAt(
  * its copy is not one the server quarantined: a refused file serves nothing, so it is never named
  * as where the prompt is served, and an update there is that file's repair.
  */
-function promptLocationSource(
+export function promptLocationSource(
   dependencies: Pick<PromptResourceContext['dependencies'], 'configManager' | 'quarantine'>,
   fileOperations: Pick<FileOperations, 'holdsPrompt'>
 ): WriteLocationSource {

@@ -88,6 +88,8 @@ export const PARAMETER_OWNERS: Readonly<Record<string, readonly ResourceType[]>>
   detail: ['prompt'],
   search_query: ['prompt'],
   expected_version: ['prompt'],
+  // The location a `copy` reads from; prompt is the one type with a copy so far.
+  from_location: ['prompt'],
 
   // Two keys a prompt and a category each own in their own file (`prompt.yaml` /
   // `category.yaml`). A gate or framework has no MCP registration to describe.

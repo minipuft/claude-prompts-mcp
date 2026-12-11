@@ -9,6 +9,7 @@ import { PromptResourceDependencies, PromptResourceData } from './core/types.js'
 import { FileOperations } from './operations/file-operations.js';
 import { FilterParser } from './search/filter-parser.js';
 import { PromptMatcher } from './search/prompt-matcher.js';
+import { PromptCopyProcessor } from './services/prompt-copy-processor.js';
 import { PromptDiscoveryProcessor } from './services/prompt-discovery-processor.js';
 import { PromptLifecycleProcessor } from './services/prompt-lifecycle-processor.js';
 import { PromptVersioningProcessor } from './services/prompt-versioning-processor.js';
@@ -53,6 +54,7 @@ export class PromptResourceHandler implements PromptResourceHandlerPort {
   private readonly lifecycleService: PromptLifecycleProcessor;
   private readonly discoveryService: PromptDiscoveryProcessor;
   private readonly versioningService: PromptVersioningProcessor;
+  private readonly copyService: PromptCopyProcessor;
 
   private promptsData: PromptData[] = [];
   private convertedPrompts: ConvertedPrompt[] = [];
@@ -94,6 +96,7 @@ export class PromptResourceHandler implements PromptResourceHandlerPort {
     this.lifecycleService = new PromptLifecycleProcessor(context);
     this.discoveryService = new PromptDiscoveryProcessor(context);
     this.versioningService = new PromptVersioningProcessor(context);
+    this.copyService = new PromptCopyProcessor(context);
 
     this.logger.debug('PromptResourceHandler initialized with modular services');
   }
@@ -208,6 +211,9 @@ export class PromptResourceHandler implements PromptResourceHandlerPort {
           break;
         case 'compare':
           response = await this.versioningService.handleCompare(args);
+          break;
+        case 'copy':
+          response = await this.copyService.copyPrompt(args);
           break;
         // Reached only when `preview_action` is absent, which the router refuses ahead of
         // dispatch. Kept because the handler is also called directly, and "Unknown action:

@@ -41,6 +41,7 @@ export type resource_managerParamName =
   | 'patch'
   | 'source_workspace'
   | 'location'
+  | 'from_location'
   | 'preview_action'
   | 'tool_operation'
   | 'tool_ids'
@@ -110,9 +111,9 @@ export const resource_managerParameters: ToolParameter[] = [
   },
   {
     name: 'action',
-    type: 'enum[create|validate|update|delete|reload|list|inspect|preview|analyze_type|analyze_gates|guide|switch|history|rollback|compare]',
+    type: 'enum[create|validate|update|delete|reload|list|inspect|preview|analyze_type|analyze_gates|guide|switch|history|rollback|compare|copy]',
     description:
-      'Operation to perform. Prompt-only: analyze_type/analyze_gates/guide. validate checks a prompt creation draft without writing; on a gate it runs the examples declared beside the gate through its own check and returns one line per example, listing them as not executed for a gate judged by the client model. preview renders what update/delete/rollback would do without writing, naming its target in `preview_action`; it is not destructive, so it takes no `confirm`. Framework-only: switch. Versioning: history/rollback/compare. A create or update reply ends with a `saved: <absolute path>` line naming the file it wrote.',
+      'Operation to perform. Prompt-only: analyze_type/analyze_gates/guide. validate checks a prompt creation draft without writing; on a gate it runs the examples declared beside the gate through its own check and returns one line per example, listing them as not executed for a gate judged by the client model. preview renders what update/delete/rollback would do without writing, naming its target in `preview_action`; it is not destructive, so it takes no `confirm`. copy (prompt only) places a copy of the resource in `location`. Framework-only: switch. Versioning: history/rollback/compare. A create or update reply ends with a `saved: <absolute path>` line naming the file it wrote.',
     required: true,
     status: 'working',
   },
@@ -235,7 +236,15 @@ export const resource_managerParameters: ToolParameter[] = [
     name: 'location',
     type: 'string',
     description:
-      "Where create, update or prompt validate acts: project, profile, or a paths.resources folder's absolute path (bundled only if default). Omitted: the default folder; an update copying a resource served elsewhere is refused with the choices. Else refused.",
+      "Where create, update, copy or prompt validate acts: project, profile, or a paths.resources folder's absolute path (bundled only if default). Omitted: the default folder; an update copying a resource served elsewhere is refused with the choices. Else refused.",
+    status: 'working',
+    includeInDescription: false,
+  },
+  {
+    name: 'from_location',
+    type: 'string',
+    description:
+      '[Prompt copy] The location to copy from, named as `location` is (bundled allowed). Omitted: the location serving the id.',
     status: 'working',
     includeInDescription: false,
   },
@@ -1050,6 +1059,12 @@ export const resource_managerCommands: ToolCommand[] = [
     id: 'common:compare',
     summary: 'Compare two versions of a resource.',
     parameters: ['resource_type', 'action', 'id', 'from_version', 'to_version', 'source_workspace'],
+    status: 'working',
+  },
+  {
+    id: 'common:copy',
+    summary: "Copy a resource's files into another location.",
+    parameters: ['resource_type', 'action', 'id', 'location', 'from_location', 'skip_version'],
     status: 'working',
   },
 ];

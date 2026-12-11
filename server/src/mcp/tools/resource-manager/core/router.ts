@@ -8,6 +8,7 @@
 
 import { describeParameterRefusal } from './parameter-ownership.js';
 import {
+  COPY_RESOURCE_TYPES,
   CROSS_WORKSPACE_READ_ACTIONS,
   LOCATION_ACTIONS_BY_TYPE,
   PROMPT_ONLY_ACTIONS,
@@ -268,6 +269,13 @@ export class ResourceManagerRouter {
       };
     }
 
+    if (action === 'copy' && !COPY_RESOURCE_TYPES.includes(resourceType)) {
+      return {
+        valid: false,
+        error: `Action "copy" is not available for resource_type: "${resourceType}" yet.`,
+      };
+    }
+
     // Check framework-only actions
     if (FRAMEWORK_ONLY_ACTIONS.includes(action) && resourceType !== 'framework') {
       return {
@@ -342,6 +350,7 @@ export class ResourceManagerRouter {
       limit: args.limit,
       source_workspace: args.source_workspace,
       location: args.location,
+      from_location: args.from_location,
     };
 
     return await this.promptResourceHandler.handleAction(

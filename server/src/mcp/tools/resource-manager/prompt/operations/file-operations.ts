@@ -8,6 +8,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
+import { copyResourceTree } from '../../../shared/copy-resource.js';
 import { selectSavedPath } from '../../../shared/saved-line.js';
 import { overlayDecidedYamlKeys } from '../../../shared/yaml-key-overlay.js';
 import { OperationResult, PromptResourceDependencies } from '../core/types.js';
@@ -507,10 +508,9 @@ export class FileOperations {
 
         if (copyOnWriteSource !== null) {
           // Before the content write, so everything below operates on the full prior state.
-          await fs.cp(copyOnWriteSource, promptDir, { recursive: true });
           // `promptDir` did not exist before the copy (the copy-on-write condition), so every file
           // under it now is one this call wrote.
-          writtenFiles.push(...(await this.listFilesUnder(promptDir)));
+          writtenFiles.push(...(await copyResourceTree(copyOnWriteSource, promptDir)));
         }
 
         // `fileSource` is a prior state too — `priorDir` alone would call this a `Created` prompt
@@ -891,9 +891,14 @@ export class FileOperations {
 
   /** Whether `root` holds `promptId`, in directory or single-file layout, under any category. */
   holdsPrompt(root: string, promptId: string): boolean {
+    return this.locatePrompt(root, promptId) !== null;
+  }
+
+  /** `promptId`'s folder under `root`, else its single file, under any category; null when absent. */
+  locatePrompt(root: string, promptId: string): string | null {
     return (
-      this.findExistingPromptDirectory(root, promptId, '') !== null ||
-      this.findExistingPromptFile(root, promptId) !== null
+      this.findExistingPromptDirectory(root, promptId, '') ??
+      this.findExistingPromptFile(root, promptId)
     );
   }
 
@@ -1563,14 +1568,6 @@ export class FileOperations {
   }
 
   /** Write planned files beneath `baseDir`, creating their directories; returns the paths written. */
-  /** Absolute paths of every file under `dir`, at any depth. */
-  private async listFilesUnder(dir: string): Promise<string[]> {
-    const entries = await fs.readdir(dir, { recursive: true, withFileTypes: true });
-    return entries
-      .filter((entry) => entry.isFile())
-      .map((entry) => path.join(entry.parentPath, entry.name));
-  }
-
   private async writePlannedFiles(
     baseDir: string,
     files: readonly PlannedPromptFile[]

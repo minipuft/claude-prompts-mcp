@@ -128,7 +128,7 @@ export function resolveCallLocation(input: CallLocationInput): CallLocation {
 }
 
 /** One line per location a call may name; the bundle only when it is the default write folder. */
-function choiceLines(locations: readonly ResourceLocationView[], id: string): string {
+export function choiceLines(locations: readonly ResourceLocationView[], id: string): string {
   return locations
     .filter((view) => view.kind !== 'bundled' || view.defaultWrite)
     .map((view) => {

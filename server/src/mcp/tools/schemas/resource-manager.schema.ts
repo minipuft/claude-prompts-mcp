@@ -405,6 +405,7 @@ export const resourceManagerInputSchema = z
         'history',
         'rollback',
         'compare',
+        'copy',
       ])
       .describe(describe('action')),
     /** Resource identifier. Required for create, update, delete, inspect, reload, switch. */
@@ -541,11 +542,16 @@ export const resourceManagerInputSchema = z
      */
     source_workspace: z.string().min(1).optional().describe(describe('source_workspace')),
     /**
-     * Which listed location a `create` or `update` acts on: a location word or the
+     * Which listed location a `create`, `update` or `copy` acts on: a location word or the
      * absolute path of a listed folder. `chooseWriteLocation` (`resource-write-location.ts`) owns
      * which values resolve; the router refuses it on every other action.
      */
     location: z.string().min(1).optional().describe(describe('location')),
+    /**
+     * The location a `copy` reads from, named as `location` is; omitted, the location serving the
+     * id. The router refuses it on every other action.
+     */
+    from_location: z.string().min(1).optional().describe(describe('from_location')),
     /** [Prompt] Chain steps definition for multi-step prompts. */
     chain_steps: z
       .array(ChainStepSchema.passthrough())
