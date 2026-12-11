@@ -1,0 +1,904 @@
+// @lifecycle canonical - A delete that names a location removes that location's copy and nothing else.
+/**
+ * `resource_manager(resource_type, action:"delete", id, location, confirm:true)` removes the one
+ * entry the type finds for the id under the named location (a prompt's folder, a gate's or a
+ * framework's folder, a category's `category.yaml`), and no other file: not another location's
+ * copy, not a sibling id one folder away, not the prompts in a category's folder. The reply's first
+ * line names the removed path and what serves the id now, read from the location list after the
+ * delete. Every refusal removes nothing and ends "Nothing was deleted.", and a failure part-way
+ * puts the entry back byte for byte. A delete that names no location answers as it always did.
+ *
+ * Driven, for each of the four types, through the real `ConfigLoader` and `PathResolver` (project
+ * discovery on), the type's real handler and loader over every root, the real transaction, and a
+ * real `VersionHistoryService` over SQLite, in a scratch folder holding project, profile and
+ * package roots.
+ *
+ * Classification: Integration (real resolver, real loaders, real files, real SQLite).
+ */
+
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+import {
+  getDefaultRuntimeLoader,
+  resetDefaultRuntimeLoader,
+} from '../../../src/engine/frameworks/definitions/runtime-framework-loader.js';
+import { createFrameworkManager } from '../../../src/engine/frameworks/framework-manager.js';
+import { createGateManager } from '../../../src/engine/gates/gate-manager.js';
+import { ConfigLoader } from '../../../src/infra/config/index.js';
+import { SqliteEngine } from '../../../src/infra/database/index.js';
+import { CategoryToolHandler } from '../../../src/mcp/tools/category-manager/core/manager.js';
+import { FrameworkToolHandler } from '../../../src/mcp/tools/framework-manager/core/manager.js';
+import { GateToolHandler } from '../../../src/mcp/tools/gate-manager/core/manager.js';
+import { createResourceManagerRouter } from '../../../src/mcp/tools/resource-manager/core/router.js';
+import { createPromptResourceHandler } from '../../../src/mcp/tools/resource-manager/prompt/prompt-resource-handler.js';
+import { ResourceMutationTransaction } from '../../../src/modules/resources/services/index.js';
+import { PromptAssetManager } from '../../../src/modules/prompts/index.js';
+import { reloadPromptData } from '../../../src/modules/prompts/prompt-refresh-service.js';
+import { ConversationStore } from '../../../src/modules/text-refs/conversation.js';
+import { TextReferenceStore } from '../../../src/modules/text-refs/index.js';
+import { VersionHistoryService } from '../../../src/modules/versioning/version-history-service.js';
+import { PathResolver } from '../../../src/runtime/paths.js';
+import {
+  createLoaderRootsSource,
+  createResourceFileLocator,
+  resolveResourceRoots,
+} from '../../../src/runtime/resource-roots.js';
+import { withResourceLocations } from '../../helpers/resource-locations.js';
+import { testScratchPath } from '../../helpers/scratch-path.js';
+
+import type { ResourceManagerInput } from '../../../src/mcp/tools/resource-manager/core/types.js';
+import type { ConfigManager, Logger, ToolResponse } from '../../../src/shared/types/index.js';
+import type { ResourceLocationScope } from '../../helpers/resource-locations.js';
+
+const logger: Logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
+
+const ID = 'foo';
+const SIBLING = 'foo_bar';
+const CATEGORY = 'shelf';
+
+/** The package's own frameworks, which the framework registry refuses to start without (read only). */
+const SHIPPED_FRAMEWORKS = path.resolve(
+  path.dirname(new URL(import.meta.url).pathname),
+  '..',
+  '..',
+  '..',
+  'resources',
+  'frameworks'
+);
+
+const textOf = (response: ToolResponse): string =>
+  response.content.map((block) => block.text).join('\n');
+const firstLine = (response: ToolResponse): string => textOf(response).split('\n')[0] ?? '';
+
+/** Every file under `dir`, relative and sorted, each with the sha256 of its bytes; `{}` when absent. */
+function hashedTree(dir: string): Record<string, string> {
+  if (!existsSync(dir)) return {};
+  return Object.fromEntries(
+    readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => path.join(entry.parentPath, entry.name))
+      .sort()
+      .map((file) => [
+        path.relative(dir, file),
+        createHash('sha256').update(readFileSync(file)).digest('hex'),
+      ])
+  );
+}
+
+type Call = (args: Record<string, unknown>) => Promise<ToolResponse>;
+
+interface Env {
+  configManager: ConfigManager;
+  resolver: PathResolver;
+  db: SqliteEngine;
+}
+
+type TypeName = 'prompt' | 'gate' | 'framework' | 'category';
+
+/** One type: where its copy of an id sits under a type folder, how to plant one, its handler. */
+interface Rig {
+  type: TypeName;
+  label: string;
+  typeDir: 'prompts' | 'gates' | 'frameworks';
+  /** The entry a named delete removes. */
+  entry: (root: string, id: string) => string;
+  /** The folder whose bytes stand for the id's copy under `root`. */
+  copyDir: (root: string, id: string) => string;
+  plant: (root: string, id: string, marker: string) => Promise<void>;
+  /** A file the loader refuses for the id; absent for a type with no quarantine. */
+  plantRefused?: (root: string, id: string) => Promise<void>;
+  start: (env: Env) => Promise<Call>;
+}
+
+async function writeFiles(dir: string, files: Record<string, string | Buffer>): Promise<void> {
+  for (const [name, content] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+    await writeFile(path.join(dir, name), content);
+  }
+}
+
+async function reloadPromptsInto(
+  configManager: ConfigManager
+): Promise<{ data: Awaited<ReturnType<typeof reloadPromptData>>; manager: PromptAssetManager }> {
+  const manager = new PromptAssetManager(
+    logger,
+    new TextReferenceStore(logger),
+    new ConversationStore(logger),
+    configManager
+  );
+  return { data: await reloadPromptData({ configManager, promptManager: manager }), manager };
+}
+
+const promptRig: Rig = {
+  type: 'prompt',
+  label: 'Prompt',
+  typeDir: 'prompts',
+  entry: (root, id) => path.join(root, CATEGORY, id),
+  copyDir: (root, id) => path.join(root, CATEGORY, id),
+  plant: (root, id, marker) =>
+    writeFiles(path.join(root, CATEGORY, id), {
+      'prompt.yaml': [
+        `id: ${id}`,
+        `name: ${marker} Prompt`,
+        `category: ${CATEGORY}`,
+        `description: the ${marker} description`,
+        'userMessageTemplateFile: user-message.md',
+        '',
+      ].join('\n'),
+      'user-message.md': `${marker} body\n`,
+      'notes/blob.bin': Buffer.from([0, 255, 13, 10, 7, 128]),
+    }),
+  plantRefused: (root, id) =>
+    writeFiles(path.join(root, CATEGORY, id), { 'prompt.yaml': `id: ${id}\nname: [unclosed\n` }),
+  start: async ({ configManager, db }) => {
+    const handler = createPromptResourceHandler(
+      logger,
+      configManager,
+      undefined,
+      undefined,
+      async () => reload(),
+      async () => {}
+    );
+    async function reload(): Promise<void> {
+      const { data, manager } = await reloadPromptsInto(configManager);
+      handler.updateData(data.promptsData, data.convertedPrompts, data.categories);
+      handler.setQuarantine(manager.getQuarantine());
+    }
+    handler.setDatabasePort(db);
+    await reload();
+    return (args) => handler.handleAction(args as never, {});
+  },
+};
+
+const gateRig: Rig = {
+  type: 'gate',
+  label: 'Gate',
+  typeDir: 'gates',
+  entry: (root, id) => path.join(root, id),
+  copyDir: (root, id) => path.join(root, id),
+  plant: (root, id, marker) =>
+    writeFiles(path.join(root, id), {
+      'gate.yaml': [
+        `id: ${id}`,
+        `name: ${marker} Gate`,
+        'type: validation',
+        'description: the original description',
+        'guidanceFile: guidance.md',
+        '',
+      ].join('\n'),
+      'guidance.md': `${marker} guidance\n`,
+      'examples/pass.md': `${marker} example\n`,
+    }),
+  plantRefused: (root, id) =>
+    writeFiles(path.join(root, id), { 'gate.yaml': `id: ${id}\nname: [unclosed\n` }),
+  start: async ({ configManager, resolver, db }) => {
+    const roots = resolveResourceRoots(resolver, 'gates', resolver.getGatesPath());
+    const gateManager = await createGateManager(logger, {
+      registryConfig: {
+        loaderConfig: {
+          ...(roots.primary !== undefined ? { gatesDir: roots.primary } : {}),
+          additionalGatesDirs: roots.lookupDirs,
+          rootsSource: createLoaderRootsSource(resolver, 'gates'),
+        },
+      },
+    });
+    const handler = new GateToolHandler({
+      logger,
+      gateManager,
+      configManager,
+      onRefresh: async () => {},
+      resourceFileLocator: createResourceFileLocator(resolver),
+    });
+    handler.setDatabasePort(db);
+    return (args) => handler.handleAction(args as never, {});
+  },
+};
+
+const frameworkRig: Rig = {
+  type: 'framework',
+  label: 'Framework',
+  typeDir: 'frameworks',
+  entry: (root, id) => path.join(root, id),
+  copyDir: (root, id) => path.join(root, id),
+  plant: (root, id, marker) =>
+    writeFiles(path.join(root, id), {
+      'framework.yaml': [
+        `id: ${id}`,
+        `name: ${marker} Framework`,
+        'type: SHARED',
+        'version: 1.0.0',
+        'enabled: true',
+        'description: the original description',
+        `systemPromptGuidance: ${marker} guidance`,
+        'phasesFile: phases.yaml',
+        '',
+      ].join('\n'),
+      'phases.yaml': `phases:\n  - id: step\n    name: ${marker} step\n    description: a step\n`,
+      'notes.md': `${marker} notes\n`,
+    }),
+  plantRefused: (root, id) =>
+    writeFiles(path.join(root, id), { 'framework.yaml': `id: ${id}\nname: [unclosed\n` }),
+  start: async ({ configManager, resolver, db }) => {
+    const roots = resolveResourceRoots(resolver, 'frameworks', resolver.getFrameworksPath());
+    resetDefaultRuntimeLoader();
+    getDefaultRuntimeLoader({
+      ...(roots.primary !== undefined ? { frameworksDir: roots.primary } : {}),
+      additionalFrameworksDirs: [...roots.lookupDirs],
+      shippedFrameworksDir: SHIPPED_FRAMEWORKS,
+    });
+    const frameworkManager = await createFrameworkManager(logger);
+    const handler = new FrameworkToolHandler({
+      logger,
+      frameworkManager,
+      configManager,
+      onRefresh: async () => {},
+      resourceFileLocator: createResourceFileLocator(resolver),
+    });
+    handler.setDatabasePort(db);
+    return (args) => handler.handleAction(args as never, {});
+  },
+};
+
+const categoryRig: Rig = {
+  type: 'category',
+  label: 'Category',
+  typeDir: 'prompts',
+  entry: (root, id) => path.join(root, id, 'category.yaml'),
+  copyDir: (root, id) => path.join(root, id),
+  plant: (root, id, marker) =>
+    writeFiles(path.join(root, id), {
+      'category.yaml': `id: ${id}\nname: ${marker} Category\ndescription: the ${marker} shelf\n`,
+    }),
+  start: async ({ configManager, resolver, db }) => {
+    const handler = new CategoryToolHandler({
+      logger,
+      configManager,
+      onRefresh: async () => {
+        await reloadPromptsInto(configManager);
+      },
+      resourceFileLocator: createResourceFileLocator(resolver),
+    });
+    handler.setDatabasePort(db);
+    return (args) => handler.handleAction(args as never, {});
+  },
+};
+
+const RIGS: readonly Rig[] = [promptRig, gateRig, frameworkRig, categoryRig];
+
+describe.each(RIGS)('a $type delete that names a location', (rig) => {
+  let scratch: string;
+  let project: string;
+  let workspace: string;
+  let packageRoot: string;
+  let locations: ResourceLocationScope;
+  let env: Env;
+  let call: Call;
+
+  const projectRoot = (): string => path.join(project, '.claude-prompts', 'resources', rig.typeDir);
+  const profileRoot = (): string => path.join(workspace, 'resources', rig.typeDir);
+  const bundledRoot = (): string => path.join(packageRoot, 'resources', rig.typeDir);
+
+  /** Every location's files with their hashes, so a refused call is shown to have removed nothing. */
+  const everyLocation = (): Record<string, Record<string, string>> => ({
+    project: hashedTree(projectRoot()),
+    profile: hashedTree(profileRoot()),
+    bundled: hashedTree(bundledRoot()),
+  });
+
+  async function start(): Promise<void> {
+    locations = withResourceLocations({ workspace, projectDir: project });
+    const resolver = new PathResolver({
+      cli: {},
+      packageRoot,
+      projectDiscovery: true,
+      projectLaunch: { env: { CLAUDE_PROJECT_DIR: project }, cwd: scratch },
+    });
+    const loader = new ConfigLoader(resolver.getConfigPath(), resolver);
+    await loader.loadConfig();
+    resolver.readResourceLocationsFrom(() => loader.getConfig().paths);
+    const db = await SqliteEngine.getInstance(logger, {
+      dbPath: path.join(scratch, 'runtime-state', 'state.db'),
+    });
+    await db.initialize();
+    env = { configManager: loader as unknown as ConfigManager, resolver, db };
+    call = await rig.start(env);
+  }
+
+  const remove = (fields: Record<string, unknown>): Promise<ToolResponse> =>
+    call({ action: 'delete', id: ID, confirm: true, ...fields });
+
+  /** The type's own history service over the same database, as its handler builds one. */
+  const history = (): VersionHistoryService => {
+    const service = new VersionHistoryService({
+      logger,
+      configManager: env.configManager,
+      resourceFileLocator: createResourceFileLocator(env.resolver),
+    });
+    service.setDatabasePort(env.db);
+    return service;
+  };
+
+  const inspected = async (): Promise<ToolResponse> => call({ action: 'inspect', id: ID });
+
+  beforeEach(async () => {
+    scratch = testScratchPath(`resource-delete-location-${rig.type}`);
+    project = path.join(scratch, 'project');
+    workspace = path.join(scratch, 'profile');
+    packageRoot = path.join(scratch, 'package');
+    await mkdir(projectRoot(), { recursive: true });
+    await mkdir(profileRoot(), { recursive: true });
+    await mkdir(bundledRoot(), { recursive: true });
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    locations.cleanup();
+    await env.db.shutdown();
+    await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  it('removes the profile copy and leaves the project copy and the package folder byte for byte', async () => {
+    await rig.plant(projectRoot(), ID, 'PROJECT');
+    await rig.plant(profileRoot(), ID, 'PROFILE');
+    await start();
+    const projectBefore = hashedTree(projectRoot());
+    const bundledBefore = hashedTree(bundledRoot());
+
+    const response = await remove({ location: 'profile' });
+
+    expect(response.isError).toBe(false);
+    expect(firstLine(response)).toBe(
+      `Removed the copy of "${ID}" at ${rig.entry(profileRoot(), ID)}. This project was ` +
+        `serving the copy at ${projectRoot()} and still is.`
+    );
+    expect(existsSync(rig.entry(profileRoot(), ID))).toBe(false);
+    expect(hashedTree(projectRoot())).toEqual(projectBefore);
+    expect(hashedTree(bundledRoot())).toEqual(bundledBefore);
+    expect(response.structuredContent).toMatchObject({
+      action: 'delete',
+      removed: rig.entry(profileRoot(), ID),
+      served_from: projectRoot(),
+    });
+  });
+
+  it('says the shipped copy serves again after the project copy is removed, and inspect agrees', async () => {
+    await rig.plant(projectRoot(), ID, 'PROJECT');
+    await rig.plant(bundledRoot(), ID, 'BUNDLED');
+    await start();
+    const bundledBefore = hashedTree(bundledRoot());
+
+    const response = await remove({ location: 'project' });
+
+    expect(response.isError).toBe(false);
+    expect(firstLine(response)).toBe(
+      `Removed the copy of "${ID}" at ${rig.entry(projectRoot(), ID)}. "${ID}" is now served ` +
+        `from ${bundledRoot()}, the copy that ships with the server.`
+    );
+    expect(hashedTree(bundledRoot())).toEqual(bundledBefore);
+    const views = (await inspected()).structuredContent as {
+      locations: Array<{ kind: string; holdsResource: boolean }>;
+    };
+    expect(views.locations.filter((view) => view.holdsResource).map((view) => view.kind)).toEqual([
+      'bundled',
+    ]);
+  });
+
+  it('says nothing serves the id once its one copy is removed, and inspect finds no such id', async () => {
+    await rig.plant(profileRoot(), ID, 'PROFILE');
+    await start();
+
+    const response = await remove({ location: 'profile' });
+
+    expect(response.isError).toBe(false);
+    expect(firstLine(response)).toBe(
+      `Removed the copy of "${ID}" at ${rig.entry(profileRoot(), ID)}. Nothing serves "${ID}" any more.`
+    );
+    expect(response.structuredContent).toMatchObject({ served_from: null });
+    expect((await inspected()).isError).toBe(true);
+  });
+
+  it('refuses a location that does not hold the id, naming the ones that do', async () => {
+    await rig.plant(projectRoot(), ID, 'PROJECT');
+    await start();
+    const before = everyLocation();
+
+    const response = await remove({ location: 'profile' });
+
+    expect(response.isError).toBe(true);
+    expect(textOf(response)).toBe(
+      `${rig.label} "${ID}" was not deleted: ${profileRoot()} does not hold "${ID}".\n` +
+        `The locations that hold "${ID}":\n- project (${projectRoot()})\nNothing was deleted.`
+    );
+    expect(everyLocation()).toEqual(before);
+  });
+
+  it('refuses an id that no location holds', async () => {
+    await start();
+
+    const response = await remove({ id: 'ghost', location: 'profile' });
+
+    expect(response.isError).toBe(true);
+    expect(textOf(response)).toBe(
+      `${rig.label} "ghost" was not deleted: "ghost" is held by no location, so there is ` +
+        `nothing to delete. Nothing was deleted.`
+    );
+  });
+
+  it('refuses the package folder by word and by path, and an unlisted folder', async () => {
+    await rig.plant(projectRoot(), ID, 'PROJECT');
+    await rig.plant(bundledRoot(), ID, 'BUNDLED');
+    await start();
+    const before = everyLocation();
+
+    for (const location of ['bundled', bundledRoot()]) {
+      const response = await remove({ location });
+      expect(response.isError).toBe(true);
+      expect(textOf(response)).toBe(
+        `${rig.label} "${ID}" was not deleted: ${bundledRoot()} is the server's own resources ` +
+          `folder, which is replaced when the package is upgraded, so nothing in it is deleted ` +
+          `by name. Nothing was deleted.`
+      );
+    }
+    const unlisted = await remove({ location: '/nowhere/at/all' });
+    expect(unlisted.isError).toBe(true);
+    expect(firstLine(unlisted)).toBe(
+      `${rig.label} "${ID}" was not deleted: "/nowhere/at/all" is not a location this server ` +
+        `serves this type from.`
+    );
+    expect(textOf(unlisted).endsWith('\nNothing was deleted.')).toBe(true);
+    expect(everyLocation()).toEqual(before);
+  });
+
+  it('leaves a sibling whose id extends the deleted one byte for byte', async () => {
+    await rig.plant(profileRoot(), ID, 'PROFILE');
+    await rig.plant(profileRoot(), SIBLING, 'SIBLING');
+    await start();
+    const siblingBefore = hashedTree(rig.copyDir(profileRoot(), SIBLING));
+    expect(Object.keys(siblingBefore).length).toBeGreaterThan(0);
+
+    const response = await remove({ location: 'profile' });
+
+    expect(response.isError).toBe(false);
+    expect(existsSync(rig.entry(profileRoot(), ID))).toBe(false);
+    expect(hashedTree(rig.copyDir(profileRoot(), SIBLING))).toEqual(siblingBefore);
+  });
+
+  it('puts the entry back byte for byte when the removal fails part-way', async () => {
+    await rig.plant(profileRoot(), ID, 'PROFILE');
+    await start();
+    const before = everyLocation();
+    const original = ResourceMutationTransaction.prototype.run;
+    jest.spyOn(ResourceMutationTransaction.prototype, 'run').mockImplementation(function (
+      this: ResourceMutationTransaction,
+      options
+    ) {
+      return original.call(this, {
+        ...options,
+        mutate: async () => {
+          await options.mutate();
+          throw new Error('injected failure after the removal');
+        },
+      }) as never;
+    });
+
+    const response = await remove({ location: 'profile' });
+
+    expect(response.isError).toBe(true);
+    expect(textOf(response)).toBe(
+      `${rig.label} "${ID}" was not deleted: the removal of ${rig.entry(profileRoot(), ID)} ` +
+        `failed and was rolled back: injected failure after the removal. Nothing was deleted.`
+    );
+    expect(everyLocation()).toEqual(before);
+  });
+
+  it('keeps the version history while another location still holds the id, and purges it after', async () => {
+    await rig.plant(projectRoot(), ID, 'PROJECT');
+    await rig.plant(profileRoot(), ID, 'PROFILE');
+    await start();
+    await history().saveVersion(
+      rig.type,
+      ID,
+      { marker: 'a recorded state' },
+      {
+        description: 'seeded row',
+      }
+    );
+    const rows = async (): Promise<number> =>
+      (await history().loadHistory(rig.type, ID))?.versions.length ?? 0;
+    expect(await rows()).toBe(1);
+
+    const first = await remove({ location: 'profile' });
+    expect(textOf(first)).toContain(
+      `📜 Version history kept: another location still has a copy of "${ID}"`
+    );
+    expect(await rows()).toBe(1);
+
+    const second = await remove({ location: 'project' });
+    expect(textOf(second)).toContain('📜 Version history purged: 1 row(s)');
+    expect(await rows()).toBe(0);
+  });
+
+  it('refuses a named delete sent without confirm, or as a preview', async () => {
+    await rig.plant(profileRoot(), ID, 'PROFILE');
+    await start();
+    const before = everyLocation();
+
+    const unconfirmed = await call({ action: 'delete', id: ID, location: 'profile' });
+    const preview = await call({
+      action: 'preview',
+      preview_action: 'delete',
+      id: ID,
+      location: 'profile',
+    });
+
+    expect(unconfirmed.isError).toBe(true);
+    expect(textOf(unconfirmed)).toBe(
+      `${rig.label} "${ID}" was not deleted: a delete that names a location removes files; ` +
+        `re-send it with confirm: true. Nothing was deleted.`
+    );
+    expect(preview.isError).toBe(true);
+    expect(textOf(preview)).toContain(
+      'a preview of a delete that names a location is not available yet'
+    );
+    expect(everyLocation()).toEqual(before);
+  });
+
+  if (rig.plantRefused !== undefined) {
+    const plantRefused = rig.plantRefused;
+    it('removes a file the loader refused for the id, and only that entry', async () => {
+      await rig.plant(projectRoot(), ID, 'PROJECT');
+      await plantRefused(profileRoot(), ID);
+      await start();
+      const projectBefore = hashedTree(projectRoot());
+
+      const response = await remove({ location: 'profile' });
+
+      expect(response.isError).toBe(false);
+      expect(firstLine(response)).toBe(
+        `Removed the file the server refused to load for "${ID}" at ` +
+          `${rig.entry(profileRoot(), ID)}. This project was serving the copy at ` +
+          `${projectRoot()} and still is.`
+      );
+      expect(existsSync(rig.entry(profileRoot(), ID))).toBe(false);
+      expect(hashedTree(projectRoot())).toEqual(projectBefore);
+    });
+  }
+});
+
+/**
+ * What a delete that names no location answers, recorded before named deletes existed, for the
+ * three layouts the named delete distinguishes. The first line must not change.
+ */
+describe.each(RIGS)('a $type delete that names no location answers as before', (rig) => {
+  let scratch: string;
+  let project: string;
+  let workspace: string;
+  let packageRoot: string;
+  let locations: ResourceLocationScope;
+  let db: SqliteEngine;
+  let call: Call;
+
+  const projectRoot = (): string => path.join(project, '.claude-prompts', 'resources', rig.typeDir);
+  const profileRoot = (): string => path.join(workspace, 'resources', rig.typeDir);
+
+  beforeEach(async () => {
+    scratch = testScratchPath(`resource-delete-unnamed-${rig.type}`);
+    project = path.join(scratch, 'project');
+    workspace = path.join(scratch, 'profile');
+    packageRoot = path.join(scratch, 'package');
+    await mkdir(projectRoot(), { recursive: true });
+    await mkdir(profileRoot(), { recursive: true });
+    await mkdir(path.join(packageRoot, 'resources', rig.typeDir), { recursive: true });
+  });
+
+  afterEach(async () => {
+    locations.cleanup();
+    await db.shutdown();
+    await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  async function start(): Promise<void> {
+    locations = withResourceLocations({ workspace, projectDir: project });
+    const resolver = new PathResolver({
+      cli: {},
+      packageRoot,
+      projectDiscovery: true,
+      projectLaunch: { env: { CLAUDE_PROJECT_DIR: project }, cwd: scratch },
+    });
+    const loader = new ConfigLoader(resolver.getConfigPath(), resolver);
+    await loader.loadConfig();
+    resolver.readResourceLocationsFrom(() => loader.getConfig().paths);
+    db = await SqliteEngine.getInstance(logger, {
+      dbPath: path.join(scratch, 'runtime-state', 'state.db'),
+    });
+    await db.initialize();
+    call = await rig.start({ configManager: loader as unknown as ConfigManager, resolver, db });
+  }
+
+  /**
+   * Recorded at the base commit (7c2d1cdaa) before named deletes existed. An unnamed delete acts
+   * on the default write location (the project here) alone: with both holding, the profile copy is
+   * left and nothing says it now serves; with only the profile holding, the id is "not found".
+   */
+  const BASELINE: Record<TypeName, Record<'project' | 'both' | 'profile', string>> = {
+    prompt: {
+      project: `🗑️ **Deleting Prompt**: PROJECT Prompt (${ID})`,
+      both: `🗑️ **Deleting Prompt**: PROJECT Prompt (${ID})`,
+      profile: `Unexpected error: Prompt not found: ${ID}`,
+    },
+    gate: {
+      project: `✅ Gate '${ID}' deleted successfully`,
+      both: `✅ Gate '${ID}' deleted successfully`,
+      profile: `❌ Gate not found: '${ID}'. Nothing was removed.`,
+    },
+    framework: {
+      project: `✅ Framework '${ID}' deleted successfully`,
+      both: `✅ Framework '${ID}' deleted successfully`,
+      profile: `Error: Framework '${ID}' not found. Nothing was removed.`,
+    },
+    category: {
+      project: `✅ Category '${ID}' declaration deleted`,
+      both: `✅ Category '${ID}' declaration deleted`,
+      profile: `❌ Category not found: '${ID}'. Nothing was changed.`,
+    },
+  };
+
+  it.each(['project', 'both', 'profile'] as const)(
+    'held by %s: the first line and what is left on disk',
+    async (layout) => {
+      if (layout !== 'profile') await rig.plant(projectRoot(), ID, 'PROJECT');
+      if (layout !== 'project') await rig.plant(profileRoot(), ID, 'PROFILE');
+      await start();
+
+      const response = await call({ action: 'delete', id: ID, confirm: true });
+
+      const left = {
+        project: existsSync(rig.entry(projectRoot(), ID)),
+        profile: existsSync(rig.entry(profileRoot(), ID)),
+      };
+      expect({ first: firstLine(response), isError: response.isError, left }).toEqual({
+        first: BASELINE[rig.type][layout],
+        isError: layout === 'profile',
+        left: { project: false, profile: layout !== 'project' },
+      });
+    }
+  );
+});
+
+describe('a prompt delete that names a location, through the router', () => {
+  let scratch: string;
+  let locations: ResourceLocationScope;
+  let db: SqliteEngine;
+
+  afterEach(async () => {
+    locations.cleanup();
+    await db.shutdown();
+    await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  it('reaches the prompt handler; a chain step id removes that step alone, as an unnamed delete does', async () => {
+    scratch = testScratchPath('resource-delete-location-router');
+    const project = path.join(scratch, 'project');
+    const workspace = path.join(scratch, 'profile');
+    const packageRoot = path.join(scratch, 'package');
+    const profileRoot = path.join(workspace, 'resources', 'prompts');
+    await mkdir(path.join(project, '.claude-prompts', 'resources', 'prompts'), { recursive: true });
+    await mkdir(path.join(packageRoot, 'resources', 'prompts'), { recursive: true });
+    await promptRig.plant(profileRoot, ID, 'PROFILE');
+    await writeFiles(path.join(profileRoot, CATEGORY, ID, 'step_one'), {
+      'prompt.yaml': `id: step_one\nname: Step One\ncategory: ${CATEGORY}\ndescription: a step\nuserMessageTemplateFile: user-message.md\n`,
+      'user-message.md': 'step body\n',
+    });
+    locations = withResourceLocations({ workspace, projectDir: project });
+    const resolver = new PathResolver({
+      cli: {},
+      packageRoot,
+      projectDiscovery: true,
+      projectLaunch: { env: { CLAUDE_PROJECT_DIR: project }, cwd: scratch },
+    });
+    const loader = new ConfigLoader(resolver.getConfigPath(), resolver);
+    await loader.loadConfig();
+    resolver.readResourceLocationsFrom(() => loader.getConfig().paths);
+    db = await SqliteEngine.getInstance(logger, {
+      dbPath: path.join(scratch, 'runtime-state', 'state.db'),
+    });
+    await db.initialize();
+    const call = await promptRig.start({
+      configManager: loader as unknown as ConfigManager,
+      resolver,
+      db,
+    });
+    const router = createResourceManagerRouter({
+      logger,
+      promptResourceHandler: { handleAction: (args: never) => call(args) } as never,
+      gateManager: { handleAction: jest.fn() } as never,
+      frameworkManager: { handleAction: jest.fn() } as never,
+      categoryManager: { handleAction: jest.fn() } as never,
+    });
+    const parentFiles = (): Record<string, string> =>
+      Object.fromEntries(
+        Object.entries(hashedTree(path.join(profileRoot, CATEGORY, ID))).filter(
+          ([file]) => !file.startsWith('step_one')
+        )
+      );
+    const parentBefore = parentFiles();
+
+    const step = await router.handleAction(
+      {
+        resource_type: 'prompt',
+        action: 'delete',
+        id: `${ID}/step_one`,
+        location: 'profile',
+        confirm: true,
+      } as ResourceManagerInput,
+      {}
+    );
+    expect(step.isError).toBe(false);
+    expect(firstLine(step)).toBe(
+      `Removed the copy of "${ID}/step_one" at ${path.join(profileRoot, CATEGORY, ID, 'step_one')}. ` +
+        `Nothing serves "${ID}/step_one" any more.`
+    );
+    expect(existsSync(path.join(profileRoot, CATEGORY, ID, 'step_one'))).toBe(false);
+    expect(parentFiles()).toEqual(parentBefore);
+
+    const whole = await router.handleAction(
+      {
+        resource_type: 'prompt',
+        action: 'delete',
+        id: ID,
+        location: 'profile',
+        confirm: true,
+      } as ResourceManagerInput,
+      {}
+    );
+    expect(whole.isError).toBe(false);
+    expect(firstLine(whole)).toBe(
+      `Removed the copy of "${ID}" at ${path.join(profileRoot, CATEGORY, ID)}. ` +
+        `Nothing serves "${ID}" any more.`
+    );
+  });
+});
+
+/** Category specifics: the declaration alone, never the prompts filed in its folder. */
+describe('a category delete that names a location', () => {
+  let scratch: string;
+  let locations: ResourceLocationScope;
+  let db: SqliteEngine;
+
+  afterEach(async () => {
+    locations.cleanup();
+    await db.shutdown();
+    await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  it("removes only the location's category.yaml and leaves the prompts and the folder", async () => {
+    scratch = testScratchPath('resource-delete-location-category-prompts');
+    const project = path.join(scratch, 'project');
+    const workspace = path.join(scratch, 'profile');
+    const packageRoot = path.join(scratch, 'package');
+    const projectRoot = path.join(project, '.claude-prompts', 'resources', 'prompts');
+    const profileRoot = path.join(workspace, 'resources', 'prompts');
+    await mkdir(projectRoot, { recursive: true });
+    await mkdir(path.join(packageRoot, 'resources', 'prompts'), { recursive: true });
+    await categoryRig.plant(projectRoot, CATEGORY, 'PROJECT');
+    await categoryRig.plant(profileRoot, CATEGORY, 'PROFILE');
+    await promptRig.plant(profileRoot, 'filed_prompt', 'FILED');
+    locations = withResourceLocations({ workspace, projectDir: project });
+    const resolver = new PathResolver({
+      cli: {},
+      packageRoot,
+      projectDiscovery: true,
+      projectLaunch: { env: { CLAUDE_PROJECT_DIR: project }, cwd: scratch },
+    });
+    const loader = new ConfigLoader(resolver.getConfigPath(), resolver);
+    await loader.loadConfig();
+    resolver.readResourceLocationsFrom(() => loader.getConfig().paths);
+    db = await SqliteEngine.getInstance(logger, {
+      dbPath: path.join(scratch, 'runtime-state', 'state.db'),
+    });
+    await db.initialize();
+    const call = await categoryRig.start({
+      configManager: loader as unknown as ConfigManager,
+      resolver,
+      db,
+    });
+    const promptBefore = hashedTree(path.join(profileRoot, CATEGORY, 'filed_prompt'));
+    const projectBefore = hashedTree(projectRoot);
+
+    const response = await call({
+      action: 'delete',
+      id: CATEGORY,
+      location: 'profile',
+      confirm: true,
+    });
+
+    expect(response.isError).toBe(false);
+    expect(existsSync(path.join(profileRoot, CATEGORY, 'category.yaml'))).toBe(false);
+    expect(hashedTree(path.join(profileRoot, CATEGORY, 'filed_prompt'))).toEqual(promptBefore);
+    expect(hashedTree(projectRoot)).toEqual(projectBefore);
+    expect(textOf(response)).toContain(
+      `📦 1 prompt(s) in ${path.join(profileRoot, CATEGORY)} were NOT removed`
+    );
+  });
+});
+
+/** An entry that is a symbolic link is not "this location's copy": refused, the link and its target kept. */
+describe('a gate delete that names a location whose entry is a symbolic link', () => {
+  let scratch: string;
+  let locations: ResourceLocationScope;
+  let db: SqliteEngine;
+
+  afterEach(async () => {
+    locations.cleanup();
+    await db.shutdown();
+    await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  it('is refused, and neither the link nor the folder it points to is removed', async () => {
+    scratch = testScratchPath('resource-delete-location-symlink');
+    const project = path.join(scratch, 'project');
+    const workspace = path.join(scratch, 'profile');
+    const packageRoot = path.join(scratch, 'package');
+    const profileRoot = path.join(workspace, 'resources', 'gates');
+    const elsewhere = path.join(scratch, 'elsewhere');
+    await mkdir(path.join(project, '.claude-prompts', 'resources', 'gates'), { recursive: true });
+    await mkdir(path.join(packageRoot, 'resources', 'gates'), { recursive: true });
+    await mkdir(profileRoot, { recursive: true });
+    await gateRig.plant(elsewhere, ID, 'ELSEWHERE');
+    await symlink(path.join(elsewhere, ID), path.join(profileRoot, ID), 'dir');
+    locations = withResourceLocations({ workspace, projectDir: project });
+    const resolver = new PathResolver({
+      cli: {},
+      packageRoot,
+      projectDiscovery: true,
+      projectLaunch: { env: { CLAUDE_PROJECT_DIR: project }, cwd: scratch },
+    });
+    const loader = new ConfigLoader(resolver.getConfigPath(), resolver);
+    await loader.loadConfig();
+    resolver.readResourceLocationsFrom(() => loader.getConfig().paths);
+    db = await SqliteEngine.getInstance(logger, {
+      dbPath: path.join(scratch, 'runtime-state', 'state.db'),
+    });
+    await db.initialize();
+    const call = await gateRig.start({
+      configManager: loader as unknown as ConfigManager,
+      resolver,
+      db,
+    });
+    const targetBefore = hashedTree(path.join(elsewhere, ID));
+
+    const response = await call({ action: 'delete', id: ID, location: 'profile', confirm: true });
+
+    expect(response.isError).toBe(true);
+    expect(textOf(response)).toBe(
+      `Gate "${ID}" was not deleted: ${path.join(profileRoot, ID)} is a symbolic link, so ` +
+        `removing it would not remove the copy it points to. Nothing was deleted.`
+    );
+    expect(existsSync(path.join(profileRoot, ID))).toBe(true);
+    expect(hashedTree(path.join(elsewhere, ID))).toEqual(targetBefore);
+  });
+});

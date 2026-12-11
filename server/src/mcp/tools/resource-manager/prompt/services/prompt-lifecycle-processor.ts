@@ -2,13 +2,18 @@
 
 import * as path from 'node:path';
 
+import { PromptDeleteAtLocationProcessor } from './prompt-delete-at-location.js';
 import { PromptDraftService, type PromptDraftInput } from './prompt-draft-service.js';
 import {
   normalizeReloadShape,
   PromptMutationReceiptService,
   type PromptMutationReceipt,
 } from './prompt-mutation-receipt-service.js';
-import { resolvePromptUpdateBase, resolvePromptWriteLocation } from './prompt-write-location.js';
+import {
+  promptRepairTarget,
+  resolvePromptUpdateBase,
+  resolvePromptWriteLocation,
+} from './prompt-write-location.js';
 import { leadWithForecast, versionRowDescription } from '../../../shared/call-location.js';
 import { isPreviewRequest } from '../../../shared/preview-action.js';
 import { formatRepairServingLine } from '../../../shared/quarantine-report.js';
@@ -54,7 +59,6 @@ import { purgeHistoryOnDelete } from '#modules/versioning/delete-purge.js';
 import { canonicalPromptSnapshot, describeVersionRecord } from '#modules/versioning/index.js';
 import { ToolResponse } from '#shared/types/index.js';
 import { PromptError } from '#shared/utils/index.js';
-import { preferredRepairTarget } from '#shared/utils/resource-quarantine.js';
 import { repairLead } from '#shared/utils/resource-write-location.js';
 
 export class PromptLifecycleProcessor {
@@ -362,7 +366,7 @@ export class PromptLifecycleProcessor {
     const repairTarget =
       base.repairTarget ??
       (currentPrompt === undefined
-        ? this.resolveRepairTarget(requestedId, location.root)
+        ? promptRepairTarget(this.context.dependencies.quarantine, requestedId, location.root)
         : undefined);
     const lead =
       repairTarget === undefined
@@ -900,6 +904,8 @@ export class PromptLifecycleProcessor {
   }
 
   async deletePrompt(args: any): Promise<ToolResponse> {
+    if ((args as { location?: string }).location !== undefined)
+      return new PromptDeleteAtLocationProcessor(this.context).deletePrompt(args);
     validateRequiredFields(args, ['id']);
 
     // Narrowed once, immediately after the required-field check, rather than reaching into `any`
@@ -1011,21 +1017,6 @@ export class PromptLifecycleProcessor {
   }
 
   /** One shape for every pre-write refusal on the update path: error response, nothing written. */
-  /**
-   * The quarantine record an unqualified `update` on this id means, if any.
-   *
-   * WRITABLE root first: `preferredRepairTarget` prefers `writeRoot` because that is the root this
-   * call's write lands in, so an operator repairing `foo` edits the copy they can
-   * actually edit rather than the bundled one they cannot. That root is also the highest in
-   * `shared/utils/resource-root-lookup.ts` §resourceRootPrecedence, but the preference is stated by
-   * where a write lands, so it would survive a change to that order.
-   */
-  private resolveRepairTarget(id: string, writeRoot: string): QuarantinedResource | undefined {
-    const records = this.context.dependencies.quarantine?.byId(id) ?? [];
-    if (records.length === 0) return undefined;
-    return preferredRepairTarget(records, writeRoot);
-  }
-
   /**
    * Say, in the update's own response, what happened to the refused file AND which root serves now.
    *

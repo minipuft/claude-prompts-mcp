@@ -24,11 +24,13 @@ import type { ConvertedPrompt } from '#engine/execution/types.js';
 import type { Logger, ToolResponse } from '#shared/types/index.js';
 import type { QuarantinedResource, QuarantineView } from '#shared/utils/resource-quarantine.js';
 import type { WriteAction } from '#shared/utils/resource-write-location.js';
+import type { DeleteSource } from '../../../shared/delete-at-location.js';
 import type { PromptResourceContext } from '../core/context.js';
 import type { FileOperations } from '../operations/file-operations.js';
 
 import { PromptConverter } from '#modules/prompts/converter.js';
 import { PromptLoader } from '#modules/prompts/loader.js';
+import { preferredRepairTarget } from '#shared/utils/resource-quarantine.js';
 
 /** The quarantine record of the prompt file `root` holds for `id`, when the server refused it. */
 function refusedPromptAt(
@@ -58,6 +60,39 @@ export function promptLocationSource(
     holds: (root, id) => fileOperations.holdsPrompt(root, id) && !refused(root, id),
     refused,
   };
+}
+
+/** The prompt type's location source for a delete that names a location: its entry, its refused file. */
+export function promptDeleteSource(
+  dependencies: Pick<PromptResourceContext['dependencies'], 'configManager' | 'quarantine'>,
+  fileOperations: Pick<FileOperations, 'holdsPrompt' | 'locatePrompt'>
+): DeleteSource {
+  return {
+    ...promptLocationSource(dependencies, fileOperations),
+    resourceType: 'prompt',
+    label: 'Prompt',
+    locate: (root, id) => fileOperations.locatePrompt(root, id),
+    refusedPath: (root, id) => refusedPromptAt(dependencies.quarantine, root, id)?.path,
+  };
+}
+
+/**
+ * The quarantine record an unqualified `update` on this id means, if any.
+ *
+ * WRITABLE root first: `preferredRepairTarget` prefers `writeRoot` because that is the root this
+ * call's write lands in, so an operator repairing `foo` edits the copy they can
+ * actually edit rather than the bundled one they cannot. That root is also the highest in
+ * `shared/utils/resource-root-lookup.ts` §resourceRootPrecedence, but the preference is stated by
+ * where a write lands, so it would survive a change to that order.
+ */
+export function promptRepairTarget(
+  quarantine: QuarantineView | undefined,
+  id: string,
+  writeRoot: string
+): QuarantinedResource | undefined {
+  const records = quarantine?.byId(id) ?? [];
+  if (records.length === 0) return undefined;
+  return preferredRepairTarget(records, writeRoot);
 }
 
 /** `resolveWriteLocation` for a prompt id, reading the source off the prompt context. */

@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
+import { deleteGateAtLocation } from './gate-delete-at-location.js';
 import { callerSuppliedGateKeys, ensureTrailingNewline } from './gate-file-writer.js';
 import { gateSnapshotContract } from './gate-snapshot-contract.js';
 import {
@@ -608,6 +609,9 @@ export class GateLifecycleProcessor {
     const { id } = args;
 
     if (!id) return this.error('Gate ID is required for delete action');
+    if (args.location !== undefined) {
+      return deleteGateAtLocation(this.ctx, { ...args, id, location: args.location });
+    }
 
     // Deliberately NOT gated on registry membership. Delete removes a directory, so the directory
     // is the authority — and the check below is exactly that. A registry check here refused to

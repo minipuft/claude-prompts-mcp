@@ -28,6 +28,7 @@ import {
 
 import type { ConfigManager, Logger } from '#shared/types/index.js';
 import type { WriteAction } from '#shared/utils/resource-write-location.js';
+import type { DeleteSource } from '../../shared/delete-at-location.js';
 import type { CategoryCreationData } from '../core/types.js';
 
 import { resolveContainedPath } from '#shared/utils/path-containment.js';
@@ -43,6 +44,27 @@ function categoryLocationSource(configManager: ConfigManager): WriteLocationSour
         return existsSync(path.join(resolveContainedPath(root, id), CATEGORY_YAML_FILENAME));
       } catch {
         return false;
+      }
+    },
+  };
+}
+
+/**
+ * The category type's location source for a delete that names a location. Its entry is the
+ * declaration file `<root>/<id>/category.yaml` alone: the prompts in the folder are not the
+ * category's, and a category has no quarantine, so no refused copy is ever located.
+ */
+export function categoryDeleteSource(configManager: ConfigManager): DeleteSource {
+  return {
+    ...categoryLocationSource(configManager),
+    resourceType: 'category',
+    label: 'Category',
+    locate: (root, id) => {
+      try {
+        const yamlPath = path.join(resolveContainedPath(root, id), CATEGORY_YAML_FILENAME);
+        return existsSync(yamlPath) ? yamlPath : null;
+      } catch {
+        return null;
       }
     },
   };

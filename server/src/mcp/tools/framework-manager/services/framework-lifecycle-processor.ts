@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
+import { deleteFrameworkAtLocation } from './framework-delete-at-location.js';
 import { reregisterFramework } from './framework-reregistration.js';
 import { frameworkSnapshotContract } from './framework-snapshot-contract.js';
 import {
@@ -602,6 +603,9 @@ export class FrameworkLifecycleProcessor {
     const refusal = this.protectedDeletionRefusal(id, frameworkDir);
     if (refusal !== undefined) {
       return refusal;
+    }
+    if (args.location !== undefined) {
+      return deleteFrameworkAtLocation(this.ctx, { ...args, id, location: args.location });
     }
 
     if (!existsSync(frameworkDir)) {

@@ -36,14 +36,20 @@ import { resolveContainedPath } from '#shared/utils/path-containment.js';
 import { resourceEntryFileName } from '#shared/utils/resource-file-set.js';
 import { chooseWriteLocation, describeForecast } from '#shared/utils/resource-write-location.js';
 
-/** One type's location source, plus where its entry for an id sits under a root. */
-export interface CopySource extends WriteLocationSource {
+/**
+ * One type's location source, plus where its entry for an id sits under a root: what a copy reads
+ * and writes, and what a delete that names a location removes (`delete-at-location.ts`).
+ */
+export interface LocatedSource extends WriteLocationSource {
   resourceType: FileBackedResourceType;
   /** How a reply names the type: `Prompt "x" was not copied`. */
   label: string;
   /** The id's entry under `root` (its folder, or the one file of a single-file layout), or null. */
   locate: (root: string, id: string) => string | null;
 }
+
+/** The source a copy reads: a {@link LocatedSource}. */
+export type CopySource = LocatedSource;
 
 /** The three things a copy call names. */
 export interface CopyRequest {
@@ -76,7 +82,7 @@ function refuse(text: string): { ok: false; refusal: ToolResponse } {
 }
 
 /** `- kind (path)` per location that holds the id, highest precedence first. */
-function holderLines(holders: readonly ResourceLocationView[]): string {
+export function holderLines(holders: readonly ResourceLocationView[]): string {
   return holders.map((view) => `- ${view.kind} (${view.path})`).join('\n');
 }
 
@@ -85,7 +91,7 @@ function holderLines(holders: readonly ResourceLocationView[]): string {
  * by exactly the words and paths a destination is matched by, without its rule that the bundle is
  * no write target: a source is read, never written. Unchanged when the type has no bundled folder.
  */
-function asSourceViews(views: readonly ResourceLocationView[]): ResourceLocationView[] {
+export function asSourceViews(views: readonly ResourceLocationView[]): ResourceLocationView[] {
   if (!views.some((view) => view.kind === 'bundled')) return [...views];
   return views.map((view) => ({ ...view, defaultWrite: view.kind === 'bundled' }));
 }

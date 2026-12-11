@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
+import { deleteCategoryAtLocation } from './category-delete-at-location.js';
 import { CATEGORY_YAML_FILENAME } from './category-file-writer.js';
 import { categorySnapshotContract } from './category-snapshot-contract.js';
 import {
@@ -262,6 +263,9 @@ export class CategoryLifecycleProcessor {
 
     if (id === undefined || id.length === 0) {
       return this.error('Category ID is required for delete action');
+    }
+    if (args.location !== undefined) {
+      return deleteCategoryAtLocation(this.ctx, { ...args, id, location: args.location });
     }
 
     const located = this.locate(id);

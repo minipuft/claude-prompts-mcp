@@ -236,7 +236,7 @@ export const resource_managerParameters: ToolParameter[] = [
     name: 'location',
     type: 'string',
     description:
-      "Where create, update, copy or prompt validate acts: project, profile, or a paths.resources folder's absolute path (bundled only if default). Omitted: the default folder; an update copying a resource served elsewhere is refused with the choices. Else refused.",
+      "Where create, update, delete, copy or prompt validate acts: project, profile, or a paths.resources folder's absolute path (bundled only if default; never for delete). Omitted: the default folder; an update copying a resource served elsewhere is refused with the choices. Else refused.",
     status: 'working',
     includeInDescription: false,
   },
@@ -1040,7 +1040,7 @@ export const resource_managerCommands: ToolCommand[] = [
   {
     id: 'common:delete',
     summary: 'Delete a resource (with confirmation).',
-    parameters: ['resource_type', 'action', 'id', 'confirm', 'full_restart'],
+    parameters: ['resource_type', 'action', 'id', 'location', 'confirm', 'full_restart'],
     status: 'working',
   },
   {

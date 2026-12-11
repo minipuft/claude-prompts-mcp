@@ -27,6 +27,7 @@ import type { GateGuide } from '#engine/gates/types.js';
 import type { ConfigManager, ToolResponse } from '#shared/types/index.js';
 import type { QuarantinedResource, QuarantineView } from '#shared/utils/resource-quarantine.js';
 import type { WriteAction } from '#shared/utils/resource-write-location.js';
+import type { DeleteSource } from '../../shared/delete-at-location.js';
 
 import { GateDefinitionLoader } from '#engine/gates/core/gate-definition-loader.js';
 import { createGenericGateGuide } from '#engine/gates/registry/generic-gate-guide.js';
@@ -56,6 +57,30 @@ function refusedGateAt(
     records.find((record) => path.resolve(record.root) === target) ??
     records.find((record) => path.dirname(path.resolve(record.root)) === target)
   );
+}
+
+/** Gate `id`'s folder under `root` (`<root>/<id>/`), or null when there is none. */
+function locateGate(root: string, id: string): string | null {
+  try {
+    const dir = resolveContainedPath(root, id);
+    return existsSync(dir) ? dir : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The gate type's location source for a delete that names a location: its folder, its refused file. */
+export function gateDeleteSource(
+  configManager: ConfigManager,
+  quarantine: QuarantineView
+): DeleteSource {
+  return {
+    ...gateLocationSource(configManager, quarantine),
+    resourceType: 'gate',
+    label: 'Gate',
+    locate: locateGate,
+    refusedPath: (root, id) => refusedGateAt(quarantine, root, id)?.path,
+  };
 }
 
 /**
