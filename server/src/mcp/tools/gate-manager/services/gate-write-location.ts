@@ -41,15 +41,21 @@ function holdsGate(root: string, id: string): boolean {
   }
 }
 
-/** The quarantine record of the gate file `root` holds for `id`, when the server refused it. */
+/**
+ * The quarantine record of the gate file `root` holds for `id`, when the server refused it. The
+ * flat file's record comes first; a grouped gate's is recorded under `{root}/{group}`.
+ */
 function refusedGateAt(
   quarantine: QuarantineView,
   root: string,
   id: string
 ): QuarantinedResource | undefined {
-  return quarantine
-    .byId(id.toLowerCase())
-    .find((record) => path.resolve(record.root) === path.resolve(root));
+  const records = quarantine.byId(id.toLowerCase());
+  const target = path.resolve(root);
+  return (
+    records.find((record) => path.resolve(record.root) === target) ??
+    records.find((record) => path.dirname(path.resolve(record.root)) === target)
+  );
 }
 
 /**
@@ -71,15 +77,26 @@ function gateLocationSource(
   };
 }
 
-/** `resolveWriteLocation` for a gate id, the registry's quarantine read for refused copies. */
+/**
+ * `resolveWriteLocation` for a gate id, the registry's quarantine read for refused copies. When the
+ * location's refused file is a grouped gate's, the returned `root` and the forecast's are its
+ * `{root}/{group}`, so the repair writes that file and the reply reads it as edited in place.
+ */
 export function resolveGateWriteLocation(
   ctx: { configManager: ConfigManager; gateManager: { getQuarantine(): QuarantineView } },
   id: string,
   requested: string | undefined,
   action: WriteAction
 ): WriteLocationOutcome {
-  const source = gateLocationSource(ctx.configManager, ctx.gateManager.getQuarantine());
-  return resolveWriteLocation(source, id, requested, action);
+  const quarantine = ctx.gateManager.getQuarantine();
+  const source = gateLocationSource(ctx.configManager, quarantine);
+  const outcome = resolveWriteLocation(source, id, requested, action);
+  if (!outcome.ok) return outcome;
+  const refused = refusedGateAt(quarantine, outcome.location.root, id);
+  if (refused === undefined) return outcome;
+  const { location } = outcome;
+  const forecast = { ...location.forecast, root: refused.root };
+  return { ok: true, location: { ...location, root: refused.root, forecast } };
 }
 
 /** One location's copy of a gate, or why the loader serves none there. */

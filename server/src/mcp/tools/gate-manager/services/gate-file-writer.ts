@@ -31,7 +31,7 @@ import { parseYaml } from '#shared/utils/yaml/yaml-parser.js';
  * Every `gate.yaml` key a write of `gate.yaml` decides (P4.67) — the projected keys `buildGateYaml`
  * always (or conditionally) computes, plus the preserved keys `resolvePreservedGateYamlFields`
  * resolves from the call or the file. Together that is every `GateDefinitionSchema`-declared key
- * except `guidance`, which lives in `guidance.md` and is never a `gate.yaml` key at all.
+ * except `guidance`, which lives in the guidance file and is never a `gate.yaml` key at all.
  *
  * `GateDefinitionSchema` is `.passthrough()`, so a hand-authored `gate.yaml` may declare a key
  * this schema does not. `buildGateYaml`'s output holds no value for such a key, and BEFORE
@@ -144,7 +144,7 @@ function resolvePreservedGateYamlFields(
  * Ends non-empty guidance with a newline when it has none. Create, update and rollback all write
  * through here, so a version saved while the loader trimmed guidance restores a newline-terminated
  * file. Content that already ends with a newline is left as it is, so an update that does not
- * touch guidance keeps `guidance.md` byte-identical.
+ * touch guidance keeps the guidance file byte-identical.
  *
  * Exported for `GateLifecycleProcessor`'s create-path version snapshot: the recorded
  * state must match what a disk read-back produces, or the first update bridges a "mismatch" that
@@ -169,7 +169,7 @@ export interface GateFileWriteResult {
   paths?: string[];
   /**
    * Absolute path of the file this write landed, for the `saved:` line: `gate.yaml` whenever it
-   * was written, `guidance.md` for a guidance-only update. Set only when the write landed.
+   * was written, the guidance file for a guidance-only update. Set only when the write landed.
    */
   savedPath?: string;
   /** Absolute paths of the files this write wrote, in write order. Set only when the write landed. */
@@ -210,7 +210,7 @@ interface GateWritePlan {
   gateDir: string;
   /** The served gate's folder, copied whole to `gateDir` before any file is written; null when none is. */
   copySource: string | null;
-  /** `gate.yaml` then `guidance.md`, as the exact bytes the write leaves. */
+  /** `gate.yaml` then the guidance file, as the exact bytes the write leaves. */
   files: Array<{ relativePath: string; content: string }>;
 }
 
@@ -228,6 +228,21 @@ function resolveGateCopySource(
   const servedDir = resolveContainedPath(servedRoot, id.toLowerCase());
   const elsewhere = path.resolve(servedDir) !== path.resolve(gateDir);
   return elsewhere && existsSync(path.join(servedDir, 'gate.yaml')) ? servedDir : null;
+}
+
+/**
+ * The guidance file a write keeps: the one the gate's own `gate.yaml` names, else `guidance.md`.
+ *
+ * @throws when the named file lies outside `gateDir`, which no write may touch.
+ */
+function guidanceFileOf(
+  gateDir: string,
+  existingYaml: Record<string, unknown> | undefined
+): string {
+  const declared = existingYaml?.['guidanceFile'];
+  if (typeof declared !== 'string' || declared === '') return 'guidance.md';
+  resolveContainedPath(gateDir, declared);
+  return declared;
 }
 
 /** Every file under `dir`, as paths relative to it. */
@@ -366,12 +381,12 @@ export class GateFileWriter {
    * Resolve the files one gate write lands, reading the disk but writing nothing.
    *
    * The single place those contents are decided, so `writeGateFiles` and `projectGateWrite` share
-   * one answer. `ensureTrailingNewline` shapes `guidance.md` here rather than at the write, so the
+   * one answer. `ensureTrailingNewline` shapes the guidance file here rather than at the write, so the
    * planned bytes are the written bytes.
    *
    * Write-scope narrowing (mirrors `planPromptFiles` in
    * `resource-manager/prompt/operations/file-operations.ts`): `gate.yaml` is planned only when a
-   * field that lives in it was supplied, and `guidance.md` only when `guidance` was. Without this,
+   * field that lives in it was supplied, and the guidance file only when `guidance` was. Without this,
    * `buildGateYaml` — which always emits a full document — was the whole write plan, so a
    * guidance-only update re-serialized `gate.yaml` on every call: same field values, but stripped
    * of comments and re-ordered to the writer's own key order, on a file the caller never asked to
@@ -406,17 +421,16 @@ export class GateFileWriter {
       isFreshDirectory || GATE_YAML_RESIDENT_KEYS.some((key) => suppliedKeys.has(key));
     const writesGuidance = isFreshDirectory || suppliedKeys.has('guidance');
 
-    // Read only when `gate.yaml` is actually going to be rewritten — field preservation feeds
-    // ONLY that write, and reading it otherwise is I/O a scoped-out update has no use for. This is
-    // also the acceptance mechanism for byte-identity: when `writesYaml` is false, `gate.yaml` is
-    // never opened by this call at all.
-    const existingYaml = writesYaml ? await this.readExistingGateYaml(yamlPath) : undefined;
+    // Read for field preservation and for the guidance file's name, which a guidance-only update
+    // needs too. Byte-identity holds because `gate.yaml` is planned only when `writesYaml`.
+    const existingYaml = await this.readExistingGateYaml(yamlPath);
+    const guidanceFile = guidanceFileOf(gateDir, existingYaml);
 
     const files: GateWritePlan['files'] = [];
     if (writesYaml) {
       const gateYamlData = overlayDecidedYamlKeys(
         existingYaml,
-        this.buildGateYaml(data, existingYaml),
+        this.buildGateYaml(data, guidanceFile, existingYaml),
         GATE_YAML_DECIDED_KEYS
       );
       files.push({
@@ -426,7 +440,7 @@ export class GateFileWriter {
       });
     }
     if (writesGuidance) {
-      files.push({ relativePath: 'guidance.md', content: ensureTrailingNewline(data.guidance) });
+      files.push({ relativePath: guidanceFile, content: ensureTrailingNewline(data.guidance) });
     }
 
     return { gatesDir, gateDir, copySource, files };
@@ -434,6 +448,7 @@ export class GateFileWriter {
 
   private buildGateYaml(
     data: GateCreationData,
+    guidanceFile: string,
     existingYaml?: Record<string, unknown>
   ): Record<string, unknown> {
     const yamlData: Record<string, unknown> = {
@@ -441,7 +456,7 @@ export class GateFileWriter {
       name: data.name,
       type: data.type,
       description: data.description,
-      guidanceFile: 'guidance.md',
+      guidanceFile,
     };
 
     if (data.pass_criteria && data.pass_criteria.length > 0) {
