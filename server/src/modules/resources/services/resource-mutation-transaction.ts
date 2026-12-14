@@ -68,6 +68,24 @@ interface TargetSnapshot {
   snapshotPath?: string;
 }
 
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+/**
+ * The error of a mutation whose previous files could not be put back: why it was being undone, why
+ * the restore failed, and where each target's previous files are kept.
+ */
+function failedRestoreError(cause: string, restoreError: unknown, kept: TargetSnapshot[]): Error {
+  const why = messageOf(restoreError);
+  const copies = kept.map((snapshot) => `${snapshot.snapshotPath} (of ${snapshot.target.path})`);
+  const state =
+    copies.length === 0
+      ? `What was written could not be removed again (${why})`
+      : `The previous files could not be put back (${why}); a copy of them is kept at ` +
+        copies.join(', ');
+  return new Error(`${cause}\n${state}`, { cause: restoreError });
+}
+
 export class ResourceMutationTransaction {
   /**
    * Formatting only — `ResourceVerificationService` holds no state and opens no connection, and
@@ -79,12 +97,32 @@ export class ResourceMutationTransaction {
     private readonly verificationService: ResourceVerificationService = new ResourceVerificationService()
   ) {}
 
+  /**
+   * Run `mutate`, `validate` and `commit` in order; a failure in any puts every target back.
+   *
+   * @throws when that restore itself fails. The snapshot is then the only copy of the previous
+   * files, so it stays on disk and the error names it.
+   */
   async run<T, C = void>(
     options: ResourceMutationTransactionOptions<T, C>
   ): Promise<ResourceMutationTransactionResult<T, C>> {
     const snapshotRoot = await mkdtemp(join(tmpdir(), 'cpm-resource-txn-'));
     let snapshots: TargetSnapshot[] = [];
-    let rolledBack = false;
+    const undo: { done: boolean; keepSnapshot: boolean; failure?: Error } = {
+      done: false,
+      keepSnapshot: false,
+    };
+    const restore = async (cause: string): Promise<void> => {
+      try {
+        await this.restoreSnapshots(snapshots);
+        undo.done = true;
+      } catch (error) {
+        const kept = snapshots.filter((snapshot) => snapshot.snapshotPath !== undefined);
+        undo.keepSnapshot = kept.length > 0;
+        undo.failure = failedRestoreError(cause, error, kept);
+        throw undo.failure;
+      }
+    };
 
     try {
       snapshots = await this.captureSnapshots(snapshotRoot, options.targets);
@@ -94,8 +132,11 @@ export class ResourceMutationTransaction {
       if (options.validate !== undefined) {
         validation = await options.validate();
         if (!validation.valid) {
-          await this.restoreSnapshots(snapshots);
-          rolledBack = true;
+          const invalid = this.verificationService.toFailurePayload(validation, false);
+          await restore(
+            'Mutation produced invalid resource state.\n' +
+              this.verificationService.formatFailurePayload(invalid)
+          );
 
           // The exact sentence the caller needs is computed right here and used to be dropped on
           // the floor: this branch held a fully specific `ResourceVerificationResult` — one issue
@@ -106,7 +147,7 @@ export class ResourceMutationTransaction {
           // so prompts, gates, frameworks, styles and tools all gain the detail.
           const verificationFailure = this.verificationService.toFailurePayload(
             validation,
-            rolledBack
+            undo.done
           );
 
           return {
@@ -114,7 +155,7 @@ export class ResourceMutationTransaction {
             result,
             validation,
             verificationFailure,
-            rolledBack,
+            rolledBack: undo.done,
             error:
               'Mutation produced invalid resource state; restored previous files.\n' +
               this.verificationService.formatFailurePayload(verificationFailure),
@@ -127,34 +168,27 @@ export class ResourceMutationTransaction {
       // gets file-level atomicity across it without ordering anything.
       const commitResult = options.commit !== undefined ? await options.commit() : undefined;
 
-      return { success: true, result, validation, commitResult, rolledBack };
+      return { success: true, result, validation, commitResult, rolledBack: undo.done };
     } catch (error) {
-      if (snapshots.length > 0) {
-        await this.restoreSnapshots(snapshots);
-        rolledBack = true;
-      }
+      if (undo.failure !== undefined) throw undo.failure;
+      if (snapshots.length > 0) await restore(messageOf(error));
 
       const verificationFailure =
         error instanceof ResourceVerificationError
           ? {
               ...error.payload,
-              rolledBack,
+              rolledBack: undo.done,
             }
           : undefined;
 
       return {
         success: false,
         verificationFailure,
-        rolledBack,
-        error:
-          error instanceof ResourceVerificationError
-            ? error.message
-            : error instanceof Error
-              ? error.message
-              : String(error),
+        rolledBack: undo.done,
+        error: messageOf(error),
       };
     } finally {
-      await rm(snapshotRoot, { recursive: true, force: true });
+      if (!undo.keepSnapshot) await rm(snapshotRoot, { recursive: true, force: true });
     }
   }
 

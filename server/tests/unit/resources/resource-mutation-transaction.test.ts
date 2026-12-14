@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import {
   ResourceMutationTransaction,
@@ -126,5 +134,111 @@ describe('ResourceMutationTransaction', () => {
     expect(result.rolledBack).toBe(true);
     expect(result.verificationFailure?.resourceType).toBe('styles');
     expect(readFileSync(stylePath, 'utf8')).toContain('id: analytical');
+  });
+
+  /**
+   * A restore that fails leaves the snapshot as the only copy of the previous files, so it is kept
+   * and the error names it. The restore is made to fail by `mutate` putting a file where the
+   * target's parent folder was, which fails for every user, root included.
+   */
+  describe('when the previous files cannot be put back', () => {
+    let before: string;
+    let parent: string;
+    let target: string;
+    let seenInMutate: string[];
+
+    /** The copies of THIS case's target under the system temp folder, told apart by its content. */
+    const snapshotCopies = (): string[] =>
+      readdirSync(tmpdir())
+        .filter((name) => name.startsWith('cpm-resource-txn-'))
+        .map((name) => join(tmpdir(), name, '0-directory'))
+        .filter((copy) => {
+          const file = join(copy, 'gate.yaml');
+          return existsSync(file) && readFileSync(file, 'utf8') === before;
+        });
+
+    beforeEach(() => {
+      before = `id: shared\nname: ${tempDir}\n`;
+      parent = join(tempDir, 'gates');
+      target = join(parent, 'shared');
+      seenInMutate = [];
+      mkdirSync(target, { recursive: true });
+      writeFileSync(join(target, 'gate.yaml'), before, 'utf8');
+    });
+
+    afterEach(() => {
+      for (const copy of snapshotCopies()) rmSync(dirname(copy), { recursive: true, force: true });
+    });
+
+    const breakParent = (): void => {
+      seenInMutate = snapshotCopies();
+      rmSync(parent, { recursive: true, force: true });
+      writeFileSync(parent, 'a file where the folder was', 'utf8');
+    };
+    const invalid: ResourceVerificationResult = {
+      valid: false,
+      resourceType: 'gates',
+      resourceId: 'shared',
+      filePath: 'gate.yaml',
+      errors: [{ code: 'schema_validation_error', path: 'name', message: 'Required' }],
+      warnings: [],
+    };
+
+    it.each([
+      [
+        'the mutation threw',
+        {
+          mutate: (): void => {
+            breakParent();
+            throw new Error('injected write failure');
+          },
+        },
+        'injected write failure',
+      ],
+      [
+        'the result was invalid',
+        { mutate: breakParent, validate: (): ResourceVerificationResult => invalid },
+        'Mutation produced invalid resource state.',
+      ],
+      [
+        'the record failed',
+        {
+          mutate: breakParent,
+          commit: (): void => {
+            throw new Error('injected record failure');
+          },
+        },
+        'injected record failure',
+      ],
+    ])('keeps the snapshot and names it, after %s', async (_label, steps, cause) => {
+      const failure = await transaction
+        .run({ targets: [{ path: target, kind: 'directory' }], ...steps })
+        .then(
+          () => undefined,
+          (error: unknown) => error as Error
+        );
+
+      expect(seenInMutate).toHaveLength(1);
+      expect(snapshotCopies()).toEqual(seenInMutate);
+      expect(failure?.message).toContain(cause);
+      expect(failure?.message).toContain('could not be put back');
+      expect(failure?.message).toContain(`${seenInMutate[0]} (of ${target})`);
+    });
+
+    it('removes the snapshot when the restore succeeds', async () => {
+      const result = await transaction.run({
+        targets: [{ path: target, kind: 'directory' }],
+        mutate: () => {
+          seenInMutate = snapshotCopies();
+          rmSync(target, { recursive: true });
+          throw new Error('injected write failure');
+        },
+      });
+
+      expect(result.rolledBack).toBe(true);
+      expect(readFileSync(join(target, 'gate.yaml'), 'utf8')).toBe(before);
+      expect(seenInMutate).toHaveLength(1);
+      expect(snapshotCopies()).toEqual([]);
+    });
   });
 });
