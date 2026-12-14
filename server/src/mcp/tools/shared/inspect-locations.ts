@@ -42,6 +42,12 @@ export interface InspectLocationsOptions {
   refused?: readonly Pick<QuarantinedResource, 'root'>[] | undefined;
   /** `re-created` for a type that re-creates its files at the target instead of copying them. */
   copyVerb?: 're-created';
+  /**
+   * The sentence saying an update is refused, for a type that can be inspected while no location
+   * holds it (a category folder with no `category.yaml`). It leads the summary in that case, and
+   * the forecast after it is then what a `create` would do.
+   */
+  unheldUpdateRefused?: string;
 }
 
 /** What the forecast of a copy adds: the write it describes only happens when the call asks for it. */
@@ -73,11 +79,16 @@ export function inspectLocations(
     ? repairLead(outcome.location, outcome.location.root)
     : { location: outcome.location, action: 'update' as const };
   const requiresLocation = location.forecast.forksFrom !== null;
-  const summary = describeForecast(location.forecast, id, {
+  const forecast = describeForecast(location.forecast, id, {
     action,
     copyVerb: options.copyVerb,
     tense: 'would',
   });
+  const held = location.locations.some((view) => view.holdsResource);
+  const summary =
+    held || options.unheldUpdateRefused === undefined
+      ? forecast
+      : `${options.unheldUpdateRefused} ${forecast}`;
 
   return {
     locations: location.locations.map((view) => ({

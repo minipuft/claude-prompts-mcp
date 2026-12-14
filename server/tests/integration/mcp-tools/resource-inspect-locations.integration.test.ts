@@ -14,6 +14,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { existsSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -24,6 +25,7 @@ import {
 import { createFrameworkManager } from '../../../src/engine/frameworks/framework-manager.js';
 import { createGateManager } from '../../../src/engine/gates/gate-manager.js';
 import { ConfigLoader } from '../../../src/infra/config/index.js';
+import { CategoryToolHandler } from '../../../src/mcp/tools/category-manager/core/manager.js';
 import { CategoryDiscoveryProcessor } from '../../../src/mcp/tools/category-manager/services/category-discovery-processor.js';
 import { FrameworkDiscoveryProcessor } from '../../../src/mcp/tools/framework-manager/services/framework-discovery-processor.js';
 import { FrameworkDraftValidator } from '../../../src/mcp/tools/framework-manager/services/framework-draft-validator.js';
@@ -220,6 +222,20 @@ describe.each([promptKind, gateKind, frameworkKind, categoryKind])(
     const profileRoot = (): string => path.join(workspace, 'resources', kind.folder);
     const bundledRoot = (): string => path.join(packageRoot, 'resources', kind.folder);
 
+    let configManager: ConfigManager;
+
+    /** Send a category write that names no location, over the tree `inspect` read; it keeps no versions. */
+    function send(action: 'create' | 'update'): Promise<ToolResponse> {
+      const unversioned = Object.assign(Object.create(configManager) as ConfigManager, {
+        getVersioningConfig: () => ({ enabled: false, autoVersion: false, maxVersions: 1 }),
+      });
+      return new CategoryToolHandler({
+        logger,
+        configManager: unversioned,
+        onRefresh: async () => {},
+      }).handleAction({ action, id: SHELF, name: 'Shelf', description: 'a description' }, {});
+    }
+
     /** Start the server pieces over the tree as it is now and run `inspect`. */
     async function inspect(): Promise<ToolResponse> {
       locations = withResourceLocations({ workspace, projectDir: project });
@@ -232,7 +248,7 @@ describe.each([promptKind, gateKind, frameworkKind, categoryKind])(
       const loader = new ConfigLoader(resolver.getConfigPath(), resolver);
       await loader.loadConfig();
       resolver.readResourceLocationsFrom(() => loader.getConfig().paths);
-      const configManager = loader as unknown as ConfigManager;
+      configManager = loader as unknown as ConfigManager;
       const run = await kind.start({ resolver, configManager });
       return run();
     }
@@ -359,6 +375,37 @@ describe.each([promptKind, gateKind, frameworkKind, categoryKind])(
           requiresLocation: false,
         });
       });
+    }
+
+    if (kind.type === 'category') {
+      it.each([
+        ['the project', () => [projectRoot()]],
+        ['the profile', () => [profileRoot()]],
+        ['the bundled folder', () => [bundledRoot()]],
+      ])(
+        'says an update is refused for a folder of prompts in %s that no location declares, as the update then is',
+        async (_where, roots) => {
+          for (const root of roots()) await promptKind.write(root);
+
+          const structured = structuredOf(await inspect());
+
+          expect(structured['locations']).toEqual(expectedLocations([false, false, false]));
+          expect(structured['write_forecast']).toMatchObject({
+            root: projectRoot(),
+            editsInPlace: false,
+            forksFrom: null,
+            summary:
+              `An update is refused with nothing written, because no location declares "${SHELF}" ` +
+              `in a category.yaml; use action:"create", and then "${SHELF}" would be created at ` +
+              `${projectRoot()}.`,
+          });
+          const declaration = path.join(projectRoot(), SHELF, 'category.yaml');
+          expect((await send('update')).isError).toBe(true);
+          expect(existsSync(declaration)).toBe(false);
+          expect((await send('create')).isError).toBe(false);
+          expect(existsSync(declaration)).toBe(true);
+        }
+      );
     }
 
     it('carries no edit_copies_on_write field', async () => {

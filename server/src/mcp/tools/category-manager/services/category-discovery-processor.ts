@@ -113,7 +113,12 @@ export class CategoryDiscoveryProcessor {
     const located = inspectLocations(
       (action) => resolveCategoryWriteLocation(this.ctx.configManager, id, undefined, action),
       id,
-      { copyVerb: 're-created' }
+      {
+        copyVerb: 're-created',
+        unheldUpdateRefused:
+          `An update is refused with nothing written, because no location declares "${id}" in a ` +
+          `${CATEGORY_YAML_FILENAME}; use action:"create", and then`,
+      }
     );
     const response = this.success(
       `🗂️ Category: ${view.id}\n\n📋 Details:\n${detail.join('\n')}${formatWriteForecast(located)}`
