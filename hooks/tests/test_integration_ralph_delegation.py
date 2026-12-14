@@ -384,22 +384,6 @@ class TestVerifyStateSingleSlot:
         assert load_verify_active_state("host-A") is None
         assert rows() == {"host-B": before["host-B"]}
 
-    def test_tracker_reads_only_the_host_sessions_row(self, patch_workspace):
-        """ralph-context-tracker resolves the host session's own row; no id means no tracking."""
-        from verify_active_store import save_verify_active_state
-
-        spec = importlib.util.spec_from_file_location("ralph_context_tracker", HOOKS_DIR / "ralph-context-tracker.py")
-        tracker = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(tracker)
-
-        save_verify_active_state({"sessionId": "ralph-A", "config": {"command": "npm test"}}, "host-A")
-        save_verify_active_state({"sessionId": "ralph-B", "config": {"command": "cargo test"}}, "host-B")
-
-        assert tracker.get_active_ralph_session("host-A") == "ralph-A"
-        assert tracker.get_active_ralph_session("host-B") == "ralph-B"
-        assert tracker.get_active_ralph_session("host-C") is None
-        assert tracker.get_active_ralph_session("") is None
-
     def test_second_save_overwrites_first(self, patch_workspace):
         """Writing a new verify state under the same key replaces the previous one."""
         from verify_active_store import (

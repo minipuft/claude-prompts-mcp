@@ -3,7 +3,6 @@ Session tracker for Ralph loops - tracks debugging journey across iterations.
 
 Captures:
 - Session story (what was tried, what failed, what was learned)
-- Git-style file change summary
 - Context for spawned CLI instances
 
 Uses workspace resolution from workspace.py.
@@ -28,14 +27,6 @@ class IterationRecord(TypedDict):
     files_changed: list[str]
 
 
-class FileChange(TypedDict):
-    """Record of a file change."""
-
-    type: str  # "add", "remove", "modify"
-    details: str  # "line 23: const encoded = ..."
-    iteration: int
-
-
 class RalphSessionState(TypedDict):
     """Complete state for a Ralph verification session."""
 
@@ -44,7 +35,6 @@ class RalphSessionState(TypedDict):
     verification_command: str
     working_directory: str
     iterations: list[IterationRecord]
-    file_changes: dict[str, list[FileChange]]
     created_at: str
     updated_at: str
 
@@ -83,7 +73,6 @@ class SessionTracker:
             "verification_command": "",
             "working_directory": "",
             "iterations": [],
-            "file_changes": {},
             "created_at": datetime.now().isoformat(),
             "updated_at": datetime.now().isoformat(),
         }
@@ -119,17 +108,6 @@ class SessionTracker:
         )
         self._save()
 
-    def record_file_change(self, file_path: str, change_type: str, details: str) -> None:
-        """Track git-style changes made during session."""
-        if file_path not in self.state["file_changes"]:
-            self.state["file_changes"][file_path] = []
-
-        current_iteration = len(self.state["iterations"]) + 1
-        self.state["file_changes"][file_path].append(
-            {"type": change_type, "details": details, "iteration": current_iteration}
-        )
-        self._save()
-
     def get_iteration_count(self) -> int:
         """Get current iteration count."""
         return len(self.state["iterations"])
@@ -151,22 +129,6 @@ class SessionTracker:
                 story_parts.append(f"   - Files: {', '.join(it['files_changed'])}")
 
         return "\n\n".join(story_parts)
-
-    def generate_diff_summary(self) -> str:
-        """Generate git-style diff summary of all changes."""
-        if not self.state["file_changes"]:
-            return "No file changes recorded."
-
-        lines = ["```diff", "# Files modified this session:"]
-
-        for file_path, changes in self.state["file_changes"].items():
-            lines.append(file_path)
-            for change in changes:
-                prefix = {"add": "+", "remove": "-", "modify": "~"}.get(change["type"], "?")
-                lines.append(f"  {prefix} {change['details']}")
-
-        lines.append("```")
-        return "\n".join(lines)
 
     def generate_what_to_try(self) -> str:
         """Generate suggestion for next iteration based on lessons learned."""
@@ -203,47 +165,6 @@ class SessionTracker:
         )
 
         return "".join(suggestion_parts)
-
-    def generate_task_context(self, last_failure_output: str = "") -> str:
-        """Generate complete task context for spawned CLI instance."""
-        sections = []
-
-        # Original Goal
-        sections.append(f"## Original Goal\n\n{self.state['original_goal']}")
-
-        # Session Story
-        sections.append(f"## Session Story\n\n{self.generate_story()}")
-
-        # Git-Style Change Summary
-        if self.state["file_changes"]:
-            sections.append(f"## Git-Style Change Summary\n\n{self.generate_diff_summary()}")
-
-        # Current State
-        changed_files = list(self.state["file_changes"].keys())
-        if changed_files:
-            files_list = "\n".join(f"- `{f}` ({len(self.state['file_changes'][f])} changes)" for f in changed_files[:5])
-            sections.append(f"## Current State\n\nFiles to focus on:\n{files_list}")
-
-        # Last Failure
-        if last_failure_output:
-            iteration_num = len(self.state["iterations"])
-            sections.append(f"## Last Failure (Iteration {iteration_num})\n\n```\n{last_failure_output[:2000]}\n```")
-
-        # What To Try Next
-        sections.append(f"## What To Try Next\n\n{self.generate_what_to_try()}")
-
-        # Instructions
-        cmd = self.state["verification_command"]
-        sections.append(
-            "## Instructions\n\n"
-            "1. Review the session story to understand what's been tried\n"
-            "2. Focus on patterns in the failures\n"
-            "3. Make minimal changes to fix the issue\n"
-            f"4. Run `{cmd}` to verify\n"
-            "5. Report: PASS or FAIL with a brief summary of what you changed"
-        )
-
-        return "\n\n".join(sections)
 
     def clear(self) -> None:
         """Clear session state (call on successful verification)."""

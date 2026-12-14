@@ -10,7 +10,9 @@ Task files contain:
 - Instructions for the spawned instance
 """
 
+import os
 import re
+import subprocess
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -20,6 +22,8 @@ from typing import Literal
 import yaml
 from session_tracker import SessionTracker
 from workspace import get_runtime_state_dir
+
+MAX_LISTED_CHANGES = 20
 
 
 @dataclass
@@ -85,6 +89,46 @@ def generate_task_id() -> str:
     return f"task-{uuid.uuid4().hex[:8]}"
 
 
+def read_uncommitted_changes(directory: str) -> list[str] | None:
+    """`git status --short` lines for the repository holding `directory`, or None when git cannot answer there.
+
+    Every uncommitted change is listed, whichever tool made it and whenever: git does not record whether an
+    edit belongs to the current verify loop.
+    """
+    settings = ("status.branch=false", "status.relativePaths=true", "color.status=false", "core.quotePath=false")
+    command = ["git", "--no-optional-locks", "-C", directory]
+    for setting in settings:
+        command += ["-c", setting]
+    try:
+        result = subprocess.run(
+            [*command, "status", "--short", "--untracked-files=normal"],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout.splitlines() if result.returncode == 0 else None
+
+
+def describe_changes(changes: list[str] | None) -> tuple[str, str]:
+    """The change list and the current-state line a fresh attempt reads; the list is empty when there is none."""
+    if changes is None:
+        return "", "Git could not list the changes made so far in this directory."
+    if not changes:
+        return "", "No uncommitted changes."
+    listed = changes[:MAX_LISTED_CHANGES]
+    if len(changes) > len(listed):
+        listed.append(f"... and {len(changes) - len(listed)} more")
+    body = "\n".join(listed)
+    state = (
+        f"Uncommitted changes: {len(changes)}, listed above. Some may predate this task. "
+        "Read them before editing; `git diff HEAD` shows the edits to tracked files."
+    )
+    return f"```text\n{body}\n```", state
+
+
 def create_task_file(
     tracker: SessionTracker,
     verification_command: str,
@@ -115,18 +159,10 @@ def create_task_file(
         max_budget_usd=max_budget_usd,
     )
 
-    # Generate sections from tracker
     session_story = tracker.generate_story()
-    diff_summary = tracker.generate_diff_summary()
     what_to_try = tracker.generate_what_to_try()
 
-    # Build current state section
-    changed_files = list(tracker.state.get("file_changes", {}).keys())
-    if changed_files:
-        files_list = "\n".join(f"- `{f}` ({len(tracker.state['file_changes'][f])} changes)" for f in changed_files[:5])
-        current_state = f"Files to focus on:\n{files_list}"
-    else:
-        current_state = "No files modified yet."
+    diff_summary, current_state = describe_changes(read_uncommitted_changes(working_directory or os.getcwd()))
 
     # Build last failure section
     if last_failure_output:
@@ -183,7 +219,7 @@ def render_task_file(task: TaskFile) -> str:
     ]
 
     # Only include diff summary if there are changes
-    if task.diff_summary and "No file changes" not in task.diff_summary:
+    if task.diff_summary:
         sections.append(f"## Git-Style Change Summary\n\n{task.diff_summary}")
 
     sections.extend(

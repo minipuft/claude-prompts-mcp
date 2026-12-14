@@ -167,7 +167,7 @@ Spawned instances receive rich context about the debugging journey:
 
 - **Original Goal**: What the user asked for
 - **Session Story**: What was tried, what failed, what was learned
-- **Git-Style Diff Summary**: Files modified during the session
+- **Change Summary**: Every uncommitted change in the working directory's git repository, read from git when the instance starts. Some may predate the loop. Outside a git repository the list is left out
 - **Last Failure Output**: The error that triggered isolation
 - **What To Try Next**: Suggestions based on accumulated lessons
 

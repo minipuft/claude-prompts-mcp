@@ -78,10 +78,6 @@ const SCENARIOS = {
     prompt: "Use the Bash tool to run: echo HARNESS",
     expect: "PreToolUse|delegation-enforce",
   },
-  "ralph-context-tracker": {
-    prompt: "Use the Bash tool to run: echo HARNESS",
-    expect: "PostToolUse|ralph-context-tracker",
-  },
   "ralph-stop": {
     prompt: "Reply with exactly: OK",
     expect: "Stop|ralph-stop",
