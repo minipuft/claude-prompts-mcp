@@ -49,10 +49,7 @@ from workspace import get_runtime_state_dir
 
 def ensure_ralph_session_id(verify_state: dict) -> str:
     """
-    Ensure RALPH_SESSION_ID is set for context tracking hooks.
-
-    Creates a session ID if one doesn't exist in verify state,
-    and exports it to the environment for other hooks to use.
+    The verify loop's own session id, generated when the verify state carries none.
     """
     state = verify_state.get("state", {})
     session_id = state.get("sessionId") or verify_state.get("sessionId")
@@ -61,8 +58,6 @@ def ensure_ralph_session_id(verify_state: dict) -> str:
         # Generate a new session ID
         session_id = f"ralph-{uuid.uuid4().hex[:8]}"
 
-    # Export for context tracking hooks
-    os.environ["RALPH_SESSION_ID"] = session_id
     return session_id
 
 
@@ -572,7 +567,6 @@ def enforce_obligation(key: str, verify_state: dict, workflow: bool, chain_state
         except (ValueError, TypeError):
             pass  # Malformed timestamp — proceed normally
 
-    # Ensure RALPH_SESSION_ID is set for context tracking hooks
     session_id = ensure_ralph_session_id(verify_state)
 
     # Get iteration count — MCP server already increments before writing state,

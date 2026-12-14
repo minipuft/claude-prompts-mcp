@@ -28,15 +28,6 @@ LIB_DIR = HOOKS_DIR / "lib"
 TOOL_EVENTS = ("PreToolUse", "PostToolUse")
 GUARD = "is_subagent_payload"
 
-# Script name -> stamped reason. An entry whose script now passes, or is no longer
-# registered, fails `test_every_exemption_is_still_needed`: delete it then.
-EXEMPT = {
-    "ralph-context-tracker.py": (
-        "records a worker's Edit/Write/Bash into the PARENT's active Ralph tracker, possibly by "
-        "design (as of 2026-09-25 · flips when the owner rules P6.65 and the hook follows it)"
-    ),
-}
-
 _SCRIPT = re.compile(r"hooks/([\w.-]+\.py)")
 
 
@@ -129,8 +120,8 @@ def enumerate_verdicts(hooks_json: Path) -> dict[str, str | None]:
     return {s.name: unguarded_reason(s, lib_keyed) for s in registered_tool_hook_scripts(hooks_json)}
 
 
-def unexempted_failures(hooks_json: Path) -> list[str]:
-    return [reason for name, reason in enumerate_verdicts(hooks_json).items() if reason and name not in EXEMPT]
+def failures(hooks_json: Path) -> list[str]:
+    return [reason for reason in enumerate_verdicts(hooks_json).values() if reason]
 
 
 def test_the_derived_keyed_set_covers_the_calls_the_hooks_make():
@@ -146,15 +137,7 @@ def test_every_session_keyed_tool_hook_checks_for_a_subagent_first():
     # from the scan is a failure here, not a silent shrink of the class.
     for name in ("post-prompt-engine.py", "gate-enforce.py", "delegation-enforce.py"):
         assert name in verdicts, f"{name} is no longer registered under {TOOL_EVENTS}: {sorted(verdicts)}"
-    failures = unexempted_failures(HOOKS_JSON)
-    assert not failures, "\n".join(failures)
-
-
-def test_every_exemption_is_still_needed():
-    verdicts = enumerate_verdicts(HOOKS_JSON)
-    for name in EXEMPT:
-        assert name in verdicts, f"exempt {name} is no longer a registered tool hook: delete its entry"
-        assert verdicts[name], f"exempt {name} now passes the predicate: delete its entry"
+    assert failures(HOOKS_JSON) == []
 
 
 def test_a_planted_unguarded_hook_is_reported_by_name(tmp_path):
@@ -179,7 +162,7 @@ def test_a_planted_unguarded_hook_is_reported_by_name(tmp_path):
         encoding="utf-8",
     )
 
-    assert unexempted_failures(hooks / "hooks.json") == [
+    assert failures(hooks / "hooks.json") == [
         "planted-tracker.py: main() reads session_id and makes a session-keyed call at line 6 "
         f"with no {GUARD}() before it"
     ]
@@ -194,4 +177,4 @@ def test_a_planted_unguarded_hook_is_reported_by_name(tmp_path):
         encoding="utf-8",
     )
     assert enumerate_verdicts(hooks / "hooks.json")["planted-tracker.py"] is None
-    assert unexempted_failures(hooks / "hooks.json") == []
+    assert failures(hooks / "hooks.json") == []

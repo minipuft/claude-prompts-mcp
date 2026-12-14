@@ -8,12 +8,15 @@ branch never runs. The gate walks the AST of every hook and library module, keye
 """
 
 import ast
-import importlib.util
 import shutil
 import sys
 from pathlib import Path
 
 HOOKS = Path(__file__).parent.parent
+sys.path.insert(0, str(HOOKS / "lib"))
+
+from session_state import read_tool_response
+
 HELPER = ("session_state.py", "read_tool_response")
 SHAPE_KEYS = {"content", "isError", "structuredContent"}
 
@@ -80,7 +83,7 @@ def test_the_gate_catches_a_planted_direct_read(tmp_path):
     """Positive control: each forbidden shape planted in a copy of a real hook is reported."""
     (tmp_path / "lib").mkdir()
     shutil.copy(HOOKS / "lib" / "session_state.py", tmp_path / "lib" / "session_state.py")
-    source = (HOOKS / "ralph-context-tracker.py").read_text(encoding="utf-8")
+    source = (HOOKS / "post-prompt-engine.py").read_text(encoding="utf-8")
     anchor = "    tool_input = hook_input.get"
     assert source.count(anchor) == 1
     plants = [
@@ -91,26 +94,14 @@ def test_the_gate_catches_a_planted_direct_read(tmp_path):
         'tool_response["content"]',
     ]
     for plant in plants:
-        planted = tmp_path / "ralph-context-tracker.py"
+        planted = tmp_path / "post-prompt-engine.py"
         planted.write_text(source.replace(anchor, f"    _probe = {plant}\n{anchor}"), encoding="utf-8")
-        assert [read.split(":")[0] for read in _direct_reads(planted)] == ["ralph-context-tracker.py"], plant
+        assert [read.split(":")[0] for read in _direct_reads(planted)] == ["post-prompt-engine.py"], plant
     planted.write_text(source, encoding="utf-8")
     assert [read for path in _hook_modules(tmp_path) for read in _direct_reads(path)] == []
 
 
-def test_ralph_context_tracker_reads_the_bash_dict(tmp_path, monkeypatch):
+def test_a_bash_result_reads_as_both_streams():
     """Claude Code's Bash result is `{stdout, stderr, ...}` with no `content`; its text is both streams."""
-    monkeypatch.setenv("MCP_WORKSPACE", str(tmp_path))
-    sys.path.insert(0, str(HOOKS / "lib"))
-    try:
-        spec = importlib.util.spec_from_file_location("ralph_context_tracker", HOOKS / "ralph-context-tracker.py")
-        assert spec is not None and spec.loader is not None
-        tracker = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(tracker)
-        bash = {"stdout": "1 passed", "stderr": "Error: expected 2", "interrupted": False, "isImage": False}
-        text, structured, is_error = tracker.read_tool_response(bash)
-        assert (text, structured, is_error) == ("1 passed\nError: expected 2", None, None)
-        details = tracker.extract_bash_details({"command": "npm test"}, text)
-        assert details["is_verification"] and "expected 2" in details["output_summary"]
-    finally:
-        sys.path.remove(str(HOOKS / "lib"))
+    bash = {"stdout": "1 passed", "stderr": "Error: expected 2", "interrupted": False, "isImage": False}
+    assert read_tool_response(bash) == ("1 passed\nError: expected 2", None, None)

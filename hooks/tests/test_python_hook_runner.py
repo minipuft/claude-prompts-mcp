@@ -29,7 +29,7 @@ def test_runner_self_test_covers_platform_order_and_failure_paths() -> None:
 def test_every_registered_python_hook_uses_the_cross_platform_runner() -> None:
     commands = registered_commands()
 
-    assert len(commands) == 7
+    assert len(commands) == 6
     assert all(command.startswith('node "${CLAUDE_PLUGIN_ROOT}/hooks/python-hook-runner.cjs"') for command in commands)
     assert all('"${CLAUDE_PLUGIN_ROOT}/hooks/' in command and command.endswith('.py"') for command in commands)
     assert all(not command.startswith("python3 ") for command in commands)
