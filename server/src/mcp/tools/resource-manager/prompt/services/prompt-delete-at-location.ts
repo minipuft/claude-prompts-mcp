@@ -5,8 +5,9 @@
  * `FileOperations.locatePrompt` finds under the root (the prompt's folder, or its one file): the
  * named location's, or the default write folder's when the call names none. This adds what is the
  * prompt type's own: the reload, the reply's wording for a call that names no location, and the
- * warning that names the chains a removal of the last serving copy breaks, which the refusal of an
- * unconfirmed call carries too: that reply is where the caller decides. A nested chain step's
+ * warning that names the chains a removal of the last serving copy breaks, of the prompt or of a step
+ * inside its folder, which the refusal of an unconfirmed call carries too: that reply is where the
+ * caller decides. A nested chain step's
  * qualified id (`chain/step`) removes that step's folder alone. The category folder the entry sat in
  * goes with it when nothing at all is left in it, and the reply says so; one that still holds
  * anything stays, the category's declaration included, which is another resource.
@@ -15,6 +16,8 @@
  * A deleted prompt has no undo: its version history goes with its last copy, and rollback finds no
  * prompt to restore.
  */
+
+import * as path from 'node:path';
 
 import { describePromptDependents, findPromptDependents } from './prompt-dependents.js';
 import { promptDeleteSource } from './prompt-write-location.js';
@@ -126,14 +129,26 @@ export class PromptDeleteAtLocationProcessor {
     return { ...refusal, content: [{ type: 'text', text }] };
   }
 
-  /**
-   * The warning naming the chains that run this prompt, when the planned removal leaves nothing to
-   * serve it; no line otherwise, since another copy keeps them working. Read before the removal. A
-   * copy the loader refused served nothing, so removing it breaks no chain that worked.
-   */
+  /** The warning naming the prompts whose chain steps run what the planned removal takes away. */
   private brokenChains(source: DeleteSource, plan: DeletePlan, tense: ForecastTense): string[] {
-    if (plan.servedBefore === null || servedWithout(source, plan) !== undefined) return [];
-    const dependents = findPromptDependents(this.context.getData().convertedPrompts, plan.id);
-    return dependents.length === 0 ? [] : [describePromptDependents(dependents, tense)];
+    const { convertedPrompts } = this.context.getData();
+    const dependents = findPromptDependents(convertedPrompts, this.unserved(source, plan));
+    return dependents.length === 0 ? [] : [describePromptDependents(dependents, plan.id, tense)];
+  }
+
+  /**
+   * The ids the planned removal leaves nothing to serve: the prompt's own, and those of the steps
+   * whose files lie inside the removed folder. An id another location holds is not among them, since
+   * that copy keeps its callers working. Read before the removal. A copy the loader refused served
+   * nothing, so removing it breaks no chain that worked.
+   */
+  private unserved(source: DeleteSource, plan: DeletePlan): string[] {
+    const inside = this.context
+      .getData()
+      .convertedPrompts.map((prompt) => prompt.id)
+      .filter((id) => id.startsWith(`${plan.id}/`))
+      .filter((id) => source.locate(plan.root, id)?.startsWith(plan.entry + path.sep) === true);
+    const served = plan.servedBefore === null ? inside : [plan.id, ...inside];
+    return served.filter((id) => servedWithout(source, { id, root: plan.root }) === undefined);
   }
 }

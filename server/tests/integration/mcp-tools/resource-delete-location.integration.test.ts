@@ -817,6 +817,78 @@ describe.each(RIGS)('a $type delete', (rig) => {
       expect(textOf(last)).toContain(`\n\n${BREAKS}\n\n`);
     });
 
+    /** A prompt `id` whose chain steps run `steps`, in the category folder under `root`. */
+    const plantRunner = (root: string, id: string, steps: readonly string[]): Promise<void> =>
+      writeFiles(path.join(root, CATEGORY, id), {
+        'prompt.yaml': [
+          `id: ${id.split('/').at(-1)}`,
+          `name: Runs ${id}`,
+          `category: ${CATEGORY}`,
+          'description: a chain',
+          'userMessageTemplateFile: user-message.md',
+          'chainSteps:',
+          ...steps.map((step) => `  - promptId: ${step}\n    stepName: ${step}`),
+          '',
+        ].join('\n'),
+        'user-message.md': 'chain body\n',
+      });
+
+    /** The chain {@link ID} with its own step `foo/inner`. */
+    async function plantTwoLevelChain(root: string): Promise<void> {
+      await plantRunner(root, ID, [`${ID}/inner`]);
+      await writeFiles(path.join(root, CATEGORY, ID, 'inner'), {
+        'prompt.yaml': `id: inner\nname: Inner\ncategory: ${CATEGORY}\ndescription: a step\nuserMessageTemplateFile: user-message.md\n`,
+        'user-message.md': 'step body\n',
+      });
+    }
+
+    it('warns of a prompt that runs a step inside the deleted chain, naming the step', async () => {
+      await plantTwoLevelChain(projectRoot());
+      await plantRunner(projectRoot(), 'borrower', [`${ID}/inner`]);
+      await start();
+      const named =
+        'reference it and would break:\n- Runs borrower (borrower), which runs foo/inner';
+
+      const previewed = await call({ action: 'preview', preview_action: 'delete', id: ID });
+      const refused = await remove({ location: 'project', confirm: undefined });
+      const removed = await remove({});
+
+      expect(textOf(previewed)).toContain(`⚠️ 1 prompt(s) ${named}`);
+      expect(textOf(refused)).toContain(`⚠️ 1 prompt(s) ${named}`);
+      expect(removed.isError).toBe(false);
+      // The chain itself runs its own step and goes with it, so it is not one that breaks.
+      expect(textOf(removed)).toContain(
+        '⚠️ **Warning**: This prompt is referenced by 1 other prompts:\n' +
+          '- Runs borrower (borrower), which runs foo/inner\n\n'
+      );
+    });
+
+    it('warns of it when another location still serves the chain but holds no copy of the step', async () => {
+      await plantTwoLevelChain(projectRoot());
+      await rig.plant(profileRoot(), ID, 'PROFILE');
+      await plantRunner(projectRoot(), 'borrower', [`${ID}/inner`]);
+      await plantRunner(projectRoot(), 'uses_chain', [ID]);
+      await start();
+
+      const removed = await remove({ location: 'project' });
+
+      expect(removed.isError).toBe(false);
+      expect(textOf(removed)).toContain('- Runs borrower (borrower), which runs foo/inner');
+      expect(textOf(removed)).not.toContain('uses_chain');
+    });
+
+    it('warns of nothing when another location holds the whole chain', async () => {
+      await plantTwoLevelChain(projectRoot());
+      await plantTwoLevelChain(profileRoot());
+      await plantRunner(projectRoot(), 'borrower', [`${ID}/inner`]);
+      await start();
+
+      const removed = await remove({ location: 'project' });
+
+      expect(removed.isError).toBe(false);
+      expect(textOf(removed)).not.toContain('borrower');
+    });
+
     const shelf = (root: string): string => path.join(root, CATEGORY);
     const FOLDER_GONE = '🗂️ Removed the empty category folder: ';
 
