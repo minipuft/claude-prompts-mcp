@@ -28,6 +28,7 @@
 
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
 
 import { SqliteEngine } from '../../database/sqlite-engine.js';
 import { SqliteStateStore } from '../../database/stores/sqlite-store.js';
@@ -82,6 +83,18 @@ export interface ResourceChangeTrackerConfig {
    * treadmill, running against a writer that never stopped producing NULLs.
    */
   defaultScope?: StateStoreOptions;
+  /**
+   * The file serving an id now, as the startup walk would pick it, or `undefined` when none does.
+   *
+   * The hash cache answers one question at the next start, "does the serving file still hold what
+   * it held?", while an `mcp-tool` row names the copy a call wrote or removed, which another
+   * location may outrank. Without this a tracker caches the hash of whatever file the row names.
+   * The other two sources already name the serving file, so it is asked for `mcp-tool` rows only.
+   */
+  servedFile?: (
+    resourceType: TrackedResourceType,
+    resourceId: string
+  ) => Promise<string | undefined>;
 }
 
 /** What a caller must supply: the database path, which has no default, and optionally the rest. */
@@ -178,6 +191,49 @@ export class ResourceChangeTracker implements ResourceChangeLogPort {
     return `${resourceType}/${resourceId}`;
   }
 
+  /** The hash of a file's content, or a marker no content hashes to when it cannot be read. */
+  private async hashFile(filePath: string): Promise<string> {
+    try {
+      return this.computeHash(await fs.readFile(filePath, 'utf-8'));
+    } catch {
+      this.logger.warn(`ResourceChangeTracker: Cannot read file for hashing: ${filePath}`);
+      return 'sha256:unknown';
+    }
+  }
+
+  /**
+   * Bring the cached hash of the file serving this id up to date with one logged change.
+   *
+   * An `mcp-tool` write moves it only when it wrote the serving file: a copy another location
+   * outranks, or a companion file beside an untouched entry file, leaves it where it was, so an
+   * edit made by hand to the serving file is still seen at the next start. A removal that leaves
+   * another copy hands the id to that copy.
+   */
+  private async rememberServedHash(
+    params: LogChangeParams,
+    cacheKey: string,
+    contentHash: string
+  ): Promise<void> {
+    if (params.operation === 'refused') return;
+    const { servedFile } = this.config;
+    const ownChange = params.source === 'mcp-tool' && servedFile !== undefined;
+    const served = ownChange
+      ? await servedFile(params.resourceType, params.resourceId)
+      : params.operation === 'removed'
+        ? undefined
+        : params.filePath;
+
+    if (params.operation !== 'removed') {
+      if (served !== undefined && path.resolve(served) === path.resolve(params.filePath)) {
+        this.hashCache.set(cacheKey, contentHash);
+      }
+    } else if (served === undefined) {
+      this.hashCache.delete(cacheKey);
+    } else {
+      this.hashCache.set(cacheKey, await this.hashFile(served));
+    }
+  }
+
   /**
    * Log a resource change
    */
@@ -207,13 +263,7 @@ export class ResourceChangeTracker implements ResourceChangeLogPort {
       // that DID load.
       contentHash = '';
     } else if (params.operation !== 'removed') {
-      try {
-        const fileContent = await fs.readFile(params.filePath, 'utf-8');
-        contentHash = this.computeHash(fileContent);
-      } catch {
-        this.logger.warn(`ResourceChangeTracker: Cannot read file for hashing: ${params.filePath}`);
-        contentHash = 'sha256:unknown';
-      }
+      contentHash = await this.hashFile(params.filePath);
     } else {
       contentHash = 'sha256:removed';
     }
@@ -228,12 +278,7 @@ export class ResourceChangeTracker implements ResourceChangeLogPort {
       return;
     }
 
-    // Update in-memory cache
-    if (params.operation === 'removed') {
-      this.hashCache.delete(cacheKey);
-    } else if (params.operation !== 'refused') {
-      this.hashCache.set(cacheKey, contentHash);
-    }
+    await this.rememberServedHash(params, cacheKey, contentHash);
 
     // INSERT change into resource_changes table
     const timestamp = new Date().toISOString();

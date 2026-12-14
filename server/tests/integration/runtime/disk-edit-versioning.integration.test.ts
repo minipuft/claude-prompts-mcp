@@ -270,7 +270,10 @@ describe('a disk edit records a version, or its refusal, before the reload', () 
     resolver = new PathResolver({ cli: {}, packageRoot: PACKAGE_ROOT });
     db = await SqliteEngine.getInstance(logger, { dbPath: DB_PATH });
     await db.initialize();
-    tracker = await initializeResourceChangeTracker(logger, DB_PATH);
+    tracker = await initializeResourceChangeTracker(logger, DB_PATH, () => ({
+      prompt: [PROMPTS],
+      gate: [GATES],
+    }));
     versions = new VersionHistoryService({
       logger,
       configManager,

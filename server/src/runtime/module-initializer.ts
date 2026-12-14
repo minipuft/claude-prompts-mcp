@@ -346,6 +346,7 @@ export async function initializeModules(params: ModuleInitParams): Promise<Modul
       resourceChangeTracker = await initializeResourceChangeTracker(
         logger,
         runtimeDbPath,
+        () => trackedResourceRoots(configManager, pathResolver),
         trackerWorkspaceId != null ? { workspaceId: trackerWorkspaceId } : undefined
       );
       // The baseline comparison used to run HERE, and had to move: it must not report a refused
