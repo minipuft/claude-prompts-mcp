@@ -2373,7 +2373,9 @@ action, so there is nothing to confirm.
 the default write location's when it names none, which is the copy an `update` without a `location`
 edits. When another location still holds the id, that copy is served from then on, without a reload,
 and the reply names it. When the default location holds no copy, a delete that names none is refused,
-and the refusal names the copy that is serving.
+and the refusal names the copy that is serving. A prompt's category folder is removed with it when nothing at
+all is left in that folder, and the reply says so; a folder that still holds anything, a
+`category.yaml` included, stays.
 
 **Deleting the last copy purges the resource's version history with it**, and the reply says how many
 rows it removed; while another location still holds the id, its history is kept. Deleting a chain takes its steps' history too, since a step

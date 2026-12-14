@@ -134,9 +134,11 @@ const promptRig: Rig = {
     }),
   plantRefused: (root, id) =>
     writeFiles(path.join(root, CATEGORY, id), { 'prompt.yaml': `id: ${id}\nname: [unclosed\n` }),
-  unnamedPreview: (_root, marker) =>
+  unnamedPreview: (root, marker) =>
     `🔍 **Preview** — deletion of prompt '${ID}' (${marker} Prompt)\n\n` +
-    `Nothing was removed.\n\n${PURGES}\n` +
+    `Nothing was removed.\n\n` +
+    `🗂️ Would also remove its category folder, left empty: ${path.join(root, CATEGORY)}\n\n` +
+    `${PURGES}\n` +
     `⚠️ Deletion cannot be undone — rollback cannot restore a deleted prompt.\n\n${RESEND}`,
   logsChanges: true,
   start: async ({ configManager, db }) => {
@@ -610,7 +612,7 @@ describe.each(RIGS)('a $type preview', (rig) => {
   });
 
   describe('of a delete that names no location', () => {
-    it('keeps its text unchanged when one location holds the id', async () => {
+    it("gives the type's own text when one location holds the id", async () => {
       await rig.plant(projectRoot(), ID, 'PROJECT');
       await start();
       await seedHistory();
@@ -868,6 +870,30 @@ describe.each(RIGS)('a $type preview', (rig) => {
         expect(textOf(previewed)).not.toContain('would break');
       }
     });
+
+    it.each([
+      ['names the location', { location: 'project' }],
+      ['names none', {}],
+    ])(
+      'that %s says whether its category folder would go, as the real delete then does',
+      async (_case, fields) => {
+        await rig.plant(projectRoot(), ID, 'PROJECT');
+        await rig.plant(projectRoot(), 'second', 'SECOND');
+        await start();
+        const folder = path.join(projectRoot(), CATEGORY);
+        const moves = { history: false, changes: rig.logsChanges };
+
+        const held = await previewThenRun('delete', fields, moves);
+        const last = await previewThenRun('delete', { ...fields, id: 'second' }, moves);
+
+        expect(textOf(held.previewed)).not.toContain('category folder');
+        expect(textOf(held.real)).not.toContain('category folder');
+        expect(textOf(last.previewed)).toContain(
+          `🗂️ Would also remove its category folder, left empty: ${folder}`
+        );
+        expect(textOf(last.real)).toContain(`🗂️ Removed the empty category folder: ${folder}`);
+      }
+    );
 
     /** The prompt {@link ID} in the project, with a script tool `helper` it binds. */
     async function plantPromptWithTool(): Promise<string> {

@@ -42,7 +42,7 @@ import { describeCopyRecord } from '#modules/versioning/index.js';
  * Bring the type's registry in line with the disk after a copy, given the copy that serves now
  * (read from the location list after the copy): whether that copy loaded, and the reply's line.
  */
-export type FollowRegistry = (after: ResourceLocationView | undefined) => Promise<RegistryOutcome>;
+type FollowRegistry = (after: ResourceLocationView | undefined) => Promise<RegistryOutcome>;
 
 /** What a type's registry did about the copy that serves now, and the reply's line saying so. */
 export interface RegistryOutcome {

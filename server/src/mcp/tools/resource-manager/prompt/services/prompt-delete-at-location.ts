@@ -8,8 +8,8 @@
  * warning that names the chains a removal of the last serving copy breaks, which the refusal of an
  * unconfirmed call carries too: that reply is where the caller decides. A nested chain step's
  * qualified id (`chain/step`) removes that step's folder alone. The category folder the entry sat in
- * is left as it is, even when the entry was its last prompt: it may hold the category's declaration,
- * which is another resource.
+ * goes with it when nothing at all is left in it, and the reply says so; one that still holds
+ * anything stays, the category's declaration included, which is another resource.
  *
  * `confirm` is asked for here, not by the router, because this refusal can say which chains break.
  * A deleted prompt has no undo: its version history goes with its last copy, and rollback finds no
@@ -20,6 +20,7 @@ import { describePromptDependents, findPromptDependents } from './prompt-depende
 import { promptDeleteSource } from './prompt-write-location.js';
 import {
   deletionReply,
+  emptiedFolder,
   planDeleteAtLocation,
   previewDeletion,
   runDeleteAtLocation,
@@ -67,29 +68,30 @@ export class PromptDeleteAtLocationProcessor {
     }
     const { plan } = planned;
     const warning = this.brokenChains(source(), plan, preview ? 'would' : 'done');
-    if (preview) return previewDeletion(source(), plan, warning);
+    const folder = emptiedFolder(plan);
+    if (preview) {
+      const folderLine =
+        folder === undefined
+          ? []
+          : [`🗂️ Would also remove its category folder, left empty: ${folder}`];
+      return previewDeletion(source(), plan, [...warning, ...folderLine]);
+    }
 
-    const removed = await runDeleteAtLocation(plan, 'Prompt');
+    const removed = await runDeleteAtLocation(plan, 'Prompt', folder);
     if (!removed.ok) return removed.refusal;
     const history = await settleHistory(this.context.versionHistoryService, source(), plan);
     if (!history.ok) {
       return { content: [{ type: 'text', text: `❌ ${history.failure}` }], isError: true };
     }
 
+    const said = [...warning, history.line];
+    if (removed.folderRemoved) said.push(`🗂️ Removed the empty category folder: ${folder}`);
     if (args.full_restart === true) {
       setTimeout(() => void dependencies.onRestart(`Prompt deleted: ${id}`), 1000);
-      return deletionReply(plan, servedAfter(source(), id), [
-        ...warning,
-        history.line,
-        `🔄 Server restarting`,
-      ]);
+      return deletionReply(plan, servedAfter(source(), id), [...said, `🔄 Server restarting`]);
     }
     await dependencies.onRefresh();
-    return deletionReply(plan, servedAfter(source(), id), [
-      ...warning,
-      history.line,
-      `🔄 Prompt data reloaded`,
-    ]);
+    return deletionReply(plan, servedAfter(source(), id), [...said, `🔄 Prompt data reloaded`]);
   }
 
   /** The reply's wording for a delete that names no location; the name is read while the prompt is loaded. */

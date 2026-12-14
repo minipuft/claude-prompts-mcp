@@ -9,12 +9,12 @@
  * transaction, so a failure puts both back. Then the refresh, which is a category's registration.
  */
 
-import { readdir, rmdir } from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { categoryDeleteSource, describeMissingDeclaration } from './category-write-location.js';
 import {
   deletionReply,
+  emptiedFolder,
   planDeleteAtLocation,
   previewDeletion,
   runDeleteAtLocation,
@@ -35,14 +35,12 @@ import type { CategoryManagerInput } from '../core/types.js';
 import { discoverYamlPromptsInCategory } from '#modules/prompts/category-maintenance.js';
 
 /** What removing the planned declaration does to the folder it sits in. */
-async function folderOf(
-  plan: DeletePlan
-): Promise<{ folder: string; promptsHeld: number; emptied: boolean }> {
+function folderOf(plan: DeletePlan): { folder: string; promptsHeld: number; emptied: boolean } {
   const folder = path.dirname(plan.entry);
   return {
     folder,
     promptsHeld: discoverYamlPromptsInCategory(folder).length,
-    emptied: (await readdir(folder)).length === 1,
+    emptied: emptiedFolder(plan) !== undefined,
   };
 }
 
@@ -56,7 +54,7 @@ function unnamedWording(ctx: CategoryResourceContext, id: string): UnnamedDelete
       return `❌ ${describeMissingDeclaration(ctx.configManager, id, root)}`;
     },
     wouldRemove: async (plan) => {
-      const { folder, promptsHeld, emptied } = await folderOf(plan);
+      const { folder, promptsHeld, emptied } = folderOf(plan);
       return [
         `📁 Would remove the declaration: ${plan.entry}`,
         `📦 Would NOT remove the ${promptsHeld} prompt(s) in ${folder}; the category keeps ` +
@@ -87,27 +85,21 @@ export async function deleteCategoryAtLocation(
   if (!planned.ok) return planned.refusal;
   const { plan } = planned;
 
-  const { folder, promptsHeld, emptied } = await folderOf(plan);
+  const { folder, promptsHeld, emptied } = folderOf(plan);
   if (preview) {
     const folderLine = emptied
       ? `🗂️ The folder ${folder} holds nothing else and would be removed with it`
       : `📦 ${promptsHeld} prompt(s) in ${folder} would NOT be removed`;
     return previewDeletion(source(), plan, [folderLine]);
   }
-  const tidied = { folderRemoved: false };
-  const removed = await runDeleteAtLocation(plan, 'Category', async () => {
-    if ((await readdir(folder)).length === 0) {
-      await rmdir(folder);
-      tidied.folderRemoved = true;
-    }
-  });
+  const removed = await runDeleteAtLocation(plan, 'Category', emptiedFolder(plan));
   if (!removed.ok) return removed.refusal;
   const history = await settleHistory(ctx.versionHistoryService, source(), plan);
   if (!history.ok)
     return { content: [{ type: 'text', text: `❌ ${history.failure}` }], isError: true };
 
   await ctx.onRefresh?.();
-  const folderLine = tidied.folderRemoved
+  const folderLine = removed.folderRemoved
     ? `🗂️ The folder ${folder} held nothing else and was removed with it`
     : `📦 ${promptsHeld} prompt(s) in ${folder} were NOT removed`;
   return deletionReply(plan, servedAfter(source(), id), [

@@ -5,7 +5,8 @@
  * framework's folder, a category's `category.yaml`), and no other file: not another location's
  * copy, not a sibling id one folder away, not the prompts in a category's folder. The reply's first
  * line names the removed path and what serves the id now, read from the location list after the
- * delete. Every refusal removes nothing and ends "Nothing was deleted.", and a failure part-way
+ * delete. The one folder that goes with an entry is the category folder a prompt or a declaration
+ * leaves with nothing in it. Every refusal removes nothing and ends "Nothing was deleted.", and a failure part-way
  * puts the entry back byte for byte. A delete that names no location is the same operation on the
  * default write folder's copy, and refuses when that folder holds none, naming the copy that serves.
  *
@@ -20,7 +21,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -775,6 +776,81 @@ describe.each(RIGS)('a $type delete', (rig) => {
       expect(last.isError).toBe(false);
       expect(textOf(last)).toContain(`\n\n${BREAKS}\n\n`);
     });
+
+    const shelf = (root: string): string => path.join(root, CATEGORY);
+    const FOLDER_GONE = '🗂️ Removed the empty category folder: ';
+
+    describe.each([
+      ['names the location', { location: 'project' }],
+      ['names none', {}],
+    ])('that %s', (_case, fields) => {
+      it('removes the category folder it leaves empty and says so, and no folder above it', async () => {
+        await rig.plant(projectRoot(), ID, 'PROJECT');
+        await rig.plant(profileRoot(), ID, 'PROFILE');
+        await start();
+        const profileBefore = hashedTree(profileRoot());
+
+        const response = await remove(fields);
+
+        expect(response.isError).toBe(false);
+        expect(textOf(response)).toContain(`\n\n${FOLDER_GONE}${shelf(projectRoot())}\n\n`);
+        expect(existsSync(shelf(projectRoot()))).toBe(false);
+        expect(existsSync(projectRoot())).toBe(true);
+        expect(hashedTree(profileRoot())).toEqual(profileBefore);
+      });
+
+      it.each([
+        ['another prompt', `${SIBLING}/prompt.yaml`],
+        ['the category declaration', 'category.yaml'],
+        ['a file of no known kind', 'notes.txt'],
+        ['a hidden file', '.keep'],
+      ])(
+        'keeps a category folder that still holds %s, and says nothing of it',
+        async (_held, name) => {
+          await rig.plant(projectRoot(), ID, 'PROJECT');
+          await writeFiles(shelf(projectRoot()), { [name]: 'held back\n' });
+          await start();
+          const held = { [name]: hashedTree(shelf(projectRoot()))[name] };
+
+          const response = await remove(fields);
+
+          expect(response.isError).toBe(false);
+          expect(existsSync(rig.entry(projectRoot(), ID))).toBe(false);
+          expect(textOf(response)).not.toContain(FOLDER_GONE);
+          expect(hashedTree(shelf(projectRoot()))).toEqual(held);
+        }
+      );
+    });
+
+    it('leaves the folder a chain step sat in, which is no category folder, even when empty', async () => {
+      await rig.plant(projectRoot(), `parent/${ID}`, 'PROJECT');
+      await start();
+
+      const response = await remove({ id: `parent/${ID}` });
+
+      expect(response.isError).toBe(false);
+      expect(readdirSync(path.join(shelf(projectRoot()), 'parent'))).toEqual([]);
+      expect(textOf(response)).not.toContain(FOLDER_GONE);
+    });
+
+    // Root may remove a folder from a read-only one, so the failure cannot be produced as root.
+    const unlessRoot = process.getuid?.() === 0 ? it.skip : it;
+    unlessRoot(
+      'puts the category folder back with the prompt when removing the folder fails',
+      async () => {
+        await rig.plant(projectRoot(), ID, 'PROJECT');
+        await start();
+        const before = everyLocation();
+        await chmod(projectRoot(), 0o555);
+
+        const response = await remove({});
+        await chmod(projectRoot(), 0o755);
+
+        expect(response.isError).toBe(true);
+        expect(textOf(response)).toContain('failed and was rolled back');
+        expect(everyLocation()).toEqual(before);
+      }
+    );
 
     const UNCONFIRMED =
       `Prompt "${ID}" was not deleted: a delete that names a location removes files; ` +

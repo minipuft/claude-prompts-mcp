@@ -21,7 +21,7 @@ import type { WriteLocationOutcome } from './call-location.js';
 import { describeForecast, repairLead } from '#shared/utils/resource-write-location.js';
 
 /** One entry of the type's location list, as `inspect` reports it. */
-export type InspectedLocation = Pick<
+type InspectedLocation = Pick<
   ResourceLocationView,
   'kind' | 'path' | 'source' | 'defaultWrite' | 'holdsResource'
 >;

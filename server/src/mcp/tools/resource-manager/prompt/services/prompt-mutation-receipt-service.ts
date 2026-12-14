@@ -22,7 +22,7 @@ import { parseYaml } from '#shared/utils/yaml/yaml-parser.js';
 export { formatMutationReceipt } from '../../../shared/mutation-receipt.js';
 
 /** The receipt of a prompt create, update or copy. */
-export type PromptMutationReceipt = MutationReceipt & { resource_type: 'prompt' };
+type PromptMutationReceipt = MutationReceipt & { resource_type: 'prompt' };
 
 export interface PromptMutationVerification {
   receipt: PromptMutationReceipt;

@@ -9,7 +9,9 @@
  * vocabulary an update's `location` has, except that the package's own folder is never deleted from
  * by name), the entry the type's `locate` finds for the id under it, and every refusal.
  * {@link runDeleteAtLocation} removes that entry inside a `ResourceMutationTransaction` whose target
- * is the entry, so a failure part-way puts it back byte for byte. {@link describeDeletion} words the
+ * is the entry, so a failure part-way puts it back byte for byte. A type whose entry sits in a
+ * category folder has that folder removed with it when nothing else is in it ({@link emptiedFolder}),
+ * since an empty folder still loads as a category. {@link describeDeletion} words the
  * reply's lead from the type's location list read AFTER the removal: which copy is served now, if any.
  *
  * A preview is the same plan answered by {@link previewDeletion} instead of run: every refusal is
@@ -21,7 +23,7 @@
  */
 
 import { accessSync, constants, lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { readdir, rm, rmdir } from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { choiceLines, previewRefusal, resolveCallLocation } from './call-location.js';
@@ -392,25 +394,41 @@ export function planDeleteAtLocation(
 }
 
 /** How the removal went: done, or the sentence that says what failed and what was restored. */
-export type DeleteRunOutcome = { ok: true } | { ok: false; refusal: ToolResponse };
+export type DeleteRunOutcome =
+  { ok: true; folderRemoved: boolean } | { ok: false; refusal: ToolResponse };
 
 /**
- * Remove the planned entry in one transaction whose target is the entry, so a failure in the
- * removal or in `afterRemove` (a type's own tidy-up inside the same folder) restores it.
+ * The category folder the planned entry sits in, when the entry is all it holds; undefined when any
+ * other file or folder is in it, hidden ones included. Only a folder directly under the planned root
+ * counts, so a chain step's parent prompt and the root itself never do, and a symbolic link is left.
+ */
+export function emptiedFolder(plan: Pick<DeletePlan, 'root' | 'entry'>): string | undefined {
+  const folder = path.dirname(plan.entry);
+  if (path.resolve(path.dirname(folder)) !== path.resolve(plan.root)) return undefined;
+  if (!lstatSync(folder).isDirectory()) return undefined;
+  return readdirSync(folder).length === 1 ? folder : undefined;
+}
+
+/**
+ * Remove the planned entry, then `folder` (the {@link emptiedFolder} of a type that has one) if it
+ * is empty by then, in one transaction whose target is the entry: a failure in either restores both.
  */
 export async function runDeleteAtLocation(
   plan: DeletePlan,
   label: string,
-  afterRemove?: () => Promise<void>
+  folder?: string
 ): Promise<DeleteRunOutcome> {
+  let folderRemoved = false;
   const outcome = await new ResourceMutationTransaction().run({
     targets: [{ path: plan.entry, kind: plan.entryKind }],
     mutate: async () => {
       await rm(plan.entry, { recursive: true });
-      await afterRemove?.();
+      if (folder === undefined || (await readdir(folder)).length > 0) return;
+      await rmdir(folder);
+      folderRemoved = true;
     },
   });
-  if (outcome.success) return { ok: true };
+  if (outcome.success) return { ok: true, folderRemoved };
   const reason = outcome.error ?? 'no reason reported';
   if (outcome.rolledBack) {
     return {
