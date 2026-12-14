@@ -15,6 +15,11 @@ import {
   resolvePromptWriteLocation,
 } from './prompt-write-location.js';
 import {
+  isUnrecordedRemoval,
+  planScriptToolRemoval,
+  settleScriptToolRemoval,
+} from './script-tool-removal.js';
+import {
   leadWithForecast,
   leadWithPreviewForecast,
   previewRefusal,
@@ -731,15 +736,14 @@ export class PromptLifecycleProcessor {
     // handed below, so every diff this call reports names the files the write lands in and the
     // lines that change in them.
     const writeIntent: PromptWriteIntent = { unsetKeys, toolBinding, removedToolIds };
-    const diffResult = this.textDiffService.generateFileChangeDiff(
-      await this.fileOperations.projectPromptWrite(
-        promptData,
-        suppliedKeys,
-        currentPrompt?.sourceRoot,
-        writeIntent,
-        { root: location.root }
-      )
+    const fileChanges = await this.fileOperations.projectPromptWrite(
+      promptData,
+      suppliedKeys,
+      currentPrompt?.sourceRoot,
+      writeIntent,
+      { root: location.root }
     );
+    const diffResult = this.textDiffService.generateFileChangeDiff(fileChanges);
 
     // A preview returns the produced bodies and the diff and stops here — ahead of the version
     // record and the write, so neither happens. It is the operator's pre-check that an anchor
@@ -777,10 +781,20 @@ export class PromptLifecycleProcessor {
     let versionOutcome: { version?: number; recorded: boolean } | undefined;
     let versionFailure: string | undefined;
     const skipVersion = args.skip_version === true;
+    // A snapshot carries no script tool, so a removal is recorded on what the history can undo: with
+    // a version that brings the tools back, always; without one, only what else the update changed.
+    const removal = await planScriptToolRemoval(
+      this.context.versionHistoryService,
+      promptData.id,
+      removedToolIds,
+      fileChanges,
+      location.root
+    );
     const commitOptions =
       beforeContent !== null &&
       this.context.versionHistoryService.isAutoVersionEnabled() &&
-      !skipVersion
+      !skipVersion &&
+      !isUnrecordedRemoval(removal, beforeContent, promptData)
         ? {
             // Inlined rather than extracted to a helper on purpose — see the note in
             // `framework-lifecycle-processor.ts`: `validate:mutation-atomicity` reads the record's
@@ -795,6 +809,7 @@ export class PromptLifecycleProcessor {
                   {
                     description: versionRowDescription('update', location),
                     diff_summary: `+${diffResult.stats.additions}/-${diffResult.stats.deletions}`,
+                    filesChanged: removal.restoredBy !== undefined,
                   }
                 );
                 versionOutcome = versionResult;
@@ -850,8 +865,12 @@ export class PromptLifecycleProcessor {
       response += `🩹 **Patched**: ${patchedFields.map((field) => `\`${field}\``).join(', ')} (${patchOperations.length} operation(s))\n\n`;
     }
 
-    if (versionOutcome !== undefined) {
-      response += `${describeUpdateRecord(versionOutcome, result.deletedToolIds)}\n\n`;
+    const recordLine = describeUpdateRecord(
+      versionOutcome,
+      await settleScriptToolRemoval(this.context.versionHistoryService, promptData.id, removal)
+    );
+    if (recordLine !== '') {
+      response += `${recordLine}\n\n`;
     }
 
     if (diffResult.hasChanges) {

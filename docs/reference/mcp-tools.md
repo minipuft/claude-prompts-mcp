@@ -1079,6 +1079,12 @@ rather than resolved in an order you cannot see.
 Only the last row destroys a file you sent no replacement for, which is why it is the only
 `update` that requires `confirm:true`.
 
+The reply to a `remove` says whether the version history can undo it. When a recorded version holds
+the tool as it is now (every file in its folder, and the binding), the removal is recorded as a new
+version and the reply names the version a `rollback` brings the tool back from. When none does,
+because the tool was added or edited since the last version or its folder holds a file no version
+records, the removal adds no version of its own and the reply says it cannot be undone.
+
 ### Undeclared parameters
 
 **All three tools refuse an argument key their contract does not declare, naming the key.** This is

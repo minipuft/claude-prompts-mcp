@@ -141,14 +141,15 @@ const promptRig: Rig = {
     `${PURGES}\n` +
     `⚠️ Deletion cannot be undone — rollback cannot restore a deleted prompt.\n\n${RESEND}`,
   logsChanges: true,
-  start: async ({ configManager, db }) => {
+  start: async ({ configManager, resolver, db }) => {
     const handler = createPromptResourceHandler(
       logger,
       configManager,
       undefined,
       undefined,
       async () => reload(),
-      async () => {}
+      async () => {},
+      createResourceFileLocator(resolver)
     );
     async function reload(): Promise<void> {
       const promptManager = new PromptAssetManager(
@@ -910,31 +911,126 @@ describe.each(RIGS)('a $type preview', (rig) => {
       return folder;
     }
 
-    it('says which script tool an update removed when that is all the update did', async () => {
-      const toolFolder = path.join(await plantPromptWithTool(), 'tools', 'helper');
-      await start();
-      await call({ action: 'update', description: 'a recorded description' });
+    describe('removing a script tool', () => {
+      const REMOVAL = { tool_operation: 'remove', tool_ids: ['helper'], confirm: true };
+      const CANNOT_UNDO =
+        '⚠️ Removing script tool `helper` cannot be undone from the version history: no recorded ' +
+        'version would put back what was deleted.';
+      const versions = (): number[] =>
+        env.db
+          .query<{ version: number }>('SELECT version FROM version_history ORDER BY version')
+          .map((row) => row.version);
+      const toolState = (folder: string): Record<string, string | boolean> => ({
+        ...hashedTree(path.join(folder, 'tools')),
+        bound: readFileSync(path.join(folder, 'prompt.yaml'), 'utf8').includes('- helper'),
+      });
 
-      const removal = { tool_operation: 'remove', tool_ids: ['helper'], confirm: true };
-      const removed = await call({ action: 'update', ...removal });
-      const again = await call({ action: 'update', ...removal });
+      it('records a version, and names the one that brings the tool back, when a rollback does', async () => {
+        const folder = await plantPromptWithTool();
+        await start();
+        await call({ action: 'update', description: 'a recorded description' });
+        const whole = toolState(folder);
+        expect(versions()).toEqual([1, 2]);
 
-      expect(removed.isError).toBe(false);
-      expect(existsSync(toolFolder)).toBe(false);
-      expect(textOf(removed)).toContain(
-        `✅ **Prompt Updated, script tool \`helper\` removed**: PROJECT Prompt (${ID})`
-      );
-      expect(textOf(removed)).toContain(`Removed tool 'helper' and deleted ${toolFolder}`);
-      expect(textOf(removed)).toMatch(
-        /📜 Script tool `helper` removed; the prompt's own content is what version \d+ already holds, so the version history is unchanged/
-      );
-      expect(textOf(removed)).not.toContain('No change to record');
+        const removed = await call({ action: 'update', ...REMOVAL });
 
-      // Nothing is left to delete the second time, and the reply claims no removal.
-      expect(again.isError).toBe(false);
-      expect(textOf(again)).toContain(`⚠️ Tool 'helper' had no folder to delete at ${toolFolder}`);
-      expect(textOf(again)).toContain('No change to record');
-      expect(textOf(again)).not.toContain('script tool `helper` removed');
+        expect(removed.isError).toBe(false);
+        expect(existsSync(path.join(folder, 'tools', 'helper'))).toBe(false);
+        expect(versions()).toEqual([1, 2, 3]);
+        expect(textOf(removed)).toContain(
+          `✅ **Prompt Updated, script tool \`helper\` removed**: PROJECT Prompt (${ID})`
+        );
+        expect(textOf(removed)).toContain('📜 **Version 3** saved');
+        expect(textOf(removed)).toContain(
+          '↩️ Rolling back to version 2 brings script tool `helper` back'
+        );
+
+        const back = await call({ action: 'rollback', version: 2, confirm: true });
+
+        expect(toolState(folder)).toEqual(whole);
+        expect(textOf(back)).toContain('📜 Restored state recorded as version 4');
+
+        // The state that came back is the newest version, so a second removal can be undone too.
+        const again = await call({ action: 'update', ...REMOVAL });
+        expect(textOf(again)).toContain(
+          '↩️ Rolling back to version 4 brings script tool `helper` back'
+        );
+      });
+
+      it.each([
+        ['no version exists', undefined],
+        ['the tool arrived after the last version', 'late'],
+        ['a tool file was edited since the last version', 'tools/helper/script.py'],
+        ['the tool holds a file no version records', 'tools/helper/lib.py'],
+        ['the version holds the tool without binding it', 'unbound'],
+      ])('records no version and says it cannot be undone when %s', async (_case, change) => {
+        const folder = rig.entry(projectRoot(), ID);
+        if (change === 'late') await rig.plant(projectRoot(), ID, 'PROJECT');
+        else await plantPromptWithTool();
+        if (change === 'unbound') await rig.plant(projectRoot(), ID, 'PROJECT');
+        await start();
+        if (change !== undefined) {
+          await call({ action: 'update', description: 'a recorded description' });
+        }
+        if (change === 'late' || change === 'unbound') {
+          await plantPromptWithTool();
+          await call({ action: 'reload' });
+        } else if (change !== undefined) {
+          await writeFiles(folder, { [change]: 'print("changed")\n' });
+        }
+        const before = versions();
+
+        const removed = await call({ action: 'update', ...REMOVAL });
+
+        expect(removed.isError).toBe(false);
+        expect(existsSync(path.join(folder, 'tools', 'helper'))).toBe(false);
+        expect(versions()).toEqual(before);
+        expect(textOf(removed)).toContain(`📜 No version was recorded.\n${CANNOT_UNDO}`);
+        expect(textOf(removed)).not.toContain('Rolling back');
+      });
+
+      it('still records what else the update changed, with the same warning', async () => {
+        await plantPromptWithTool();
+        await start();
+
+        const removed = await call({ action: 'update', ...REMOVAL, description: 'changed too' });
+
+        expect(versions()).toEqual([1, 2]);
+        expect(textOf(removed)).toContain('📜 **Version 2** saved');
+        expect(textOf(removed)).toContain(CANNOT_UNDO);
+      });
+
+      it('names no version that recording the removal pruned', async () => {
+        await plantPromptWithTool();
+        await start();
+        jest
+          .spyOn(env.configManager, 'getVersioningConfig')
+          .mockReturnValue({ enabled: true, maxVersions: 1, autoVersion: true });
+        await call({ action: 'update', description: 'a recorded description' });
+
+        const removed = await call({ action: 'update', ...REMOVAL });
+
+        expect(versions()).toEqual([3]);
+        expect(textOf(removed)).toContain(CANNOT_UNDO);
+        expect(textOf(removed)).not.toContain('Rolling back');
+      });
+
+      it('claims no removal when nothing was left to delete', async () => {
+        const toolFolder = path.join(await plantPromptWithTool(), 'tools', 'helper');
+        await start();
+        await call({ action: 'update', description: 'a recorded description' });
+        await call({ action: 'update', ...REMOVAL });
+
+        const again = await call({ action: 'update', ...REMOVAL });
+
+        expect(again.isError).toBe(false);
+        expect(versions()).toEqual([1, 2, 3]);
+        expect(textOf(again)).toContain(
+          `⚠️ Tool 'helper' had no folder to delete at ${toolFolder}`
+        );
+        expect(textOf(again)).toContain('No change to record');
+        expect(textOf(again)).not.toContain('script tool `helper`');
+      });
     });
 
     it('previews the removal of a script tool without confirm, which the real update still needs', async () => {

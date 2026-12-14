@@ -522,7 +522,11 @@ export class PromptVersioningProcessor {
           id,
           states.currentState,
           states.snapshot,
-          { description: `Rollback to v${version}`, diff_summary: '' }
+          {
+            description: `Rollback to v${version}`,
+            diff_summary: '',
+            filesChanged: !restoreWritesNothing(plan),
+          }
         );
       },
     });

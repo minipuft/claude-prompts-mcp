@@ -104,4 +104,9 @@ export interface SaveVersionOptions {
   description?: string;
   /** Pre-computed diff summary (e.g., "+2/-1") */
   diff_summary?: string;
+  /**
+   * The resource's files changed in a way the snapshot does not show (a prompt's script tools), so
+   * the state is recorded even when its snapshot equals the newest row's.
+   */
+  filesChanged?: boolean;
 }
