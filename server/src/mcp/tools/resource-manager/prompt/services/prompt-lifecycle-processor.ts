@@ -785,7 +785,7 @@ export class PromptLifecycleProcessor {
     // a version that brings the tools back, always; without one, only what else the update changed.
     const removal = await planScriptToolRemoval(
       this.context.versionHistoryService,
-      promptData.id,
+      requestedId,
       removedToolIds,
       fileChanges,
       location.root
@@ -867,7 +867,7 @@ export class PromptLifecycleProcessor {
 
     const recordLine = describeUpdateRecord(
       versionOutcome,
-      await settleScriptToolRemoval(this.context.versionHistoryService, promptData.id, removal)
+      await settleScriptToolRemoval(this.context.versionHistoryService, requestedId, removal)
     );
     if (recordLine !== '') {
       response += `${recordLine}\n\n`;
