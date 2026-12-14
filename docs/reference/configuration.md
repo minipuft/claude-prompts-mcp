@@ -128,6 +128,12 @@ either an entry of `paths.resources` or the profile's own `resources/` folder. E
 to `<writeTarget>/<type>/`; with the key unset, writes land in the profile's own folder. The
 refusals are in the table above.
 
+A project's `.claude-prompts/` folder, when it exists (STDIO only), takes the writes ahead of this
+key. One `resource_manager` call can also act on a folder it names with `location`, including any
+folder in `paths.resources`: [MCP Tools](mcp-tools.md#where-a-call-acts-location). To edit the
+shipped resources in a git checkout of the package, see
+[Custom Resources](../guides/custom-resources.md#change-a-resource-for-the-package-itself).
+
 ## Precedence of a Single Value
 
 Reading down from the built-in default, each layer overrides the one above it, but only for the

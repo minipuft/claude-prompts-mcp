@@ -860,6 +860,7 @@ All resource types support these actions:
 | `create`   | Create new resource      | `id`, type-specific                  |                                        |
 | `update`   | Modify existing resource | `id`, fields to update               |                                        |
 | `delete`   | Remove resource          | `id`, `confirm:true`                 | `preview_action:"delete"` to preview   |
+| `copy`     | Copy to another folder   | `id`, `location`                     | `preview_action:"copy"` to preview     |
 | `reload`   | Hot-reload from disk     | `id` (optional)                      |                                        |
 | `history`  | View version history     | `id`                                 |                                        |
 | `rollback` | Restore previous version | `id`, `version`, `confirm:true`      | `preview_action:"rollback"` to preview |
@@ -867,9 +868,95 @@ All resource types support these actions:
 
 > **`confirm` rule:** `confirm:true` is declared exactly where a call deletes something you sent no replacement for: `delete`, `rollback`, and a prompt `update` with `tool_operation:"remove"`. Everywhere else, including gate, framework and category `update`, which delete nothing, `confirm` is refused by name.
 
-> **Saved line:** a `create`, `update` or `rollback` of a prompt, gate, framework or category ends its result with one last line, `saved: <absolute path of the file written>` (the resource's own YAML, or the one file an update or rollback rewrote alone, such as a prompt's `user-message.md`), and carries the path in `structuredContent.saved` where the result has structured content. An `update` that changes no file (it supplies no field, or repeats what is already on disk), or a `rollback` to a version every file already matches, succeeds with `nothing written: the request changed no file` as its last line instead; such an update records no new version. A `delete`, a refusal and a preview write no file and have no such line. Where the file lands: [Custom Resources](../guides/custom-resources.md#where-a-new-resource-is-saved).
+> **Saved line:** a `create`, `update`, `copy` or `rollback` of a prompt, gate, framework or category ends its result with one last line, `saved: <absolute path of the file written>` (the resource's own YAML, or the one file an update or rollback rewrote alone, such as a prompt's `user-message.md`), and carries the path in `structuredContent.saved` where the result has structured content. An `update` that changes no file (it supplies no field, or repeats what is already on disk), or a `rollback` to a version every file already matches, succeeds with `nothing written: the request changed no file` as its last line instead; such an update records no new version. A `delete`, a refusal and a preview write no file and have no such line. Where the file lands: [Custom Resources](../guides/custom-resources.md#where-a-new-resource-is-saved).
 
 > **Note:** For `list` and `inspect`, prefer [MCP Resources](#mcp-resources--token-efficient-discovery) (4-30x more token efficient). Use tool actions as fallback when filtering is needed or client doesn't support resources.
+
+### Where a Call Acts: `location`
+
+`create`, `update`, `delete`, `copy` and a prompt `validate` take `location`, the folder the call
+acts on. `preview` takes it when its `preview_action` is `update`, `delete` or `copy`. Every other
+action refuses it by name.
+
+| Value            | Folder                                                                                    |
+| ---------------- | ----------------------------------------------------------------------------------------- |
+| `"project"`      | The project's `.claude-prompts/` (STDIO only)                                             |
+| `"profile"`      | Your profile's resources folder                                                           |
+| An absolute path | A folder listed in `paths.resources`, written as listed or as its `<type>/` subfolder     |
+| `"bundled"`      | The package's own folder. Never deleted from; written only when it is already the default |
+
+With no `location`, the call acts on the default write folder: the project's `.claude-prompts/`
+when it exists, else `paths.writeTarget`, else your profile. Naming `project` when
+`.claude-prompts/` does not exist creates it, and it becomes the default for that project. The
+reply says so:
+
+```text
+"design_muse" is copied from ~/prompts/dev/resources/prompts into <project>/.claude-prompts/resources/prompts; the folder <project>/.claude-prompts/resources/prompts does not exist yet and is created, and from then on a write from this project that names no location lands in the project folder. The new copy at <project>/.claude-prompts/resources/prompts is what is served from then on.
+```
+
+A write that lands below a folder that already holds the id says so: that higher copy is still the
+one served.
+
+#### An update that would copy needs a named location
+
+An `update` that names no `location`, for a resource served from a folder other than the default
+write folder, is refused before anything is written. The reply lists what you may name, and the same
+call sent again with one of them goes through:
+
+```text
+"design_muse" is served from /usr/lib/node_modules/claude-prompts/server/resources/prompts today. This call names no location, so it would copy it into <project>/.claude-prompts/resources/prompts (the default write folder here), and that copy would be what this project serves from then on. Nothing was written. To proceed the call must name one location: name the default location to make the copy at <project>/.claude-prompts/resources/prompts on purpose, or name another location to change or create the copy there. The locations you may name:
+- project (<project>/.claude-prompts/resources/prompts) (default): does not hold "design_muse"
+- profile (~/prompts/dev/resources/prompts): does not hold "design_muse"
+```
+
+#### What `inspect` says about locations
+
+`inspect` of a prompt, gate, framework or category adds two keys to `structuredContent`:
+
+- `locations`: each folder the type loads from, highest precedence first, with `kind`, `path`,
+  `source`, `holdsResource` (this folder has the id) and `defaultWrite` (a call naming no location
+  writes here).
+- `write_forecast`: what a write naming no location would do, with `summary` in words and
+  `requiresLocation: true` when an `update` would copy and so must name a location.
+
+The text reply ends with the same forecast:
+
+```text
+📌 Write forecast (default location): "design_muse" would be edited in place at <project>/.claude-prompts/resources/prompts.
+```
+
+#### Copy a resource
+
+`copy` places a copy of the resource in `location`, which is required. The source is the folder that
+serves the id; when more than one holds it, `from_location` picks another. A category copies its
+`category.yaml` only. A copy is refused, with nothing written, when the destination already holds
+the id (use `update` with that `location`) or when both names point at the same folder.
+
+```bash
+resource_manager(resource_type:"prompt", action:"copy", id:"design_muse", location:"profile")
+```
+
+The reply is a write receipt:
+
+```text
+✅ **Prompt Copied**: Design Muse (design_muse)
+
+Copied 3 file(s) from /usr/lib/node_modules/claude-prompts/server/resources/prompts/development/design_muse to ~/prompts/dev/resources/prompts/development/design_muse.
+
+📜 **Version 1** saved (use `action:"history"` to view)
+
+📍 **Write Receipt**
+- Resource root: `~/prompts/dev/resources/prompts`
+- Refresh: `loaded`
+- Current version: `1`
+- Affected files:
+- ~/prompts/dev/resources/prompts/development/design_muse/prompt.yaml
+- ~/prompts/dev/resources/prompts/development/design_muse/system-message.md
+- ~/prompts/dev/resources/prompts/development/design_muse/user-message.md
+```
+
+To see what would happen first, send `action:"preview"` with `preview_action:"copy"` and the same
+`location`. It names the files and folders and writes nothing.
 
 ### Prompts
 
@@ -1322,7 +1409,7 @@ resource_manager(resource_type:"category", action:"delete", id:"analysis", confi
 | `composer`              | `{inputArgument}` mapping a client composer draft into a declared text argument                                                                                                   |
 | `argument_updates`      | Update-only per-field overlay onto existing arguments by `name` — see [Argument Updates](#argument-updates-partial-argument-edit)                                                 |
 | `patch`                 | Anchored replacements for `update` — see [Patch Mode](#patch-mode-partial-update)                                                                                                 |
-| `preview_action`        | With `action:"preview"`: which mutation to render — `update` (prompt only), `rollback`, or `delete`. Writes nothing, consumes no version                                          |
+| `preview_action`        | With `action:"preview"`: which mutation to render — `update` (prompt only), `rollback`, `delete` or `copy`. Writes nothing, consumes no version                                   |
 | `expected_version`      | Prompt update concurrency token from `inspect`; stale values refuse before versioning or writing                                                                                  |
 | `unset`                 | Update-only: CLEAR the named fields — see [Removing a field](#removing-a-field-unset)                                                                                             |
 | `chain_steps`           | Chain steps; external `promptId`s must resolve, while owned one-level child references scaffold stubs                                                                             |
@@ -2372,8 +2459,9 @@ been restored.
 the current state and the version you would restore, writing no file and recording no version; it
 still refuses an incomplete snapshot, so the preview and the real call agree. With
 `preview_action:"delete"` it reports what would be removed — for a prompt, that includes the prompts
-that reference it — and it purges nothing. Neither needs `confirm`: `preview` is not a destructive
-action, so there is nothing to confirm.
+that reference it — and it purges nothing. With `preview_action:"copy"` it reports where the copy
+would land and what would serve. With `location`, a `delete` or `copy` preview answers for that
+folder. None needs `confirm`: `preview` is not a destructive action, so there is nothing to confirm.
 
 **A `delete` removes one location's copy**, for all four resource types: the one `location` names, or
 the default write location's when it names none, which is the copy an `update` without a `location`
@@ -2382,6 +2470,19 @@ and the reply names it. When the default location holds no copy, a delete that n
 and the refusal names the copy that is serving. A prompt's category folder is removed with it when nothing at
 all is left in that folder, and the reply says so; a folder that still holds anything, a
 `category.yaml` included, stays.
+
+**A named `delete` needs `confirm:true`** like any other, and removes only the copy in that folder.
+The package's own folder is never deleted from: `location:"bundled"` is refused with nothing
+deleted. Deleting a chain warns about the prompts whose chain steps run it or one of its nested
+steps.
+
+```bash
+resource_manager(resource_type:"prompt", action:"delete", id:"design_muse", location:"project", confirm:true)
+```
+
+```text
+Removed the copy of "design_muse" at <project>/.claude-prompts/resources/prompts/development/design_muse. "design_muse" is now served from ~/prompts/dev/resources/prompts.
+```
 
 **Deleting the last copy purges the resource's version history with it**, and the reply says how many
 rows it removed; while another location still holds the id, its history is kept. Deleting a chain takes its steps' history too, since a step
@@ -2408,8 +2509,8 @@ record stays on disk, and the reply lists it by path as left in place. The hones
 resource is then not byte-identical to that version, and `compare` against it shows the extra
 files. Delete them yourself if that is what you meant.
 
-A rollback of a resource served from the bundled package tree writes a workspace override, exactly
-as an update of one does — the bundled tree is never written to.
+A rollback of a resource served from the bundled package tree writes a workspace override; the
+bundled tree is not written to.
 
 Two states refuse rather than restore something else, because both mean the database disagrees with
 itself: a row that advertises a file tree whose recorded bytes are missing from the store, and a
