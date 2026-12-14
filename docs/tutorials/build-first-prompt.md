@@ -118,11 +118,16 @@ fields:
 | `resource_root`  | The directory the server writes new and changed prompts to                        |
 | `source_root`    | The directory this prompt was loaded from                                         |
 | `write_forecast` | Whether a change would edit this prompt in place or copy it; `summary` says which |
+| `locations`      | Each folder prompts load from, and whether it holds this one                      |
 
 For `release_note`, `resource_root` and `source_root` are both
 `<plugin data>/resources/prompts`, so `write_forecast` says the prompt would be
 edited in place. The reply also carries `server_root`, the server's directory
 inside the install folder, which changes when the plugin updates.
+
+A prompt that ships with the server is different. An update that names no
+`location` is refused, because it would copy the prompt. To keep your own copy
+beside your other prompts, ask Claude to use `location:"profile"`.
 
 ## 3. Run your prompt
 
