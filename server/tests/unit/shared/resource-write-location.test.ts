@@ -464,7 +464,7 @@ describe("describeForecast — tense: 'would', for a call that writes nothing", 
       would
     );
     expect(text).toBe(
-      `"review" would be created at ${PROFILE}. The draft would land there, but this project ` +
+      `"review" would be created at ${PROFILE}. The write would land there, but this project ` +
         `would keep serving the copy at ${PROJECT}, which ranks above ${PROFILE}.`
     );
   });

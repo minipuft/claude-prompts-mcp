@@ -114,13 +114,6 @@ export const LOCATION_ACTIONS_BY_TYPE: Readonly<Record<ResourceType, readonly st
   category: ['create', 'update', 'delete', 'copy'],
 };
 
-/**
- * The actions of {@link LOCATION_ACTIONS_BY_TYPE} whose preview does not read `location` yet: a
- * preview of a delete describes the unnamed delete, so a named one is refused rather than
- * previewed as something it is not.
- */
-export const LOCATION_UNREAD_BY_PREVIEW: readonly string[] = ['delete'];
-
 export const PROMPT_ONLY_ACTIONS: ResourceAction[] = ['analyze_type', 'analyze_gates', 'guide'];
 /**
  * The types `validate` answers for: a prompt validates a creation draft, a gate runs the examples

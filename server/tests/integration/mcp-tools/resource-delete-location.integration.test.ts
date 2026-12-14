@@ -542,7 +542,7 @@ describe.each(RIGS)('a $type delete that names a location', (rig) => {
     expect(await rows()).toBe(0);
   });
 
-  it('refuses a named delete sent without confirm, or as a preview', async () => {
+  it('refuses a named delete sent without confirm, which its preview does not need', async () => {
     await rig.plant(profileRoot(), ID, 'PROFILE');
     await start();
     const before = everyLocation();
@@ -560,10 +560,8 @@ describe.each(RIGS)('a $type delete that names a location', (rig) => {
       `${rig.label} "${ID}" was not deleted: a delete that names a location removes files; ` +
         `re-send it with confirm: true. Nothing was deleted.`
     );
-    expect(preview.isError).toBe(true);
-    expect(textOf(preview)).toContain(
-      'a preview of a delete that names a location is not available yet'
-    );
+    expect(preview.isError).toBe(false);
+    expect(textOf(preview)).toContain('Nothing was removed.');
     expect(everyLocation()).toEqual(before);
   });
 

@@ -25,17 +25,17 @@
  * vocabulary under a better name. An unsupported pair is refused here, by name.
  */
 export const PREVIEWABLE_ACTIONS_BY_TYPE: Readonly<Record<string, readonly string[]>> = {
-  prompt: ['update', 'delete', 'rollback'],
-  gate: ['delete', 'rollback'],
-  framework: ['delete', 'rollback'],
+  prompt: ['update', 'delete', 'rollback', 'copy'],
+  gate: ['delete', 'rollback', 'copy'],
+  framework: ['delete', 'rollback', 'copy'],
   // `category` (P4.7) joins gate and framework rather than prompt: no category update path reads
   // a preview request, so accepting `update` here would perform the update — the exact defect
   // the per-type table exists to prevent carrying forward.
-  category: ['delete', 'rollback'],
+  category: ['delete', 'rollback', 'copy'],
 };
 
 /** Every operation previewable for at least one resource type. The schema's `preview_action` enum. */
-export const PREVIEWABLE_ACTIONS = ['update', 'delete', 'rollback'] as const;
+export const PREVIEWABLE_ACTIONS = ['update', 'delete', 'rollback', 'copy'] as const;
 
 export type PreviewableAction = (typeof PREVIEWABLE_ACTIONS)[number];
 

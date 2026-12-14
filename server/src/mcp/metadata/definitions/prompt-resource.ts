@@ -44,7 +44,7 @@ const promptResourceActions = [
     status: 'working',
     requiredArgs: ['id', 'preview_action'],
     description:
-      'Render what update, delete, or rollback would do, without writing a file or recording a version. Needs no confirm — nothing is destroyed.',
+      'Render what update, delete, rollback, or copy would do, without writing a file or recording a version. Needs no confirm — nothing is destroyed.',
     issues: [],
   },
   {

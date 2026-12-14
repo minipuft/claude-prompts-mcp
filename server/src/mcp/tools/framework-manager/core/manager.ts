@@ -121,7 +121,7 @@ export class FrameworkToolHandler {
                 type: 'text',
                 text:
                   'Error: action:"preview" requires \'preview_action\' — a preview of WHAT. ' +
-                  'Valid values for framework are: "delete", "rollback".',
+                  'Valid values for framework are: "delete", "rollback", "copy".',
               },
             ],
             isError: true,

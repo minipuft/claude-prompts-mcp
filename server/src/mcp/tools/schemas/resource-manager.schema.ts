@@ -511,7 +511,7 @@ export const resourceManagerInputSchema = z
      * `DESTRUCTIVE_ACTIONS`, which is a membership test rather than a polarity anyone can invert.
      *
      * Which pairs are previewable is PER RESOURCE TYPE and `PREVIEWABLE_ACTIONS_BY_TYPE` owns it:
-     * prompt supports all three, gate and framework support `delete` and `rollback` only. The
+     * every type previews `delete`, `rollback` and `copy`, and only prompt previews `update`. The
      * router refuses the rest by name rather than accepting a preview that would write.
      */
     preview_action: z.enum(PREVIEWABLE_ACTIONS).optional().describe(describe('preview_action')),

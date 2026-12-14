@@ -8,11 +8,13 @@ import { deleteGateAtLocation } from './gate-delete-at-location.js';
 import { callerSuppliedGateKeys, ensureTrailingNewline } from './gate-file-writer.js';
 import { gateSnapshotContract } from './gate-snapshot-contract.js';
 import {
+  gateDeleteSource,
   gateToEdit,
   repairRowDescription,
   resolveGateWriteLocation,
 } from './gate-write-location.js';
-import { leadWithForecast, versionRowDescription } from '../../shared/call-location.js';
+import { leadWith, leadWithForecast, versionRowDescription } from '../../shared/call-location.js';
+import { unnamedDeletionForecast } from '../../shared/delete-at-location.js';
 import { isPreviewRequest } from '../../shared/preview-action.js';
 import { formatRepairServingLine } from '../../shared/quarantine-report.js';
 import { withSavedLine, withWriteOutcome } from '../../shared/saved-line.js';
@@ -612,7 +614,12 @@ export class GateLifecycleProcessor {
     if (id === undefined || id === '') return this.error('Gate ID is required for copy action');
     return copyGateToLocation(
       this.ctx,
-      { id, location: args.location, fromLocation: args.from_location },
+      {
+        id,
+        location: args.location,
+        fromLocation: args.from_location,
+        preview: isPreviewRequest(args),
+      },
       args.skip_version === true
     );
   }
@@ -666,7 +673,7 @@ export class GateLifecycleProcessor {
     // destructive action rollback cannot undo — there is no version row for a gate that no longer
     // exists — so a preview is worth more here than anywhere else.
     if (isPreviewRequest(args)) {
-      return this.success(
+      const preview = this.success(
         `🔍 **Preview** — deletion of gate '${id}'\n\n` +
           `Nothing was removed.\n\n` +
           `📁 Would remove the directory: ${gateDir}\n` +
@@ -674,6 +681,8 @@ export class GateLifecycleProcessor {
           `⚠️ Deletion cannot be undone — rollback cannot restore a deleted gate.\n\n` +
           `💡 Re-send as \`action:"delete"\` with \`confirm: true\` to apply it.`
       );
+      const source = gateDeleteSource(this.ctx.configManager, this.ctx.gateManager.getQuarantine());
+      return leadWith(preview, unnamedDeletionForecast(source, id, false));
     }
 
     try {

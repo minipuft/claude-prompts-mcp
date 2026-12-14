@@ -11,6 +11,7 @@ import { gateDeleteSource } from './gate-write-location.js';
 import {
   deletionReply,
   planDeleteAtLocation,
+  previewDeletion,
   runDeleteAtLocation,
   servedAfter,
   settleHistory,
@@ -44,22 +45,24 @@ export async function followGateRegistry(
     : `ℹ️ It was not in the gate registry, so only the files were removed`;
 }
 
-/** Delete the copy of gate `args.id` held at `args.location`, and nothing else. */
+/** Delete the copy of gate `args.id` held at `args.location`, and nothing else; a preview removes nothing. */
 export async function deleteGateAtLocation(
   ctx: GateResourceContext,
   args: GateManagerInput & { id: string; location: string }
 ): Promise<ToolResponse> {
   const { id } = args;
+  const preview = isPreviewRequest(args);
   const source = (): DeleteSource =>
     gateDeleteSource(ctx.configManager, ctx.gateManager.getQuarantine());
   const planned = planDeleteAtLocation(source(), {
     id,
     location: args.location,
     confirm: args.confirm,
-    preview: isPreviewRequest(args),
+    preview,
   });
   if (!planned.ok) return planned.refusal;
   const { plan } = planned;
+  if (preview) return previewDeletion(source(), plan);
 
   const removed = await runDeleteAtLocation(plan, 'Gate');
   if (!removed.ok) return removed.refusal;

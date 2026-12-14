@@ -9,10 +9,12 @@ import { CATEGORY_YAML_FILENAME } from './category-file-writer.js';
 import { categorySnapshotContract } from './category-snapshot-contract.js';
 import {
   carriedDeclarationKeys,
+  categoryDeleteSource,
   readDeclarationToEdit,
   resolveCategoryWriteLocation,
 } from './category-write-location.js';
-import { leadWithForecast, versionRowDescription } from '../../shared/call-location.js';
+import { leadWith, leadWithForecast, versionRowDescription } from '../../shared/call-location.js';
+import { unnamedDeletionForecast } from '../../shared/delete-at-location.js';
 import { isPreviewRequest } from '../../shared/preview-action.js';
 import { withSavedLine, withWriteOutcome } from '../../shared/saved-line.js';
 
@@ -265,7 +267,12 @@ export class CategoryLifecycleProcessor {
     if (id === undefined || id === '') return this.error('Category ID is required for copy action');
     return copyCategoryToLocation(
       this.ctx,
-      { id, location: args.location, fromLocation: args.from_location },
+      {
+        id,
+        location: args.location,
+        fromLocation: args.from_location,
+        preview: isPreviewRequest(args),
+      },
       args.skip_version === true
     );
   }
@@ -295,7 +302,7 @@ export class CategoryLifecycleProcessor {
     // type `delete`. Removing it would delete every prompt in the category, which no caller
     // asking to delete a category's metadata has asked for.
     if (isPreviewRequest(args)) {
-      return this.success(
+      const preview = this.success(
         `🔍 **Preview** — deletion of category '${id}'\n\n` +
           `Nothing was removed.\n\n` +
           `📁 Would remove the declaration: ${located.yamlPath}\n` +
@@ -309,6 +316,8 @@ export class CategoryLifecycleProcessor {
           `⚠️ Deletion cannot be undone — rollback cannot restore a deleted category.\n\n` +
           `💡 Re-send as \`action:"delete"\` with \`confirm: true\` to apply it.`
       );
+      const source = categoryDeleteSource(this.ctx.configManager);
+      return leadWith(preview, unnamedDeletionForecast(source, id, true));
     }
 
     try {

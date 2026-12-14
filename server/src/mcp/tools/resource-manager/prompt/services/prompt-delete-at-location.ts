@@ -13,6 +13,7 @@ import { promptDeleteSource } from './prompt-write-location.js';
 import {
   deletionReply,
   planDeleteAtLocation,
+  previewDeletion,
   runDeleteAtLocation,
   servedAfter,
   settleHistory,
@@ -28,20 +29,22 @@ import type { PromptResourceContext } from '../core/context.js';
 export class PromptDeleteAtLocationProcessor {
   constructor(private readonly context: PromptResourceContext) {}
 
-  /** Delete the copy of prompt `args.id` held at `args.location`, and nothing else. */
+  /** Delete the copy of prompt `args.id` held at `args.location`, and nothing else; a preview removes nothing. */
   async deletePrompt(args: PromptResourceInput & { location: string }): Promise<ToolResponse> {
     validateRequiredFields(args, ['id']);
     const id = String(args.id);
     const { dependencies, fileOperations } = this.context;
+    const preview = isPreviewRequest(args);
     const source = (): DeleteSource => promptDeleteSource(dependencies, fileOperations);
     const planned = planDeleteAtLocation(source(), {
       id,
       location: args.location,
       confirm: args.confirm,
-      preview: isPreviewRequest(args),
+      preview,
     });
     if (!planned.ok) return planned.refusal;
     const { plan } = planned;
+    if (preview) return previewDeletion(source(), plan);
 
     const removed = await runDeleteAtLocation(plan, 'Prompt');
     if (!removed.ok) return removed.refusal;

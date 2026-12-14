@@ -17,6 +17,7 @@ import {
   locationViews,
   notDeleted,
   planDeleteAtLocation,
+  previewDeletion,
   runDeleteAtLocation,
   servedAfter,
   settleHistory,
@@ -92,24 +93,26 @@ export async function followFrameworkRegistry(
     : `ℹ️ It was not in the framework registry, so only the files were removed`;
 }
 
-/** Delete the copy of framework `args.id` held at `args.location`, and nothing else. */
+/** Delete the copy of framework `args.id` held at `args.location`, and nothing else; a preview removes nothing. */
 export async function deleteFrameworkAtLocation(
   ctx: FrameworkResourceContext,
   args: FrameworkManagerInput & { id: string; location: string }
 ): Promise<ToolResponse> {
   const { id } = args;
+  const preview = isPreviewRequest(args);
   const source = (): DeleteSource =>
     frameworkDeleteSource(ctx.configManager, ctx.frameworkManager.getQuarantine());
   const planned = planDeleteAtLocation(source(), {
     id,
     location: args.location,
     confirm: args.confirm,
-    preview: isPreviewRequest(args),
+    preview,
   });
   if (!planned.ok) return planned.refusal;
   const { plan } = planned;
   const lastCopy = lastCopyRefusal(ctx, source(), plan);
   if (lastCopy !== null) return lastCopy;
+  if (preview) return previewDeletion(source(), plan);
 
   const removed = await runDeleteAtLocation(plan, 'Framework');
   if (!removed.ok) return removed.refusal;

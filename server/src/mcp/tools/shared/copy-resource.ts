@@ -29,7 +29,11 @@ import { selectSavedPath } from './saved-line.js';
 import type { ResourceWriteCommitOptions } from '#modules/resources/services/index.js';
 import type { ToolResponse } from '#shared/types/index.js';
 import type { FileBackedResourceType } from '#shared/types/version-history.js';
-import type { ResourceLocationView, WriteForecast } from '#shared/utils/resource-write-location.js';
+import type {
+  ForecastTense,
+  ResourceLocationView,
+  WriteForecast,
+} from '#shared/utils/resource-write-location.js';
 
 import { ResourceMutationTransaction } from '#modules/resources/services/index.js';
 import { resolveContainedPath } from '#shared/utils/path-containment.js';
@@ -51,13 +55,15 @@ export interface LocatedSource extends WriteLocationSource {
 /** The source a copy reads: a {@link LocatedSource}. */
 export type CopySource = LocatedSource;
 
-/** The three things a copy call names. */
+/** What a copy call names, and whether the call only previews that copy. */
 export interface CopyRequest {
   id: string;
   /** The destination; a copy without one is refused. */
   location: string | undefined;
   /** The source; undefined means the location serving the id today. */
   fromLocation: string | undefined;
+  /** The call is `action:"preview"`: planned as the real copy is, then answered before any write. */
+  preview: boolean;
 }
 
 /** A copy that may run: where it reads, where it writes, and what serving looks like after. */
@@ -216,14 +222,49 @@ export function planResourceCopy(source: CopySource, request: CopyRequest): Copy
   };
 }
 
-/** The reply's first sentence: what was copied from where to where, then which copy is served. */
-export function describeCopy(plan: CopyPlan): string {
-  return describeForecast(plan.forecast, plan.id, { action: 'update', copyVerb: 'copied' });
+/** The reply's first sentence: what is copied from where to where, then which copy is served. */
+export function describeCopy(plan: CopyPlan, tense: ForecastTense = 'done'): string {
+  return describeForecast(plan.forecast, plan.id, { action: 'update', copyVerb: 'copied', tense });
+}
+
+/** The reply to a previewed copy: {@link describeCopy} first, then the files it would place. Writes nothing. */
+export async function previewCopy(source: CopySource, plan: CopyPlan): Promise<ToolResponse> {
+  const { id, sourceRoot, sourceEntry, destination, destinationEntry, forecast } = plan;
+  const files = (await stat(sourceEntry)).isDirectory()
+    ? (await entryFiles(sourceEntry)).length
+    : 1;
+  const text = [
+    describeCopy(plan, 'would'),
+    `🔍 **Preview** — copy of ${source.label.toLowerCase()} '${id}'`,
+    `Nothing was written and no version was recorded.`,
+    `📁 Would copy ${files} file(s) from ${sourceEntry} to ${destinationEntry}.`,
+    `💡 Re-send as \`action:"copy"\` with the same \`location\` to apply it.`,
+  ].join('\n\n');
+  return {
+    content: [{ type: 'text', text }],
+    structuredContent: {
+      action: 'preview',
+      preview_action: 'copy',
+      from: sourceRoot,
+      to: destination.root,
+      served_from: forecast.outrankedBy ?? destination.root,
+      mutated: false,
+    },
+    isError: false,
+  };
 }
 
 /** The version row description of a copy: its source, and the destination it named. */
 export function copyRowDescription(plan: CopyPlan): string {
   return `Copied via resource_manager from ${plan.sourceRoot}${locationRowSuffix(plan.destination)}`;
+}
+
+/** Every file under the folder `entry`, relative to it: what a copy of that folder places. */
+async function entryFiles(entry: string): Promise<string[]> {
+  const entries = await readdir(entry, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((child) => child.isFile())
+    .map((child) => path.relative(entry, path.join(child.parentPath, child.name)));
 }
 
 /**
@@ -236,10 +277,7 @@ export async function copyResourceTree(source: string, destination: string): Pro
     await cp(source, destination);
     return [destination];
   }
-  const entries = await readdir(source, { recursive: true, withFileTypes: true });
-  const files = entries
-    .filter((entry) => entry.isFile())
-    .map((entry) => path.relative(source, path.join(entry.parentPath, entry.name)));
+  const files = await entryFiles(source);
   await cp(source, destination, { recursive: true });
   return files.map((file) => path.join(destination, file));
 }

@@ -98,7 +98,7 @@ export class CategoryToolHandler {
               type: 'text',
               text:
                 '❌ action:"preview" requires \'preview_action\' — a preview of WHAT. ' +
-                'Valid values for category are: "delete", "rollback".',
+                'Valid values for category are: "delete", "rollback", "copy".',
             },
           ],
           isError: true,

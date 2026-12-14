@@ -95,11 +95,11 @@ export interface GateManagerInput {
   /**
    * What `action: 'preview'` would do.
    *
-   * A gate preview targets `delete` or `rollback` — the two that touch files or the version table.
+   * A gate preview targets `delete`, `rollback` or `copy`, whose paths each stop before they write.
    * `update` is deliberately not previewable here: no gate update path ever read the old `dry_run`,
    * so accepting it would perform the update. The router refuses it by name.
    */
-  preview_action?: 'delete' | 'rollback';
+  preview_action?: 'delete' | 'rollback' | 'copy';
   /** Workspace whose version history to READ. Honoured by `history`/`compare`; the router
    * refuses it on `rollback`. */
   source_workspace?: string;

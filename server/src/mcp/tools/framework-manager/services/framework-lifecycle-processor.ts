@@ -10,11 +10,13 @@ import { reregisterFramework } from './framework-reregistration.js';
 import { frameworkSnapshotContract } from './framework-snapshot-contract.js';
 import {
   describeRegistration,
+  frameworkDeleteSource,
   frameworkUpdateBase,
   repairRowDescription,
   resolveFrameworkWriteLocation,
 } from './framework-write-location.js';
-import { leadWithForecast, versionRowDescription } from '../../shared/call-location.js';
+import { leadWith, leadWithForecast, versionRowDescription } from '../../shared/call-location.js';
+import { unnamedDeletionForecast } from '../../shared/delete-at-location.js';
 import { isPreviewRequest } from '../../shared/preview-action.js';
 import { formatRepairServingLine } from '../../shared/quarantine-report.js';
 import { withSavedLine, withWriteOutcome } from '../../shared/saved-line.js';
@@ -581,7 +583,12 @@ export class FrameworkLifecycleProcessor {
       return this.error('Framework ID is required for copy action');
     return copyFrameworkToLocation(
       this.ctx,
-      { id, location: args.location, fromLocation: args.from_location },
+      {
+        id,
+        location: args.location,
+        fromLocation: args.from_location,
+        preview: isPreviewRequest(args),
+      },
       args.skip_version === true
     );
   }
@@ -632,7 +639,7 @@ export class FrameworkLifecycleProcessor {
     // destructive action rollback cannot undo — there is no version row for a framework that no
     // longer exists.
     if (isPreviewRequest(args)) {
-      return this.success(
+      const preview = this.success(
         `🔍 **Preview** — deletion of framework '${id}'\n\n` +
           `Nothing was removed.\n\n` +
           `📁 Would remove the directory: ${frameworkDir}\n` +
@@ -640,6 +647,11 @@ export class FrameworkLifecycleProcessor {
           `⚠️ Deletion cannot be undone — rollback cannot restore a deleted framework.\n\n` +
           `💡 Re-send as \`action:"delete"\` with \`confirm: true\` to apply it.`
       );
+      const source = frameworkDeleteSource(
+        this.ctx.configManager,
+        this.ctx.frameworkManager.getQuarantine()
+      );
+      return leadWith(preview, unnamedDeletionForecast(source, id, false));
     }
 
     // Remove framework directory

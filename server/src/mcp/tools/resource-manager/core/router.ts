@@ -10,7 +10,6 @@ import { describeParameterRefusal } from './parameter-ownership.js';
 import {
   CROSS_WORKSPACE_READ_ACTIONS,
   LOCATION_ACTIONS_BY_TYPE,
-  LOCATION_UNREAD_BY_PREVIEW,
   PROMPT_ONLY_ACTIONS,
   FRAMEWORK_ONLY_ACTIONS,
   VALIDATE_RESOURCE_TYPES,
@@ -66,16 +65,12 @@ function copyGateReviewMetadata(args: ResourceManagerInput, gateArgs: GateManage
  *
  * `location` names the folder a write acts on (a prompt `validate` reports where the draft would
  * land). On any other action it would be accepted and read by nothing, so it is refused rather than
- * ignored. A preview carries it when the action it previews does and that preview reads it (a
- * preview of a delete does not yet). The message lists what is valid for the type the call named.
+ * ignored. A preview carries it when the action it previews does. The message lists what is valid
+ * for the type the call named.
  */
 function describeLocationRefusal(args: ResourceManagerInput): string | null {
   const valid = LOCATION_ACTIONS_BY_TYPE[args.resource_type];
-  const read =
-    args.action === 'preview'
-      ? valid.filter((action) => !LOCATION_UNREAD_BY_PREVIEW.includes(action))
-      : valid;
-  if (args.location === undefined || read.includes(resolveDispatchAction(args))) {
+  if (args.location === undefined || valid.includes(resolveDispatchAction(args))) {
     return null;
   }
   const sentAs =
@@ -83,17 +78,13 @@ function describeLocationRefusal(args: ResourceManagerInput): string | null {
       ? `preview with preview_action '${String(args.preview_action)}'`
       : args.action;
   const previewable = (PREVIEWABLE_ACTIONS_BY_TYPE[args.resource_type] ?? [])
-    .filter((action) => valid.includes(action) && !LOCATION_UNREAD_BY_PREVIEW.includes(action))
+    .filter((action) => valid.includes(action))
     .map((action) => `'${action}'`)
     .join(' or ');
-  const onPreview = previewable === '' ? '' : `, and on preview with preview_action ${previewable}`;
-  const why = valid.includes(resolveDispatchAction(args))
-    ? `A preview of '${resolveDispatchAction(args)}' does not read it yet.`
-    : `It names the folder a write acts on, and '${sentAs}' acts on none.`;
   return (
     `'location' is not read by '${sentAs}' — for ${args.resource_type} it is valid on ` +
-    `${valid.join(', ')}${onPreview}.\n\n` +
-    `${why} Drop it from this call.`
+    `${valid.join(', ')}, and on preview with preview_action ${previewable}.\n\n` +
+    `It names the folder a write acts on, and '${sentAs}' acts on none. Drop it from this call.`
   );
 }
 
@@ -427,7 +418,7 @@ export class ResourceManagerRouter {
       gateArgs.confirm = args.confirm;
     }
     if (args.preview_action !== undefined) {
-      gateArgs.preview_action = args.preview_action as 'delete' | 'rollback';
+      gateArgs.preview_action = args.preview_action as 'delete' | 'rollback' | 'copy';
     }
     if (args.source_workspace !== undefined) {
       gateArgs.source_workspace = args.source_workspace;
@@ -516,7 +507,7 @@ export class ResourceManagerRouter {
       frameworkArgs.confirm = args.confirm;
     }
     if (args.preview_action !== undefined) {
-      frameworkArgs.preview_action = args.preview_action as 'delete' | 'rollback';
+      frameworkArgs.preview_action = args.preview_action as 'delete' | 'rollback' | 'copy';
     }
     if (args.source_workspace !== undefined) {
       frameworkArgs.source_workspace = args.source_workspace;
@@ -615,7 +606,7 @@ export class ResourceManagerRouter {
       categoryArgs.confirm = args.confirm;
     }
     if (args.preview_action !== undefined) {
-      categoryArgs.preview_action = args.preview_action as 'delete' | 'rollback';
+      categoryArgs.preview_action = args.preview_action as 'delete' | 'rollback' | 'copy';
     }
     if (args.source_workspace !== undefined) {
       categoryArgs.source_workspace = args.source_workspace;

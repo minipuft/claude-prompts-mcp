@@ -1,0 +1,866 @@
+// @lifecycle canonical - A preview says where the call would act and what would serve afterwards, and writes nothing.
+/**
+ * `resource_manager(action:"preview", preview_action:"update"|"delete"|"copy")` leads with what the
+ * real call would do at the location it names (or at the default when it names none) and which copy
+ * would be served afterwards, gives the real call's refusals, and changes nothing.
+ *
+ * "Changes nothing" is measured: every file and folder under the scratch install (project, profile
+ * and package roots) is hashed, and the version history and the change log are read row by row,
+ * before and after. Each such case then sends the REAL call and requires the same measurement to
+ * differ, so an unchanged measurement after a preview is not a measurement that cannot change.
+ * The preview's predicted server is compared with the one the real call reports.
+ *
+ * Driven through the real router, each type's real handler and loader over every root, the real
+ * `ConfigLoader` and `PathResolver` (project discovery on), a real `VersionHistoryService` and the
+ * real change tracker over one SQLite file.
+ *
+ * Classification: Integration (real router, real resolver, real loaders, real files, real SQLite).
+ */
+
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+import {
+  getDefaultRuntimeLoader,
+  resetDefaultRuntimeLoader,
+} from '../../../src/engine/frameworks/definitions/runtime-framework-loader.js';
+import { createFrameworkManager } from '../../../src/engine/frameworks/framework-manager.js';
+import { createGateManager } from '../../../src/engine/gates/gate-manager.js';
+import { ConfigLoader } from '../../../src/infra/config/index.js';
+import { SqliteEngine } from '../../../src/infra/database/index.js';
+import { ResourceChangeTracker } from '../../../src/infra/observability/tracking/resource-change-tracker.js';
+import { CategoryToolHandler } from '../../../src/mcp/tools/category-manager/core/manager.js';
+import { FrameworkToolHandler } from '../../../src/mcp/tools/framework-manager/core/manager.js';
+import { GateToolHandler } from '../../../src/mcp/tools/gate-manager/core/manager.js';
+import { createResourceManagerRouter } from '../../../src/mcp/tools/resource-manager/core/router.js';
+import { createPromptResourceHandler } from '../../../src/mcp/tools/resource-manager/prompt/prompt-resource-handler.js';
+import { PromptAssetManager } from '../../../src/modules/prompts/index.js';
+import { reloadPromptData } from '../../../src/modules/prompts/prompt-refresh-service.js';
+import { ConversationStore } from '../../../src/modules/text-refs/conversation.js';
+import { TextReferenceStore } from '../../../src/modules/text-refs/index.js';
+import { VersionHistoryService } from '../../../src/modules/versioning/version-history-service.js';
+import { PathResolver } from '../../../src/runtime/paths.js';
+import {
+  createLoaderRootsSource,
+  createResourceFileLocator,
+  resolveResourceRoots,
+} from '../../../src/runtime/resource-roots.js';
+import { setResourceChangeLog } from '../../../src/shared/core/resource-change-log.js';
+import { withResourceLocations } from '../../helpers/resource-locations.js';
+import { testScratchPath } from '../../helpers/scratch-path.js';
+
+import type { ResourceManagerInput } from '../../../src/mcp/tools/resource-manager/core/types.js';
+import type { ConfigManager, Logger, ToolResponse } from '../../../src/shared/types/index.js';
+import type { ResourceLocationScope } from '../../helpers/resource-locations.js';
+
+const logger: Logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
+
+const ID = 'foo';
+const CATEGORY = 'shelf';
+
+/** The package's own frameworks, which the framework registry refuses to start without (read only). */
+const SHIPPED_FRAMEWORKS = path.resolve(
+  path.dirname(new URL(import.meta.url).pathname),
+  '..',
+  '..',
+  '..',
+  'resources',
+  'frameworks'
+);
+
+const textOf = (response: ToolResponse): string =>
+  response.content.map((block) => block.text).join('\n');
+const firstLine = (response: ToolResponse): string => textOf(response).split('\n')[0] ?? '';
+
+async function writeFiles(dir: string, files: Record<string, string | Buffer>): Promise<void> {
+  for (const [name, content] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+    await writeFile(path.join(dir, name), content);
+  }
+}
+
+interface Env {
+  configManager: ConfigManager;
+  resolver: PathResolver;
+  db: SqliteEngine;
+}
+
+type TypeName = 'prompt' | 'gate' | 'framework' | 'category';
+type Handler = { handleAction: (args: never, extra: never) => Promise<ToolResponse> };
+
+/** One type: where its copy of an id sits under a type folder, how to plant one, its handler. */
+interface Rig {
+  type: TypeName;
+  label: string;
+  typeDir: 'prompts' | 'gates' | 'frameworks';
+  /** The entry a delete removes and a copy places. */
+  entry: (root: string, id: string) => string;
+  /** How many files a copy of the planted entry places. */
+  files: number;
+  plant: (root: string, id: string, marker: string) => Promise<void>;
+  /** A file the loader refuses for the id; absent for a type with no quarantine. */
+  plantRefused?: (root: string, id: string) => Promise<void>;
+  /** The whole text of an unnamed delete's preview of the copy planted as `marker` under `root`. */
+  unnamedPreview: (root: string, marker: string) => string;
+  /** Whether a real unnamed delete loads the copy that then ranks first, or only unregisters the id. */
+  unnamedLoadsNext: boolean;
+  /** Whether a real delete writes a change-log row (a framework or category delete writes none). */
+  logsDelete: boolean;
+  start: (env: Env) => Promise<Handler>;
+}
+
+const PURGES = '📜 Would also purge its `version_history` rows — a preview purges nothing\n';
+const RESEND = '💡 Re-send as `action:"delete"` with `confirm: true` to apply it.';
+
+const promptRig: Rig = {
+  type: 'prompt',
+  label: 'Prompt',
+  typeDir: 'prompts',
+  entry: (root, id) => path.join(root, CATEGORY, id),
+  files: 3,
+  plant: (root, id, marker) =>
+    writeFiles(path.join(root, CATEGORY, id), {
+      'prompt.yaml': [
+        `id: ${id}`,
+        `name: ${marker} Prompt`,
+        `category: ${CATEGORY}`,
+        `description: the ${marker} description`,
+        'userMessageTemplateFile: user-message.md',
+        '',
+      ].join('\n'),
+      'user-message.md': `${marker} body\n`,
+      'notes/blob.bin': Buffer.from([0, 255, 13, 10, 7, 128]),
+    }),
+  plantRefused: (root, id) =>
+    writeFiles(path.join(root, CATEGORY, id), { 'prompt.yaml': `id: ${id}\nname: [unclosed\n` }),
+  unnamedPreview: (_root, marker) =>
+    `🔍 **Preview** — deletion of prompt '${ID}' (${marker} Prompt)\n\n` +
+    `Nothing was removed.\n\n${PURGES}\n` +
+    `⚠️ Deletion cannot be undone — rollback cannot restore a deleted prompt.\n\n${RESEND}`,
+  unnamedLoadsNext: true,
+  logsDelete: true,
+  start: async ({ configManager, db }) => {
+    const handler = createPromptResourceHandler(
+      logger,
+      configManager,
+      undefined,
+      undefined,
+      async () => reload(),
+      async () => {}
+    );
+    async function reload(): Promise<void> {
+      const promptManager = new PromptAssetManager(
+        logger,
+        new TextReferenceStore(logger),
+        new ConversationStore(logger),
+        configManager
+      );
+      const data = await reloadPromptData({ configManager, promptManager });
+      handler.updateData(data.promptsData, data.convertedPrompts, data.categories);
+      handler.setQuarantine(promptManager.getQuarantine());
+    }
+    handler.setDatabasePort(db);
+    await reload();
+    return handler as unknown as Handler;
+  },
+};
+
+const gateRig: Rig = {
+  type: 'gate',
+  label: 'Gate',
+  typeDir: 'gates',
+  entry: (root, id) => path.join(root, id),
+  files: 3,
+  plant: (root, id, marker) =>
+    writeFiles(path.join(root, id), {
+      'gate.yaml': [
+        `id: ${id}`,
+        `name: ${marker} Gate`,
+        'type: validation',
+        'description: the original description',
+        'guidanceFile: guidance.md',
+        '',
+      ].join('\n'),
+      'guidance.md': `${marker} guidance\n`,
+      'examples/pass.md': `${marker} example\n`,
+    }),
+  plantRefused: (root, id) =>
+    writeFiles(path.join(root, id), { 'gate.yaml': `id: ${id}\nname: [unclosed\n` }),
+  unnamedPreview: (root) =>
+    `🔍 **Preview** — deletion of gate '${ID}'\n\nNothing was removed.\n\n` +
+    `📁 Would remove the directory: ${path.join(root, ID)}\n${PURGES}` +
+    `⚠️ Deletion cannot be undone — rollback cannot restore a deleted gate.\n\n${RESEND}`,
+  unnamedLoadsNext: false,
+  logsDelete: true,
+  start: async ({ configManager, resolver, db }) => {
+    const roots = resolveResourceRoots(resolver, 'gates', resolver.getGatesPath());
+    const gateManager = await createGateManager(logger, {
+      registryConfig: {
+        loaderConfig: {
+          ...(roots.primary !== undefined ? { gatesDir: roots.primary } : {}),
+          additionalGatesDirs: roots.lookupDirs,
+          rootsSource: createLoaderRootsSource(resolver, 'gates'),
+        },
+      },
+    });
+    const handler = new GateToolHandler({
+      logger,
+      gateManager,
+      configManager,
+      onRefresh: async () => {},
+      resourceFileLocator: createResourceFileLocator(resolver),
+    });
+    handler.setDatabasePort(db);
+    return handler as unknown as Handler;
+  },
+};
+
+const frameworkRig: Rig = {
+  type: 'framework',
+  label: 'Framework',
+  typeDir: 'frameworks',
+  entry: (root, id) => path.join(root, id),
+  files: 3,
+  plant: (root, id, marker) =>
+    writeFiles(path.join(root, id), {
+      'framework.yaml': [
+        `id: ${id}`,
+        `name: ${marker} Framework`,
+        'type: SHARED',
+        'version: 1.0.0',
+        'enabled: true',
+        'description: the original description',
+        `systemPromptGuidance: ${marker} guidance`,
+        'phasesFile: phases.yaml',
+        '',
+      ].join('\n'),
+      'phases.yaml': `phases:\n  - id: step\n    name: ${marker} step\n    description: a step\n`,
+      'notes.md': `${marker} notes\n`,
+    }),
+  plantRefused: (root, id) =>
+    writeFiles(path.join(root, id), { 'framework.yaml': `id: ${id}\nname: [unclosed\n` }),
+  unnamedPreview: (root) =>
+    `🔍 **Preview** — deletion of framework '${ID}'\n\nNothing was removed.\n\n` +
+    `📁 Would remove the directory: ${path.join(root, ID)}\n${PURGES}` +
+    `⚠️ Deletion cannot be undone — rollback cannot restore a deleted framework.\n\n${RESEND}`,
+  unnamedLoadsNext: false,
+  logsDelete: false,
+  start: async ({ configManager, resolver, db }) => {
+    const roots = resolveResourceRoots(resolver, 'frameworks', resolver.getFrameworksPath());
+    resetDefaultRuntimeLoader();
+    getDefaultRuntimeLoader({
+      ...(roots.primary !== undefined ? { frameworksDir: roots.primary } : {}),
+      additionalFrameworksDirs: [...roots.lookupDirs],
+      shippedFrameworksDir: SHIPPED_FRAMEWORKS,
+    });
+    const handler = new FrameworkToolHandler({
+      logger,
+      frameworkManager: await createFrameworkManager(logger),
+      configManager,
+      onRefresh: async () => {},
+      resourceFileLocator: createResourceFileLocator(resolver),
+    });
+    handler.setDatabasePort(db);
+    return handler as unknown as Handler;
+  },
+};
+
+const categoryRig: Rig = {
+  type: 'category',
+  label: 'Category',
+  typeDir: 'prompts',
+  entry: (root, id) => path.join(root, id, 'category.yaml'),
+  files: 1,
+  plant: (root, id, marker) =>
+    writeFiles(path.join(root, id), {
+      'category.yaml': `id: ${id}\nname: ${marker} Category\ndescription: the ${marker} shelf\n`,
+    }),
+  unnamedPreview: (root) =>
+    `🔍 **Preview** — deletion of category '${ID}'\n\nNothing was removed.\n\n` +
+    `📁 Would remove the declaration: ${path.join(root, ID, 'category.yaml')}\n` +
+    `📦 Would NOT remove the 0 prompt(s) in ${path.join(root, ID)}; the category keeps serving ` +
+    `them under a name and description derived from its directory name\n` +
+    `🗂️ The directory would then be empty and is removed with the declaration\n${PURGES}` +
+    `⚠️ Deletion cannot be undone — rollback cannot restore a deleted category.\n\n${RESEND}`,
+  unnamedLoadsNext: true,
+  logsDelete: false,
+  start: async ({ configManager, resolver, db }) => {
+    const handler = new CategoryToolHandler({
+      logger,
+      configManager,
+      onRefresh: async () => {},
+      resourceFileLocator: createResourceFileLocator(resolver),
+    });
+    handler.setDatabasePort(db);
+    return handler as unknown as Handler;
+  },
+};
+
+const RIGS: readonly Rig[] = [promptRig, gateRig, frameworkRig, categoryRig];
+
+/** Every folder, link and file under `dir`, files with the sha256 of their bytes. */
+function hashedTree(dir: string): Record<string, string> {
+  return Object.fromEntries(
+    readdirSync(dir, { recursive: true, withFileTypes: true })
+      .map((entry): [string, string] => {
+        const file = path.join(entry.parentPath, entry.name);
+        const content = entry.isFile()
+          ? createHash('sha256').update(readFileSync(file)).digest('hex')
+          : 'not a file';
+        return [path.relative(dir, file), content];
+      })
+      .sort(([a], [b]) => a.localeCompare(b))
+  );
+}
+
+/** Everything a preview must leave as it was. */
+interface Measured {
+  files: Record<string, string>;
+  history: unknown[];
+  changes: unknown[];
+}
+
+describe.each(RIGS)('a $type preview', (rig) => {
+  let scratch: string;
+  let installDir: string;
+  let locations: ResourceLocationScope;
+  let env: Env;
+  let call: (args: Record<string, unknown>) => Promise<ToolResponse>;
+
+  const projectRoot = (): string =>
+    path.join(installDir, 'project', '.claude-prompts', 'resources', rig.typeDir);
+  const profileRoot = (): string => path.join(installDir, 'profile', 'resources', rig.typeDir);
+  const bundledRoot = (): string => path.join(installDir, 'package', 'resources', rig.typeDir);
+
+  async function start(): Promise<void> {
+    const projectDir = path.join(installDir, 'project');
+    locations = withResourceLocations({ workspace: path.join(installDir, 'profile'), projectDir });
+    const resolver = new PathResolver({
+      cli: {},
+      packageRoot: path.join(installDir, 'package'),
+      projectDiscovery: true,
+      projectLaunch: { env: { CLAUDE_PROJECT_DIR: projectDir }, cwd: scratch },
+    });
+    const loader = new ConfigLoader(resolver.getConfigPath(), resolver);
+    await loader.loadConfig();
+    resolver.readResourceLocationsFrom(() => loader.getConfig().paths);
+    const dbPath = path.join(scratch, 'runtime-state', 'state.db');
+    const db = await SqliteEngine.getInstance(logger, { dbPath });
+    await db.initialize();
+    const tracker = new ResourceChangeTracker(logger, { dbPath });
+    await tracker.initialize();
+    setResourceChangeLog(tracker);
+    env = { configManager: loader as unknown as ConfigManager, resolver, db };
+    const unused = { handleAction: jest.fn() };
+    const handler = await rig.start(env);
+    const router = createResourceManagerRouter({
+      logger,
+      promptResourceHandler: (rig.type === 'prompt' ? handler : unused) as never,
+      gateManager: (rig.type === 'gate' ? handler : unused) as never,
+      frameworkManager: (rig.type === 'framework' ? handler : unused) as never,
+      categoryManager: (rig.type === 'category' ? handler : unused) as never,
+    });
+    call = (args) =>
+      router.handleAction({ resource_type: rig.type, id: ID, ...args } as ResourceManagerInput, {});
+  }
+
+  /** One recorded version, so a delete of the last copy has a history row to purge. */
+  async function seedHistory(): Promise<void> {
+    const service = new VersionHistoryService({
+      logger,
+      configManager: env.configManager,
+      resourceFileLocator: createResourceFileLocator(env.resolver),
+    });
+    service.setDatabasePort(env.db);
+    await service.saveVersion(rig.type, ID, { marker: 'seeded' }, { description: 'seeded row' });
+  }
+
+  /** The install's files and both logs. The change log is written unawaited, so it gets time to land. */
+  async function measure(): Promise<Measured> {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    return {
+      files: hashedTree(installDir),
+      history: env.db.query('SELECT * FROM version_history'),
+      changes: env.db.query('SELECT * FROM resource_changes'),
+    };
+  }
+
+  const preview = (
+    action: 'update' | 'delete' | 'copy',
+    fields: Record<string, unknown> = {}
+  ): Promise<ToolResponse> => call({ action: 'preview', preview_action: action, ...fields });
+
+  /**
+   * Preview `action`, prove it changed nothing, then send the real call and prove the same
+   * measurement sees it. `moves` names the logs the real call writes to; the files always move.
+   */
+  async function previewThenRun(
+    action: 'update' | 'delete' | 'copy',
+    fields: Record<string, unknown>,
+    moves: { history: boolean; changes: boolean }
+  ): Promise<{ previewed: ToolResponse; real: ToolResponse }> {
+    const before = await measure();
+    const previewed = await preview(action, fields);
+    expect(await measure()).toEqual(before);
+    expect(previewed.isError).toBe(false);
+
+    const confirm = action === 'delete' ? { confirm: true } : {};
+    const real = await call({ action, ...fields, ...confirm });
+    expect(real.isError).toBe(false);
+    const after = await measure();
+    expect(after.files).not.toEqual(before.files);
+    expect({
+      history: JSON.stringify(after.history) !== JSON.stringify(before.history),
+      changes: JSON.stringify(after.changes) !== JSON.stringify(before.changes),
+    }).toEqual(moves);
+    return { previewed, real };
+  }
+
+  /** The preview and the real call both refuse, with `same` relating their texts, and change nothing. */
+  async function refusedAlike(
+    action: 'update' | 'delete' | 'copy',
+    fields: Record<string, unknown>
+  ): Promise<{ previewed: string; real: string }> {
+    const before = await measure();
+    const previewed = await preview(action, fields);
+    expect(await measure()).toEqual(before);
+    const confirm = action === 'delete' ? { confirm: true } : {};
+    const real = await call({ action, ...fields, ...confirm });
+    expect(await measure()).toEqual(before);
+    expect({ previewed: previewed.isError, real: real.isError }).toEqual({
+      previewed: true,
+      real: true,
+    });
+    return { previewed: textOf(previewed), real: textOf(real) };
+  }
+
+  beforeEach(async () => {
+    scratch = testScratchPath(`resource-preview-location-${rig.type}`);
+    installDir = path.join(scratch, 'install');
+    await mkdir(projectRoot(), { recursive: true });
+    await mkdir(profileRoot(), { recursive: true });
+    await mkdir(bundledRoot(), { recursive: true });
+  });
+
+  afterEach(async () => {
+    setResourceChangeLog(undefined);
+    locations.cleanup();
+    await env.db.shutdown();
+    await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  describe('of a delete that names a location', () => {
+    it('leads with the copy it would remove and the copy that still serves, and removes nothing', async () => {
+      await rig.plant(projectRoot(), ID, 'PROJECT');
+      await rig.plant(profileRoot(), ID, 'PROFILE');
+      await start();
+      await seedHistory();
+
+      const { previewed, real } = await previewThenRun(
+        'delete',
+        { location: 'profile' },
+        { history: false, changes: rig.logsDelete }
+      );
+
+      expect(firstLine(previewed)).toBe(
+        `Would remove the copy of "${ID}" at ${rig.entry(profileRoot(), ID)}. This project is ` +
+          `serving the copy at ${projectRoot()} and still would be.`
+      );
+      expect(textOf(previewed)).toContain('Nothing was removed.');
+      expect(textOf(previewed)).toContain('📜 Would keep its version history');
+      expect(textOf(previewed)).toContain(
+        '💡 Re-send as `action:"delete"` with `location:"profile"` and `confirm: true` to apply it.'
+      );
+      expect(previewed.structuredContent).toEqual({
+        action: 'preview',
+        preview_action: 'delete',
+        location: profileRoot(),
+        would_remove: rig.entry(profileRoot(), ID),
+        served_from: projectRoot(),
+        mutated: false,
+      });
+      expect(real.structuredContent).toMatchObject({
+        removed: rig.entry(profileRoot(), ID),
+        served_from: projectRoot(),
+      });
+    });
+
+    it('names the shipped copy that would serve next', async () => {
+      await rig.plant(projectRoot(), ID, 'PROJECT');
+      await rig.plant(bundledRoot(), ID, 'BUNDLED');
+      await start();
+      await seedHistory();
+
+      const { previewed, real } = await previewThenRun(
+        'delete',
+        { location: 'project' },
+        { history: false, changes: rig.logsDelete }
+      );
+
+      expect(firstLine(previewed)).toBe(
+        `Would remove the copy of "${ID}" at ${rig.entry(projectRoot(), ID)}. "${ID}" would then ` +
+          `be served from ${bundledRoot()}, the copy that ships with the server.`
+      );
+      expect(real.structuredContent).toMatchObject({ served_from: bundledRoot() });
+    });
+
+    it('says nothing would serve the id after its one copy, and that its history would go', async () => {
+      await rig.plant(profileRoot(), ID, 'PROFILE');
+      await start();
+      await seedHistory();
+
+      const { previewed, real } = await previewThenRun(
+        'delete',
+        { location: 'profile' },
+        { history: true, changes: rig.logsDelete }
+      );
+
+      expect(firstLine(previewed)).toBe(
+        `Would remove the copy of "${ID}" at ${rig.entry(profileRoot(), ID)}. Nothing would ` +
+          `serve "${ID}" any more.`
+      );
+      expect(textOf(previewed)).toContain('📜 Would also purge its `version_history` rows');
+      expect(previewed.structuredContent).toMatchObject({ served_from: null });
+      expect(real.structuredContent).toMatchObject({ served_from: null });
+      expect(textOf(real)).toContain('📜 Version history purged: 1 row(s)');
+    });
+
+    it('gives the refusal the real delete gives, word for word', async () => {
+      await rig.plant(projectRoot(), ID, 'PROJECT');
+      await rig.plant(bundledRoot(), ID, 'BUNDLED');
+      await start();
+
+      const calls = [
+        { location: 'profile' },
+        { location: 'bundled' },
+        { location: bundledRoot() },
+        { location: '/nowhere/at/all' },
+        { id: 'ghost', location: 'profile' },
+      ];
+      for (const fields of calls) {
+        const { previewed, real } = await refusedAlike('delete', fields);
+        expect(previewed).toBe(real);
+        expect(previewed).toMatch(new RegExp(`^${rig.label} ".*" was not deleted: `));
+        expect(previewed.endsWith('Nothing was deleted.')).toBe(true);
+      }
+    });
+
+    it('refuses an entry that is a symbolic link, as the real delete does', async () => {
+      const elsewhere = path.join(installDir, 'elsewhere');
+      await rig.plant(elsewhere, ID, 'ELSEWHERE');
+      await mkdir(path.dirname(rig.entry(profileRoot(), ID)), { recursive: true });
+      await symlink(rig.entry(elsewhere, ID), rig.entry(profileRoot(), ID));
+      await start();
+
+      const { previewed, real } = await refusedAlike('delete', { location: 'profile' });
+
+      expect(previewed).toBe(real);
+      expect(previewed.endsWith('Nothing was deleted.')).toBe(true);
+    });
+
+    it('leaves the real delete refused without confirm, which the preview does not need', async () => {
+      await rig.plant(profileRoot(), ID, 'PROFILE');
+      await start();
+      const before = await measure();
+
+      const unconfirmed = await call({ action: 'delete', location: 'profile' });
+
+      expect(unconfirmed.isError).toBe(true);
+      expect(textOf(unconfirmed)).toContain('confirm: true');
+      expect(await measure()).toEqual(before);
+      expect((await preview('delete', { location: 'profile' })).isError).toBe(false);
+    });
+
+    if (rig.plantRefused !== undefined) {
+      const plantRefused = rig.plantRefused;
+      it('says when the entry it would remove is a file the server refused to load', async () => {
+        await rig.plant(projectRoot(), ID, 'PROJECT');
+        await plantRefused(profileRoot(), ID);
+        await start();
+
+        const { previewed } = await previewThenRun(
+          'delete',
+          { location: 'profile' },
+          { history: false, changes: rig.logsDelete }
+        );
+
+        expect(firstLine(previewed)).toBe(
+          `Would remove the file the server refused to load for "${ID}" at ` +
+            `${rig.entry(profileRoot(), ID)}. This project is serving the copy at ` +
+            `${projectRoot()} and still would be.`
+        );
+      });
+    }
+  });
+
+  describe('of a delete that names no location', () => {
+    it('keeps its text unchanged when one location holds the id', async () => {
+      await rig.plant(projectRoot(), ID, 'PROJECT');
+      await start();
+      await seedHistory();
+
+      const { previewed } = await previewThenRun(
+        'delete',
+        {},
+        { history: true, changes: rig.logsDelete }
+      );
+
+      expect(textOf(previewed)).toBe(rig.unnamedPreview(projectRoot(), 'PROJECT'));
+    });
+
+    it('gains one leading line naming the copy it would remove and the one that would serve', async () => {
+      await rig.plant(projectRoot(), ID, 'PROJECT');
+      await rig.plant(profileRoot(), ID, 'PROFILE');
+      await start();
+      await seedHistory();
+
+      const { previewed } = await previewThenRun(
+        'delete',
+        {},
+        { history: true, changes: rig.logsDelete }
+      );
+
+      const reload = rig.unnamedLoadsNext
+        ? ''
+        : ` A delete that names no location only unregisters "${ID}": re-send ` +
+          `\`action:"reload"\` afterwards to load that copy.`;
+      expect(textOf(previewed)).toBe(
+        `Would remove the copy of "${ID}" at ${rig.entry(projectRoot(), ID)}. "${ID}" would then ` +
+          `be served from ${profileRoot()}.${reload}\n\n${rig.unnamedPreview(projectRoot(), 'PROJECT')}`
+      );
+      // What the line forecasts is what happens: the id is gone until the reload it names, or not.
+      const afterDelete = await call({ action: 'inspect' });
+      expect(afterDelete.isError).toBe(!rig.unnamedLoadsNext);
+      if (!rig.unnamedLoadsNext) {
+        expect((await call({ action: 'reload' })).isError).toBe(false);
+      }
+      const inspected = (await call({ action: 'inspect' })).structuredContent as {
+        locations: Array<{ path: string; holdsResource: boolean }>;
+      };
+      expect(inspected.locations.find((view) => view.holdsResource)?.path).toBe(profileRoot());
+    });
+  });
+
+  describe('of a copy', () => {
+    it('leads with the copy forecast and the files it would place, and places nothing', async () => {
+      await rig.plant(bundledRoot(), ID, 'BUNDLED');
+      await start();
+
+      const { previewed, real } = await previewThenRun(
+        'copy',
+        { location: 'profile' },
+        { history: true, changes: false }
+      );
+
+      expect(firstLine(previewed)).toBe(
+        `"${ID}" would be copied from ${bundledRoot()} into ${profileRoot()}. The new copy at ` +
+          `${profileRoot()} would be what is served from then on.`
+      );
+      const moved = `${rig.files} file(s) from ${rig.entry(bundledRoot(), ID)} to ${rig.entry(profileRoot(), ID)}.`;
+      expect(textOf(previewed)).toContain(`📁 Would copy ${moved}`);
+      expect(textOf(previewed)).toContain('Nothing was written and no version was recorded.');
+      expect(textOf(real)).toContain(`Copied ${moved}`);
+      expect(previewed.structuredContent).toEqual({
+        action: 'preview',
+        preview_action: 'copy',
+        from: bundledRoot(),
+        to: profileRoot(),
+        served_from: profileRoot(),
+        mutated: false,
+      });
+    });
+
+    it('reads from_location, and says a higher copy would keep serving', async () => {
+      await rig.plant(projectRoot(), ID, 'PROJECT');
+      await rig.plant(bundledRoot(), ID, 'BUNDLED');
+      await start();
+
+      const { previewed } = await previewThenRun(
+        'copy',
+        { location: 'profile', from_location: 'bundled' },
+        { history: true, changes: false }
+      );
+
+      expect(firstLine(previewed)).toBe(
+        `"${ID}" would be copied from ${bundledRoot()} into ${profileRoot()}. The write would ` +
+          `land there, but this project would keep serving the copy at ${projectRoot()}, which ` +
+          `ranks above ${profileRoot()}.`
+      );
+      expect(previewed.structuredContent).toMatchObject({ served_from: projectRoot() });
+    });
+
+    it('gives the refusal the real copy gives, word for word', async () => {
+      await rig.plant(projectRoot(), ID, 'PROJECT');
+      await start();
+
+      const calls = [
+        {},
+        { location: 'project' },
+        { location: 'bundled' },
+        { location: '/nowhere/at/all' },
+        { id: 'ghost', location: 'profile' },
+        { location: 'profile', from_location: 'bundled' },
+      ];
+      for (const fields of calls) {
+        const { previewed, real } = await refusedAlike('copy', fields);
+        expect(previewed).toBe(real);
+      }
+    });
+  });
+
+  if (rig.type === 'prompt') {
+    describe('of an update', () => {
+      const DESCRIPTION = { description: 'previewed only' };
+
+      it('leads with the copy a named update would make, and writes nothing', async () => {
+        await rig.plant(bundledRoot(), ID, 'BUNDLED');
+        await start();
+
+        const { previewed } = await previewThenRun(
+          'update',
+          { ...DESCRIPTION, location: 'profile' },
+          { history: true, changes: true }
+        );
+
+        expect(firstLine(previewed)).toBe(
+          `"${ID}" would be copied from ${bundledRoot()} into ${profileRoot()}. The new copy at ` +
+            `${profileRoot()} would be what is served from then on.`
+        );
+      });
+
+      it('leads with the default location when the update names none and copies nothing', async () => {
+        await rig.plant(projectRoot(), ID, 'PROJECT');
+        await start();
+
+        const { previewed } = await previewThenRun('update', DESCRIPTION, {
+          history: true,
+          changes: true,
+        });
+
+        expect(firstLine(previewed)).toBe(`"${ID}" would be edited in place at ${projectRoot()}.`);
+      });
+
+      it('refuses an unnamed update that would copy, with the real refusal, and says nothing would be written', async () => {
+        await rig.plant(bundledRoot(), ID, 'BUNDLED');
+        await start();
+
+        const { previewed, real } = await refusedAlike('update', DESCRIPTION);
+
+        expect(real).toContain(
+          `"${ID}" is served from ${bundledRoot()} today. This call names no location, so it ` +
+            `would copy it into ${projectRoot()}`
+        );
+        expect(previewed).toBe(
+          `${real}\n\nThis is a preview: the real call would be refused the same way, so nothing ` +
+            `would be written.`
+        );
+      });
+
+      it.each(['bundled', '/nowhere/at/all'])(
+        'refuses location %s with the real refusal, and says nothing would be written',
+        async (location) => {
+          await rig.plant(projectRoot(), ID, 'PROJECT');
+          await start();
+
+          const { previewed, real } = await refusedAlike('update', { ...DESCRIPTION, location });
+
+          expect(real).toContain(`Cannot write to location "${location}"`);
+          expect(previewed).toBe(
+            `${real}\n\nThis is a preview: the real call would be refused the same way, so ` +
+              `nothing would be written.`
+          );
+        }
+      );
+    });
+
+    it('says an unnamed delete would be refused when the default folder holds no copy', async () => {
+      await rig.plant(profileRoot(), ID, 'PROFILE');
+      await rig.plant(bundledRoot(), ID, 'BUNDLED');
+      await start();
+      const before = await measure();
+
+      const previewed = await preview('delete');
+      const real = await call({ action: 'delete', confirm: true });
+
+      expect(firstLine(previewed)).toBe(
+        `A delete that names no location acts on ${projectRoot()}, which holds no copy of ` +
+          `"${ID}", so it would be refused and remove nothing. "${ID}" would still be served ` +
+          `from ${profileRoot()}.`
+      );
+      expect(real.isError).toBe(true);
+      expect(await measure()).toEqual(before);
+    });
+
+    it('refuses a copy of a chain step, as the real copy does', async () => {
+      await rig.plant(projectRoot(), ID, 'PROJECT');
+      await start();
+
+      const { previewed, real } = await refusedAlike('copy', {
+        id: `${ID}/step_one`,
+        location: 'profile',
+      });
+
+      expect(previewed).toBe(real);
+      expect(previewed).toContain('a step is copied with its chain. Nothing was written.');
+    });
+  }
+
+  if (rig.type === 'gate') {
+    it('refuses a copy of a gate held in a group folder, as the real copy does', async () => {
+      await rig.plant(path.join(projectRoot(), 'group'), ID, 'GROUPED');
+      await start();
+
+      const { previewed, real } = await refusedAlike('copy', { location: 'profile' });
+
+      expect(previewed).toBe(real);
+      expect(previewed).toContain('held inside a group folder');
+    });
+  }
+
+  if (rig.type === 'framework') {
+    it('refuses a named delete of the last copy of a shipped framework, as the real delete does', async () => {
+      await rig.plant(profileRoot(), 'cageerf', 'ONLY');
+      await start();
+
+      const { previewed, real } = await refusedAlike('delete', {
+        id: 'cageerf',
+        location: 'profile',
+      });
+
+      expect(previewed).toBe(real);
+      expect(previewed).toContain('it ships with the server, and no other location');
+    });
+  }
+
+  if (rig.type === 'category') {
+    it('says whether the folder would go with the declaration, as the real delete then does', async () => {
+      await rig.plant(profileRoot(), ID, 'PROFILE');
+      await rig.plant(projectRoot(), ID, 'PROJECT');
+      await writeFiles(path.join(projectRoot(), ID, 'filed'), {
+        'prompt.yaml': `id: filed\nname: Filed\ncategory: ${ID}\ndescription: filed\nuserMessageTemplateFile: user-message.md\n`,
+        'user-message.md': 'filed body\n',
+      });
+      await start();
+
+      const moves = { history: false, changes: false };
+      const alone = await previewThenRun('delete', { location: 'profile' }, moves);
+      const filed = await previewThenRun('delete', { location: 'project' }, moves);
+
+      const profileFolder = path.join(profileRoot(), ID);
+      const projectFolder = path.join(projectRoot(), ID);
+      expect(textOf(alone.previewed)).toContain(
+        `🗂️ The folder ${profileFolder} holds nothing else and would be removed with it`
+      );
+      expect(textOf(alone.real)).toContain(
+        `🗂️ The folder ${profileFolder} held nothing else and was removed with it`
+      );
+      expect(textOf(filed.previewed)).toContain(
+        `📦 1 prompt(s) in ${projectFolder} would NOT be removed`
+      );
+      expect(textOf(filed.real)).toContain(`📦 1 prompt(s) in ${projectFolder} were NOT removed`);
+    });
+  }
+});

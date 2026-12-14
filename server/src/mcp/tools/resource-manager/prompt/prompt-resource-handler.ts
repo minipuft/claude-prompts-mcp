@@ -221,7 +221,7 @@ export class PromptResourceHandler implements PromptResourceHandlerPort {
         case 'preview':
           throw new ValidationError(
             'action:"preview" requires \'preview_action\' — a preview of WHAT. ' +
-              'Valid values for prompt are: "update", "delete", "rollback".'
+              'Valid values for prompt are: "update", "delete", "rollback", "copy".'
           );
         default:
           recordActionInvocation('resource_manager', requestedAction, 'unknown');

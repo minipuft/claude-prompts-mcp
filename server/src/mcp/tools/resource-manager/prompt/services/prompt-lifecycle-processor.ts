@@ -10,11 +10,19 @@ import {
   type PromptMutationReceipt,
 } from './prompt-mutation-receipt-service.js';
 import {
+  promptDeleteSource,
   promptRepairTarget,
   resolvePromptUpdateBase,
   resolvePromptWriteLocation,
 } from './prompt-write-location.js';
-import { leadWithForecast, versionRowDescription } from '../../../shared/call-location.js';
+import {
+  leadWith,
+  leadWithForecast,
+  leadWithPreviewForecast,
+  previewRefusal,
+  versionRowDescription,
+} from '../../../shared/call-location.js';
+import { unnamedDeletionForecast } from '../../../shared/delete-at-location.js';
 import { isPreviewRequest } from '../../../shared/preview-action.js';
 import { formatRepairServingLine } from '../../../shared/quarantine-report.js';
 import { withSavedLine, withWriteOutcome } from '../../../shared/saved-line.js';
@@ -352,7 +360,8 @@ export class PromptLifecycleProcessor {
       requestedLocation,
       action
     );
-    if (!written.ok) return written.refusal;
+    if (!written.ok)
+      return isPreviewRequest(args) ? previewRefusal(written.refusal) : written.refusal;
     const { location } = written;
     // An update edits the TARGET's copy, or repairs it when the server refused it.
     const base = await resolvePromptUpdateBase(
@@ -743,7 +752,7 @@ export class PromptLifecycleProcessor {
     if (isPreviewRequest(args)) {
       const { preExisting } = diagnosis;
       const preview = this.renderPreview(promptData, diffResult, patchedFields, preExisting);
-      return leadWithForecast(preview, lead.location, requestedId, lead.action);
+      return leadWithPreviewForecast(preview, lead.location, requestedId, lead.action);
     }
 
     // `recordEditResult` throws on persistence failure (P7-D2, OQ-P7-6), and the update ABORTS on
@@ -945,7 +954,7 @@ export class PromptLifecycleProcessor {
             dependencies.map((dep) => `- ${dep.name} (${dep.id})`).join('\n') +
             '\n'
           : '';
-      return {
+      const preview: ToolResponse = {
         content: [
           {
             type: 'text' as const,
@@ -959,6 +968,8 @@ export class PromptLifecycleProcessor {
         ],
         isError: false,
       };
+      const source = promptDeleteSource(this.context.dependencies, this.fileOperations);
+      return leadWith(preview, unnamedDeletionForecast(source, id, true));
     }
 
     if (confirm !== true) {

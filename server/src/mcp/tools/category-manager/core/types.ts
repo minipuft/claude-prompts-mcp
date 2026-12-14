@@ -56,11 +56,11 @@ export interface CategoryManagerInput {
   /**
    * What `action: 'preview'` would do.
    *
-   * `delete` or `rollback`, matching gate and framework. `update` is deliberately absent for the
+   * `delete`, `rollback` or `copy`, matching gate and framework. `update` is deliberately absent for the
    * same reason it is for those two: no category update path reads a preview flag, so accepting
    * it would perform the update. The router refuses it by name.
    */
-  preview_action?: 'delete' | 'rollback';
+  preview_action?: 'delete' | 'rollback' | 'copy';
   /** Workspace whose version history to READ. Honoured by `history`/`compare`. */
   source_workspace?: string;
   /** The location a `create`, `update` or `delete` acts on, or a `copy` places its copy in, as the caller named it. */

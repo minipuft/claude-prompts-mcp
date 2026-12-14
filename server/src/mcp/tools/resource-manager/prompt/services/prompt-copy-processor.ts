@@ -18,11 +18,13 @@ import {
   copyRowDescription,
   describeCopy,
   planResourceCopy,
+  previewCopy,
   runResourceCopy,
   type CopyPlan,
   type CopySource,
   type CopyWriteResult,
 } from '../../../shared/copy-resource.js';
+import { isPreviewRequest } from '../../../shared/preview-action.js';
 import { withSavedLine } from '../../../shared/saved-line.js';
 import { validateRequiredFields } from '../utils/validation.js';
 
@@ -91,10 +93,13 @@ export class PromptCopyProcessor {
           `step is copied with its chain. Nothing was written.`
       );
     }
-    const planned = planResourceCopy(this.copySource(), {
+    const preview = isPreviewRequest(args);
+    const source = this.copySource();
+    const planned = planResourceCopy(source, {
       id,
       location: args.location,
       fromLocation: args.from_location,
+      preview,
     });
     if (!planned.ok) return planned.refusal;
     const { plan } = planned;
@@ -105,6 +110,7 @@ export class PromptCopyProcessor {
         `Prompt "${id}" was not copied: its copy at ${plan.sourceRoot} does not load. Nothing was written.`
       );
     }
+    if (preview) return previewCopy(source, plan);
     const written = await this.write(plan, copied, args.skip_version === true);
     if (!written.ok) return written.refusal;
     return this.reply(plan, copied, written);

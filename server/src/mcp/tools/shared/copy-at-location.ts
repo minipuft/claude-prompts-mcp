@@ -16,6 +16,7 @@ import {
   copyRowDescription,
   describeCopy,
   planResourceCopy,
+  previewCopy,
   runResourceCopy,
   type CopyPlan,
   type CopyRequest,
@@ -126,6 +127,7 @@ async function write(
 /**
  * Copy the entry `request` names, follow the registry, and answer. Every refusal writes nothing; a
  * failure part-way through the copy or its version row is rolled back and answered as an error.
+ * A preview gives every refusal the copy gives, then answers here, before the write.
  */
 export async function copyAtLocation(
   source: CopySource,
@@ -147,6 +149,7 @@ export async function copyAtLocation(
         `Nothing was written.`
     );
   }
+  if (request.preview) return previewCopy(source, plan);
   const written = await write(source, plan, snapshot, versioning);
   if (!written.ok) return written.refusal;
   const { writtenFiles, savedPath } = written.result;

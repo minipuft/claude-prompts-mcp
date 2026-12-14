@@ -2484,7 +2484,8 @@
         "enum": [
           "update",
           "delete",
-          "rollback"
+          "rollback",
+          "copy"
         ],
         "type": "string"
       },

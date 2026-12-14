@@ -103,7 +103,7 @@ export class GateToolHandler {
               type: 'text',
               text:
                 '❌ action:"preview" requires \'preview_action\' — a preview of WHAT. ' +
-                'Valid values for gate are: "delete", "rollback".',
+                'Valid values for gate are: "delete", "rollback", "copy".',
             },
           ],
           isError: true,

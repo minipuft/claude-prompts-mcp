@@ -10,6 +10,10 @@
  * part-way puts it back byte for byte. {@link describeDeletion} words the reply's lead from the
  * type's location list read AFTER the removal: which copy is served now, if any.
  *
+ * A preview is the same plan answered by {@link previewDeletion} instead of run: every refusal is
+ * the plan's own, and what would serve afterwards is read from the list without the planned root.
+ * {@link unnamedDeletionForecast} is that sentence for a delete that names no location.
+ *
  * Every doubt about "only this copy" is a refusal: an entry that is a symbolic link or resolves
  * outside its root, a root that is not a folder, or a folder inside the entry this process may
  * not remove files from (a removal that stops part-way there could not be rolled back either).
@@ -25,6 +29,7 @@ import { asSourceViews, holderLines, type LocatedSource } from './copy-resource.
 import type { VersionHistoryService } from '#modules/versioning/index.js';
 import type { ToolResponse } from '#shared/types/index.js';
 import type {
+  ForecastTense,
   ResourceLocationKind,
   ResourceLocationView,
 } from '#shared/utils/resource-write-location.js';
@@ -45,13 +50,15 @@ export interface DeleteRequest {
   id: string;
   location: string;
   confirm: boolean | undefined;
-  /** The call is `action:"preview"`; a preview of a named delete is refused here. */
+  /** The call is `action:"preview"`: planned as a confirmed delete is, since it removes nothing. */
   preview: boolean;
 }
 
 /** A delete that may run: the one entry it removes, and what was served before it. */
 export interface DeletePlan {
   id: string;
+  /** The location as the call named it. */
+  location: string;
   root: string;
   kind: ResourceLocationKind;
   entry: string;
@@ -205,21 +212,13 @@ function chooseEntry(
 
 /** Why the call itself cannot delete, before any location is read, or null. */
 function callRefusal(request: DeleteRequest): string | null {
-  if (request.preview) {
-    return (
-      `a preview of a delete that names a location is not available yet. Preview without ` +
-      `'location', or send action:"delete" with confirm: true.`
-    );
-  }
-  if (request.confirm !== true) {
-    return `a delete that names a location removes files; re-send it with confirm: true.`;
-  }
-  return null;
+  if (request.preview || request.confirm === true) return null;
+  return `a delete that names a location removes files; re-send it with confirm: true.`;
 }
 
 /**
  * The one entry a named delete removes, or the reply that refuses it with nothing removed. Refused:
- * a preview; no `confirm: true`; an unlisted location; the package's own folder; a location that
+ * no `confirm: true` (unless a preview); an unlisted location; the package's own folder; a location that
  * does not hold the id (the reply names the ones that do); an id held nowhere; a refused copy whose
  * entry cannot be told exactly; and every doubt {@link entryDoubt} raises.
  */
@@ -243,6 +242,7 @@ export function planDeleteAtLocation(
     ok: true,
     plan: {
       id,
+      location: request.location,
       root: view.path,
       kind: view.kind,
       entry,
@@ -302,26 +302,47 @@ export function anyCopyLeft(source: LocatedSource, id: string): boolean {
   );
 }
 
+/** The verb phrases of {@link describeDeletion}: a removal that ran, or one a preview only forecasts. */
+const DELETION_WORDS = {
+  done: {
+    removed: 'Removed',
+    nothingServes: 'Nothing serves',
+    wasServing: 'was serving',
+    still: 'still is',
+    now: 'is now',
+  },
+  would: {
+    removed: 'Would remove',
+    nothingServes: 'Nothing would serve',
+    wasServing: 'is serving',
+    still: 'still would be',
+    now: 'would then be',
+  },
+} as const;
+
 /**
  * The reply's first paragraph: which copy was removed (its path), then what serves the id now,
- * from `after` (the {@link servedAfter} of the list read after the removal and reload).
+ * from `after` (the {@link servedAfter} of the list read after the removal and reload). `would`
+ * words the same facts for a preview, with `after` the copy that would serve.
  */
 export function describeDeletion(
-  plan: DeletePlan,
-  after: ResourceLocationView | undefined
+  plan: Pick<DeletePlan, 'id' | 'root' | 'entry' | 'refusedCopy' | 'servedBefore'>,
+  after: ResourceLocationView | undefined,
+  tense: ForecastTense = 'done'
 ): string {
+  const words = DELETION_WORDS[tense];
   const what = plan.refusedCopy ? 'the file the server refused to load for' : 'the copy of';
-  const removed = `Removed ${what} "${plan.id}" at ${plan.entry}.`;
-  if (after === undefined) return `${removed} Nothing serves "${plan.id}" any more.`;
+  const removed = `${words.removed} ${what} "${plan.id}" at ${plan.entry}.`;
+  if (after === undefined) return `${removed} ${words.nothingServes} "${plan.id}" any more.`;
   if (
     plan.servedBefore !== null &&
     plan.servedBefore !== plan.root &&
     after.path === plan.servedBefore
   ) {
-    return `${removed} This project was serving the copy at ${after.path} and still is.`;
+    return `${removed} This project ${words.wasServing} the copy at ${after.path} and ${words.still}.`;
   }
   const shipped = after.kind === 'bundled' ? ', the copy that ships with the server' : '';
-  return `${removed} "${plan.id}" is now served from ${after.path}${shipped}.`;
+  return `${removed} "${plan.id}" ${words.now} served from ${after.path}${shipped}.`;
 }
 
 /**
@@ -368,4 +389,93 @@ export function deletionReply(
     },
     isError: false,
   };
+}
+
+/**
+ * The reply to a previewed named delete: the sentence {@link deletionReply} leads with, as what the
+ * delete would do, then what it would do to the version history and the type's lines. Removes
+ * nothing. The copy that would serve is the first holder outside the planned root.
+ */
+export function previewDeletion(
+  source: DeleteSource,
+  plan: DeletePlan,
+  lines: readonly string[] = []
+): ToolResponse {
+  const others = locationViews(source, plan.id).filter((view) => view.path !== plan.root);
+  const after = others.find((view) => view.holdsResource);
+  const keepsHistory = after !== undefined || heldLines(source, others, plan.id) !== '';
+  const text = [
+    describeDeletion(plan, after, 'would'),
+    `🔍 **Preview** — deletion of ${source.label.toLowerCase()} '${plan.id}' at ${plan.root}`,
+    `Nothing was removed.`,
+    ...lines,
+    keepsHistory
+      ? `📜 Would keep its version history: another location still has a copy of "${plan.id}"`
+      : `📜 Would also purge its \`version_history\` rows — a preview purges nothing`,
+    `⚠️ Deletion cannot be undone — rollback cannot restore a deleted ${source.label.toLowerCase()}.`,
+    `💡 Re-send as \`action:"delete"\` with \`location:"${plan.location}"\` and \`confirm: true\` to apply it.`,
+  ].join('\n\n');
+  return {
+    content: [{ type: 'text', text }],
+    structuredContent: {
+      action: 'preview',
+      preview_action: 'delete',
+      location: plan.root,
+      would_remove: plan.entry,
+      served_from: after?.path ?? null,
+      mutated: false,
+    },
+    isError: false,
+  };
+}
+
+/**
+ * What a delete of `id` that names no location would remove and what would serve afterwards, or
+ * null when fewer than two locations have a file for the id: one copy leaves no question of which.
+ * Such a delete acts on the default write folder alone, so when that folder has no copy the
+ * sentence says nothing would be removed.
+ *
+ * `loadsNext` is whether that delete loads the copy that then ranks first. A gate's and a
+ * framework's only unregisters the id, so their sentence says a reload is needed to serve it.
+ */
+export function unnamedDeletionForecast(
+  source: DeleteSource,
+  id: string,
+  loadsNext: boolean
+): string | null {
+  const views = locationViews(source, id);
+  const copies = views.filter((view) => view.holdsResource || holdsRefusedCopy(source, view, id));
+  if (copies.length < 2) return null;
+  const served = views.find((view) => view.holdsResource);
+  const target = copies.find((view) => view.defaultWrite);
+  if (target === undefined) {
+    const folder = views.find((view) => view.defaultWrite)?.path;
+    const serving =
+      served === undefined ? '' : ` "${id}" would still be served from ${served.path}.`;
+    return (
+      `A delete that names no location acts on ${folder}, which holds no copy of "${id}", so it ` +
+      `would be refused and remove nothing.${serving}`
+    );
+  }
+  const entry = source.locate(target.path, id);
+  if (entry === null) {
+    throw new Error(`${target.path} is listed as holding "${id}", but its entry cannot be found.`);
+  }
+  const after = views.find((view) => view.holdsResource && view !== target);
+  const forecast = describeDeletion(
+    {
+      id,
+      root: target.path,
+      entry,
+      refusedCopy: !target.holdsResource,
+      servedBefore: served?.path ?? null,
+    },
+    after,
+    'would'
+  );
+  if (loadsNext || after === undefined) return forecast;
+  return (
+    `${forecast} A delete that names no location only unregisters "${id}": re-send ` +
+    `\`action:"reload"\` afterwards to load that copy.`
+  );
 }
