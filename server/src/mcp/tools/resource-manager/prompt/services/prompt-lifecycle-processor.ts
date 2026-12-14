@@ -76,6 +76,7 @@ export class PromptLifecycleProcessor {
   private readonly fileOperations: FileOperations;
   private readonly draftService: PromptDraftService;
   private readonly receiptService: PromptMutationReceiptService;
+  private readonly deleteService: PromptDeleteAtLocationProcessor;
 
   constructor(context: PromptResourceContext) {
     this.context = context;
@@ -88,6 +89,7 @@ export class PromptLifecycleProcessor {
       this.writeChecks()
     );
     this.receiptService = new PromptMutationReceiptService(context);
+    this.deleteService = new PromptDeleteAtLocationProcessor(context);
   }
 
   /** The checks a produced prompt answers to beyond its own text (P6.192). */
@@ -943,7 +945,7 @@ export class PromptLifecycleProcessor {
 
   /** `delete`: the one copy the call acts on (`prompt-delete-at-location.ts`). */
   async deletePrompt(args: PromptResourceInput): Promise<ToolResponse> {
-    return new PromptDeleteAtLocationProcessor(this.context).deletePrompt(args);
+    return this.deleteService.deletePrompt(args);
   }
 
   /** One shape for every pre-write refusal on the update path: error response, nothing written. */

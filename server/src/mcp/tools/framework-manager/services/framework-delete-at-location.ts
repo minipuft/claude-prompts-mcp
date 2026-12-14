@@ -25,18 +25,17 @@ import {
   servedAfter,
   settleHistory,
 } from '../../shared/delete-at-location.js';
-import { isPreviewRequest } from '../../shared/preview-action.js';
 
 import type { ToolResponse } from '#shared/types/index.js';
 import type { ResourceLocationView } from '#shared/utils/resource-write-location.js';
 import type { RegistryOutcome } from '../../shared/copy-at-location.js';
 import type {
   DeletePlan,
+  DeleteRequest,
   DeleteSource,
   UnnamedDeleteWording,
 } from '../../shared/delete-at-location.js';
 import type { FrameworkResourceContext } from '../core/context.js';
-import type { FrameworkManagerInput } from '../core/types.js';
 
 /**
  * Why a delete must not leave framework `id` unserved, or undefined when nothing protects it: it
@@ -129,26 +128,22 @@ function unnamedWording(id: string): UnnamedDeleteWording {
   };
 }
 
-/** Delete the one copy of framework `args.id` the call acts on, and nothing else; a preview removes nothing. */
+/** Delete the one copy of framework `request.id` the call acts on, and nothing else; a preview removes nothing. */
 export async function deleteFrameworkAtLocation(
   ctx: FrameworkResourceContext,
-  args: FrameworkManagerInput & { id: string }
+  request: Omit<DeleteRequest, 'unnamed'>
 ): Promise<ToolResponse> {
-  const { id } = args;
-  const preview = isPreviewRequest(args);
+  const { id, preview } = request;
   const source = (): DeleteSource =>
     frameworkDeleteSource(ctx.configManager, ctx.frameworkManager.getQuarantine());
   const planned = planDeleteAtLocation(source(), {
-    id,
-    location: args.location,
-    confirm: args.confirm,
-    preview,
+    ...request,
     unnamed: unnamedWording(id),
   });
   if (!planned.ok) return planned.refusal;
   const { plan } = planned;
   const lastCopy = lastCopyRefusal(ctx, source(), plan);
-  if (lastCopy !== null) return deleteRefusal({ location: args.location, preview }, lastCopy);
+  if (lastCopy !== null) return deleteRefusal(request, lastCopy);
   if (preview) return previewDeletion(source(), plan);
 
   const removed = await runDeleteAtLocation(plan, 'Framework');

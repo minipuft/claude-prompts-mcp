@@ -223,6 +223,10 @@ describe('ResourceMutationTransaction', () => {
       expect(failure?.message).toContain(cause);
       expect(failure?.message).toContain('could not be put back');
       expect(failure?.message).toContain(`${seenInMutate[0]} (of ${target})`);
+      const restoreFailure = Object.getOwnPropertyDescriptor(failure, 'cause');
+      const why = (restoreFailure?.value as Error | undefined)?.message;
+      expect(failure?.message).toContain(String(why));
+      expect(restoreFailure?.enumerable).toBe(false);
     });
 
     it('removes the snapshot when the restore succeeds', async () => {

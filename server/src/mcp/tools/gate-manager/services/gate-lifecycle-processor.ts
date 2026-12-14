@@ -29,6 +29,7 @@ import type { GateManagerInput, GateCreationData } from '../core/types.js';
 import { runGateExamples } from '#engine/gates/services/gate-example-runner.js';
 import { describeVersionRecord, projectWriteModel } from '#modules/versioning/index.js';
 import { logMcpToolChange } from '#shared/core/resource-change-log.js';
+import { resolveContainedPath } from '#shared/utils/path-containment.js';
 import { currentRequestStateScope } from '#shared/utils/request-state-scope.js';
 import { preferredRepairTarget } from '#shared/utils/resource-quarantine.js';
 import { repairLead } from '#shared/utils/resource-write-location.js';
@@ -518,7 +519,11 @@ export class GateLifecycleProcessor {
     // one `formatRepairOutcome` compares the served stamp against. Named once rather than reached
     // for twice, so the path reported and the root ranked cannot describe different directories.
     const writtenRoot = location.root;
-    const writtenPath = path.join(writtenRoot, String(args.id).toLowerCase(), 'gate.yaml');
+    const writtenPath = resolveContainedPath(
+      writtenRoot,
+      String(args.id).toLowerCase(),
+      'gate.yaml'
+    );
 
     // Says what was recorded and why it carries no diff. The previous wording — "No version was
     // recorded" — became a lie the moment the record above was added, and a version line is the
@@ -636,7 +641,12 @@ export class GateLifecycleProcessor {
   async handleDelete(args: GateManagerInput): Promise<ToolResponse> {
     const { id } = args;
     if (!id) return this.error('Gate ID is required for delete action');
-    return deleteGateAtLocation(this.ctx, { ...args, id });
+    return deleteGateAtLocation(this.ctx, {
+      id,
+      location: args.location,
+      confirm: args.confirm,
+      preview: isPreviewRequest(args),
+    });
   }
 
   async handleReload(args: GateManagerInput): Promise<ToolResponse> {

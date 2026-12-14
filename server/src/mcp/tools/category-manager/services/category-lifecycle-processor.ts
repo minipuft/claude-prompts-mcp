@@ -280,7 +280,12 @@ export class CategoryLifecycleProcessor {
     if (id === undefined || id.length === 0) {
       return this.error('Category ID is required for delete action');
     }
-    return deleteCategoryAtLocation(this.ctx, { ...args, id });
+    return deleteCategoryAtLocation(this.ctx, {
+      id,
+      location: args.location,
+      confirm: args.confirm,
+      preview: isPreviewRequest(args),
+    });
   }
 
   async handleReload(args: CategoryManagerInput): Promise<ToolResponse> {

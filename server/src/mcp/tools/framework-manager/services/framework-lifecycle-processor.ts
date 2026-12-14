@@ -26,6 +26,7 @@ import type { FrameworkResourceContext } from '../core/context.js';
 import type { FrameworkManagerInput, FrameworkCreationData } from '../core/types.js';
 
 import { describeVersionRecord, projectWriteModel } from '#modules/versioning/index.js';
+import { resolveContainedPath } from '#shared/utils/path-containment.js';
 import { currentRequestStateScope } from '#shared/utils/request-state-scope.js';
 import { preferredRepairTarget } from '#shared/utils/resource-quarantine.js';
 import { repairLead } from '#shared/utils/resource-write-location.js';
@@ -433,7 +434,10 @@ export class FrameworkLifecycleProcessor {
     // `root` is the folder this call wrote to, which `formatRepairOutcome` compares the served stamp
     // against; `resolveRepairTarget` still prefers the write root, so a named other root reads as
     // "the refused file was in another root".
-    const writtenPath = path.join(this.ctx.fileService.getFrameworkDir(id, root), 'framework.yaml');
+    const writtenPath = resolveContainedPath(
+      this.ctx.fileService.getFrameworkDir(id, root),
+      'framework.yaml'
+    );
 
     // Says what was recorded and why it carries no diff. The previous wording — "No version was
     // recorded" — became a lie the moment the record above was added, and a version line is the
@@ -555,7 +559,12 @@ export class FrameworkLifecycleProcessor {
     if (id === undefined || id === '') {
       return this.error('Framework ID is required for delete action');
     }
-    return deleteFrameworkAtLocation(this.ctx, { ...args, id });
+    return deleteFrameworkAtLocation(this.ctx, {
+      id,
+      location: args.location,
+      confirm: args.confirm,
+      preview: isPreviewRequest(args),
+    });
   }
 
   async handleReload(args: FrameworkManagerInput): Promise<ToolResponse> {
@@ -606,7 +615,7 @@ export class FrameworkLifecycleProcessor {
       return this.error(
         `Failed to reload framework '${id}' — it could not be registered from disk. Check the ` +
           `server log for the reason, then verify that ` +
-          `${path.join(frameworkDir, 'framework.yaml')} exists and parses.`
+          `${resolveContainedPath(frameworkDir, 'framework.yaml')} exists and parses.`
       );
     }
 

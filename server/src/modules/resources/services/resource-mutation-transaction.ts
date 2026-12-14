@@ -83,7 +83,13 @@ function failedRestoreError(cause: string, restoreError: unknown, kept: TargetSn
       ? `What was written could not be removed again (${why})`
       : `The previous files could not be put back (${why}); a copy of them is kept at ` +
         copies.join(', ');
-  return new Error(`${cause}\n${state}`, { cause: restoreError });
+  // Defined rather than passed as `new Error(_, { cause })`, which the CLI's ES2020 lib does not
+  // type; the descriptor is the one that option makes (non-enumerable).
+  return Object.defineProperty(new Error(`${cause}\n${state}`), 'cause', {
+    value: restoreError,
+    configurable: true,
+    writable: true,
+  });
 }
 
 export class ResourceMutationTransaction {

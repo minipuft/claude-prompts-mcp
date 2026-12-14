@@ -21,18 +21,17 @@ import {
   servedAfter,
   settleHistory,
 } from '../../shared/delete-at-location.js';
-import { isPreviewRequest } from '../../shared/preview-action.js';
 
 import type { ToolResponse } from '#shared/types/index.js';
 import type { ResourceLocationView } from '#shared/utils/resource-write-location.js';
 import type { RegistryOutcome } from '../../shared/copy-at-location.js';
 import type {
   DeletePlan,
+  DeleteRequest,
   DeleteSource,
   UnnamedDeleteWording,
 } from '../../shared/delete-at-location.js';
 import type { GateResourceContext } from '../core/context.js';
-import type { GateManagerInput } from '../core/types.js';
 
 import { logMcpToolChange } from '#shared/core/resource-change-log.js';
 
@@ -69,20 +68,16 @@ function unnamedWording(id: string): UnnamedDeleteWording {
   };
 }
 
-/** Delete the one copy of gate `args.id` the call acts on, and nothing else; a preview removes nothing. */
+/** Delete the one copy of gate `request.id` the call acts on, and nothing else; a preview removes nothing. */
 export async function deleteGateAtLocation(
   ctx: GateResourceContext,
-  args: GateManagerInput & { id: string }
+  request: Omit<DeleteRequest, 'unnamed'>
 ): Promise<ToolResponse> {
-  const { id } = args;
-  const preview = isPreviewRequest(args);
+  const { id, preview } = request;
   const source = (): DeleteSource =>
     gateDeleteSource(ctx.configManager, ctx.gateManager.getQuarantine());
   const planned = planDeleteAtLocation(source(), {
-    id,
-    location: args.location,
-    confirm: args.confirm,
-    preview,
+    ...request,
     unnamed: unnamedWording(id),
   });
   if (!planned.ok) return planned.refusal;
