@@ -266,6 +266,24 @@ export function describeVersionRecord(result: { version?: number; recorded: bool
     : `📜 No change to record — still at version ${result.version}${view}`;
 }
 
+/**
+ * The same distinction for a prompt update, which may also have deleted script tools' folders. A
+ * version row compares the prompt's own fields, so a removed tool alone records none; saying "no
+ * change" then would deny the deletion the same reply reports.
+ */
+export function describeUpdateRecord(
+  result: { version?: number; recorded: boolean },
+  removedToolIds: readonly string[]
+): string {
+  if (result.recorded || removedToolIds.length === 0) return describeVersionRecord(result);
+  const tools = removedToolIds.map((toolId) => `\`${toolId}\``).join(', ');
+  const noun = removedToolIds.length === 1 ? 'Script tool' : 'Script tools';
+  return (
+    `📜 ${noun} ${tools} removed; the prompt's own content is what version ${result.version} ` +
+    `already holds, so the version history is unchanged (use \`action:"history"\` to view)`
+  );
+}
+
 /** The same distinction for a rollback: the restored state got a row, or was already current. */
 export function describeRollbackRecord(result: { version?: number; recorded: boolean }): string {
   return result.recorded

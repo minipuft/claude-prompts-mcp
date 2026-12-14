@@ -581,7 +581,7 @@ find them all — one of the four deletes no `version_history` row at all:
 | Path                                                  | Where                                                          |
 | ----------------------------------------------------- | -------------------------------------------------------------- |
 | prune, on every append (both writers)                 | `pruneVersionHistory`, `cli-shared/version-history-rows.ts`    |
-| `deleteHistory`, from the four `handleDelete` bodies  | `modules/versioning/version-history-service.ts`                |
+| `deleteHistory`, from a delete of an id's last copy   | `modules/versioning/version-history-service.ts`                |
 | `cpm`'s `deleteVersionRows`                           | the `delete_history` dispatch, `cli-shared/version-history.ts` |
 | the startup referential repair (deletes ENTRIES only) | `SqliteEngine.repairVersionTrees`                              |
 

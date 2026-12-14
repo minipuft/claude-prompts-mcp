@@ -62,7 +62,7 @@ export function promptLocationSource(
   };
 }
 
-/** The prompt type's location source for a delete that names a location: its entry, its refused file. */
+/** The prompt type's location source for a delete: its entry, its refused file. */
 export function promptDeleteSource(
   dependencies: Pick<PromptResourceContext['dependencies'], 'configManager' | 'quarantine'>,
   fileOperations: Pick<FileOperations, 'holdsPrompt' | 'locatePrompt'>

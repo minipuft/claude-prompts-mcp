@@ -1,9 +1,7 @@
 // @lifecycle canonical - The chains that reference a prompt, and how a delete's reply names them.
 /**
  * Prompt dependents: which served prompts have a chain step that runs a given prompt, and the block
- * a delete's reply warns with. The unnamed delete (`prompt-lifecycle-processor.ts`) and the delete
- * that names a location (`prompt-delete-at-location.ts`) both read it, so the two cannot differ on
- * what a deletion breaks.
+ * a delete's reply, its preview and its unconfirmed refusal warn with (`prompt-delete-at-location.ts`).
  */
 
 import type { ConvertedPrompt } from '#engine/execution/types.js';

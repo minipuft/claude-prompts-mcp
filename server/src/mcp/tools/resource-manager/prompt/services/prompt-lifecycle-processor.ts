@@ -3,7 +3,6 @@
 import * as path from 'node:path';
 
 import { PromptDeleteAtLocationProcessor } from './prompt-delete-at-location.js';
-import { describePromptDependents, findPromptDependents } from './prompt-dependents.js';
 import { PromptDraftService, type PromptDraftInput } from './prompt-draft-service.js';
 import {
   formatMutationReceipt,
@@ -11,19 +10,16 @@ import {
   PromptMutationReceiptService,
 } from './prompt-mutation-receipt-service.js';
 import {
-  promptDeleteSource,
   promptRepairTarget,
   resolvePromptUpdateBase,
   resolvePromptWriteLocation,
 } from './prompt-write-location.js';
 import {
-  leadWith,
   leadWithForecast,
   leadWithPreviewForecast,
   previewRefusal,
   versionRowDescription,
 } from '../../../shared/call-location.js';
-import { unnamedDeletionForecast } from '../../../shared/delete-at-location.js';
 import { isPreviewRequest } from '../../../shared/preview-action.js';
 import { formatRepairServingLine } from '../../../shared/quarantine-report.js';
 import { withSavedLine, withWriteOutcome } from '../../../shared/saved-line.js';
@@ -59,15 +55,12 @@ import {
 } from '../utils/validation.js';
 
 import type { ConvertedPrompt } from '#engine/execution/types.js';
-import type { PromptData } from '#modules/prompts/types.js';
 import type { QuarantinedResource } from '#shared/utils/resource-quarantine.js';
 import type { PromptResourceInput } from '../../core/types.js';
 
 import { PromptReferenceValidator } from '#engine/execution/reference/index.js';
-import { purgeHistoryOnDelete } from '#modules/versioning/delete-purge.js';
-import { canonicalPromptSnapshot, describeVersionRecord } from '#modules/versioning/index.js';
+import { canonicalPromptSnapshot, describeUpdateRecord } from '#modules/versioning/index.js';
 import { ToolResponse } from '#shared/types/index.js';
-import { PromptError } from '#shared/utils/index.js';
 import { repairLead } from '#shared/utils/resource-write-location.js';
 
 export class PromptLifecycleProcessor {
@@ -858,7 +851,7 @@ export class PromptLifecycleProcessor {
     }
 
     if (versionOutcome !== undefined) {
-      response += `${describeVersionRecord(versionOutcome)}\n\n`;
+      response += `${describeUpdateRecord(versionOutcome, result.deletedToolIds)}\n\n`;
     }
 
     if (diffResult.hasChanges) {
@@ -908,8 +901,13 @@ export class PromptLifecycleProcessor {
           {
             type: 'text' as const,
             text:
-              mutationHeadline('Updated', String(promptData.name), String(args.id), verification) +
-              response,
+              mutationHeadline(
+                'Updated',
+                String(promptData.name),
+                String(args.id),
+                verification,
+                result.deletedToolIds
+              ) + response,
           },
         ],
         structuredContent: {
@@ -924,115 +922,9 @@ export class PromptLifecycleProcessor {
     return leadWithForecast(outcome, lead.location, requestedId, lead.action);
   }
 
-  async deletePrompt(args: any): Promise<ToolResponse> {
-    if ((args as { location?: string }).location !== undefined)
-      return new PromptDeleteAtLocationProcessor(this.context).deletePrompt(args);
-    validateRequiredFields(args, ['id']);
-
-    // Narrowed once, immediately after the required-field check, rather than reaching into `any`
-    // at each use. The parameter type is pre-existing; this at least keeps the destructive path
-    // reading typed values, and stops every new reference adding another unsafe access.
-    const { id, confirm } = args as { id: string; confirm?: boolean };
-
-    const promptToDelete = this.getPromptsData().find((prompt) => prompt.id === id);
-    if (!promptToDelete) {
-      throw new PromptError(`Prompt not found: ${id}`);
-    }
-
-    const dependents = findPromptDependents(this.getConvertedPrompts(), id);
-
-    // BREAKING (major): `confirm` is now enforced on delete, as its schema text has always claimed.
-    //
-    // It was read on `rollback` and ignored here — the gate was on the RECOVERABLE verb and absent
-    // from the unrecoverable one. Delete has no undo through the tool surface: the prompt's
-    // `version_history` rows are purged with it (below), and were they kept they would be
-    // unreachable anyway, since `handleRollback` returns "Prompt not found" once the prompt is
-    // gone.
-    //
-    // The dependency list is computed BEFORE the gate so the refusal can name what would break.
-    // Reporting the blast radius and then proceeding anyway — the previous behaviour — told the
-    // caller exactly why to stop, after stopping was no longer possible.
-    // A preview reports the same blast radius the refusal names, without needing the refusal — a
-    // caller who already knows they want to delete can still see what it costs first. It sits
-    // ABOVE the confirm gate, where the old `dry_run` branch could not: as a modifier on
-    // `action:"delete"` it had to stay below the gate or it would have been a way to skip
-    // confirming a real deletion — which meant an operator had to confirm the deletion in order to
-    // be shown what it would cost. As its own action there is nothing to skip, because there is no
-    // path from here to the removal below. When the delete would refuse, the preview gives that
-    // refusal and nothing that describes a deletion.
-    if (isPreviewRequest(args)) {
-      const source = promptDeleteSource(this.context.dependencies, this.fileOperations);
-      const forecast = unnamedDeletionForecast(source, id, true);
-      const refusal = this.fileOperations.promptDeletionRefusal(id);
-      if (refusal !== null) {
-        const refused = previewRefusal(this.blockedUpdate(refusal), 'removed');
-        return leadWith(refused, forecast);
-      }
-      const warning = describePromptDependents(dependents, 'would');
-      const blastRadius = warning === '' ? '' : `\n${warning}\n`;
-      const preview: ToolResponse = {
-        content: [
-          {
-            type: 'text' as const,
-            text:
-              `🔍 **Preview** — deletion of prompt '${id}' (${promptToDelete.name})\n\n` +
-              `Nothing was removed.\n${blastRadius}\n` +
-              `📜 Would also purge its \`version_history\` rows — a preview purges nothing\n\n` +
-              `⚠️ Deletion cannot be undone — rollback cannot restore a deleted prompt.\n\n` +
-              `💡 Re-send as \`action:"delete"\` with \`confirm: true\` to apply it.`,
-          },
-        ],
-        isError: false,
-      };
-      return leadWith(preview, forecast);
-    }
-
-    if (confirm !== true) {
-      const warning = describePromptDependents(dependents, 'would');
-      const blastRadius = warning === '' ? '' : `\n\n${warning}`;
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text:
-              `⚠️ Deletion requires confirmation.\n\n` +
-              `To delete prompt '${id}', set confirm: true.\n` +
-              `This cannot be undone — rollback cannot restore a deleted prompt.${blastRadius}`,
-          },
-        ],
-        isError: true,
-      };
-    }
-
-    let response = `🗑️ **Deleting Prompt**: ${promptToDelete.name} (${id})\n\n`;
-
-    if (dependents.length > 0) {
-      response += `${describePromptDependents(dependents, 'done')}\n\n`;
-    }
-
-    const result = await this.fileOperations.deletePromptImplementation(args.id);
-    response += `${result.message}\n\n`;
-
-    // AFTER the removal, and only once it has returned. The other order destroys the rollback
-    // history of a prompt still on disk when the removal fails, which is unrecoverable; this
-    // order's failure mode is rows left behind, which is the state before this was wired.
-    // Subtree-aware in the service, so a chain takes its steps' history (`chain/step`) with it.
-    const purge = await purgeHistoryOnDelete(
-      this.context.versionHistoryService,
-      'prompt',
-      id,
-      'files removed'
-    );
-    if (purge.failure !== undefined) throw new PromptError(purge.failure);
-    response += `📜 Version history purged: ${purge.removed} row(s)\n\n`;
-    response += `✅ **Prompt successfully removed from system**\n`;
-
-    await this.handleSystemRefresh(args.full_restart, `Prompt deleted: ${args.id}`);
-
-    return {
-      content: [{ type: 'text' as const, text: response }],
-      isError: false,
-    };
+  /** `delete`: the one copy the call acts on (`prompt-delete-at-location.ts`). */
+  async deletePrompt(args: PromptResourceInput): Promise<ToolResponse> {
+    return new PromptDeleteAtLocationProcessor(this.context).deletePrompt(args);
   }
 
   /** One shape for every pre-write refusal on the update path: error response, nothing written. */
@@ -1223,19 +1115,7 @@ export class PromptLifecycleProcessor {
     return history?.current_version ?? 0;
   }
 
-  private async handleSystemRefresh(fullRestart: boolean = false, reason: string): Promise<void> {
-    if (fullRestart) {
-      setTimeout(() => this.context.dependencies.onRestart(reason), 1000);
-    } else {
-      await this.context.dependencies.onRefresh();
-    }
-  }
-
   private getConvertedPrompts(): ConvertedPrompt[] {
     return this.context.getData().convertedPrompts;
-  }
-
-  private getPromptsData(): PromptData[] {
-    return this.context.getData().promptsData;
   }
 }

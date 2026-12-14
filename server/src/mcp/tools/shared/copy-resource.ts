@@ -43,7 +43,7 @@ import { chooseWriteLocation, describeForecast } from '#shared/utils/resource-wr
 
 /**
  * One type's location source, plus where its entry for an id sits under a root: what a copy reads
- * and writes, and what a delete that names a location removes (`delete-at-location.ts`).
+ * and writes, and what a delete removes (`delete-at-location.ts`).
  */
 export interface LocatedSource extends WriteLocationSource {
   resourceType: FileBackedResourceType;

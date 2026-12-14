@@ -1,14 +1,19 @@
-// @lifecycle canonical - Removes the copy of a prompt that the location a delete call names holds.
+// @lifecycle canonical - Removes the one copy of a prompt a delete call acts on.
 /**
- * Prompt delete at a location: `resource_manager(resource_type:"prompt", action:"delete", id,
- * location)`. Thin over `shared/delete-at-location.ts`, which decides and removes the one entry
- * `FileOperations.locatePrompt` finds under the named root (the prompt's folder, or its one file).
- * This adds what is the prompt type's own: the reload an unnamed delete makes, and its warning that
- * names the chains a removal of the last serving copy breaks, which the refusal of an unconfirmed
- * call carries too: that reply is where the caller decides. A nested chain step's qualified id
- * (`chain/step`) removes that step's folder alone, as an unnamed delete does. The category folder the
- * entry sat in is left as it is, even when the entry was its last prompt: it may hold the
- * category's declaration, which is another resource.
+ * Prompt delete: `resource_manager(resource_type:"prompt", action:"delete", id, location?)`. Thin
+ * over `shared/delete-at-location.ts`, which decides and removes the one entry
+ * `FileOperations.locatePrompt` finds under the root (the prompt's folder, or its one file): the
+ * named location's, or the default write folder's when the call names none. This adds what is the
+ * prompt type's own: the reload, the reply's wording for a call that names no location, and the
+ * warning that names the chains a removal of the last serving copy breaks, which the refusal of an
+ * unconfirmed call carries too: that reply is where the caller decides. A nested chain step's
+ * qualified id (`chain/step`) removes that step's folder alone. The category folder the entry sat in
+ * is left as it is, even when the entry was its last prompt: it may hold the category's declaration,
+ * which is another resource.
+ *
+ * `confirm` is asked for here, not by the router, because this refusal can say which chains break.
+ * A deleted prompt has no undo: its version history goes with its last copy, and rollback finds no
+ * prompt to restore.
  */
 
 import { describePromptDependents, findPromptDependents } from './prompt-dependents.js';
@@ -31,6 +36,7 @@ import type {
   DeletePlan,
   DeleteRequest,
   DeleteSource,
+  UnnamedDeleteWording,
 } from '../../../shared/delete-at-location.js';
 import type { PromptResourceInput } from '../../core/types.js';
 import type { PromptResourceContext } from '../core/context.js';
@@ -38,14 +44,20 @@ import type { PromptResourceContext } from '../core/context.js';
 export class PromptDeleteAtLocationProcessor {
   constructor(private readonly context: PromptResourceContext) {}
 
-  /** Delete the copy of prompt `args.id` held at `args.location`, and nothing else; a preview removes nothing. */
-  async deletePrompt(args: PromptResourceInput & { location: string }): Promise<ToolResponse> {
+  /** Delete the one copy of prompt `args.id` the call acts on, and nothing else; a preview removes nothing. */
+  async deletePrompt(args: PromptResourceInput): Promise<ToolResponse> {
     validateRequiredFields(args, ['id']);
     const id = String(args.id);
     const { dependencies, fileOperations } = this.context;
     const preview = isPreviewRequest(args);
     const source = (): DeleteSource => promptDeleteSource(dependencies, fileOperations);
-    const request = { id, location: args.location, confirm: args.confirm, preview };
+    const request: DeleteRequest = {
+      id,
+      location: args.location,
+      confirm: args.confirm,
+      preview,
+      unnamed: this.unnamedWording(id),
+    };
     const planned = planDeleteAtLocation(source(), request);
     if (!planned.ok) {
       const unconfirmed = !preview && args.confirm !== true;
@@ -78,6 +90,21 @@ export class PromptDeleteAtLocationProcessor {
       history.line,
       `🔄 Prompt data reloaded`,
     ]);
+  }
+
+  /** The reply's wording for a delete that names no location; the name is read while the prompt is loaded. */
+  private unnamedWording(id: string): UnnamedDeleteWording {
+    const loaded = this.context.getData().promptsData.find((prompt) => prompt.id === id);
+    return {
+      deleted: `🗑️ **Deleting Prompt**: ${loaded?.name ?? id} (${id})`,
+      failed: `❌ Failed to delete prompt '${id}'`,
+      notFound: () => `❌ Prompt not found: ${id}. Nothing was removed.`,
+      title: loaded === undefined ? '' : ` (${loaded.name})`,
+      unconfirmed:
+        `⚠️ Deletion requires confirmation.\n\n` +
+        `To delete prompt '${id}', set confirm: true.\n` +
+        `This cannot be undone — rollback cannot restore a deleted prompt.`,
+    };
   }
 
   /**

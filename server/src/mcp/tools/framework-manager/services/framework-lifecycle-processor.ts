@@ -1,22 +1,18 @@
 // @lifecycle canonical - Framework lifecycle operations: create, update, delete, reload, switch.
 
-import { existsSync } from 'node:fs';
-import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { copyFrameworkToLocation } from './framework-copy-at-location.js';
-import { deleteFrameworkAtLocation, frameworkProtection } from './framework-delete-at-location.js';
+import { deleteFrameworkAtLocation } from './framework-delete-at-location.js';
 import { reregisterFramework } from './framework-reregistration.js';
 import { frameworkSnapshotContract } from './framework-snapshot-contract.js';
 import {
   describeRegistration,
-  frameworkDeleteSource,
   frameworkUpdateBase,
   repairRowDescription,
   resolveFrameworkWriteLocation,
 } from './framework-write-location.js';
-import { leadWith, leadWithForecast, versionRowDescription } from '../../shared/call-location.js';
-import { unnamedDeletionForecast } from '../../shared/delete-at-location.js';
+import { leadWithForecast, versionRowDescription } from '../../shared/call-location.js';
 import { isPreviewRequest } from '../../shared/preview-action.js';
 import { formatRepairServingLine } from '../../shared/quarantine-report.js';
 import { withSavedLine, withWriteOutcome } from '../../shared/saved-line.js';
@@ -29,9 +25,7 @@ import type { FrameworkFileResult } from './framework-file-writer.js';
 import type { FrameworkResourceContext } from '../core/context.js';
 import type { FrameworkManagerInput, FrameworkCreationData } from '../core/types.js';
 
-import { purgeHistoryOnDelete } from '#modules/versioning/delete-purge.js';
 import { describeVersionRecord, projectWriteModel } from '#modules/versioning/index.js';
-import { resolveContainedPath } from '#shared/utils/path-containment.js';
 import { currentRequestStateScope } from '#shared/utils/request-state-scope.js';
 import { preferredRepairTarget } from '#shared/utils/resource-quarantine.js';
 import { repairLead } from '#shared/utils/resource-write-location.js';
@@ -538,44 +532,6 @@ export class FrameworkLifecycleProcessor {
     );
   }
 
-  /**
-   * The refusal for a delete of an id that has no directory at the writable root.
-   *
-   * Extracted from `handleDelete` because it owns a decision — WHICH of two refusals the operator
-   * gets, and the wording that sends them to the right remedy — rather than naming a step, and it
-   * is the one region of that handler that nests three deep. The handler keeps the guard.
-   */
-  private missingFrameworkRefusal(id: string, frameworksDir: string): ToolResponse {
-    // P1.3 — a framework served from the bundled tree is loaded and selectable; refusing it as
-    // "directory not found" described a path that was never meant to exist.
-    //
-    // This branch does NOT carry the shipped frameworks, and a comment here said it did until
-    // 2026-09-07. It could not: the whole branch is unreachable while `frameworkDir` exists,
-    // which it does at the configured root for every shipped id, and its inner test additionally
-    // requires the bundled root to DIFFER from the resources root — equal in a default install.
-    // A claim of coverage from a branch that cannot execute is the shape that hid this defect,
-    // so what remains here is only the case it can serve: an operator whose resources root is
-    // separate from the bundle naming something that exists only in the bundle.
-    const bundledRoot = this.ctx.configManager.getBundledResourceDirectory('frameworks');
-    if (bundledRoot !== undefined && path.resolve(bundledRoot) !== path.resolve(frameworksDir)) {
-      const bundledDir = resolveContainedPath(bundledRoot, id.toLowerCase());
-      if (existsSync(bundledDir)) {
-        return this.error(
-          `'${id}' ships with the server and is served from the bundled resources tree ` +
-            `(${bundledDir}), which is read-only — deleting it is not possible. ` +
-            `Your resources root is ${frameworksDir}. Update it instead: the update copies it ` +
-            // "over the bundled one", not bare "takes precedence" — this branch compares the
-            // writable root to the bundled tree only, and the writable root is no longer the top
-            // of the order. An operator with a workspace overlay reading the unqualified clause
-            // would be told their copy wins a contest it can lose. The gate twin already says it
-            // this way; the prompt twin (`prompt/operations/file-operations.ts`) does not.
-            `into your own root first and your copy takes precedence over the bundled one.`
-        );
-      }
-    }
-    return this.error(`Framework '${id}' not found. Nothing was removed.`);
-  }
-
   /** `copy`: a copy of the framework in the location the call names (`framework-copy-at-location.ts`). */
   async handleCopy(args: FrameworkManagerInput): Promise<ToolResponse> {
     const { id } = args;
@@ -593,111 +549,13 @@ export class FrameworkLifecycleProcessor {
     );
   }
 
+  /** `delete`: the one copy the call acts on (`framework-delete-at-location.ts`). */
   async handleDelete(args: FrameworkManagerInput): Promise<ToolResponse> {
     const { id } = args;
-
     if (id === undefined || id === '') {
       return this.error('Framework ID is required for delete action');
     }
-
-    // A named delete first: it removes one location's copy, and refuses a shipped or default
-    // framework only when that copy is the last one serving it (`framework-delete-at-location.ts`).
-    if (args.location !== undefined) {
-      return deleteFrameworkAtLocation(this.ctx, { ...args, id, location: args.location });
-    }
-
-    // Deliberately NOT gated on registry membership. Delete removes a directory, so the directory
-    // is the authority — and the `existsSync` check below is exactly that. A registry check here
-    // refused to delete a framework that exists on disk but was never registered, which is
-    // precisely the state a failed re-registration produces: the tool could not clean up what it
-    // had just written, and the directory had to be removed by hand. The `removeFramework` call
-    // further down already tolerates a framework the registry does not know, and logs when that
-    // happens. Same removal, same reasoning, as the gate side in `b7102dd9`.
-
-    // Resolve through the SAME root a framework write resolves through.
-    //
-    // This built `join(getServerRoot(), 'resources', 'frameworks', id)` — hardcoding the package
-    // tree and consulting neither the config nor the environment, which is the defect D8 Arc 1
-    // fixed for framework creates (`9e229e1e`) and missed here. With a personal library
-    // configured, deleting a framework you had just created there looked in the package tree and
-    // reported it missing.
-    const frameworksDir = this.ctx.configManager.getFrameworksDirectory();
-    const frameworkDir = resolveContainedPath(frameworksDir, id.toLowerCase());
-
-    // Placed AFTER path resolution, not before, so a refusal can say where the thing it is
-    // protecting actually lives, and before the preview, so a preview reports the same refusal.
-    const refusal = this.protectedDeletionRefusal(id, frameworkDir);
-    if (refusal !== undefined) {
-      return refusal;
-    }
-
-    if (!existsSync(frameworkDir)) {
-      return this.missingFrameworkRefusal(id, frameworksDir);
-    }
-
-    // A preview reports what would be removed and returns before anything is. Deletion is the one
-    // destructive action rollback cannot undo — there is no version row for a framework that no
-    // longer exists.
-    if (isPreviewRequest(args)) {
-      const preview = this.success(
-        `🔍 **Preview** — deletion of framework '${id}'\n\n` +
-          `Nothing was removed.\n\n` +
-          `📁 Would remove the directory: ${frameworkDir}\n` +
-          `📜 Would also purge its \`version_history\` rows — a preview purges nothing\n` +
-          `⚠️ Deletion cannot be undone — rollback cannot restore a deleted framework.\n\n` +
-          `💡 Re-send as \`action:"delete"\` with \`confirm: true\` to apply it.`
-      );
-      const source = frameworkDeleteSource(
-        this.ctx.configManager,
-        this.ctx.frameworkManager.getQuarantine()
-      );
-      return leadWith(preview, unnamedDeletionForecast(source, id, false));
-    }
-
-    // Remove framework directory
-    try {
-      await fs.rm(frameworkDir, { recursive: true });
-    } catch (error) {
-      return this.error(
-        `Failed to delete framework directory: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
-    }
-
-    // AFTER the removal, and only if it succeeded. The other order destroys the rollback history
-    // of a resource that is still on disk when the `fs.rm` fails, which is unrecoverable; this
-    // order's failure mode is rows left behind, which is the state before this was wired.
-    const purge = await purgeHistoryOnDelete(
-      this.ctx.versionHistoryService,
-      'framework',
-      id,
-      `directory removed: ${frameworkDir}`
-    );
-    if (purge.failure !== undefined) return this.error(purge.failure);
-
-    // Unregister framework from in-memory registry, moving a selection that named it to the
-    // configured default. Throws when that move fails to persist.
-    const unregistered = await this.ctx.frameworkManager.removeFramework(id);
-    if (!unregistered) {
-      this.ctx.logger.warn(`Framework '${id}' was not found in registry during deletion`);
-    }
-
-    // Trigger refresh for any dependent systems
-    await this.ctx.onRefresh?.();
-
-    // Reports which of the two removals actually happened rather than asserting both. A framework
-    // that was on disk but never registered is now deletable (see the guard note above), and
-    // saying the registry was updated in that case would repeat the false claim this change
-    // removes elsewhere in this file.
-    return this.success(
-      `✅ Framework '${id}' deleted successfully\n\n` +
-        `📁 Directory removed: ${frameworkDir}\n\n` +
-        `📜 Version history purged: ${purge.removed} row(s)\n\n` +
-        (unregistered
-          ? `🔄 Framework unregistered from the registry`
-          : `ℹ️ It was not in the framework registry, so only the files were removed`)
-    );
+    return deleteFrameworkAtLocation(this.ctx, { ...args, id });
   }
 
   async handleReload(args: FrameworkManagerInput): Promise<ToolResponse> {
@@ -874,49 +732,6 @@ export class FrameworkLifecycleProcessor {
       registry: registryExists,
       frameworkMap: frameworkExists,
     };
-  }
-
-  /**
-   * The refusal for deleting a framework that must not be removed, or `undefined` when the delete
-   * may proceed. Checked before anything is removed.
-   *
-   * A framework that ships with the package. This asked a hardcoded four-id literal until
-   * 2026-09-07 while eight shipped (six ship since 2026-10-28), so `focus`, `liquescent`, `radiant` and `verify` fell through to
-   * `fs.rm` and were deleted FROM THE BUNDLED TREE in a default install. The bundled-tree check in
-   * `handleDelete` could not cover them, because it sits inside `if (!existsSync(frameworkDir))`
-   * and those directories exist at the configured root. The owner of framework validity answers
-   * this — project CLAUDE.md's Domain Ownership Matrix says never hardcode a framework list. P1.3
-   * ruled that a refusal states the reason that is true and names the location, and an e2e case
-   * asserts it.
-   *
-   * The configured default framework. It is where the active framework goes when its own framework
-   * is removed, so without it that selection has nothing to resolve to. Ids are compared
-   * case-insensitively, as the framework state store compares them.
-   */
-  private protectedDeletionRefusal(id: string, frameworkDir: string): ToolResponse | undefined {
-    const protection = frameworkProtection(this.ctx, id);
-    if (protection === 'shipped') {
-      return this.error(
-        `Cannot delete framework '${id}': it ships with the server and is served from ` +
-          `${frameworkDir}, which is read-only for deletion. Only frameworks you created can be ` +
-          `deleted. Update it instead — the update copies it into your own resources root first ` +
-          // Qualified for the same reason as its sibling in `handleDelete`'s bundled branch, which
-          // was fixed while this one was missed: the comparison is against the SHIPPED copy, and
-          // the writable root is no longer the top of the order.
-          `and your copy takes precedence over the bundled one.`
-      );
-    }
-
-    if (protection === 'default') {
-      return this.error(
-        `Cannot delete framework '${id}': it is the configured default framework ` +
-          `(frameworks.defaultFramework), which the active framework falls back to when its ` +
-          `framework is removed. Point frameworks.defaultFramework at another framework first. ` +
-          `Nothing was removed.`
-      );
-    }
-
-    return undefined;
   }
 
   /**

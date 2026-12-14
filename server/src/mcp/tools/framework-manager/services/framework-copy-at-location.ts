@@ -5,7 +5,7 @@
  * folder `<root>/<lower-cased id>/` in one transaction with its version row. This adds what is the
  * framework type's own: its location source, the snapshot read from the copied framework's files,
  * and the registry following the disk afterwards (the copy that serves is re-registered, as after
- * a named delete).
+ * a delete).
  */
 
 import { followFrameworkRegistry } from './framework-delete-at-location.js';

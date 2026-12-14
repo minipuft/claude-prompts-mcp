@@ -65,6 +65,18 @@ describe('mutationHeadline', () => {
     });
   });
 
+  it('names the script tools an update removed, whether or not verification passed', () => {
+    const headline = (verification: typeof VERIFIED | typeof FAILED): string =>
+      mutationHeadline('Updated', 'N', 'i', verification, ['one', 'two']).split('\n')[0] ?? '';
+
+    expect(headline(VERIFIED)).toBe(
+      '✅ **Prompt Updated, script tools `one`, `two` removed**: N (i)'
+    );
+    expect(headline(FAILED)).toContain(
+      '❌ **Prompt Updated, script tools `one`, `two` removed, but'
+    );
+  });
+
   it('distinguishes create from update in both branches', () => {
     expect(mutationHeadline('Created', 'N', 'i', VERIFIED)).toContain('Prompt Created');
     expect(mutationHeadline('Updated', 'N', 'i', VERIFIED)).toContain('Prompt Updated');

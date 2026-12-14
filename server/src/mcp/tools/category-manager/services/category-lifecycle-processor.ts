@@ -1,6 +1,5 @@
 // @lifecycle canonical - Category CRUD operations: create, update, delete, reload.
 import { existsSync } from 'node:fs';
-import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { copyCategoryToLocation } from './category-copy-at-location.js';
@@ -9,12 +8,11 @@ import { CATEGORY_YAML_FILENAME } from './category-file-writer.js';
 import { categorySnapshotContract } from './category-snapshot-contract.js';
 import {
   carriedDeclarationKeys,
-  categoryDeleteSource,
+  describeMissingDeclaration,
   readDeclarationToEdit,
   resolveCategoryWriteLocation,
 } from './category-write-location.js';
-import { leadWith, leadWithForecast, versionRowDescription } from '../../shared/call-location.js';
-import { unnamedDeletionForecast } from '../../shared/delete-at-location.js';
+import { leadWithForecast, versionRowDescription } from '../../shared/call-location.js';
 import { isPreviewRequest } from '../../shared/preview-action.js';
 import { withSavedLine, withWriteOutcome } from '../../shared/saved-line.js';
 
@@ -23,7 +21,6 @@ import type { CategoryResourceContext } from '../core/context.js';
 import type { CategoryCreationData, CategoryManagerInput } from '../core/types.js';
 
 import { discoverYamlPromptsInCategory } from '#modules/prompts/category-maintenance.js';
-import { purgeHistoryOnDelete } from '#modules/versioning/delete-purge.js';
 import { describeVersionRecord, projectWriteModel } from '#modules/versioning/index.js';
 import { resolveContainedPath } from '#shared/utils/path-containment.js';
 
@@ -160,7 +157,7 @@ export class CategoryLifecycleProcessor {
     // The target's own declaration, or the served one it is re-created from when it holds none.
     const declared = await readDeclarationToEdit(location, located.yamlPath, id, this.ctx.logger);
     if (declared === undefined) {
-      return this.error(this.describeMissingDeclaration(id, located));
+      return this.error(describeMissingDeclaration(this.ctx.configManager, id, located.root));
     }
 
     const beforeState = categorySnapshotContract.project(id, declared);
@@ -277,98 +274,13 @@ export class CategoryLifecycleProcessor {
     );
   }
 
+  /** `delete`: the one copy the call acts on (`category-delete-at-location.ts`). */
   async handleDelete(args: CategoryManagerInput): Promise<ToolResponse> {
     const { id } = args;
-
     if (id === undefined || id.length === 0) {
       return this.error('Category ID is required for delete action');
     }
-    if (args.location !== undefined) {
-      return deleteCategoryAtLocation(this.ctx, { ...args, id, location: args.location });
-    }
-
-    const located = this.locate(id);
-    if (!located.ok) return this.error(located.error);
-
-    if (!existsSync(located.yamlPath)) {
-      return this.error(this.describeMissingDeclaration(id, located));
-    }
-
-    const promptsHeld = discoverYamlPromptsInCategory(located.categoryDir).length;
-
-    // A category delete removes the DECLARATION, never the prompts. That asymmetry with gate and
-    // framework delete — which remove their whole directory — is stated in the response rather
-    // than left to be discovered, because the directory is what an operator pictures when they
-    // type `delete`. Removing it would delete every prompt in the category, which no caller
-    // asking to delete a category's metadata has asked for.
-    if (isPreviewRequest(args)) {
-      const preview = this.success(
-        `🔍 **Preview** — deletion of category '${id}'\n\n` +
-          `Nothing was removed.\n\n` +
-          `📁 Would remove the declaration: ${located.yamlPath}\n` +
-          `📦 Would NOT remove the ${promptsHeld} prompt(s) in ${located.categoryDir}; ` +
-          `the category keeps serving them under a name and description derived from its ` +
-          `directory name\n` +
-          (promptsHeld === 0
-            ? `🗂️ The directory would then be empty and is removed with the declaration\n`
-            : '') +
-          `📜 Would also purge its \`version_history\` rows — a preview purges nothing\n` +
-          `⚠️ Deletion cannot be undone — rollback cannot restore a deleted category.\n\n` +
-          `💡 Re-send as \`action:"delete"\` with \`confirm: true\` to apply it.`
-      );
-      const source = categoryDeleteSource(this.ctx.configManager);
-      return leadWith(preview, unnamedDeletionForecast(source, id, true));
-    }
-
-    try {
-      await fs.rm(located.yamlPath);
-    } catch (error) {
-      return this.error(
-        `Failed to delete ${CATEGORY_YAML_FILENAME}: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
-    }
-
-    // An empty category directory still loads as a real, empty category, so leaving one behind
-    // would make `delete` report success while the category remained in every listing.
-    let directoryRemoved = false;
-    try {
-      if ((await fs.readdir(located.categoryDir)).length === 0) {
-        await fs.rmdir(located.categoryDir);
-        directoryRemoved = true;
-      }
-    } catch (_error) {
-      // Non-empty, already gone, or not removable. The declaration IS removed either way, and
-      // the response below reports which of the two happened rather than asserting both.
-    }
-
-    // AFTER the removal, and only if it succeeded. The other order destroys the rollback history
-    // of a declaration still on disk when the `fs.rm` fails, which is unrecoverable; this order's
-    // failure mode is rows left behind, which is the state before this was wired. The prompts the
-    // category holds are untouched here, exactly as their files are — this purges the history of
-    // the `category.yaml` declaration, which is this handler's resource.
-    const purge = await purgeHistoryOnDelete(
-      this.ctx.versionHistoryService,
-      'category',
-      id,
-      `declaration removed: ${located.yamlPath}`
-    );
-    if (purge.failure !== undefined) return this.error(purge.failure);
-
-    await this.ctx.onRefresh?.();
-
-    return this.success(
-      `✅ Category '${id}' declaration deleted\n\n` +
-        `📁 Removed: ${located.yamlPath}\n\n` +
-        `📜 Version history purged: ${purge.removed} row(s)\n\n` +
-        (directoryRemoved
-          ? `🗂️ The directory held no prompts and was removed with it\n\n`
-          : `📦 ${promptsHeld} prompt(s) in ${located.categoryDir} were NOT removed — the ` +
-            `category is still served, under a name and description derived from its directory ` +
-            `name\n\n`) +
-        `🔄 Prompt data reloaded`
-    );
+    return deleteCategoryAtLocation(this.ctx, { ...args, id });
   }
 
   async handleReload(args: CategoryManagerInput): Promise<ToolResponse> {
@@ -397,8 +309,7 @@ export class CategoryLifecycleProcessor {
    * Resolve a category id to its directory and declaration path, or refuse.
    *
    * The join is the containment check (`resolveContainedPath`), performed once here so every
-   * handler below — including the one that removes files — works from a path that cannot be
-   * outside the resources root.
+   * handler that writes works from a path that cannot be outside the resources root.
    */
   private locate(
     id: string,
@@ -417,44 +328,6 @@ export class CategoryLifecycleProcessor {
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
-  }
-
-  /**
-   * Why there is nothing here to update or delete — naming the state that is actually true.
-   *
-   * Three different states reach this message and a single "not found" would be false for two of
-   * them: the category may not exist at all, may exist as a directory of prompts that declares
-   * no metadata, or may be served from the bundled tree where nothing is writable. P1.3 fixed
-   * exactly this class of false refusal for prompts, gates and frameworks.
-   */
-  private describeMissingDeclaration(
-    id: string,
-    located: { root: string; categoryDir: string; yamlPath: string }
-  ): string {
-    if (existsSync(located.categoryDir)) {
-      const promptsHeld = discoverYamlPromptsInCategory(located.categoryDir).length;
-      return (
-        `Category '${id}' exists as a directory holding ${promptsHeld} prompt(s) but declares no ` +
-        `${CATEGORY_YAML_FILENAME}, so there is no metadata to change. Its name and description ` +
-        `are derived from the directory name at load. Use action:"create" to author the ` +
-        `declaration — it writes ${located.yamlPath} and touches no prompt.`
-      );
-    }
-
-    const bundledRoot = this.ctx.configManager.getBundledResourceDirectory('prompts');
-    if (bundledRoot !== undefined && path.resolve(bundledRoot) !== path.resolve(located.root)) {
-      const bundledCategoryDir = path.join(bundledRoot, id);
-      if (existsSync(bundledCategoryDir)) {
-        return (
-          `'${id}' ships with the server and is served from the bundled resources tree ` +
-          `(${bundledCategoryDir}), which is read-only. Your resources root is ${located.root}. ` +
-          `Use action:"create" there: your declaration is written to your own root and takes ` +
-          `precedence over the bundled one, and the bundled prompts keep loading underneath it.`
-        );
-      }
-    }
-
-    return `Category not found: '${id}'. Nothing was changed.`;
   }
 
   private success(text: string): ToolResponse {

@@ -409,7 +409,8 @@ describe('editing a bundled resource copies it up losslessly (P1.1–P1.3)', () 
       });
 
       expect(result.isError).toBe(false);
-      expect(result.text).toContain('still resolves');
+      expect(result.text).toContain('is now served from');
+      expect(result.text).toContain('the copy that ships with the server');
       expect(existsSync(path.join(wsPrompts, 'examples', 'create_framework'))).toBe(false);
     }, 60_000);
 
@@ -423,7 +424,8 @@ describe('editing a bundled resource copies it up losslessly (P1.1–P1.3)', () 
       });
 
       expect(result.isError).toBe(false);
-      expect(result.text).not.toContain('still resolves');
+      expect(result.text).not.toContain('is now served from');
+      expect(result.text).toContain('Nothing serves "probe_only" any more.');
     }, 60_000);
   });
 });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, jest, test } from '@jest/globals';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path, { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -87,6 +87,7 @@ function createProcessor() {
       return {
         message: 'written',
         affectedFiles: ['/test/prompts/general/review_code/prompt.yaml'],
+        deletedToolIds: [],
         savedPath: '/test/prompts/general/review_code/prompt.yaml',
         writtenFiles: ['/test/prompts/general/review_code/prompt.yaml'],
       };
@@ -240,6 +241,7 @@ describe('PromptLifecycleProcessor.updatePrompt gate_configuration handling', ()
         }
         return {
           message: 'written',
+          deletedToolIds: [],
           savedPath: `/test/prompts/${String(promptData['category'])}/${String(promptData['id'])}/prompt.yaml`,
           writtenFiles: [
             `/test/prompts/${String(promptData['category'])}/${String(promptData['id'])}/prompt.yaml`,
@@ -354,6 +356,7 @@ describe('PromptLifecycleProcessor preserved-field parameters (OQ-P7-8)', () => 
         }
         return {
           message: 'written',
+          deletedToolIds: [],
           savedPath: `/test/prompts/${String(promptData['category'])}/${String(promptData['id'])}/prompt.yaml`,
           writtenFiles: [
             `/test/prompts/${String(promptData['category'])}/${String(promptData['id'])}/prompt.yaml`,
@@ -556,6 +559,7 @@ describe('PromptLifecycleProcessor.updatePrompt version-save failure', () => {
         }
         return {
           message: 'written',
+          deletedToolIds: [],
           savedPath: `/test/prompts/${String(promptData['category'])}/${String(promptData['id'])}/prompt.yaml`,
           writtenFiles: [
             `/test/prompts/${String(promptData['category'])}/${String(promptData['id'])}/prompt.yaml`,
@@ -643,6 +647,7 @@ describe('PromptLifecycleProcessor.updatePrompt version-save failure', () => {
         }
         return {
           message: 'written',
+          deletedToolIds: [],
           savedPath: `/test/prompts/${String(promptData['category'])}/${String(promptData['id'])}/prompt.yaml`,
           writtenFiles: [
             `/test/prompts/${String(promptData['category'])}/${String(promptData['id'])}/prompt.yaml`,
@@ -768,6 +773,9 @@ describe('PromptLifecycleProcessor.createPrompt rejects update-only verbs (OQ-P7
  */
 describe('deletePrompt confirmation (HANDLER_OWNED_CONFIRMATION)', () => {
   const TARGET = 'shared_step';
+  let promptsDir: string;
+
+  afterEach(() => rmSync(promptsDir, { recursive: true, force: true }));
 
   /**
    * `deletePrompt` reads `promptsData` (existence) and `convertedPrompts` (dependencies) — two
@@ -776,13 +784,18 @@ describe('deletePrompt confirmation (HANDLER_OWNED_CONFIRMATION)', () => {
    */
   function createDeleteProcessor() {
     const logger = createLogger();
+    promptsDir = mkdtempSync(join(tmpdir(), 'cpm-delete-confirm-'));
+    const entry = join(promptsDir, 'general', TARGET);
+    mkdirSync(entry, { recursive: true });
     const context = {
       dependencies: {
         logger,
         onRefresh: jest.fn(async () => {}),
         onRestart: jest.fn(async () => {}),
+        configManager: createTestConfigManager(promptsDir),
       },
-      fileOperations: { deletePrompt: jest.fn(async () => ({ message: 'deleted' })) },
+      fileOperations: { holdsPrompt: () => true, locatePrompt: () => entry },
+      versionHistoryService: { deleteHistory: jest.fn(async () => 0) },
       getData: () => ({
         promptsData: [{ id: TARGET, name: 'Shared Step', category: 'general' }],
         convertedPrompts: [
@@ -803,11 +816,11 @@ describe('deletePrompt confirmation (HANDLER_OWNED_CONFIRMATION)', () => {
       }),
     } as unknown as PromptResourceContext;
 
-    return new PromptLifecycleProcessor(context);
+    return { processor: new PromptLifecycleProcessor(context), entry };
   }
 
   test('refuses without confirm, and names what the deletion would break', async () => {
-    const processor = createDeleteProcessor();
+    const { processor } = createDeleteProcessor();
 
     const response = await processor.deletePrompt({ id: TARGET } as never);
 
@@ -825,16 +838,16 @@ describe('deletePrompt confirmation (HANDLER_OWNED_CONFIRMATION)', () => {
     expect(text).not.toContain('Unrelated Chain');
   });
 
-  test('refuses before touching the filesystem', async () => {
-    const processor = createDeleteProcessor();
-    const context = (
-      processor as unknown as { context: { fileOperations: { deletePrompt: jest.Mock } } }
-    ).context;
+  test('refuses before touching the filesystem, and the same call with confirm removes the folder', async () => {
+    const { processor, entry } = createDeleteProcessor();
 
     await processor.deletePrompt({ id: TARGET } as never);
+    expect(existsSync(entry)).toBe(true);
 
-    // A refusal that still deleted would satisfy every assertion above.
-    expect(context.fileOperations.deletePrompt).not.toHaveBeenCalled();
+    // The control: the folder a refusal leaves is the one a confirmed delete removes.
+    const confirmed = await processor.deletePrompt({ id: TARGET, confirm: true } as never);
+    expect(confirmed.isError).toBe(false);
+    expect(existsSync(entry)).toBe(false);
   });
 });
 
@@ -928,6 +941,7 @@ describe('PromptLifecycleProcessor.updatePrompt repair outcome (P4.39)', () => {
         updatePromptImplementation: jest.fn(async () => ({
           message: 'written',
           affectedFiles: [`${PRIMARY}/probecat/broken_prompt/prompt.yaml`],
+          deletedToolIds: [],
           savedPath: `${PRIMARY}/probecat/broken_prompt/prompt.yaml`,
           writtenFiles: [`${PRIMARY}/probecat/broken_prompt/prompt.yaml`],
         })),

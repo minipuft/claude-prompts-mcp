@@ -19,7 +19,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -105,8 +105,6 @@ interface Rig {
   plantRefused?: (root: string, id: string) => Promise<void>;
   /** The whole text of an unnamed delete's preview of the copy planted as `marker` under `root`. */
   unnamedPreview: (root: string, marker: string) => string;
-  /** Whether a real unnamed delete loads the copy that then ranks first, or only unregisters the id. */
-  unnamedLoadsNext: boolean;
   /** Whether a real delete or copy writes a change-log row (one of a framework or category writes none). */
   logsChanges: boolean;
   start: (env: Env) => Promise<Handler>;
@@ -140,7 +138,6 @@ const promptRig: Rig = {
     `🔍 **Preview** — deletion of prompt '${ID}' (${marker} Prompt)\n\n` +
     `Nothing was removed.\n\n${PURGES}\n` +
     `⚠️ Deletion cannot be undone — rollback cannot restore a deleted prompt.\n\n${RESEND}`,
-  unnamedLoadsNext: true,
   logsChanges: true,
   start: async ({ configManager, db }) => {
     const handler = createPromptResourceHandler(
@@ -193,7 +190,6 @@ const gateRig: Rig = {
     `🔍 **Preview** — deletion of gate '${ID}'\n\nNothing was removed.\n\n` +
     `📁 Would remove the directory: ${path.join(root, ID)}\n${PURGES}` +
     `⚠️ Deletion cannot be undone — rollback cannot restore a deleted gate.\n\n${RESEND}`,
-  unnamedLoadsNext: false,
   logsChanges: true,
   start: async ({ configManager, resolver, db }) => {
     const roots = resolveResourceRoots(resolver, 'gates', resolver.getGatesPath());
@@ -246,7 +242,6 @@ const frameworkRig: Rig = {
     `🔍 **Preview** — deletion of framework '${ID}'\n\nNothing was removed.\n\n` +
     `📁 Would remove the directory: ${path.join(root, ID)}\n${PURGES}` +
     `⚠️ Deletion cannot be undone — rollback cannot restore a deleted framework.\n\n${RESEND}`,
-  unnamedLoadsNext: false,
   logsChanges: false,
   start: async ({ configManager, resolver, db }) => {
     const roots = resolveResourceRoots(resolver, 'frameworks', resolver.getFrameworksPath());
@@ -285,7 +280,6 @@ const categoryRig: Rig = {
     `them under a name and description derived from its directory name\n` +
     `🗂️ The directory would then be empty and is removed with the declaration\n${PURGES}` +
     `⚠️ Deletion cannot be undone — rollback cannot restore a deleted category.\n\n${RESEND}`,
-  unnamedLoadsNext: true,
   logsChanges: false,
   start: async ({ configManager, resolver, db }) => {
     const handler = new CategoryToolHandler({
@@ -630,36 +624,91 @@ describe.each(RIGS)('a $type preview', (rig) => {
       expect(textOf(previewed)).toBe(rig.unnamedPreview(projectRoot(), 'PROJECT'));
     });
 
-    it('gains one leading line naming the copy it would remove and the one that would serve', async () => {
+    it('says which copy would go and which would serve, as the real delete then does', async () => {
       await rig.plant(projectRoot(), ID, 'PROJECT');
       await rig.plant(profileRoot(), ID, 'PROFILE');
       await start();
       await seedHistory();
 
-      const { previewed } = await previewThenRun(
+      const named = textOf(await preview('delete', { location: 'project' }));
+      const { previewed, real } = await previewThenRun(
         'delete',
         {},
-        { history: true, changes: rig.logsChanges }
+        { history: false, changes: rig.logsChanges }
       );
 
-      const reload = rig.unnamedLoadsNext
-        ? ''
-        : ` A delete that names no location only unregisters "${ID}": re-send ` +
-          `\`action:"reload"\` afterwards to load that copy.`;
-      expect(textOf(previewed)).toBe(
-        `Would remove the copy of "${ID}" at ${rig.entry(projectRoot(), ID)}. "${ID}" would then ` +
-          `be served from ${profileRoot()}.${reload}\n\n${rig.unnamedPreview(projectRoot(), 'PROJECT')}`
+      const entry = rig.entry(projectRoot(), ID);
+      expect(firstLine(previewed)).toBe(
+        `Would remove the copy of "${ID}" at ${entry}. "${ID}" would then be served from ` +
+          `${profileRoot()}.`
       );
-      // What the line forecasts is what happens: the id is gone until the reload it names, or not.
-      const afterDelete = await call({ action: 'inspect' });
-      expect(afterDelete.isError).toBe(!rig.unnamedLoadsNext);
-      if (!rig.unnamedLoadsNext) {
-        expect((await call({ action: 'reload' })).isError).toBe(false);
+      expect(firstLine(real)).toBe(
+        `Removed the copy of "${ID}" at ${entry}. "${ID}" is now served from ${profileRoot()}.`
+      );
+      expect(textOf(previewed)).toContain(
+        `📜 Would keep its version history: another location still has a copy of "${ID}"`
+      );
+      expect(textOf(real)).toContain('📜 Version history kept');
+      // The preview of the same delete with its location named differs only in what to re-send.
+      expect(textOf(previewed)).toBe(named.replace('`location:"project"` and ', ''));
+      expect(named).toContain('`location:"project"` and ');
+      // What it forecasts is what happens, in this process and with no reload.
+      const inspected = await call({ action: 'inspect' });
+      expect(inspected.isError).toBe(false);
+      expect(textOf(inspected)).toContain('PROFILE');
+    });
+
+    it.each([
+      ['profile and the package', ['profile', 'bundled']],
+      ['the profile alone', ['profile']],
+      ['the package alone', ['bundled']],
+    ] as const)(
+      'gives the real refusal of an id held by %s, naming the copy that serves',
+      async (_case, holders) => {
+        const rootOf = { profile: profileRoot, bundled: bundledRoot };
+        for (const holder of holders) await rig.plant(rootOf[holder](), ID, holder);
+        if (rig.type === 'prompt') await plantChain(projectRoot());
+        await start();
+
+        const { previewed, real } = await refusedAlike('delete', {});
+
+        expect(real).toContain(
+          holders[0] === 'bundled'
+            ? `is served from the bundled resources tree (${rig.entry(bundledRoot(), ID)}), ` +
+                `which is read-only`
+            : `"${ID}" is served from ${profileRoot()}.`
+        );
+        expect(previewed).toBe(
+          `${real}\n\nThis is a preview: the real call would be refused the same way, so nothing ` +
+            `would be removed.`
+        );
       }
-      const inspected = (await call({ action: 'inspect' })).structuredContent as {
-        locations: Array<{ path: string; holdsResource: boolean }>;
-      };
-      expect(inspected.locations.find((view) => view.holdsResource)?.path).toBe(profileRoot());
+    );
+
+    const UNCONFIRMED =
+      rig.type === 'prompt'
+        ? `⚠️ Deletion requires confirmation.\n\nTo delete prompt '${ID}', set confirm: true.\n` +
+          `This cannot be undone — rollback cannot restore a deleted prompt.`
+        : `❌ ⚠️ 'delete' is destructive and requires confirmation.\n\nTo delete ${rig.type} ` +
+          `'${ID}', re-send the same call with confirm: true.\n\nDeletion cannot be undone — ` +
+          `rollback cannot restore a deleted ${rig.type}.`;
+
+    it.each([
+      ['one location holds', ['project']],
+      ['two locations hold', ['project', 'profile']],
+      ['only another location holds', ['profile']],
+    ] as const)('needs confirm: true for an id %s, and its preview does not', async (_c, held) => {
+      const rootOf = { project: projectRoot, profile: profileRoot };
+      for (const holder of held) await rig.plant(rootOf[holder](), ID, holder);
+      await start();
+      const before = await measure();
+
+      const unconfirmed = await call({ action: 'delete' });
+
+      expect(unconfirmed.isError).toBe(true);
+      expect(textOf(unconfirmed)).toBe(UNCONFIRMED);
+      expect(await measure()).toEqual(before);
+      expect(textOf(await preview('delete'))).not.toContain('confirmation');
     });
   });
 
@@ -795,33 +844,6 @@ describe.each(RIGS)('a $type preview', (rig) => {
       );
     });
 
-    it.each([
-      ['profile and the package', ['profile', 'bundled']],
-      ['the profile alone', ['profile']],
-      ['the package alone', ['bundled']],
-    ] as const)(
-      'gives the real refusal of an unnamed delete held by %s, and describes no deletion',
-      async (_case, holders) => {
-        const rootOf = { profile: profileRoot, bundled: bundledRoot };
-        for (const holder of holders) await rig.plant(rootOf[holder](), ID, holder);
-        await plantChain(projectRoot());
-        await start();
-
-        const { previewed, real } = await refusedAlike('delete', {});
-
-        const refusal = real.replace('Unexpected error: ', '');
-        expect(refusal).toContain(
-          holders[holders.length - 1] === 'bundled' ? 'read-only' : `not found: ${ID}`
-        );
-        expect(previewed).toBe(
-          `A delete that names no location acts on ${projectRoot()}, which holds no copy of ` +
-            `"${ID}", so it would be refused and remove nothing. "${ID}" would still be served ` +
-            `from ${rootOf[holders[0]]()}.\n\n${refusal}\n\nThis is a preview: the real call would ` +
-            `be refused the same way, so nothing would be removed.`
-        );
-      }
-    );
-
     it('lists the chains a named delete of the last copy would break, as the unnamed one does', async () => {
       await rig.plant(projectRoot(), ID, 'PROJECT');
       await plantChain(projectRoot());
@@ -847,7 +869,8 @@ describe.each(RIGS)('a $type preview', (rig) => {
       }
     });
 
-    it('previews the removal of a script tool without confirm, which the real update still needs', async () => {
+    /** The prompt {@link ID} in the project, with a script tool `helper` it binds. */
+    async function plantPromptWithTool(): Promise<string> {
       await rig.plant(projectRoot(), ID, 'PROJECT');
       const folder = rig.entry(projectRoot(), ID);
       await writeFiles(folder, {
@@ -858,6 +881,38 @@ describe.each(RIGS)('a $type preview', (rig) => {
           'timeout: 30000\nenabled: true\n',
         'tools/helper/script.py': 'print("hi")\n',
       });
+      return folder;
+    }
+
+    it('says which script tool an update removed when that is all the update did', async () => {
+      const toolFolder = path.join(await plantPromptWithTool(), 'tools', 'helper');
+      await start();
+      await call({ action: 'update', description: 'a recorded description' });
+
+      const removal = { tool_operation: 'remove', tool_ids: ['helper'], confirm: true };
+      const removed = await call({ action: 'update', ...removal });
+      const again = await call({ action: 'update', ...removal });
+
+      expect(removed.isError).toBe(false);
+      expect(existsSync(toolFolder)).toBe(false);
+      expect(textOf(removed)).toContain(
+        `✅ **Prompt Updated, script tool \`helper\` removed**: PROJECT Prompt (${ID})`
+      );
+      expect(textOf(removed)).toContain(`Removed tool 'helper' and deleted ${toolFolder}`);
+      expect(textOf(removed)).toMatch(
+        /📜 Script tool `helper` removed; the prompt's own content is what version \d+ already holds, so the version history is unchanged/
+      );
+      expect(textOf(removed)).not.toContain('No change to record');
+
+      // Nothing is left to delete the second time, and the reply claims no removal.
+      expect(again.isError).toBe(false);
+      expect(textOf(again)).toContain(`⚠️ Tool 'helper' had no folder to delete at ${toolFolder}`);
+      expect(textOf(again)).toContain('No change to record');
+      expect(textOf(again)).not.toContain('script tool `helper` removed');
+    });
+
+    it('previews the removal of a script tool without confirm, which the real update still needs', async () => {
+      await plantPromptWithTool();
       await start();
       const removal = { tool_operation: 'remove', tool_ids: ['helper'] };
       const before = await measure();

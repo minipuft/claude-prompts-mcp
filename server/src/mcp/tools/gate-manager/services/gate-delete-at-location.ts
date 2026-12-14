@@ -1,10 +1,14 @@
-// @lifecycle canonical - Removes the copy of a gate that the location a delete call names holds.
+// @lifecycle canonical - Removes the one copy of a gate a delete call acts on.
 /**
- * Gate delete at a location: `resource_manager(resource_type:"gate", action:"delete", id,
- * location)`. Thin over `shared/delete-at-location.ts`, which decides and removes the one folder
- * `<root>/<id>/`. This adds what is the gate type's own: the registry follows the disk (the next
- * location's copy is loaded when one still holds the gate, else the gate is unregistered), the
- * refresh and the change-log entry an unnamed delete makes.
+ * Gate delete: `resource_manager(resource_type:"gate", action:"delete", id, location?)`. Thin over
+ * `shared/delete-at-location.ts`, which decides and removes the one folder `<root>/<id>/`: the named
+ * location's, or the default write folder's when the call names none. This adds what is the gate
+ * type's own: the registry follows the disk (the next location's copy is loaded when one still holds
+ * the gate, else the gate is unregistered), the refresh, the change-log entry, and the reply's
+ * wording for a call that names no location.
+ *
+ * Not gated on registry membership: the folder is the authority, so a gate that is on disk but was
+ * never registered can be cleaned up, and the reply says the registry did not know it.
  */
 
 import { gateDeleteSource } from './gate-write-location.js';
@@ -21,7 +25,11 @@ import { isPreviewRequest } from '../../shared/preview-action.js';
 import type { ToolResponse } from '#shared/types/index.js';
 import type { ResourceLocationView } from '#shared/utils/resource-write-location.js';
 import type { RegistryOutcome } from '../../shared/copy-at-location.js';
-import type { DeleteSource } from '../../shared/delete-at-location.js';
+import type {
+  DeletePlan,
+  DeleteSource,
+  UnnamedDeleteWording,
+} from '../../shared/delete-at-location.js';
 import type { GateResourceContext } from '../core/context.js';
 import type { GateManagerInput } from '../core/types.js';
 
@@ -49,10 +57,21 @@ export async function followGateRegistry(
   return { loaded: false, line };
 }
 
-/** Delete the copy of gate `args.id` held at `args.location`, and nothing else; a preview removes nothing. */
+/** The reply's wording for a gate delete that names no location. */
+function unnamedWording(id: string): UnnamedDeleteWording {
+  return {
+    deleted: `✅ Gate '${id}' deleted successfully`,
+    failed: `❌ Failed to delete gate directory`,
+    notFound: () => `❌ Gate not found: '${id}'. Nothing was removed.`,
+    wouldRemove: (plan: DeletePlan) =>
+      Promise.resolve([`📁 Would remove the directory: ${plan.entry}`]),
+  };
+}
+
+/** Delete the one copy of gate `args.id` the call acts on, and nothing else; a preview removes nothing. */
 export async function deleteGateAtLocation(
   ctx: GateResourceContext,
-  args: GateManagerInput & { id: string; location: string }
+  args: GateManagerInput & { id: string }
 ): Promise<ToolResponse> {
   const { id } = args;
   const preview = isPreviewRequest(args);
@@ -63,6 +82,7 @@ export async function deleteGateAtLocation(
     location: args.location,
     confirm: args.confirm,
     preview,
+    unnamed: unnamedWording(id),
   });
   if (!planned.ok) return planned.refusal;
   const { plan } = planned;

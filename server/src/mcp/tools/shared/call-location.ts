@@ -238,7 +238,7 @@ export function leadWithForecast(
 }
 
 /** `response` with `line` as its first line, or unchanged when that is null. */
-export function leadWith(response: ToolResponse, line: string | null): ToolResponse {
+function leadWith(response: ToolResponse, line: string | null): ToolResponse {
   if (line === null) return response;
   const [first, ...rest] = response.content;
   const lead = first === undefined ? line : `${line}\n\n${first.text}`;

@@ -75,7 +75,7 @@ function locateFramework(root: string, id: string): string | null {
   }
 }
 
-/** The framework type's location source for a delete that names a location. */
+/** The framework type's location source for a delete. */
 export function frameworkDeleteSource(
   configManager: ConfigManager,
   quarantine: QuarantineView

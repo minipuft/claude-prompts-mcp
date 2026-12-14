@@ -33,6 +33,7 @@ export {
   describeRollbackPreview,
   describeIncompleteSnapshot,
   describeVersionRecord,
+  describeUpdateRecord,
   describeRollbackRecord,
   describeCopyRecord,
 } from './snapshot-contract.js';

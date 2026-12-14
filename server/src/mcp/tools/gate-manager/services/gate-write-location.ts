@@ -69,7 +69,7 @@ function locateGate(root: string, id: string): string | null {
   }
 }
 
-/** The gate type's location source for a delete that names a location: its folder, its refused file. */
+/** The gate type's location source for a delete: its folder, its refused file. */
 export function gateDeleteSource(
   configManager: ConfigManager,
   quarantine: QuarantineView

@@ -1,13 +1,15 @@
-// @lifecycle canonical - Removes the copy of a framework that the location a delete call names holds.
+// @lifecycle canonical - Removes the one copy of a framework a delete call acts on.
 /**
- * Framework delete at a location: `resource_manager(resource_type:"framework", action:"delete",
- * id, location)`. Thin over `shared/delete-at-location.ts`, which decides and removes the one
- * folder `<root>/<lower-cased id>/`. This adds what is the framework type's own: the registry
- * follows the disk (the next location's copy is re-registered when one still holds the framework,
- * else it is removed and a selection naming it moves to the default), and the refresh an unnamed
- * delete makes. A shipped or default framework, which an unnamed delete refuses outright, is
- * refused here only when the named copy is the last one that serves it: removing a fork of it is
- * what a named delete exists for.
+ * Framework delete: `resource_manager(resource_type:"framework", action:"delete", id, location?)`.
+ * Thin over `shared/delete-at-location.ts`, which decides and removes the one folder
+ * `<root>/<lower-cased id>/`: the named location's, or the default write folder's when the call
+ * names none. This adds what is the framework type's own: the registry follows the disk (the next
+ * location's copy is re-registered when one still holds the framework, else it is removed and a
+ * selection naming it moves to the default), the refresh, and the reply's wording for a call that
+ * names no location.
+ *
+ * A shipped or default framework is refused only when the copy is the last one that serves it:
+ * removing a fork of it while another copy serves is an ordinary delete.
  */
 
 import { reregisterFramework } from './framework-reregistration.js';
@@ -16,6 +18,7 @@ import {
   deletionReply,
   locationViews,
   notDeleted,
+  deleteRefusal,
   planDeleteAtLocation,
   previewDeletion,
   runDeleteAtLocation,
@@ -27,7 +30,11 @@ import { isPreviewRequest } from '../../shared/preview-action.js';
 import type { ToolResponse } from '#shared/types/index.js';
 import type { ResourceLocationView } from '#shared/utils/resource-write-location.js';
 import type { RegistryOutcome } from '../../shared/copy-at-location.js';
-import type { DeletePlan, DeleteSource } from '../../shared/delete-at-location.js';
+import type {
+  DeletePlan,
+  DeleteSource,
+  UnnamedDeleteWording,
+} from '../../shared/delete-at-location.js';
 import type { FrameworkResourceContext } from '../core/context.js';
 import type { FrameworkManagerInput } from '../core/types.js';
 
@@ -35,10 +42,9 @@ import type { FrameworkManagerInput } from '../core/types.js';
  * Why a delete must not leave framework `id` unserved, or undefined when nothing protects it: it
  * ships with the package, or it is the configured default framework (where the active framework
  * goes when its own is removed). Ids compare case-insensitively, as the framework state store
- * compares them. An unnamed delete refuses a protected id outright; a named delete refuses it only
- * when no other location would serve it afterwards.
+ * compares them.
  */
-export function frameworkProtection(
+function frameworkProtection(
   ctx: Pick<FrameworkResourceContext, 'frameworkManager' | 'configManager'>,
   id: string
 ): 'shipped' | 'default' | undefined {
@@ -47,8 +53,22 @@ export function frameworkProtection(
   return id.toLowerCase() === configuredDefault.toLowerCase() ? 'default' : undefined;
 }
 
+/** {@link lastCopyRefusal} for a call that names no location. */
+function unnamedLastCopyRefusal(plan: DeletePlan, protection: 'shipped' | 'default'): ToolResponse {
+  const why =
+    protection === 'shipped'
+      ? `it ships with the server and is served from ${plan.entry}, which is read-only for ` +
+        `deletion: no other location holds a copy that would serve it afterwards. Only frameworks ` +
+        `you created can be deleted outright. To change how it behaves, update it instead.`
+      : `it is the configured default framework (frameworks.defaultFramework), which the active ` +
+        `framework falls back to when its framework is removed. Point ` +
+        `frameworks.defaultFramework at another framework first.`;
+  const text = `Error: Cannot delete framework '${plan.id}': ${why} Nothing was removed.`;
+  return { content: [{ type: 'text', text }], isError: true };
+}
+
 /**
- * The refusal of a named delete that would leave a protected framework served from nowhere, or
+ * The refusal of a delete that would leave a protected framework served from nowhere, or
  * null when another location still holds a copy that serves (that copy serves once this one goes).
  */
 function lastCopyRefusal(
@@ -63,6 +83,7 @@ function lastCopyRefusal(
     (view) => view.holdsResource && view.path !== plan.root
   );
   if (servedElsewhere) return null;
+  if (plan.unnamed !== null) return unnamedLastCopyRefusal(plan, protection);
   const what =
     protection === 'shipped'
       ? `it ships with the server`
@@ -97,10 +118,21 @@ export async function followFrameworkRegistry(
   return { loaded: false, line };
 }
 
-/** Delete the copy of framework `args.id` held at `args.location`, and nothing else; a preview removes nothing. */
+/** The reply's wording for a framework delete that names no location. */
+function unnamedWording(id: string): UnnamedDeleteWording {
+  return {
+    deleted: `✅ Framework '${id}' deleted successfully`,
+    failed: `Error: Failed to delete framework directory`,
+    notFound: () => `Error: Framework '${id}' not found. Nothing was removed.`,
+    wouldRemove: (plan: DeletePlan) =>
+      Promise.resolve([`📁 Would remove the directory: ${plan.entry}`]),
+  };
+}
+
+/** Delete the one copy of framework `args.id` the call acts on, and nothing else; a preview removes nothing. */
 export async function deleteFrameworkAtLocation(
   ctx: FrameworkResourceContext,
-  args: FrameworkManagerInput & { id: string; location: string }
+  args: FrameworkManagerInput & { id: string }
 ): Promise<ToolResponse> {
   const { id } = args;
   const preview = isPreviewRequest(args);
@@ -111,11 +143,12 @@ export async function deleteFrameworkAtLocation(
     location: args.location,
     confirm: args.confirm,
     preview,
+    unnamed: unnamedWording(id),
   });
   if (!planned.ok) return planned.refusal;
   const { plan } = planned;
   const lastCopy = lastCopyRefusal(ctx, source(), plan);
-  if (lastCopy !== null) return lastCopy;
+  if (lastCopy !== null) return deleteRefusal({ location: args.location, preview }, lastCopy);
   if (preview) return previewDeletion(source(), plan);
 
   const removed = await runDeleteAtLocation(plan, 'Framework');

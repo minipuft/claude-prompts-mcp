@@ -59,13 +59,13 @@ describe('framework deletion refuses what the server ships', () => {
       frameworkManager: {
         isShippedFramework: (id: string) => isShippedFrameworkId(id),
         removeFramework,
+        getQuarantine: () => ({ byId: () => [] }),
       },
       configManager: {
         getServerRoot: () => workspaceDir,
         getFrameworksDirectory: () => frameworksDir,
-        // A default install: no distinct bundled tree. This is the configuration in which the old
-        // bundled-tree branch was unreachable.
-        getBundledResourceDirectory: () => undefined,
+        // A default install: one location, the package's own folder, so every copy is the last.
+        getResourceLocations: () => undefined,
         getFrameworksConfig: () => ({ defaultFramework: configuredDefault }),
       },
       fileService: { deleteFramework: jest.fn(async () => true) },
@@ -147,7 +147,8 @@ describe('framework deletion refuses what the server ships', () => {
     } as unknown as FrameworkManagerInput);
 
     expect(JSON.stringify(result)).toMatch(/frameworks\.defaultFramework/);
-    expect(JSON.stringify(result)).not.toMatch(/Preview/);
+    expect(JSON.stringify(result)).not.toMatch(/\*\*Preview\*\*/);
+    expect(JSON.stringify(result)).toMatch(/so nothing would be removed/);
   });
 
   it('follows a change to the configured default made after the processor was built', async () => {
