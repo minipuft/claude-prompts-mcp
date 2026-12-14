@@ -799,7 +799,7 @@ describe('a category copy', () => {
   });
 });
 
-/** A grouped gate: where its copy belongs cannot be told from the gate source, so it is refused. */
+/** A grouped gate as the source: where its copy belongs cannot be told, so it is refused. */
 describe('a grouped gate copy', () => {
   const install = scratchInstall(gateRig, 'resource-copy-grouped-gate');
   const { roots, everyLocation } = install;
@@ -831,6 +831,63 @@ describe('a grouped gate copy', () => {
         `(${path.join(roots.bundled(), 'quality')}), and where a copy of a grouped gate belongs ` +
         `cannot be told exactly. Copy its folder by hand. Nothing was written.`
     );
+    expect(everyLocation()).toEqual(before);
+  });
+
+  it('copies the flat copy another location holds, when the grouped one is not the source', async () => {
+    await gateRig.plant(path.join(roots.bundled(), 'quality'), ID, 'GROUPED');
+    await gateRig.plant(roots.project(), ID, 'FLAT');
+    const { call } = await install.start();
+    const { project, bundled } = everyLocation();
+
+    const response = await call({
+      resource_type: 'gate',
+      action: 'copy',
+      id: ID,
+      location: 'profile',
+    });
+
+    expect(response.isError).toBe(false);
+    expect(everyLocation()).toEqual({ project, bundled, profile: project });
+  });
+
+  it('is refused when from_location names the grouped copy, though another location holds a flat one', async () => {
+    await gateRig.plant(path.join(roots.profile(), 'quality'), ID, 'GROUPED');
+    await gateRig.plant(roots.bundled(), ID, 'FLAT');
+    const { call } = await install.start();
+    const before = everyLocation();
+
+    const response = await call({
+      resource_type: 'gate',
+      action: 'copy',
+      id: ID,
+      location: 'project',
+      from_location: 'profile',
+    });
+
+    expect(response.isError).toBe(true);
+    expect(textOf(response)).toContain(
+      `it is held inside a group folder (${path.join(roots.profile(), 'quality')})`
+    );
+    expect(everyLocation()).toEqual(before);
+  });
+
+  it('is refused into a location that already holds the gate in a group folder', async () => {
+    await gateRig.plant(path.join(roots.profile(), 'quality'), ID, 'GROUPED');
+    await gateRig.plant(roots.bundled(), ID, 'FLAT');
+    const { call } = await install.start();
+    const before = everyLocation();
+
+    const response = await call({
+      resource_type: 'gate',
+      action: 'copy',
+      id: ID,
+      location: 'profile',
+      from_location: 'bundled',
+    });
+
+    expect(response.isError).toBe(true);
+    expect(textOf(response)).toContain(`${roots.profile()} already holds "${ID}".`);
     expect(everyLocation()).toEqual(before);
   });
 });

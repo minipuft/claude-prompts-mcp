@@ -32,35 +32,44 @@ import type { DeleteSource } from '../../shared/delete-at-location.js';
 import { GateDefinitionLoader } from '#engine/gates/core/gate-definition-loader.js';
 import { createGenericGateGuide } from '#engine/gates/registry/generic-gate-guide.js';
 import { resolveContainedPath } from '#shared/utils/path-containment.js';
+import { resourceEntryRoots } from '#shared/utils/resource-root-lookup.js';
 
-/** Whether `root` holds gate `id`: `<root>/<id>/gate.yaml` exists. An id that escapes `root` is held nowhere. */
-function holdsGate(root: string, id: string): boolean {
+/**
+ * The folder `root`'s copy of gate `id` sits in: `root` itself (`<root>/<id>/gate.yaml`), else its
+ * `<root>/<group>`, the order the loader reads them in. Undefined when `root` holds none, and for
+ * an id that does not name one folder directly under `root` ("." would match any flat gate).
+ */
+export function gateFolderAt(root: string, id: string): string | undefined {
   try {
-    return existsSync(path.join(resolveContainedPath(root, id), 'gate.yaml'));
+    const dir = path.resolve(resolveContainedPath(root, id));
+    if (path.dirname(dir) !== path.resolve(root)) return undefined;
   } catch {
-    return false;
+    return undefined;
   }
+  return resourceEntryRoots([root], id, 'gate.yaml')[0];
 }
 
 /**
- * The quarantine record of the gate file `root` holds for `id`, when the server refused it. The
- * flat file's record comes first; a grouped gate's is recorded under `{root}/{group}`.
+ * The quarantine record of the gate file `root` holds for `id`, when the server refused it. Only
+ * the file the loader reads there counts, so a refused file in a group folder says nothing of a
+ * flat copy beside it. With no file there, a record under `root` itself is one since removed.
  */
 function refusedGateAt(
   quarantine: QuarantineView,
   root: string,
   id: string
 ): QuarantinedResource | undefined {
-  const records = quarantine.byId(id.toLowerCase());
-  const target = path.resolve(root);
-  return (
-    records.find((record) => path.resolve(record.root) === target) ??
-    records.find((record) => path.dirname(path.resolve(record.root)) === target)
-  );
+  const target = path.resolve(gateFolderAt(root, id) ?? root);
+  return quarantine.byId(id.toLowerCase()).find((record) => path.resolve(record.root) === target);
 }
 
-/** Gate `id`'s folder under `root` (`<root>/<id>/`), or null when there is none. */
+/**
+ * Gate `id`'s folder under `root`: the one holding its `gate.yaml` (`<root>/<id>/`, or that of a
+ * group folder), else a `<root>/<id>/` without one, or null when there is neither.
+ */
 function locateGate(root: string, id: string): string | null {
+  const folder = gateFolderAt(root, id);
+  if (folder !== undefined) return path.join(folder, id);
   try {
     const dir = resolveContainedPath(root, id);
     return existsSync(dir) ? dir : null;
@@ -97,15 +106,16 @@ function gateLocationSource(
   return {
     listing: configManager.getResourceLocations('gates'),
     defaultRoot: configManager.getGatesDirectory(),
-    holds: (root, id) => holdsGate(root, id) && !refused(root, id),
+    holds: (root, id) => gateFolderAt(root, id) !== undefined && !refused(root, id),
     refused,
   };
 }
 
 /**
  * `resolveWriteLocation` for a gate id, the registry's quarantine read for refused copies. When the
- * location's refused file is a grouped gate's, the returned `root` and the forecast's are its
- * `{root}/{group}`, so the repair writes that file and the reply reads it as edited in place.
+ * location holds the gate in a group folder, healthy or refused, the returned `root` and the
+ * forecast's are its `{root}/{group}`, so the write edits that copy and never places a flat one
+ * beside it, which would be served instead.
  */
 export function resolveGateWriteLocation(
   ctx: { configManager: ConfigManager; gateManager: { getQuarantine(): QuarantineView } },
@@ -117,11 +127,10 @@ export function resolveGateWriteLocation(
   const source = gateLocationSource(ctx.configManager, quarantine);
   const outcome = resolveWriteLocation(source, id, requested, action);
   if (!outcome.ok) return outcome;
-  const refused = refusedGateAt(quarantine, outcome.location.root, id);
-  if (refused === undefined) return outcome;
   const { location } = outcome;
-  const forecast = { ...location.forecast, root: refused.root };
-  return { ok: true, location: { ...location, root: refused.root, forecast } };
+  const root = gateFolderAt(location.root, id);
+  if (root === undefined || root === location.root) return outcome;
+  return { ok: true, location: { ...location, root, forecast: { ...location.forecast, root } } };
 }
 
 /** One location's copy of a gate, or why the loader serves none there. */

@@ -588,6 +588,46 @@ describe.each(RIGS)('a $type delete', (rig) => {
     });
   }
 
+  if (rig.type === 'gate') {
+    it.each([
+      ['named', 'profile'],
+      ['the default folder, not named', 'default'],
+    ])(
+      'removes the copy a location holds in a group folder (%s), and only that entry',
+      async (_label, at) => {
+        const group = path.join(at === 'default' ? projectRoot() : profileRoot(), 'team');
+        await rig.plant(bundledRoot(), ID, 'BUNDLED');
+        await rig.plant(group, ID, 'GROUPED');
+        await rig.plant(group, SIBLING, 'SIBLING');
+        await start();
+        const bundledBefore = hashedTree(bundledRoot());
+        const siblingBefore = hashedTree(rig.copyDir(group, SIBLING));
+
+        const response = await remove(at === 'default' ? {} : { location: at });
+
+        expect(response.isError).toBe(false);
+        expect(firstLine(response)).toContain(
+          `Removed the copy of "${ID}" at ${path.join(group, ID)}.`
+        );
+        expect(existsSync(path.join(group, ID))).toBe(false);
+        expect(hashedTree(rig.copyDir(group, SIBLING))).toEqual(siblingBefore);
+        expect(hashedTree(bundledRoot())).toEqual(bundledBefore);
+      }
+    );
+
+    it('finds no copy for the id ".", which would name every flat gate as a grouped one', async () => {
+      await rig.plant(profileRoot(), ID, 'PROFILE');
+      await start();
+      const before = everyLocation();
+
+      const response = await remove({ id: '.', location: 'profile' });
+
+      expect(response.isError).toBe(true);
+      expect(textOf(response)).toContain('"." is held by no location');
+      expect(everyLocation()).toEqual(before);
+    });
+  }
+
   describe('that names no location', () => {
     const seedRow = async (): Promise<void> => {
       const state = { marker: 'a recorded state' };

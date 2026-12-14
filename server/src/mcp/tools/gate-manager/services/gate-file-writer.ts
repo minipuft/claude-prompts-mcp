@@ -21,7 +21,7 @@ import {
   type ResourceVerificationFailurePayload,
   type ResourceWriteCommitOptions,
 } from '#modules/resources/services/index.js';
-import { resolveContainedPath } from '#shared/utils/path-containment.js';
+import { isPathInside, resolveContainedPath } from '#shared/utils/path-containment.js';
 import {
   readYamlSource,
   serializeYamlPreservingSource,
@@ -232,17 +232,38 @@ function resolveGateCopySource(
 }
 
 /**
+ * A write refused because the gate's `gate.yaml` names a guidance file outside the gate's folder.
+ * Thrown while the write is planned, so nothing is written; the message is the reply's own text.
+ */
+export class GuidanceFileOutsideGateError extends Error {
+  constructor(id: string, gateYaml: string, guidanceFile: string) {
+    super(
+      `Gate '${id}' was not changed: ${gateYaml} names '${guidanceFile}' as its guidance file, ` +
+        `which is outside the gate's own folder, and a write stays inside that folder. Nothing ` +
+        `was written. Move the file into the gate's folder, set \`guidanceFile\` to its name ` +
+        `there, then send the call again.`
+    );
+    this.name = 'GuidanceFileOutsideGateError';
+  }
+}
+
+/**
  * The guidance file a write keeps: the one the gate's own `gate.yaml` names, else `guidance.md`.
  *
- * @throws when the named file lies outside `gateDir`, which no write may touch.
+ * @throws {GuidanceFileOutsideGateError} when the named file lies outside the gate's folder, which
+ * no write may touch.
  */
 function guidanceFileOf(
-  gateDir: string,
+  id: string,
+  gateYaml: string,
   existingYaml: Record<string, unknown> | undefined
 ): string {
   const declared = existingYaml?.['guidanceFile'];
   if (typeof declared !== 'string' || declared === '') return 'guidance.md';
-  resolveContainedPath(gateDir, declared);
+  const gateDir = path.dirname(gateYaml);
+  if (!isPathInside(gateDir, path.join(gateDir, declared))) {
+    throw new GuidanceFileOutsideGateError(id, gateYaml, declared);
+  }
   return declared;
 }
 
@@ -415,7 +436,7 @@ export class GateFileWriter {
     // Read for field preservation and for the guidance file's name, which a guidance-only update
     // needs too. Byte-identity holds because `gate.yaml` is planned only when `writesYaml`.
     const existingYaml = await this.readExistingGateYaml(yamlPath);
-    const guidanceFile = guidanceFileOf(gateDir, existingYaml);
+    const guidanceFile = guidanceFileOf(data.id, yamlPath, existingYaml);
 
     const files: GateWritePlan['files'] = [];
     if (writesYaml) {

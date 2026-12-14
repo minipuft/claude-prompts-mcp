@@ -55,8 +55,8 @@ export interface TypeCopyHooks {
   followRegistry: FollowRegistry;
   /** The version snapshot of the copy at `sourceRoot`, or undefined when it does not load there. */
   snapshotAt: (sourceRoot: string) => Promise<Record<string, unknown> | undefined>;
-  /** The type's own reason to refuse, asked once the id is known to name one folder; null to go on. */
-  refuseFirst?: () => string | null;
+  /** The type's own reason not to copy from the chosen source location; null to go on. */
+  refuseSource?: (sourceRoot: string) => string | null;
 }
 
 /** The version history a copy records its row in, and whether the call asked for none. */
@@ -176,11 +176,13 @@ export async function copyAtLocation(
   versioning: CopyVersioning
 ): Promise<ToolResponse> {
   const { id } = request;
-  const badId = idRefusal(source.label, id) ?? hooks.refuseFirst?.() ?? null;
+  const badId = idRefusal(source.label, id);
   if (badId !== null) return refusal(badId);
   const planned = planResourceCopy(source, request);
   if (!planned.ok) return planned.refusal;
   const { plan } = planned;
+  const badSource = hooks.refuseSource?.(plan.sourceRoot) ?? null;
+  if (badSource !== null) return refusal(badSource);
 
   const snapshot = await hooks.snapshotAt(plan.sourceRoot);
   if (snapshot === undefined) {

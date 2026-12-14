@@ -3,7 +3,11 @@ import * as path from 'node:path';
 
 import { copyGateToLocation } from './gate-copy-at-location.js';
 import { deleteGateAtLocation } from './gate-delete-at-location.js';
-import { callerSuppliedGateKeys, ensureTrailingNewline } from './gate-file-writer.js';
+import {
+  callerSuppliedGateKeys,
+  ensureTrailingNewline,
+  GuidanceFileOutsideGateError,
+} from './gate-file-writer.js';
 import { gateSnapshotContract } from './gate-snapshot-contract.js';
 import {
   gateToEdit,
@@ -190,7 +194,17 @@ export class GateLifecycleProcessor {
     return leadWithForecast(created, location, id, 'create');
   }
 
+  /** `update`: an edit or a repair; a gate whose guidance file no write may touch is refused. */
   async handleUpdate(args: GateManagerInput): Promise<ToolResponse> {
+    try {
+      return await this.updateGate(args);
+    } catch (error) {
+      if (error instanceof GuidanceFileOutsideGateError) return this.error(error.message);
+      throw error;
+    }
+  }
+
+  private async updateGate(args: GateManagerInput): Promise<ToolResponse> {
     const {
       id,
       name,

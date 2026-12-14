@@ -1,8 +1,9 @@
 // @lifecycle canonical - Removes the one copy of a gate a delete call acts on.
 /**
  * Gate delete: `resource_manager(resource_type:"gate", action:"delete", id, location?)`. Thin over
- * `shared/delete-at-location.ts`, which decides and removes the one folder `<root>/<id>/`: the named
- * location's, or the default write folder's when the call names none. This adds what is the gate
+ * `shared/delete-at-location.ts`, which decides and removes the one folder the gate is in
+ * (`<root>/<id>/`, or `<root>/<group>/<id>/`): the named location's, or the default write folder's
+ * when the call names none. This adds what is the gate
  * type's own: the registry follows the disk (the next location's copy is loaded when one still holds
  * the gate, else the gate is unregistered), the refresh, the change-log entry, and the reply's
  * wording for a call that names no location.

@@ -4,39 +4,28 @@
  * Thin over `shared/copy-at-location.ts`, which copies the gate's whole folder `<root>/<id>/` in one
  * transaction with its version row. This adds what is the gate type's own: its location source,
  * the snapshot read from the copied gate, the registry following the disk afterwards (the copy
- * that serves is reloaded), and the refusal of a grouped gate.
+ * that serves is reloaded), and the refusal of a grouped source.
  *
- * A grouped gate (`<root>/<group>/<id>/gate.yaml`) is refused: the gate source's `locate` finds
- * only `<root>/<id>/`, so where the copy belongs (which group, or none) cannot be told exactly,
- * and a copy read from a flat holder below it would not be the copy the loader serves.
+ * A copy whose source is grouped (`<root>/<group>/<id>/gate.yaml`) is refused: whether it belongs
+ * in the same group at the destination or beside its flat gates cannot be told from the call. A
+ * grouped copy in a location that is not the source refuses nothing.
  */
 
 import { followGateRegistry } from './gate-delete-at-location.js';
 import { gateSnapshotContract } from './gate-snapshot-contract.js';
-import { gateDeleteSource, readGateCopyAt } from './gate-write-location.js';
+import { gateDeleteSource, gateFolderAt, readGateCopyAt } from './gate-write-location.js';
 import { copyAtLocation } from '../../shared/copy-at-location.js';
-import { locationViews } from '../../shared/delete-at-location.js';
 
 import type { ToolResponse } from '#shared/types/index.js';
-import type { CopyRequest, CopySource } from '../../shared/copy-resource.js';
+import type { CopyRequest } from '../../shared/copy-resource.js';
 import type { GateResourceContext } from '../core/context.js';
 
-import { resourceEntryRoots } from '#shared/utils/resource-root-lookup.js';
-
-/** The group folders (`<root>/<group>`) that hold gate `id` in a location with no flat copy. */
-function groupedCopies(source: CopySource, id: string): string[] {
-  return locationViews(source, id).flatMap((view) => {
-    const base = resourceEntryRoots([view.path], id.toLowerCase(), 'gate.yaml')[0];
-    return base !== undefined && base !== view.path ? [base] : [];
-  });
-}
-
-/** The refusal of a gate some location holds only inside a group folder, or null. */
-function groupedRefusal(source: CopySource, id: string): string | null {
-  const grouped = groupedCopies(source, id);
-  if (grouped.length === 0) return null;
+/** The refusal of a source that holds gate `id` inside a group folder, or null. */
+function groupedRefusal(sourceRoot: string, id: string): string | null {
+  const folder = gateFolderAt(sourceRoot, id);
+  if (folder === undefined || folder === sourceRoot) return null;
   return (
-    `Gate "${id}" was not copied: it is held inside a group folder (${grouped.join(', ')}), ` +
+    `Gate "${id}" was not copied: it is held inside a group folder (${folder}), ` +
     `and where a copy of a grouped gate belongs cannot be told exactly. Copy its folder by ` +
     `hand. Nothing was written.`
   );
@@ -60,7 +49,7 @@ export async function copyGateToLocation(
         const read = readGateCopyAt(root, id);
         return read.ok ? gateSnapshotContract.project(id, read.gate) : undefined;
       },
-      refuseFirst: () => groupedRefusal(source, id),
+      refuseSource: (root) => groupedRefusal(root, id),
     },
     { service: ctx.versionHistoryService, skipVersion }
   );
