@@ -5,6 +5,7 @@ import { basename, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { loadPromptCopyAt } from './prompt-write-location.js';
+import { receiptServerFields, type MutationReceipt } from '../../../shared/mutation-receipt.js';
 
 import type { PromptResourceContext } from '../core/context.js';
 import type { OperationResult } from '../core/types.js';
@@ -18,27 +19,10 @@ import { resolveContainedPath } from '#shared/utils/path-containment.js';
 import { slugifyCategoryDirectory } from '#shared/utils/resource-ids.js';
 import { parseYaml } from '#shared/utils/yaml/yaml-parser.js';
 
-export interface PromptMutationReceipt {
-  resource_type: 'prompt';
-  action: 'create' | 'update';
-  id: string;
-  config_path: string;
-  server_root: string;
-  /**
-   * The prompts directory the write landed in — `affected_files` are all beneath it.
-   *
-   * With a workspace overlaying the bundled tree, "where prompts come from" and "where a write
-   * goes" stopped being one place, so the receipt has to say which. It is the root the call
-   * resolved and handed `FileOperations` as the write's `root`, which is what keeps the two from
-   * drifting; a test binds the receipt's value to the actual file paths rather than trusting that
-   * they agree.
-   */
-  resource_root: string;
-  affected_files: string[];
-  refresh_status: 'loaded' | 'verification_failed' | 'restart_pending';
-  loaded_after_refresh: boolean | null;
-  current_version: number;
-}
+export { formatMutationReceipt } from '../../../shared/mutation-receipt.js';
+
+/** The receipt of a prompt create, update or copy. */
+export type PromptMutationReceipt = MutationReceipt & { resource_type: 'prompt' };
 
 export interface PromptMutationVerification {
   receipt: PromptMutationReceipt;
@@ -47,7 +31,7 @@ export interface PromptMutationVerification {
 }
 
 export interface PromptMutationCompletion {
-  action: 'create' | 'update';
+  action: PromptMutationReceipt['action'];
   id: string;
   expectedPrompt: Record<string, unknown>;
   operation: OperationResult;
@@ -131,8 +115,7 @@ export class PromptMutationReceiptService {
       resource_type: 'prompt',
       action: input.action,
       id: input.id,
-      config_path: config.getConfigPath(),
-      server_root: config.getServerRoot(),
+      ...receiptServerFields(config),
       resource_root: input.root,
       affected_files: input.operation.affectedFiles ?? [],
       refresh_status: refreshResult.refreshStatus,

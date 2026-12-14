@@ -68,6 +68,7 @@ describe('mutationHeadline', () => {
   it('distinguishes create from update in both branches', () => {
     expect(mutationHeadline('Created', 'N', 'i', VERIFIED)).toContain('Prompt Created');
     expect(mutationHeadline('Updated', 'N', 'i', VERIFIED)).toContain('Prompt Updated');
+    expect(mutationHeadline('Copied', 'N', 'i', VERIFIED)).toContain('Prompt Copied');
     expect(mutationHeadline('Created', 'N', 'i', FAILED)).toContain('Prompt Created');
     expect(mutationHeadline('Updated', 'N', 'i', FAILED)).toContain('Prompt Updated');
   });

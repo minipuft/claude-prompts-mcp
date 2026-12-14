@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-28T01:37:42.218Z",
+  "generatedAt": "2026-12-14T02:23:12.062Z",
   "eslintTarget": "src,scripts,eslint-rules",
   "totals": {
-    "errors": 2263,
-    "warnings": 686
+    "errors": 2261,
+    "warnings": 685
   },
   "byRule": {
     "@typescript-eslint/strict-boolean-expressions": {
-      "errors": 1549,
+      "errors": 1548,
       "warnings": 0
     },
     "sonarjs/cognitive-complexity": {
@@ -44,12 +44,12 @@
       "warnings": 148
     },
     "@typescript-eslint/no-explicit-any": {
-      "errors": 222,
+      "errors": 221,
       "warnings": 0
     },
     "@typescript-eslint/no-unsafe-member-access": {
       "errors": 0,
-      "warnings": 328
+      "warnings": 327
     },
     "max-depth": {
       "errors": 0,

@@ -5,7 +5,7 @@ import type { PromptMutationVerification } from '../services/prompt-mutation-rec
 /**
  * The first line of a mutation response states the outcome that `isError` carries.
  *
- * Both create and update used to open with `✅ **Prompt Created/Updated**` unconditionally and
+ * Create and update both used to open with `✅ **Prompt Created/Updated**` unconditionally and
  * append the failure underneath the headline, the analysis and the receipt. Measured 2026-08-30: a
  * response carrying `isError: true` had `❌ **Post-write verification failed**` at LINE 14, so
  * anything reading the opening line — a client summarising the result, a log excerpt, a truncated
@@ -20,7 +20,7 @@ import type { PromptMutationVerification } from '../services/prompt-mutation-rec
  * leads with is a decision, and it is testable without constructing the orchestrator's context.
  */
 export function mutationHeadline(
-  action: 'Created' | 'Updated',
+  action: 'Created' | 'Updated' | 'Copied',
   displayName: string,
   id: string,
   verification: Pick<PromptMutationVerification, 'verified' | 'error'>

@@ -3,11 +3,12 @@
 import * as path from 'node:path';
 
 import { PromptDeleteAtLocationProcessor } from './prompt-delete-at-location.js';
+import { describePromptDependents, findPromptDependents } from './prompt-dependents.js';
 import { PromptDraftService, type PromptDraftInput } from './prompt-draft-service.js';
 import {
+  formatMutationReceipt,
   normalizeReloadShape,
   PromptMutationReceiptService,
-  type PromptMutationReceipt,
 } from './prompt-mutation-receipt-service.js';
 import {
   promptDeleteSource,
@@ -307,7 +308,7 @@ export class PromptLifecycleProcessor {
       root: location.root,
       outranked: location.forecast.outrankedBy !== null,
     });
-    response += this.formatMutationReceipt(verification.receipt);
+    response += formatMutationReceipt(verification.receipt);
 
     const saved = withSavedLine(
       {
@@ -590,7 +591,8 @@ export class PromptLifecycleProcessor {
             'to remove.'
         );
       }
-      if (args.confirm !== true) {
+      // A preview deletes nothing, so it is shown without `confirm`; the real call keeps the check.
+      if (args.confirm !== true && !isPreviewRequest(args)) {
         return this.blockedUpdate(
           `⚠️ **Prompt update blocked**: removing ${requestedToolIds.map((id) => `\`${id}\``).join(', ')} ` +
             `deletes their \`tools/{id}/\` directories, which no other update does. Re-send the ` +
@@ -751,7 +753,17 @@ export class PromptLifecycleProcessor {
     // matched before a version is spent.
     if (isPreviewRequest(args)) {
       const { preExisting } = diagnosis;
-      const preview = this.renderPreview(promptData, diffResult, patchedFields, preExisting);
+      const resend =
+        removedToolIds.length > 0
+          ? `Re-send as \`action:"update"\` with \`confirm: true\` to apply it.`
+          : `Re-send as \`action:"update"\` to apply it.`;
+      const preview = this.renderPreview(
+        promptData,
+        diffResult,
+        patchedFields,
+        preExisting,
+        resend
+      );
       return leadWithPreviewForecast(preview, lead.location, requestedId, lead.action);
     }
 
@@ -885,7 +897,7 @@ export class PromptLifecycleProcessor {
       root: location.root,
       outranked: location.forecast.outrankedBy !== null,
     });
-    response += this.formatMutationReceipt(verification.receipt);
+    response += formatMutationReceipt(verification.receipt);
     if (repairTarget !== undefined) {
       response += this.formatRepairOutcome(repairTarget, location.root);
     }
@@ -927,7 +939,7 @@ export class PromptLifecycleProcessor {
       throw new PromptError(`Prompt not found: ${id}`);
     }
 
-    const dependencies = this.findPromptDependencies(id);
+    const dependents = findPromptDependents(this.getConvertedPrompts(), id);
 
     // BREAKING (major): `confirm` is now enforced on delete, as its schema text has always claimed.
     //
@@ -946,14 +958,18 @@ export class PromptLifecycleProcessor {
     // `action:"delete"` it had to stay below the gate or it would have been a way to skip
     // confirming a real deletion — which meant an operator had to confirm the deletion in order to
     // be shown what it would cost. As its own action there is nothing to skip, because there is no
-    // path from here to the removal below.
+    // path from here to the removal below. When the delete would refuse, the preview gives that
+    // refusal and nothing that describes a deletion.
     if (isPreviewRequest(args)) {
-      const blastRadius =
-        dependencies.length > 0
-          ? `\n⚠️ ${dependencies.length} prompt(s) reference it and would break:\n` +
-            dependencies.map((dep) => `- ${dep.name} (${dep.id})`).join('\n') +
-            '\n'
-          : '';
+      const source = promptDeleteSource(this.context.dependencies, this.fileOperations);
+      const forecast = unnamedDeletionForecast(source, id, true);
+      const refusal = this.fileOperations.promptDeletionRefusal(id);
+      if (refusal !== null) {
+        const refused = previewRefusal(this.blockedUpdate(refusal), 'removed');
+        return leadWith(refused, forecast);
+      }
+      const warning = describePromptDependents(dependents, 'would');
+      const blastRadius = warning === '' ? '' : `\n${warning}\n`;
       const preview: ToolResponse = {
         content: [
           {
@@ -968,16 +984,12 @@ export class PromptLifecycleProcessor {
         ],
         isError: false,
       };
-      const source = promptDeleteSource(this.context.dependencies, this.fileOperations);
-      return leadWith(preview, unnamedDeletionForecast(source, id, true));
+      return leadWith(preview, forecast);
     }
 
     if (confirm !== true) {
-      const blastRadius =
-        dependencies.length > 0
-          ? `\n\n⚠️ ${dependencies.length} prompt(s) reference it and would break:\n` +
-            dependencies.map((dep) => `- ${dep.name} (${dep.id})`).join('\n')
-          : '';
+      const warning = describePromptDependents(dependents, 'would');
+      const blastRadius = warning === '' ? '' : `\n\n${warning}`;
       return {
         content: [
           {
@@ -994,12 +1006,8 @@ export class PromptLifecycleProcessor {
 
     let response = `🗑️ **Deleting Prompt**: ${promptToDelete.name} (${id})\n\n`;
 
-    if (dependencies.length > 0) {
-      response += `⚠️ **Warning**: This prompt is referenced by ${dependencies.length} other prompts:\n`;
-      dependencies.forEach((dep) => {
-        response += `- ${dep.name} (${dep.id})\n`;
-      });
-      response += `\nDeleting will break these chain references.\n\n`;
+    if (dependents.length > 0) {
+      response += `${describePromptDependents(dependents, 'done')}\n\n`;
     }
 
     const result = await this.fileOperations.deletePromptImplementation(args.id);
@@ -1124,7 +1132,8 @@ export class PromptLifecycleProcessor {
     promptData: Record<string, unknown>,
     diff: DiffResult,
     patchedFields: readonly PatchTargetField[],
-    preExisting: readonly PromptWriteDefect[]
+    preExisting: readonly PromptWriteDefect[],
+    resend: string
   ): ToolResponse {
     let text = `🔍 **Preview** — nothing written, no version recorded for \`${String(promptData['id'])}\`\n\n`;
     if (patchedFields.length > 0) {
@@ -1147,7 +1156,7 @@ export class PromptLifecycleProcessor {
       text += `\n\n`;
     }
 
-    text += `💡 Re-send as \`action:"update"\` to apply it.`;
+    text += `💡 ${resend}`;
 
     return {
       content: [{ type: 'text' as const, text }],
@@ -1214,33 +1223,12 @@ export class PromptLifecycleProcessor {
     return history?.current_version ?? 0;
   }
 
-  private formatMutationReceipt(receipt: PromptMutationReceipt): string {
-    const files =
-      receipt.affected_files.length > 0
-        ? receipt.affected_files.map((file) => `\n- ${file}`).join('')
-        : '\n- (none reported)';
-    return (
-      `\n📍 **Write Receipt**\n` +
-      `- Resource root: \`${receipt.resource_root}\`\n` +
-      `- Refresh: \`${receipt.refresh_status}\`\n` +
-      `- Current version: \`${receipt.current_version}\`\n` +
-      `- Affected files:${files}\n`
-    );
-  }
-
   private async handleSystemRefresh(fullRestart: boolean = false, reason: string): Promise<void> {
     if (fullRestart) {
       setTimeout(() => this.context.dependencies.onRestart(reason), 1000);
     } else {
       await this.context.dependencies.onRefresh();
     }
-  }
-
-  private findPromptDependencies(promptId: string): ConvertedPrompt[] {
-    return this.getConvertedPrompts().filter((prompt) => {
-      if (!prompt.chainSteps || prompt.chainSteps.length === 0) return false;
-      return prompt.chainSteps.some((step: any) => step.promptId === promptId);
-    });
   }
 
   private getConvertedPrompts(): ConvertedPrompt[] {

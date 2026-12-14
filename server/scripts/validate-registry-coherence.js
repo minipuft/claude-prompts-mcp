@@ -85,7 +85,31 @@ const TOOLS_DIR = path.join(SERVER, 'src', 'mcp', 'tools');
 // gate's own success line then claimed "every mutating dispatch edge", which was true only under
 // this constant's definition of mutating. A scope that excludes a writer is a green run about a
 // question nobody asked.
-const MUTATING_ACTIONS = ['create', 'update', 'delete', 'reload', 'rollback'];
+const MUTATING_ACTIONS = ['create', 'update', 'delete', 'reload', 'rollback', 'copy'];
+
+const SHARED_COPY = 'src/mcp/tools/shared/copy-at-location.ts';
+const GATE_COPY = 'src/mcp/tools/gate-manager/services/gate-copy-at-location.ts';
+const GATE_REGISTRY = 'src/mcp/tools/gate-manager/services/gate-delete-at-location.ts';
+const FRAMEWORK_COPY = 'src/mcp/tools/framework-manager/services/framework-copy-at-location.ts';
+const FRAMEWORK_REGISTRY =
+  'src/mcp/tools/framework-manager/services/framework-delete-at-location.ts';
+const CATEGORY_COPY = 'src/mcp/tools/category-manager/services/category-copy-at-location.ts';
+const CATEGORY_DELETE = 'src/mcp/tools/category-manager/services/category-delete-at-location.ts';
+const PROMPT_DELETE = 'src/mcp/tools/resource-manager/prompt/services/prompt-delete-at-location.ts';
+
+/**
+ * A registration that runs through functions in other files, as ordered links: `fn`, declared in
+ * `file`, must contain `calls`. The handler itself must call the first link's `fn`.
+ *
+ * One pattern in the handler cannot see such a route: it would prove that the handler delegates
+ * and say nothing about whether the delegate still registers. Every link is checked, so removing
+ * the call at any of them is a finding.
+ */
+const SHARED_COPY_LINK = {
+  file: SHARED_COPY,
+  fn: 'copyAtLocation',
+  calls: 'hooks.followRegistry(',
+};
 
 /**
  * Per-processor registration rules. One entry per resource lifecycle processor; `actions` names,
@@ -93,6 +117,11 @@ const MUTATING_ACTIONS = ['create', 'update', 'delete', 'reload', 'rollback'];
  *
  * `why` is required on every entry and is not decoration — it is where the asymmetry is written
  * down. An entry claiming `onRefresh` is sufficient must say what makes it sufficient there.
+ *
+ * A route is a list of calls, any one of which must be reachable from the handler, or
+ * `{ direct, via }`, where both halves present must hold. Every `delete` has both: `direct` is the
+ * branch that names no location, and `via` is the one that does, which registers in another file.
+ * The direct calls alone would keep the check green with the named branch's reload gone.
  */
 const RULES = {
   'src/mcp/tools/resource-manager/prompt/services/prompt-lifecycle-processor.ts': {
@@ -105,7 +134,20 @@ const RULES = {
     actions: {
       create: ['onRefresh'],
       update: ['onRefresh'],
-      delete: ['onRefresh'],
+      delete: {
+        direct: ['onRefresh'],
+        via: [{ file: PROMPT_DELETE, fn: 'deletePrompt', calls: 'onRefresh' }],
+      },
+    },
+  },
+  'src/mcp/tools/resource-manager/prompt/services/prompt-copy-processor.ts': {
+    resource: 'prompt',
+    why:
+      'For PROMPTS ONLY, `onRefresh` IS the registration, for the reason the prompt lifecycle ' +
+      'entry states. A copy hands it to the receipt service, which runs it and then checks that ' +
+      'the copy loaded.',
+    actions: {
+      copy: ['onRefresh'],
     },
   },
   'src/mcp/tools/category-manager/services/category-lifecycle-processor.ts': {
@@ -120,8 +162,17 @@ const RULES = {
     actions: {
       create: ['onRefresh'],
       update: ['onRefresh'],
-      delete: ['onRefresh'],
+      delete: {
+        direct: ['onRefresh'],
+        via: [{ file: CATEGORY_DELETE, fn: 'deleteCategoryAtLocation', calls: 'onRefresh' }],
+      },
       reload: ['onRefresh'],
+      copy: {
+        via: [
+          { file: CATEGORY_COPY, fn: 'copyCategoryToLocation', calls: 'onRefresh' },
+          SHARED_COPY_LINK,
+        ],
+      },
     },
   },
   'src/mcp/tools/category-manager/services/category-versioning-processor.ts': {
@@ -142,8 +193,22 @@ const RULES = {
     actions: {
       create: ['gateManager.reload('],
       update: ['gateManager.reload('],
-      delete: ['gateManager.unregister(', 'unregister('],
+      delete: {
+        direct: ['gateManager.unregister(', 'unregister('],
+        via: [
+          { file: GATE_REGISTRY, fn: 'deleteGateAtLocation', calls: 'followGateRegistry(' },
+          { file: GATE_REGISTRY, fn: 'followGateRegistry', calls: 'gateManager.reload(' },
+          { file: GATE_REGISTRY, fn: 'followGateRegistry', calls: 'gateManager.unregister(' },
+        ],
+      },
       reload: ['gateManager.reload('],
+      copy: {
+        via: [
+          { file: GATE_COPY, fn: 'copyGateToLocation', calls: 'followGateRegistry(' },
+          { file: GATE_REGISTRY, fn: 'followGateRegistry', calls: 'gateManager.reload(' },
+          SHARED_COPY_LINK,
+        ],
+      },
     },
   },
   'src/mcp/tools/gate-manager/services/gate-versioning-processor.ts': {
@@ -192,8 +257,42 @@ const RULES = {
     actions: {
       create: ['registerFramework('],
       update: ['this.reregister(', 'reregisterFramework('],
-      delete: ['frameworkManager.removeFramework('],
+      delete: {
+        direct: ['frameworkManager.removeFramework('],
+        via: [
+          {
+            file: FRAMEWORK_REGISTRY,
+            fn: 'deleteFrameworkAtLocation',
+            calls: 'followFrameworkRegistry(',
+          },
+          {
+            file: FRAMEWORK_REGISTRY,
+            fn: 'followFrameworkRegistry',
+            calls: 'reregisterFramework(',
+          },
+          {
+            file: FRAMEWORK_REGISTRY,
+            fn: 'followFrameworkRegistry',
+            calls: 'frameworkManager.removeFramework(',
+          },
+        ],
+      },
       reload: ['this.reregister(', 'reregisterFramework('],
+      copy: {
+        via: [
+          {
+            file: FRAMEWORK_COPY,
+            fn: 'copyFrameworkToLocation',
+            calls: 'followFrameworkRegistry(',
+          },
+          {
+            file: FRAMEWORK_REGISTRY,
+            fn: 'followFrameworkRegistry',
+            calls: 'reregisterFramework(',
+          },
+          SHARED_COPY_LINK,
+        ],
+      },
     },
   },
 };
@@ -382,10 +481,13 @@ function braceMatch(text, open) {
   return '';
 }
 
-/** The body of `<method>(…) {…}` declared in `text`, or '' when it is not declared there. */
+/**
+ * The body of `<method>(…) {…}`, a method or a top-level function, declared in `text`, or '' when
+ * it is not declared there.
+ */
 function methodBody(text, method) {
   const declaration = new RegExp(
-    `(?:^|\\n)\\s*(?:private\\s+|public\\s+|protected\\s+)?(?:async\\s+)?${method}\\s*[(<]`
+    `(?:^|\\n)\\s*(?:private\\s+|public\\s+|protected\\s+)?(?:export\\s+)?(?:async\\s+)?(?:function\\s+)?${method}\\s*[(<]`
   );
   const match = text.match(declaration);
   if (match === null || match.index === undefined) return '';
@@ -409,6 +511,21 @@ function reachableText(text, method) {
     combined += `\n${methodBody(text, helper)}`;
   }
   return combined;
+}
+
+/**
+ * The first broken link of a `{ via }` route, as the finding's words, or null when the handler
+ * calls the first link and every link still makes its call.
+ */
+function brokenLink(sources, reachable, via) {
+  const [first] = via;
+  if (!reachable.includes(`${first.fn}(`)) return `it does not call ${first.fn}()`;
+  for (const { file, fn, calls } of via) {
+    const body = methodBody(sources.get(file) ?? '', fn);
+    if (body === '') return `${fn}() is not declared in ${file}`;
+    if (!body.includes(calls)) return `${fn}() in ${file} no longer calls ${calls}`;
+  }
+  return null;
 }
 
 // ── The check ────────────────────────────────────────────────────────────────
@@ -482,8 +599,8 @@ function check(sources, rules = RULES, handlerLocal = HANDLER_LOCAL_MUTATIONS) {
     const rule = rules[edge.processor];
     if (rule === undefined) continue; // already reported as unclassified above
 
-    const patterns = rule.actions[edge.action];
-    if (patterns === undefined) {
+    const route = rule.actions[edge.action];
+    if (route === undefined) {
       findings.push(
         `${rule.resource}:${edge.action} — dispatched to ${edge.method}() but the RULES entry ` +
           `for ${edge.processor} declares no registration route for '${edge.action}'`
@@ -508,7 +625,16 @@ function check(sources, rules = RULES, handlerLocal = HANDLER_LOCAL_MUTATIONS) {
       continue;
     }
 
-    if (!patterns.some((pattern) => reachable.includes(pattern))) {
+    const { direct: patterns, via } = Array.isArray(route) ? { direct: route } : route;
+    const broken = via === undefined ? null : brokenLink(sources, reachable, via);
+    if (broken !== null) {
+      findings.push(
+        `${rule.resource}:${edge.action} — ${edge.method}() writes but does not register: ` +
+          `${broken}. Registration here runs through other files — ${rule.why}`
+      );
+    }
+
+    if (patterns !== undefined && !patterns.some((pattern) => reachable.includes(pattern))) {
       findings.push(
         `${rule.resource}:${edge.action} — ${edge.method}() writes but does not register: none ` +
           `of [${patterns.join(', ')}] is reachable from it (own body + one hop). ` +
@@ -627,6 +753,38 @@ function selfTest() {
       `removing '${marker}' reds the gate`,
       findings.some((finding) => finding.includes('writes but does not register')),
       findings.length === 0 ? 'no findings at all' : findings[0]
+    );
+  }
+
+  // 1b. A copy, and a delete that names a location, register through other files, so each link of
+  //     each route is cut in turn, inside the one function that declares it. Without this, a route
+  //     that only proved the handler delegates would pass with the reload gone.
+  const links = Object.values(RULES).flatMap((rule) =>
+    Object.entries(rule.actions).flatMap(([action, route]) =>
+      (route.via ?? []).map((link) => ({ edge: `${rule.resource}:${action}`, ...link }))
+    )
+  );
+  const linked = [...new Set(links.map((link) => link.edge))].sort();
+  for (const edge of ['prompt', 'gate', 'framework', 'category'].map((type) => `${type}:delete`)) {
+    record(`${edge} declares the links of its named branch`, linked.includes(edge));
+  }
+  for (const { edge, file, fn, calls } of links) {
+    const original = clean.get(file) ?? '';
+    const body = methodBody(original, fn);
+    const mutated = new Map(clean);
+    mutated.set(
+      file,
+      original.replace(body, () => body.split(calls).join('removedCall('))
+    );
+    const { findings } = check(mutated);
+    const cut = findings.find(
+      (finding) =>
+        finding.startsWith(`${edge} `) && finding.includes(`${fn}() in ${file} no longer calls`)
+    );
+    record(
+      `cutting '${calls}' out of ${fn}() reds ${edge}`,
+      cut !== undefined,
+      cut ?? findings[0] ?? 'no findings at all'
     );
   }
 

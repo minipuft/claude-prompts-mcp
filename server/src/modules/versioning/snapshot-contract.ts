@@ -274,6 +274,14 @@ export function describeRollbackRecord(result: { version?: number; recorded: boo
         `version was recorded`;
 }
 
+/** The same distinction for a copy: its content got a row, or the newest row already held it. */
+export function describeCopyRecord(result: { version?: number; recorded: boolean }): string {
+  return result.recorded
+    ? describeVersionRecord(result)
+    : `📜 The copy was placed; its content is what version ${result.version} already holds, so the ` +
+        `version history is unchanged (use \`action:"history"\` to view)`;
+}
+
 export function describeIncompleteSnapshot(
   resourceType: ResourceType,
   id: string,

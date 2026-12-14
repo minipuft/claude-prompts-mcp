@@ -295,6 +295,19 @@ export function servedAfter(source: LocatedSource, id: string): ResourceLocation
   return locationViews(source, id).find((view) => view.holdsResource);
 }
 
+/**
+ * The location that would serve the id without the planned copy, read before the removal: the first
+ * holder outside the planned root. Undefined when the plan removes the last copy that serves.
+ */
+export function servedWithout(
+  source: LocatedSource,
+  plan: Pick<DeletePlan, 'id' | 'root'>
+): ResourceLocationView | undefined {
+  return locationViews(source, plan.id).find(
+    (view) => view.holdsResource && view.path !== plan.root
+  );
+}
+
 /** Whether any location still has a file for the id after the delete, served or refused. */
 export function anyCopyLeft(source: LocatedSource, id: string): boolean {
   return locationViews(source, id).some(
@@ -394,7 +407,7 @@ export function deletionReply(
 /**
  * The reply to a previewed named delete: the sentence {@link deletionReply} leads with, as what the
  * delete would do, then what it would do to the version history and the type's lines. Removes
- * nothing. The copy that would serve is the first holder outside the planned root.
+ * nothing. The copy that would serve is {@link servedWithout}'s.
  */
 export function previewDeletion(
   source: DeleteSource,
@@ -402,7 +415,7 @@ export function previewDeletion(
   lines: readonly string[] = []
 ): ToolResponse {
   const others = locationViews(source, plan.id).filter((view) => view.path !== plan.root);
-  const after = others.find((view) => view.holdsResource);
+  const after = servedWithout(source, plan);
   const keepsHistory = after !== undefined || heldLines(source, others, plan.id) !== '';
   const text = [
     describeDeletion(plan, after, 'would'),
@@ -431,9 +444,9 @@ export function previewDeletion(
 
 /**
  * What a delete of `id` that names no location would remove and what would serve afterwards, or
- * null when fewer than two locations have a file for the id: one copy leaves no question of which.
- * Such a delete acts on the default write folder alone, so when that folder has no copy the
- * sentence says nothing would be removed.
+ * null when the default write folder has the one copy there is, which leaves no question of which.
+ * Such a delete acts on that folder alone, so when it has no copy the sentence says nothing would
+ * be removed.
  *
  * `loadsNext` is whether that delete loads the copy that then ranks first. A gate's and a
  * framework's only unregisters the id, so their sentence says a reload is needed to serve it.
@@ -445,9 +458,9 @@ export function unnamedDeletionForecast(
 ): string | null {
   const views = locationViews(source, id);
   const copies = views.filter((view) => view.holdsResource || holdsRefusedCopy(source, view, id));
-  if (copies.length < 2) return null;
   const served = views.find((view) => view.holdsResource);
   const target = copies.find((view) => view.defaultWrite);
+  if (copies.length === 0 || (copies.length === 1 && target !== undefined)) return null;
   if (target === undefined) {
     const folder = views.find((view) => view.defaultWrite)?.path;
     const serving =

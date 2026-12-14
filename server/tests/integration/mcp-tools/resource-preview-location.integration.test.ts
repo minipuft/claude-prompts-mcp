@@ -107,8 +107,8 @@ interface Rig {
   unnamedPreview: (root: string, marker: string) => string;
   /** Whether a real unnamed delete loads the copy that then ranks first, or only unregisters the id. */
   unnamedLoadsNext: boolean;
-  /** Whether a real delete writes a change-log row (a framework or category delete writes none). */
-  logsDelete: boolean;
+  /** Whether a real delete or copy writes a change-log row (one of a framework or category writes none). */
+  logsChanges: boolean;
   start: (env: Env) => Promise<Handler>;
 }
 
@@ -141,7 +141,7 @@ const promptRig: Rig = {
     `Nothing was removed.\n\n${PURGES}\n` +
     `⚠️ Deletion cannot be undone — rollback cannot restore a deleted prompt.\n\n${RESEND}`,
   unnamedLoadsNext: true,
-  logsDelete: true,
+  logsChanges: true,
   start: async ({ configManager, db }) => {
     const handler = createPromptResourceHandler(
       logger,
@@ -194,7 +194,7 @@ const gateRig: Rig = {
     `📁 Would remove the directory: ${path.join(root, ID)}\n${PURGES}` +
     `⚠️ Deletion cannot be undone — rollback cannot restore a deleted gate.\n\n${RESEND}`,
   unnamedLoadsNext: false,
-  logsDelete: true,
+  logsChanges: true,
   start: async ({ configManager, resolver, db }) => {
     const roots = resolveResourceRoots(resolver, 'gates', resolver.getGatesPath());
     const gateManager = await createGateManager(logger, {
@@ -247,7 +247,7 @@ const frameworkRig: Rig = {
     `📁 Would remove the directory: ${path.join(root, ID)}\n${PURGES}` +
     `⚠️ Deletion cannot be undone — rollback cannot restore a deleted framework.\n\n${RESEND}`,
   unnamedLoadsNext: false,
-  logsDelete: false,
+  logsChanges: false,
   start: async ({ configManager, resolver, db }) => {
     const roots = resolveResourceRoots(resolver, 'frameworks', resolver.getFrameworksPath());
     resetDefaultRuntimeLoader();
@@ -286,7 +286,7 @@ const categoryRig: Rig = {
     `🗂️ The directory would then be empty and is removed with the declaration\n${PURGES}` +
     `⚠️ Deletion cannot be undone — rollback cannot restore a deleted category.\n\n${RESEND}`,
   unnamedLoadsNext: true,
-  logsDelete: false,
+  logsChanges: false,
   start: async ({ configManager, resolver, db }) => {
     const handler = new CategoryToolHandler({
       logger,
@@ -298,6 +298,25 @@ const categoryRig: Rig = {
     return handler as unknown as Handler;
   },
 };
+
+/** A chain whose one step runs the prompt {@link ID}, so a delete of it has something to break. */
+const plantChain = (root: string): Promise<void> =>
+  writeFiles(path.join(root, CATEGORY, 'uses_foo'), {
+    'prompt.yaml': [
+      'id: uses_foo',
+      'name: Uses Foo',
+      `category: ${CATEGORY}`,
+      'description: a chain',
+      'userMessageTemplateFile: user-message.md',
+      'chainSteps:',
+      `  - promptId: ${ID}`,
+      '    stepName: Run foo',
+      '',
+    ].join('\n'),
+    'user-message.md': 'chain body\n',
+  });
+
+const WOULD_BREAK = '⚠️ 1 prompt(s) reference it and would break:\n- Uses Foo (uses_foo)';
 
 const RIGS: readonly Rig[] = [promptRig, gateRig, frameworkRig, categoryRig];
 
@@ -462,7 +481,7 @@ describe.each(RIGS)('a $type preview', (rig) => {
       const { previewed, real } = await previewThenRun(
         'delete',
         { location: 'profile' },
-        { history: false, changes: rig.logsDelete }
+        { history: false, changes: rig.logsChanges }
       );
 
       expect(firstLine(previewed)).toBe(
@@ -497,7 +516,7 @@ describe.each(RIGS)('a $type preview', (rig) => {
       const { previewed, real } = await previewThenRun(
         'delete',
         { location: 'project' },
-        { history: false, changes: rig.logsDelete }
+        { history: false, changes: rig.logsChanges }
       );
 
       expect(firstLine(previewed)).toBe(
@@ -515,7 +534,7 @@ describe.each(RIGS)('a $type preview', (rig) => {
       const { previewed, real } = await previewThenRun(
         'delete',
         { location: 'profile' },
-        { history: true, changes: rig.logsDelete }
+        { history: true, changes: rig.logsChanges }
       );
 
       expect(firstLine(previewed)).toBe(
@@ -584,7 +603,7 @@ describe.each(RIGS)('a $type preview', (rig) => {
         const { previewed } = await previewThenRun(
           'delete',
           { location: 'profile' },
-          { history: false, changes: rig.logsDelete }
+          { history: false, changes: rig.logsChanges }
         );
 
         expect(firstLine(previewed)).toBe(
@@ -605,7 +624,7 @@ describe.each(RIGS)('a $type preview', (rig) => {
       const { previewed } = await previewThenRun(
         'delete',
         {},
-        { history: true, changes: rig.logsDelete }
+        { history: true, changes: rig.logsChanges }
       );
 
       expect(textOf(previewed)).toBe(rig.unnamedPreview(projectRoot(), 'PROJECT'));
@@ -620,7 +639,7 @@ describe.each(RIGS)('a $type preview', (rig) => {
       const { previewed } = await previewThenRun(
         'delete',
         {},
-        { history: true, changes: rig.logsDelete }
+        { history: true, changes: rig.logsChanges }
       );
 
       const reload = rig.unnamedLoadsNext
@@ -652,7 +671,7 @@ describe.each(RIGS)('a $type preview', (rig) => {
       const { previewed, real } = await previewThenRun(
         'copy',
         { location: 'profile' },
-        { history: true, changes: false }
+        { history: true, changes: rig.logsChanges }
       );
 
       expect(firstLine(previewed)).toBe(
@@ -681,7 +700,7 @@ describe.each(RIGS)('a $type preview', (rig) => {
       const { previewed } = await previewThenRun(
         'copy',
         { location: 'profile', from_location: 'bundled' },
-        { history: true, changes: false }
+        { history: true, changes: rig.logsChanges }
       );
 
       expect(firstLine(previewed)).toBe(
@@ -776,22 +795,87 @@ describe.each(RIGS)('a $type preview', (rig) => {
       );
     });
 
-    it('says an unnamed delete would be refused when the default folder holds no copy', async () => {
-      await rig.plant(profileRoot(), ID, 'PROFILE');
-      await rig.plant(bundledRoot(), ID, 'BUNDLED');
+    it.each([
+      ['profile and the package', ['profile', 'bundled']],
+      ['the profile alone', ['profile']],
+      ['the package alone', ['bundled']],
+    ] as const)(
+      'gives the real refusal of an unnamed delete held by %s, and describes no deletion',
+      async (_case, holders) => {
+        const rootOf = { profile: profileRoot, bundled: bundledRoot };
+        for (const holder of holders) await rig.plant(rootOf[holder](), ID, holder);
+        await plantChain(projectRoot());
+        await start();
+
+        const { previewed, real } = await refusedAlike('delete', {});
+
+        const refusal = real.replace('Unexpected error: ', '');
+        expect(refusal).toContain(
+          holders[holders.length - 1] === 'bundled' ? 'read-only' : `not found: ${ID}`
+        );
+        expect(previewed).toBe(
+          `A delete that names no location acts on ${projectRoot()}, which holds no copy of ` +
+            `"${ID}", so it would be refused and remove nothing. "${ID}" would still be served ` +
+            `from ${rootOf[holders[0]]()}.\n\n${refusal}\n\nThis is a preview: the real call would ` +
+            `be refused the same way, so nothing would be removed.`
+        );
+      }
+    );
+
+    it('lists the chains a named delete of the last copy would break, as the unnamed one does', async () => {
+      await rig.plant(projectRoot(), ID, 'PROJECT');
+      await plantChain(projectRoot());
       await start();
+
+      const named = textOf(await preview('delete', { location: 'project' }));
+      const unnamed = textOf(await preview('delete'));
+
+      expect(named).toContain(`\n\n${WOULD_BREAK}\n\n`);
+      expect(unnamed).toContain(`\n\n${WOULD_BREAK}\n\n`);
+    });
+
+    it('lists no chain in a named delete while another location would still serve the prompt', async () => {
+      await rig.plant(projectRoot(), ID, 'PROJECT');
+      await rig.plant(profileRoot(), ID, 'PROFILE');
+      await plantChain(projectRoot());
+      await start();
+
+      for (const location of ['project', 'profile']) {
+        const previewed = await preview('delete', { location });
+        expect(previewed.isError).toBe(false);
+        expect(textOf(previewed)).not.toContain('would break');
+      }
+    });
+
+    it('previews the removal of a script tool without confirm, which the real update still needs', async () => {
+      await rig.plant(projectRoot(), ID, 'PROJECT');
+      const folder = rig.entry(projectRoot(), ID);
+      await writeFiles(folder, {
+        'prompt.yaml':
+          readFileSync(path.join(folder, 'prompt.yaml'), 'utf8') + 'tools:\n  - helper\n',
+        'tools/helper/tool.yaml':
+          'id: helper\nname: Helper\ndescription: helps\nscript: script.py\nruntime: python\n' +
+          'timeout: 30000\nenabled: true\n',
+        'tools/helper/script.py': 'print("hi")\n',
+      });
+      await start();
+      const removal = { tool_operation: 'remove', tool_ids: ['helper'] };
       const before = await measure();
 
-      const previewed = await preview('delete');
-      const real = await call({ action: 'delete', confirm: true });
+      const previewed = await preview('update', removal);
+      const unconfirmed = await call({ action: 'update', ...removal });
 
-      expect(firstLine(previewed)).toBe(
-        `A delete that names no location acts on ${projectRoot()}, which holds no copy of ` +
-          `"${ID}", so it would be refused and remove nothing. "${ID}" would still be served ` +
-          `from ${profileRoot()}.`
-      );
-      expect(real.isError).toBe(true);
       expect(await measure()).toEqual(before);
+      expect(previewed.isError).toBe(false);
+      expect(textOf(previewed)).toContain('--- a/shelf/foo/tools/helper/script.py\n+++ /dev/null');
+      expect(textOf(previewed)).toContain(
+        '💡 Re-send as `action:"update"` with `confirm: true` to apply it.'
+      );
+      expect(unconfirmed.isError).toBe(true);
+      expect(textOf(unconfirmed)).toContain('Re-send the same call with `confirm: true`.');
+
+      expect((await call({ action: 'update', ...removal, confirm: true })).isError).toBe(false);
+      expect((await measure()).files).not.toEqual(before.files);
     });
 
     it('refuses a copy of a chain step, as the real copy does', async () => {

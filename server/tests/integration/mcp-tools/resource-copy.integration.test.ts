@@ -3,7 +3,8 @@
  * `resource_manager(resource_type:"prompt", action:"copy", id, location, from_location?)` places a
  * copy of a prompt's whole folder in the location `location` names, read from `from_location` or
  * from the location serving the id. The reply leads with the forecast an update that copies leads
- * with, carries the receipt, and ends with the `saved:` line; one version row records the copy.
+ * with, carries the receipt, and ends with the `saved:` line; one version row and one change-log
+ * row record the copy.
  * Every refusal writes nothing, and a failure part-way through the copy leaves nothing behind.
  *
  * Driven through the real `ConfigLoader` and `PathResolver` (project discovery on), the real prompt
@@ -22,6 +23,7 @@ import path from 'node:path';
 
 import { ConfigLoader } from '../../../src/infra/config/index.js';
 import { SqliteEngine } from '../../../src/infra/database/index.js';
+import { ResourceChangeTracker } from '../../../src/infra/observability/tracking/resource-change-tracker.js';
 import { createResourceManagerRouter } from '../../../src/mcp/tools/resource-manager/core/router.js';
 import { ComparisonEngine } from '../../../src/mcp/tools/resource-manager/prompt/analysis/comparison-engine.js';
 import { GateAnalyzer } from '../../../src/mcp/tools/resource-manager/prompt/analysis/gate-analyzer.js';
@@ -38,6 +40,7 @@ import { TextReferenceStore } from '../../../src/modules/text-refs/index.js';
 import { VersionHistoryService } from '../../../src/modules/versioning/version-history-service.js';
 import { PathResolver } from '../../../src/runtime/paths.js';
 import { createResourceFileLocator } from '../../../src/runtime/resource-roots.js';
+import { setResourceChangeLog } from '../../../src/shared/core/resource-change-log.js';
 import { withResourceLocations } from '../../helpers/resource-locations.js';
 import { testScratchPath } from '../../helpers/scratch-path.js';
 
@@ -119,6 +122,7 @@ describe('a prompt copy places the whole prompt in the location the call names',
   let convertedPrompts: ConvertedPrompt[];
   let context: PromptResourceContext;
   let copier: PromptCopyProcessor;
+  let tracker: ResourceChangeTracker;
 
   const projectPrompts = (): string =>
     path.join(project, '.claude-prompts', 'resources', 'prompts');
@@ -170,6 +174,11 @@ describe('a prompt copy places the whole prompt in the location the call names',
       resourceFileLocator: createResourceFileLocator(resolver),
     });
     versions.setDatabasePort(db);
+    tracker = new ResourceChangeTracker(logger, {
+      dbPath: path.join(scratch, 'runtime-state', 'state.db'),
+    });
+    await tracker.initialize();
+    setResourceChangeLog(tracker);
 
     const dependencies = { logger, configManager, onRefresh: reload, onRestart: async () => {} };
     context = {
@@ -194,6 +203,12 @@ describe('a prompt copy places the whole prompt in the location the call names',
       description?: string;
     }>;
 
+  /** The change log's rows, read back from the store. It is written unawaited, so it gets time to land. */
+  const changeRows = async (): Promise<Array<Record<string, unknown>>> => {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    return (await tracker.getChanges()) as unknown as Array<Record<string, unknown>>;
+  };
+
   beforeEach(async () => {
     scratch = testScratchPath('resource-copy');
     project = path.join(scratch, 'project');
@@ -206,6 +221,7 @@ describe('a prompt copy places the whole prompt in the location the call names',
   });
 
   afterEach(async () => {
+    setResourceChangeLog(undefined);
     locations.cleanup();
     await db.shutdown();
     await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
@@ -409,10 +425,12 @@ describe('a prompt copy places the whole prompt in the location the call names',
       action: 'copy',
       from: bundledPrompts(),
       to: profilePrompts(),
+      served_from: profilePrompts(),
       saved: savedPath,
       mutated: true,
       receipt: {
         resource_type: 'prompt',
+        action: 'copy',
         id: PROMPT_ID,
         resource_root: profilePrompts(),
         refresh_status: 'loaded',
@@ -422,6 +440,44 @@ describe('a prompt copy places the whole prompt in the location the call names',
     });
     expect(textOf(response)).toContain('📍 **Write Receipt**');
     expect(textOf(response)).toContain('📜 **Version 1** saved');
+    expect(textOf(response)).toContain(`✅ **Prompt Copied**: Shared Prompt (${PROMPT_ID})`);
+  });
+
+  it('says the copy was placed and the history is unchanged when its content is the newest version', async () => {
+    await start();
+    expect((await copy({ location: 'profile' })).isError).toBe(false);
+
+    const response = await copy({ location: 'project' });
+
+    expect(response.isError).toBe(false);
+    expect(existsSync(promptDirUnder(projectPrompts()))).toBe(true);
+    expect(await historyOf()).toHaveLength(1);
+    expect(textOf(response)).toContain(
+      '📜 The copy was placed; its content is what version 1 already holds, so the version ' +
+        'history is unchanged (use `action:"history"` to view)'
+    );
+    expect(textOf(response)).not.toContain('No change to record');
+  });
+
+  it('writes one change-log row naming the source and the destination, and none when refused', async () => {
+    await start();
+    expect((await copy({ location: 'bundled' })).isError).toBe(true);
+    expect(await changeRows()).toEqual([]);
+
+    expect((await copy({ location: 'profile' })).isError).toBe(false);
+    const rows = await changeRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      source: 'mcp-tool',
+      operation: 'added',
+      resourceType: 'prompt',
+      resourceId: PROMPT_ID,
+      filePath: path.join(promptDirUnder(profilePrompts()), 'prompt.yaml'),
+      reason: `Copied via resource_manager from ${bundledPrompts()} (location: profile, ${profilePrompts()})`,
+    });
+
+    expect((await copy({ location: 'profile' })).isError).toBe(true);
+    expect(await changeRows()).toEqual(rows);
   });
 
   const runsAsRoot = typeof process.getuid === 'function' && process.getuid() === 0;
@@ -490,5 +546,7 @@ describe('a prompt copy places the whole prompt in the location the call names',
     expect(lastLine(response)).toBe(
       `saved: ${path.join(promptDirUnder(profilePrompts()), 'prompt.yaml')}`
     );
+    // The handler logs creates, updates and deletes itself; a copy is logged where it is made.
+    expect(await changeRows()).toHaveLength(1);
   });
 });

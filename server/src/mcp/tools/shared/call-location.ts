@@ -258,10 +258,13 @@ export function leadWithPreviewForecast(
   return leadWith(preview, describeForecast(location.forecast, id, { action, tense: 'would' }));
 }
 
-/** The refusal the real write gives, as its preview gives it: the same text, then that nothing would be written. */
-export function previewRefusal(refusal: ToolResponse): ToolResponse {
+/** The refusal the real call gives, as its preview gives it: the same text, then that nothing would be written (or removed). */
+export function previewRefusal(
+  refusal: ToolResponse,
+  nothing: 'written' | 'removed' = 'written'
+): ToolResponse {
   const said = refusal.content.map((block) => block.text).join('\n');
-  const text = `${said}\n\nThis is a preview: the real call would be refused the same way, so nothing would be written.`;
+  const text = `${said}\n\nThis is a preview: the real call would be refused the same way, so nothing would be ${nothing}.`;
   return { ...refusal, content: [{ type: 'text', text }] };
 }
 

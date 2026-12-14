@@ -27,14 +27,16 @@ export async function copyCategoryToLocation(
 ): Promise<ToolResponse> {
   const { id } = request;
   return copyAtLocation(
+    ctx,
     categoryDeleteSource(ctx.configManager),
     request,
     {
       followRegistry: async (after) => {
         await ctx.onRefresh?.();
-        return [
-          `🔄 Prompt data reloaded; "${id}" is declared from ${after?.path ?? 'no location'}`,
-        ];
+        return {
+          loaded: after !== undefined,
+          line: `🔄 Prompt data reloaded; "${id}" is declared from ${after?.path ?? 'no location'}`,
+        };
       },
       snapshotAt: async (root) => {
         const yamlPath = path.join(root, id, CATEGORY_YAML_FILENAME);

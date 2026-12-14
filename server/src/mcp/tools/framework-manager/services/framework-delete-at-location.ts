@@ -26,6 +26,7 @@ import { isPreviewRequest } from '../../shared/preview-action.js';
 
 import type { ToolResponse } from '#shared/types/index.js';
 import type { ResourceLocationView } from '#shared/utils/resource-write-location.js';
+import type { RegistryOutcome } from '../../shared/copy-at-location.js';
 import type { DeletePlan, DeleteSource } from '../../shared/delete-at-location.js';
 import type { FrameworkResourceContext } from '../core/context.js';
 import type { FrameworkManagerInput } from '../core/types.js';
@@ -82,15 +83,18 @@ export async function followFrameworkRegistry(
   ctx: FrameworkResourceContext,
   id: string,
   after: ResourceLocationView | undefined
-): Promise<string> {
+): Promise<RegistryOutcome> {
   if (after !== undefined) {
-    return (await reregisterFramework(ctx, id))
+    const loaded = await reregisterFramework(ctx, id);
+    const line = loaded
       ? `🔄 Framework re-registered from ${after.path}`
       : `⚠️ The registry could not load the copy at ${after.path}; \`action: "reload"\` retries it`;
+    return { loaded, line };
   }
-  return (await ctx.frameworkManager.removeFramework(id))
+  const line = (await ctx.frameworkManager.removeFramework(id))
     ? `🔄 Framework unregistered from the registry`
     : `ℹ️ It was not in the framework registry, so only the files were removed`;
+  return { loaded: false, line };
 }
 
 /** Delete the copy of framework `args.id` held at `args.location`, and nothing else; a preview removes nothing. */
@@ -122,5 +126,5 @@ export async function deleteFrameworkAtLocation(
 
   const registry = await followFrameworkRegistry(ctx, id, servedAfter(source(), id));
   await ctx.onRefresh?.();
-  return deletionReply(plan, servedAfter(source(), id), [history.line, registry]);
+  return deletionReply(plan, servedAfter(source(), id), [history.line, registry.line]);
 }

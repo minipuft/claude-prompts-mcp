@@ -5,8 +5,9 @@
  * `from_location` or from the location serving the id: a gate's or a framework's whole folder, a
  * category's `category.yaml` alone (never the prompts filed in its folder). The reply leads with
  * the forecast a prompt copy leads with, names the copy the registry serves afterwards, and ends
- * with the `saved:` line; one version row records the copy. Every refusal writes nothing, and a
- * failure part-way through the copy leaves nothing behind.
+ * with the write receipt and the `saved:` line. One version row records the copy, and a gate copy
+ * writes one change-log row. Every refusal writes nothing, and a failure part-way through the copy
+ * leaves nothing behind.
  *
  * Driven through the real router, the type's real handler and loader over every root, the real
  * `ConfigLoader` and `PathResolver` (project discovery on), the real copy transaction, and a real
@@ -31,6 +32,7 @@ import { createFrameworkManager } from '../../../src/engine/frameworks/framework
 import { createGateManager } from '../../../src/engine/gates/gate-manager.js';
 import { ConfigLoader } from '../../../src/infra/config/index.js';
 import { SqliteEngine } from '../../../src/infra/database/index.js';
+import { ResourceChangeTracker } from '../../../src/infra/observability/tracking/resource-change-tracker.js';
 import { CategoryToolHandler } from '../../../src/mcp/tools/category-manager/core/manager.js';
 import { FrameworkToolHandler } from '../../../src/mcp/tools/framework-manager/core/manager.js';
 import { GateToolHandler } from '../../../src/mcp/tools/gate-manager/core/manager.js';
@@ -47,6 +49,7 @@ import {
   createResourceFileLocator,
   resolveResourceRoots,
 } from '../../../src/runtime/resource-roots.js';
+import { setResourceChangeLog } from '../../../src/shared/core/resource-change-log.js';
 import { withResourceLocations } from '../../helpers/resource-locations.js';
 import { testScratchPath } from '../../helpers/scratch-path.js';
 
@@ -281,6 +284,7 @@ function scratchInstall(rig: Rig, name: string) {
     locations: ResourceLocationScope;
     env: Env;
     started: Started;
+    tracker: ResourceChangeTracker;
   };
   const roots = {
     project: (): string => path.join(state.project, '.claude-prompts', 'resources', rig.typeDir),
@@ -316,6 +320,11 @@ function scratchInstall(rig: Rig, name: string) {
       dbPath: path.join(state.scratch, 'runtime-state', 'state.db'),
     });
     await db.initialize();
+    state.tracker = new ResourceChangeTracker(logger, {
+      dbPath: path.join(state.scratch, 'runtime-state', 'state.db'),
+    });
+    await state.tracker.initialize();
+    setResourceChangeLog(state.tracker);
     state.env = { configManager: loader as unknown as ConfigManager, resolver, db };
     state.started = await rig.start(state.env);
     return state.started;
@@ -323,6 +332,7 @@ function scratchInstall(rig: Rig, name: string) {
 
   async function cleanup(): Promise<void> {
     jest.restoreAllMocks();
+    setResourceChangeLog(undefined);
     state.locations?.cleanup();
     await state.env?.db.shutdown();
     await rm(state.scratch, { recursive: true, force: true, maxRetries: 5 });
@@ -348,7 +358,13 @@ function scratchInstall(rig: Rig, name: string) {
     }>;
   };
 
-  return { state, roots, prepare, start, cleanup, everyLocation, historyOf };
+  /** The change log's rows, read back from the store. It is written unawaited, so it gets time to land. */
+  const changeRows = async (): Promise<Array<Record<string, unknown>>> => {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    return (await state.tracker.getChanges()) as unknown as Array<Record<string, unknown>>;
+  };
+
+  return { state, roots, prepare, start, cleanup, everyLocation, historyOf, changeRows };
 }
 
 /** Make the next transaction fail once its mutation has run, so the rollback is what is observed. */
@@ -370,7 +386,7 @@ function failTransactionAfterMutation(): void {
 
 describe.each(RIGS)('a $type copy to a named location', (rig) => {
   const install = scratchInstall(rig, 'resource-copy-types');
-  const { roots, everyLocation, historyOf } = install;
+  const { roots, everyLocation, historyOf, changeRows } = install;
   let call: Call;
 
   const copy = (fields: Record<string, unknown>): Promise<ToolResponse> =>
@@ -459,6 +475,85 @@ describe.each(RIGS)('a $type copy to a named location', (rig) => {
       `Copied via resource_manager from ${roots.bundled()} (location: profile, ${roots.profile()})`
     );
     expect(textOf(response)).toContain('📜 **Version 1** saved');
+  });
+
+  it('answers with the write receipt a prompt copy answers with', async () => {
+    await rig.plant(roots.bundled(), ID, 'BUNDLED');
+    ({ call } = await install.start());
+
+    const response = await copy({ location: 'profile' });
+
+    const placed = rig.entry(roots.profile(), ID);
+    const files =
+      rig.type === 'category'
+        ? [placed]
+        : Object.keys(hashedTree(placed)).map((file) => path.join(placed, file));
+    const { receipt } = response.structuredContent as {
+      receipt: { affected_files: string[] } & Record<string, unknown>;
+    };
+    expect({ ...receipt, affected_files: [...receipt.affected_files].sort() }).toEqual({
+      resource_type: rig.type,
+      action: 'copy',
+      id: ID,
+      config_path: install.state.env.configManager.getConfigPath(),
+      server_root: install.state.env.configManager.getServerRoot(),
+      resource_root: roots.profile(),
+      affected_files: [...files].sort(),
+      refresh_status: 'loaded',
+      loaded_after_refresh: true,
+      current_version: 1,
+    });
+    expect(textOf(response)).toContain(
+      `📍 **Write Receipt**\n- Resource root: \`${roots.profile()}\`\n- Refresh: \`loaded\`\n` +
+        `- Current version: \`1\`\n- Affected files:`
+    );
+  });
+
+  it('says the copy was placed and the history is unchanged when its content is the newest version', async () => {
+    await rig.plant(roots.bundled(), ID, 'BUNDLED');
+    ({ call } = await install.start());
+    expect((await copy({ location: 'profile' })).isError).toBe(false);
+
+    const response = await copy({ location: 'project' });
+
+    expect(response.isError).toBe(false);
+    expect(existsSync(rig.entry(roots.project(), ID))).toBe(true);
+    expect(await historyOf()).toHaveLength(1);
+    expect(textOf(response)).toContain(
+      '📜 The copy was placed; its content is what version 1 already holds, so the version ' +
+        'history is unchanged (use `action:"history"` to view)'
+    );
+    expect(textOf(response)).not.toContain('No change to record');
+  });
+
+  // The log holds prompt and gate changes only. The gate case shows the probe sees a copy's row, so
+  // the other two types' empty log is an absence and not a probe that cannot see.
+  const expectedRows = (): unknown[] =>
+    rig.type === 'gate'
+      ? [
+          expect.objectContaining({
+            source: 'mcp-tool',
+            operation: 'added',
+            resourceType: 'gate',
+            resourceId: ID,
+            filePath: rig.entryFile(roots.profile(), ID),
+            reason: `Copied via resource_manager from ${roots.bundled()} (location: profile, ${roots.profile()})`,
+          }),
+        ]
+      : [];
+
+  it(`writes ${rig.type === 'gate' ? 'one change-log row naming the source and the destination' : 'no change-log row'}, and none when refused`, async () => {
+    await rig.plant(roots.bundled(), ID, 'BUNDLED');
+    ({ call } = await install.start());
+    expect((await copy({ location: 'bundled' })).isError).toBe(true);
+    expect(await changeRows()).toEqual([]);
+
+    expect((await copy({ location: 'profile' })).isError).toBe(false);
+    expect(existsSync(rig.entryFile(roots.profile(), ID))).toBe(true);
+    expect(await changeRows()).toEqual(expectedRows());
+
+    expect((await copy({ location: 'profile' })).isError).toBe(true);
+    expect(await changeRows()).toEqual(expectedRows());
   });
 
   it('records no version row with skip_version', async () => {

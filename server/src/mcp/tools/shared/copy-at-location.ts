@@ -7,14 +7,15 @@
  * registry follow-up once the files are in place, and the reply.
  *
  * The reply leads with the forecast sentence a prompt copy leads with (which location now serves
- * the id), says how many files went where, adds the version line and the type's registry lines
- * (each naming the copy that serves, read from the location list AFTER the copy), and ends with
- * the `saved:` line.
+ * the id), says how many files went where, adds the version line, the type's registry line (naming
+ * the copy that serves, read from the location list AFTER the copy) and the write receipt, and ends
+ * with the `saved:` line. A gate copy writes one change-log row.
  */
 
 import {
   copyRowDescription,
   describeCopy,
+  logCopy,
   planResourceCopy,
   previewCopy,
   runResourceCopy,
@@ -24,21 +25,30 @@ import {
   type CopyWriteResult,
 } from './copy-resource.js';
 import { servedAfter } from './delete-at-location.js';
+import {
+  formatMutationReceipt,
+  receiptServerFields,
+  type MutationReceipt,
+} from './mutation-receipt.js';
 import { withSavedLine } from './saved-line.js';
 
 import type { VersionHistoryService } from '#modules/versioning/index.js';
-import type { ToolResponse } from '#shared/types/index.js';
+import type { ConfigManager, Logger, ToolResponse } from '#shared/types/index.js';
 import type { ResourceLocationView } from '#shared/utils/resource-write-location.js';
 
-import { describeVersionRecord } from '#modules/versioning/index.js';
+import { describeCopyRecord } from '#modules/versioning/index.js';
 
 /**
  * Bring the type's registry in line with the disk after a copy, given the copy that serves now
- * (read from the location list after the copy); the reply's lines.
+ * (read from the location list after the copy): whether that copy loaded, and the reply's line.
  */
-export type FollowRegistry = (
-  after: ResourceLocationView | undefined
-) => Promise<readonly string[]>;
+export type FollowRegistry = (after: ResourceLocationView | undefined) => Promise<RegistryOutcome>;
+
+/** What a type's registry did about the copy that serves now, and the reply's line saying so. */
+export interface RegistryOutcome {
+  loaded: boolean;
+  line: string;
+}
 
 /** What a type adds to a copy. */
 export interface TypeCopyHooks {
@@ -53,6 +63,12 @@ export interface TypeCopyHooks {
 export interface CopyVersioning {
   service: VersionHistoryService;
   skipVersion: boolean;
+}
+
+/** The parts of a type manager's context a copy reads. */
+export interface CopyContext {
+  logger: Logger;
+  configManager: ConfigManager;
 }
 
 type VersionRecord = { version?: number; recorded: boolean };
@@ -124,12 +140,36 @@ async function write(
   }
 }
 
+/** The copy's receipt: the same fields a prompt copy's receipt has. */
+async function copyReceipt(
+  ctx: CopyContext,
+  source: CopySource,
+  plan: CopyPlan,
+  writtenFiles: string[],
+  loaded: boolean,
+  history: VersionHistoryService
+): Promise<MutationReceipt> {
+  return {
+    resource_type: source.resourceType,
+    action: 'copy',
+    id: plan.id,
+    ...receiptServerFields(ctx.configManager),
+    resource_root: plan.destination.root,
+    affected_files: writtenFiles,
+    refresh_status: loaded ? 'loaded' : 'verification_failed',
+    loaded_after_refresh: loaded,
+    current_version:
+      (await history.loadHistory(source.resourceType, plan.id))?.current_version ?? 0,
+  };
+}
+
 /**
  * Copy the entry `request` names, follow the registry, and answer. Every refusal writes nothing; a
  * failure part-way through the copy or its version row is rolled back and answered as an error.
  * A preview gives every refusal the copy gives, then answers here, before the write.
  */
 export async function copyAtLocation(
+  ctx: CopyContext,
   source: CopySource,
   request: CopyRequest,
   hooks: TypeCopyHooks,
@@ -154,14 +194,24 @@ export async function copyAtLocation(
   if (!written.ok) return written.refusal;
   const { writtenFiles, savedPath } = written.result;
 
+  logCopy(ctx.logger, source, plan);
+
   const after = servedAfter(source, id);
-  const registryLines = await hooks.followRegistry(after);
+  const registry = await hooks.followRegistry(after);
+  const receipt = await copyReceipt(
+    ctx,
+    source,
+    plan,
+    writtenFiles,
+    registry.loaded,
+    versioning.service
+  );
   const text = [
     describeCopy(plan),
     `✅ **${source.label} Copied**: ${id}`,
     `Copied ${writtenFiles.length} file(s) from ${plan.sourceEntry} to ${plan.destinationEntry}.`,
-    ...(written.version !== undefined ? [describeVersionRecord(written.version)] : []),
-    ...registryLines,
+    ...(written.version !== undefined ? [describeCopyRecord(written.version)] : []),
+    `${registry.line}\n${formatMutationReceipt(receipt)}`,
   ].join('\n\n');
   const response: ToolResponse = {
     content: [{ type: 'text', text }],
@@ -170,6 +220,7 @@ export async function copyAtLocation(
       from: plan.sourceRoot,
       to: plan.destination.root,
       served_from: after?.path ?? null,
+      receipt,
       mutated: true,
     },
     isError: false,

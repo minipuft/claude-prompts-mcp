@@ -987,6 +987,60 @@ export class FileOperations {
     ];
   }
 
+  /** The folder a delete of `id` acts on in the default write folder, or null when it holds none. */
+  private deletionTargetDir(categoryDirs: readonly string[], id: string): string | null {
+    for (const categoryDir of categoryDirs) {
+      const yamlPrompt = findYamlPromptInCategory(categoryDir, id);
+      if (yamlPrompt !== null) {
+        return yamlPrompt.format === 'directory' ? yamlPrompt.path : path.dirname(yamlPrompt.path);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Why {@link deletePromptImplementation} refuses to delete `id`, or null when it would delete it.
+   * That method throws this sentence, and the delete's preview answers with it.
+   */
+  promptDeletionRefusal(id: string): string | null {
+    const promptsDir = this.configManager.getResolvedPromptsDirectory();
+    const targetDir = this.deletionTargetDir(this.categoryDirectoryPaths(promptsDir), id);
+    return targetDir === null ? this.describeUndeletable(promptsDir, id) : null;
+  }
+
+  /** The refusal of a delete of `id`, which `promptsDir` (the default write folder) does not hold. */
+  private describeUndeletable(promptsDir: string, id: string): string {
+    // P1.3 — say why, truthfully.
+    //
+    // `Prompt not found` was FALSE for the case that actually reaches here most often: a prompt
+    // resident only in the bundled tree is served, inspectable and executable, and this search
+    // covers only the writable root. Measured 2026-08-30 — `delete quick_decision` answered
+    // "not found" for a prompt the same server had just inspected successfully. The refusal was
+    // correct; the reason was not, and a reason nobody can act on is the part that costs.
+    const bundledRoot = this.configManager.getBundledResourceDirectory('prompts');
+    if (bundledRoot !== undefined && path.resolve(bundledRoot) !== path.resolve(promptsDir)) {
+      const bundledDir = this.findExistingPromptDirectory(bundledRoot, id, '');
+      if (bundledDir !== null) {
+        return (
+          `'${id}' ships with the server and is served from the bundled resources tree ` +
+          `(${bundledDir}), which is read-only — deleting it is not possible. ` +
+          `Your resources root is ${promptsDir}. ` +
+          // "over the bundled one", not a bare "takes precedence" — this branch reaches only
+          // a prompt whose sole copy is in the bundled tree, and the writable root is no
+          // longer the top of the order (`shared/utils/resource-root-lookup.ts`
+          // §resourceRootPrecedence). Unqualified, an operator with a workspace overlay was
+          // told their copy wins a contest it can lose.
+          `To change how '${id}' behaves for you, update it: the update copies it into your ` +
+          `root first and your copy takes precedence over the bundled one. There is no way ` +
+          `to make '${id}' stop ` +
+          `resolving, because a higher-precedence root can shadow a prompt but cannot express ` +
+          `its absence.`
+        );
+      }
+    }
+    return `Prompt not found: ${id}`;
+  }
+
   /**
    * Delete prompt implementation (YAML-only)
    *
@@ -1000,47 +1054,9 @@ export class FileOperations {
     const promptsDir = this.configManager.getResolvedPromptsDirectory();
     const categoryDirs = this.categoryDirectoryPaths(promptsDir);
 
-    // Find the prompt first to determine the transaction target
-    let targetDir: string | null = null;
-    for (const categoryDir of categoryDirs) {
-      const yamlPrompt = findYamlPromptInCategory(categoryDir, id);
-      if (yamlPrompt !== null) {
-        targetDir =
-          yamlPrompt.format === 'directory' ? yamlPrompt.path : path.dirname(yamlPrompt.path);
-        break;
-      }
-    }
-
+    const targetDir = this.deletionTargetDir(categoryDirs, id);
     if (targetDir === null) {
-      // P1.3 — say why, truthfully.
-      //
-      // `Prompt not found` was FALSE for the case that actually reaches here most often: a prompt
-      // resident only in the bundled tree is served, inspectable and executable, and this search
-      // covers only the writable root. Measured 2026-08-30 — `delete quick_decision` answered
-      // "not found" for a prompt the same server had just inspected successfully. The refusal was
-      // correct; the reason was not, and a reason nobody can act on is the part that costs.
-      const bundledRoot = this.configManager.getBundledResourceDirectory('prompts');
-      if (bundledRoot !== undefined && path.resolve(bundledRoot) !== path.resolve(promptsDir)) {
-        const bundledDir = this.findExistingPromptDirectory(bundledRoot, id, '');
-        if (bundledDir !== null) {
-          throw new Error(
-            `'${id}' ships with the server and is served from the bundled resources tree ` +
-              `(${bundledDir}), which is read-only — deleting it is not possible. ` +
-              `Your resources root is ${promptsDir}. ` +
-              // "over the bundled one", not a bare "takes precedence" — this branch reaches only
-              // a prompt whose sole copy is in the bundled tree, and the writable root is no
-              // longer the top of the order (`shared/utils/resource-root-lookup.ts`
-              // §resourceRootPrecedence). Unqualified, an operator with a workspace overlay was
-              // told their copy wins a contest it can lose.
-              `To change how '${id}' behaves for you, update it: the update copies it into your ` +
-              `root first and your copy takes precedence over the bundled one. There is no way ` +
-              `to make '${id}' stop ` +
-              `resolving, because a higher-precedence root can shadow a prompt but cannot express ` +
-              `its absence.`
-          );
-        }
-      }
-      throw new Error(`Prompt not found: ${id}`);
+      throw new Error(this.describeUndeletable(promptsDir, id));
     }
 
     const txResult = await this.mutationTransaction.run({

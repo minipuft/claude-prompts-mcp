@@ -585,6 +585,94 @@ describe.each(RIGS)('a $type delete that names a location', (rig) => {
       expect(hashedTree(projectRoot())).toEqual(projectBefore);
     });
   }
+
+  if (rig.type === 'prompt') {
+    const plantChain = (root: string): Promise<void> =>
+      writeFiles(path.join(root, CATEGORY, 'uses_foo'), {
+        'prompt.yaml': [
+          'id: uses_foo',
+          'name: Uses Foo',
+          `category: ${CATEGORY}`,
+          'description: a chain',
+          'userMessageTemplateFile: user-message.md',
+          'chainSteps:',
+          `  - promptId: ${ID}`,
+          '    stepName: Run foo',
+          '',
+        ].join('\n'),
+        'user-message.md': 'chain body\n',
+      });
+    const BREAKS =
+      '⚠️ **Warning**: This prompt is referenced by 1 other prompts:\n- Uses Foo (uses_foo)\n\n' +
+      'Deleting will break these chain references.';
+
+    it.each([
+      ['a delete that names the location', { location: 'project' }],
+      ['a delete that names none', {}],
+    ])('lists the chains that run its last copy in %s', async (_case, fields) => {
+      await rig.plant(projectRoot(), ID, 'PROJECT');
+      await plantChain(projectRoot());
+      await start();
+
+      const response = await remove(fields);
+
+      expect(response.isError).toBe(false);
+      expect(textOf(response)).toContain(`\n\n${BREAKS}\n\n`);
+    });
+
+    it('lists no chain while another location serves the prompt, then lists it for the last copy', async () => {
+      await rig.plant(projectRoot(), ID, 'PROJECT');
+      await rig.plant(profileRoot(), ID, 'PROFILE');
+      await plantChain(projectRoot());
+      await start();
+
+      const first = await remove({ location: 'project' });
+      const last = await remove({ location: 'profile' });
+
+      expect(first.isError).toBe(false);
+      expect(textOf(first)).not.toContain('Uses Foo');
+      expect(last.isError).toBe(false);
+      expect(textOf(last)).toContain(`\n\n${BREAKS}\n\n`);
+    });
+
+    const UNCONFIRMED =
+      `Prompt "${ID}" was not deleted: a delete that names a location removes files; ` +
+      `re-send it with confirm: true. Nothing was deleted.`;
+
+    it('names the chains its last copy runs when the delete is refused for want of confirm', async () => {
+      await rig.plant(projectRoot(), ID, 'PROJECT');
+      await plantChain(projectRoot());
+      await start();
+      const before = everyLocation();
+
+      const refused = await remove({ location: 'project', confirm: undefined });
+
+      const preview = await call({
+        action: 'preview',
+        preview_action: 'delete',
+        id: ID,
+        location: 'project',
+      });
+      const warning = '⚠️ 1 prompt(s) reference it and would break:\n- Uses Foo (uses_foo)';
+      expect(refused.isError).toBe(true);
+      expect(textOf(refused)).toBe(`${UNCONFIRMED}\n\n${warning}`);
+      expect(textOf(preview)).toContain(warning);
+      expect(everyLocation()).toEqual(before);
+    });
+
+    it('names no chain in that refusal while another location would still serve the prompt', async () => {
+      await rig.plant(projectRoot(), ID, 'PROJECT');
+      await rig.plant(profileRoot(), ID, 'PROFILE');
+      await plantChain(projectRoot());
+      await start();
+
+      for (const location of ['project', 'profile']) {
+        const refused = await remove({ location, confirm: undefined });
+        expect(refused.isError).toBe(true);
+        expect(textOf(refused)).toBe(UNCONFIRMED);
+      }
+    });
+  }
 });
 
 /**

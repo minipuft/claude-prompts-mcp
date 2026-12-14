@@ -358,8 +358,8 @@ export interface LogChangeParams {
    */
   versionRecorded?: boolean;
   /**
-   * Why: the loader's refusal for a `refused` row, or the persistence failure for a row with
-   * `versionRecorded: false`. Diagnostic text only, never resource content.
+   * Why: the loader's refusal for a `refused` row, the persistence failure for a row with
+   * `versionRecorded: false`, or the source and destination of a copy. Never resource content.
    */
   reason?: string;
 }

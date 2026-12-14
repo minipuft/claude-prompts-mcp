@@ -5,18 +5,21 @@
  * Thin over `shared/copy-resource.ts`, which decides the source, the destination and every
  * refusal, and copies the prompt's whole entry in one transaction. This processor adds what is
  * the prompt type's own: its location source and entry lookup, the version row recorded as that
- * transaction's `commit`, the reload and its receipt, and the reply, which leads with the same
- * forecast sentence an `update` that copies leads with and ends with the `saved:` line.
+ * transaction's `commit`, the change-log row, the reload and its receipt, and the reply, which
+ * leads with the same forecast sentence an `update` that copies leads with and ends with the
+ * `saved:` line.
  */
 
 import {
   PromptMutationReceiptService,
+  formatMutationReceipt,
   normalizeReloadShape,
 } from './prompt-mutation-receipt-service.js';
 import { loadPromptCopyAt, promptLocationSource } from './prompt-write-location.js';
 import {
   copyRowDescription,
   describeCopy,
+  logCopy,
   planResourceCopy,
   previewCopy,
   runResourceCopy,
@@ -24,20 +27,18 @@ import {
   type CopySource,
   type CopyWriteResult,
 } from '../../../shared/copy-resource.js';
+import { servedAfter } from '../../../shared/delete-at-location.js';
 import { isPreviewRequest } from '../../../shared/preview-action.js';
 import { withSavedLine } from '../../../shared/saved-line.js';
+import { mutationHeadline } from '../utils/mutation-headline.js';
 import { validateRequiredFields } from '../utils/validation.js';
 
 import type { ConvertedPrompt } from '#engine/execution/types.js';
 import type { ToolResponse } from '#shared/types/index.js';
-import type {
-  PromptMutationReceipt,
-  PromptMutationVerification,
-} from './prompt-mutation-receipt-service.js';
 import type { PromptResourceInput } from '../../core/types.js';
 import type { PromptResourceContext } from '../core/context.js';
 
-import { canonicalPromptSnapshot, describeVersionRecord } from '#modules/versioning/index.js';
+import { canonicalPromptSnapshot, describeCopyRecord } from '#modules/versioning/index.js';
 
 type VersionRecord = { version?: number; recorded: boolean };
 
@@ -47,34 +48,6 @@ type CopyWrite =
 
 function refusal(text: string): ToolResponse {
   return { content: [{ type: 'text', text }], isError: true };
-}
-
-/** The opening line: the outcome `isError` carries, as `mutationHeadline` words a create or update. */
-function copyHeadline(
-  name: string,
-  id: string,
-  verification: Pick<PromptMutationVerification, 'verified' | 'error'>
-): string {
-  if (verification.verified) return `✅ **Prompt Copied**: ${name} (${id})\n\n`;
-  return (
-    `❌ **Prompt Copied, but post-write verification FAILED**: ${name} (${id})\n` +
-    `${verification.error ?? 'No reason reported.'}\n\n`
-  );
-}
-
-/** The write receipt block, as a create or update reply prints it. */
-function formatReceipt(receipt: PromptMutationReceipt): string {
-  const files =
-    receipt.affected_files.length > 0
-      ? receipt.affected_files.map((file) => `\n- ${file}`).join('')
-      : '\n- (none reported)';
-  return (
-    `\n📍 **Write Receipt**\n` +
-    `- Resource root: \`${receipt.resource_root}\`\n` +
-    `- Refresh: \`${receipt.refresh_status}\`\n` +
-    `- Current version: \`${receipt.current_version}\`\n` +
-    `- Affected files:${files}\n`
-  );
 }
 
 export class PromptCopyProcessor {
@@ -113,6 +86,7 @@ export class PromptCopyProcessor {
     if (preview) return previewCopy(source, plan);
     const written = await this.write(plan, copied, args.skip_version === true);
     if (!written.ok) return written.refusal;
+    logCopy(this.context.dependencies.logger, source, plan);
     return this.reply(plan, copied, written);
   }
 
@@ -187,7 +161,7 @@ export class PromptCopyProcessor {
   ): Promise<ToolResponse> {
     const { writtenFiles, savedPath } = written.result;
     const verification = await this.receiptService.complete({
-      action: 'create',
+      action: 'copy',
       id: plan.id,
       expectedPrompt: copied as unknown as Record<string, unknown>,
       operation: { message: '', affectedFiles: writtenFiles },
@@ -199,20 +173,22 @@ export class PromptCopyProcessor {
     });
 
     let body = `Copied ${writtenFiles.length} file(s) from ${plan.sourceEntry} to ${plan.destinationEntry}.\n\n`;
-    if (written.version !== undefined) body += `${describeVersionRecord(written.version)}\n`;
-    body += formatReceipt(verification.receipt);
+    if (written.version !== undefined) body += `${describeCopyRecord(written.version)}\n`;
+    body += formatMutationReceipt(verification.receipt);
 
+    const headline = mutationHeadline('Copied', copied.name, plan.id, verification);
     const response: ToolResponse = {
       content: [
         {
           type: 'text',
-          text: `${describeCopy(plan)}\n\n${copyHeadline(copied.name, plan.id, verification)}${body}`,
+          text: `${describeCopy(plan)}\n\n${headline}${body}`,
         },
       ],
       structuredContent: {
         action: 'copy',
         from: plan.sourceRoot,
         to: plan.destination.root,
+        served_from: servedAfter(this.copySource(), plan.id)?.path ?? null,
         receipt: verification.receipt,
         mutated: true,
       },

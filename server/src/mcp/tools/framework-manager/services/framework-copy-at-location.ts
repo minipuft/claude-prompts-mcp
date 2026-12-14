@@ -25,10 +25,11 @@ export async function copyFrameworkToLocation(
 ): Promise<ToolResponse> {
   const { id } = request;
   return copyAtLocation(
+    ctx,
     frameworkDeleteSource(ctx.configManager, ctx.frameworkManager.getQuarantine()),
     request,
     {
-      followRegistry: async (after) => [await followFrameworkRegistry(ctx, id, after)],
+      followRegistry: (after) => followFrameworkRegistry(ctx, id, after),
       snapshotAt: async (root) => {
         const existing = await ctx.fileService.loadExistingFramework(id, root);
         return existing === null ? undefined : frameworkSnapshotContract.project(id, existing);

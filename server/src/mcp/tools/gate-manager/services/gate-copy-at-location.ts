@@ -51,10 +51,11 @@ export async function copyGateToLocation(
   const { id } = request;
   const source = gateDeleteSource(ctx.configManager, ctx.gateManager.getQuarantine());
   return copyAtLocation(
+    ctx,
     source,
     request,
     {
-      followRegistry: async (after) => [await followGateRegistry(ctx, id, after)],
+      followRegistry: (after) => followGateRegistry(ctx, id, after),
       snapshotAt: async (root) => {
         const read = readGateCopyAt(root, id);
         return read.ok ? gateSnapshotContract.project(id, read.gate) : undefined;

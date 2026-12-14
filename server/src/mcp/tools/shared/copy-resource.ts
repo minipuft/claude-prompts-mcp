@@ -27,7 +27,7 @@ import {
 import { selectSavedPath } from './saved-line.js';
 
 import type { ResourceWriteCommitOptions } from '#modules/resources/services/index.js';
-import type { ToolResponse } from '#shared/types/index.js';
+import type { Logger, ToolResponse } from '#shared/types/index.js';
 import type { FileBackedResourceType } from '#shared/types/version-history.js';
 import type {
   ForecastTense,
@@ -36,6 +36,7 @@ import type {
 } from '#shared/utils/resource-write-location.js';
 
 import { ResourceMutationTransaction } from '#modules/resources/services/index.js';
+import { logMcpToolChange } from '#shared/core/resource-change-log.js';
 import { resolveContainedPath } from '#shared/utils/path-containment.js';
 import { resourceEntryFileName } from '#shared/utils/resource-file-set.js';
 import { chooseWriteLocation, describeForecast } from '#shared/utils/resource-write-location.js';
@@ -257,6 +258,23 @@ export async function previewCopy(source: CopySource, plan: CopyPlan): Promise<T
 /** The version row description of a copy: its source, and the destination it named. */
 export function copyRowDescription(plan: CopyPlan): string {
   return `Copied via resource_manager from ${plan.sourceRoot}${locationRowSuffix(plan.destination)}`;
+}
+
+/**
+ * Write a prompt or gate copy's one change-log row: the file it placed, and
+ * {@link copyRowDescription} as the reason, which names the source and the destination. The log
+ * holds no change of any other type, so a framework or category copy writes none.
+ */
+export function logCopy(logger: Logger, source: CopySource, plan: CopyPlan): void {
+  const { resourceType } = source;
+  if (resourceType !== 'prompt' && resourceType !== 'gate') return;
+  void logMcpToolChange(logger, {
+    operation: 'added',
+    resourceType,
+    resourceId: plan.id,
+    filePath: plan.entryFile,
+    reason: copyRowDescription(plan),
+  });
 }
 
 /** Every file under the folder `entry`, relative to it: what a copy of that folder places. */

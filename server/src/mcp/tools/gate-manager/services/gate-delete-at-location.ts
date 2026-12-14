@@ -20,6 +20,7 @@ import { isPreviewRequest } from '../../shared/preview-action.js';
 
 import type { ToolResponse } from '#shared/types/index.js';
 import type { ResourceLocationView } from '#shared/utils/resource-write-location.js';
+import type { RegistryOutcome } from '../../shared/copy-at-location.js';
 import type { DeleteSource } from '../../shared/delete-at-location.js';
 import type { GateResourceContext } from '../core/context.js';
 import type { GateManagerInput } from '../core/types.js';
@@ -34,15 +35,18 @@ export async function followGateRegistry(
   ctx: GateResourceContext,
   id: string,
   after: ResourceLocationView | undefined
-): Promise<string> {
+): Promise<RegistryOutcome> {
   if (after !== undefined) {
-    return (await ctx.gateManager.reload(id))
+    const loaded = await ctx.gateManager.reload(id);
+    const line = loaded
       ? `🔄 Gate reloaded in the registry from ${after.path}`
       : `⚠️ The registry could not load the copy at ${after.path}; \`action: "reload"\` retries it`;
+    return { loaded, line };
   }
-  return ctx.gateManager.unregister(id)
+  const line = ctx.gateManager.unregister(id)
     ? `🔄 Gate unregistered from registry`
     : `ℹ️ It was not in the gate registry, so only the files were removed`;
+  return { loaded: false, line };
 }
 
 /** Delete the copy of gate `args.id` held at `args.location`, and nothing else; a preview removes nothing. */
@@ -78,5 +82,5 @@ export async function deleteGateAtLocation(
     resourceId: id,
     filePath: `${plan.entry}/gate.yaml`,
   });
-  return deletionReply(plan, servedAfter(source(), id), [history.line, registry]);
+  return deletionReply(plan, servedAfter(source(), id), [history.line, registry.line]);
 }
