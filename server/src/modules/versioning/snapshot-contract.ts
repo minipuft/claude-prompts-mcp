@@ -266,12 +266,42 @@ export function describeVersionRecord(result: { version?: number; recorded: bool
     : `📜 No change to record — still at version ${result.version}${view}`;
 }
 
+/**
+ * The same distinction for a prompt update, plus, when it deleted script tools' folders, whether the
+ * version history can bring them back. `result` is absent when the update recorded nothing by
+ * choice: `skip_version`, or a removal alone that no version undoes.
+ */
+export function describeUpdateRecord(
+  result: { version?: number; recorded: boolean } | undefined,
+  removal: { toolIds: readonly string[]; restoredBy?: number }
+): string {
+  const record = result === undefined ? 'No version was recorded.' : describeVersionRecord(result);
+  if (removal.toolIds.length === 0) return result === undefined ? '' : record;
+  const tools = removal.toolIds.map((toolId) => `\`${toolId}\``).join(', ');
+  const noun = removal.toolIds.length === 1 ? 'script tool' : 'script tools';
+  const undo =
+    removal.restoredBy === undefined
+      ? `⚠️ Removing ${noun} ${tools} cannot be undone from the version history: no recorded ` +
+        `version would put back what was deleted.`
+      : `↩️ Rolling back to version ${removal.restoredBy} brings ${noun} ${tools} back, with the ` +
+        `rest of the prompt as that version recorded it.`;
+  return `${result === undefined ? `📜 ${record}` : record}\n${undo}`;
+}
+
 /** The same distinction for a rollback: the restored state got a row, or was already current. */
 export function describeRollbackRecord(result: { version?: number; recorded: boolean }): string {
   return result.recorded
     ? `📜 Restored state recorded as version ${result.version}`
     : `📜 Already at version ${result.version} — the restored state was the current one, so no ` +
         `version was recorded`;
+}
+
+/** The same distinction for a copy: its content got a row, or the newest row already held it. */
+export function describeCopyRecord(result: { version?: number; recorded: boolean }): string {
+  return result.recorded
+    ? describeVersionRecord(result)
+    : `📜 The copy was placed; its content is what version ${result.version} already holds, so the ` +
+        `version history is unchanged (use \`action:"history"\` to view)`;
 }
 
 export function describeIncompleteSnapshot(

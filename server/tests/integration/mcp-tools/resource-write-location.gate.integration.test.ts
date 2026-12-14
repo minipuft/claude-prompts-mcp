@@ -22,7 +22,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -806,17 +806,21 @@ describe('a gate create or update lands in the location the call names', () => {
    * with nothing else serving the gate, or a named location whose gate the bundle serves.
    */
   describe.each([
-    ['the default folder, the gate served from nowhere else', 'default'],
-    ['the profile, named, the gate served from the bundle', 'profile'],
-  ])('the repair of a refused gate.yaml in %s', (_label, at) => {
+    ['the default folder, the gate served from nowhere else', 'default', ''],
+    ['the profile, named, the gate served from the bundle', 'profile', ''],
+    ['a group folder of the default folder, the gate served from nowhere else', 'default', 'team'],
+    ['a group folder of the profile, named, the gate served from the bundle', 'profile', 'team'],
+  ])('the repair of a refused gate.yaml in %s', (_label, at, group) => {
     const targetRoot = (): string => (at === 'default' ? projectGates() : profileGates());
-    const targetYaml = (): string => path.join(gateDirUnder(targetRoot()), 'gate.yaml');
+    // Where the refused file sits: the location itself, or `{location}/{group}`.
+    const heldIn = (): string => path.join(targetRoot(), group);
+    const targetYaml = (): string => path.join(gateDirUnder(heldIn()), 'gate.yaml');
     const named = at === 'default' ? {} : { location: at };
 
     beforeEach(async () => {
       await mkdir(projectGates(), { recursive: true });
       if (at === 'default') await rm(bundledGates(), { recursive: true, force: true });
-      await writeGateAt(targetRoot(), 'TARGET');
+      await writeGateAt(heldIn(), 'TARGET');
       await writeFile(targetYaml(), REFUSED_GATE_YAML);
     });
 
@@ -856,7 +860,7 @@ describe('a gate create or update lands in the location the call names', () => {
       expect(firstLine(response)).toBe(
         at === 'default'
           ? `🩺 Repair written for quarantined gate '${GATE_ID}'`
-          : `"${GATE_ID}" is edited in place at ${profileGates()}.`
+          : `"${GATE_ID}" is edited in place at ${heldIn()}.`
       );
       expect(text).toContain(`🩺 Repair written for quarantined gate '${GATE_ID}'`);
       expect(text).toContain(
@@ -864,15 +868,161 @@ describe('a gate create or update lands in the location the call names', () => {
       );
       const loader = new GateDefinitionLoader({ gatesDir: targetRoot(), enableCache: false });
       expect(loader.loadGate(GATE_ID)?.name).toBe('Repaired Gate');
+      // The repair writes the refused file itself, never a second gate beside its group folder.
+      expect(filesUnder(targetRoot())).toEqual(
+        ['gate.yaml', 'guidance.md'].map((file) => path.join(group, GATE_ID, file))
+      );
       expect(contentsUnder(bundledGates())).toEqual(bundledBefore);
       expect(filesUnder(at === 'default' ? profileGates() : projectGates())).toEqual([]);
       const history = await versions.loadHistory('gate', GATE_ID);
       expect(history?.versions).toHaveLength(1);
       expect(history?.versions[0]?.description).toBe(
         `Repair of quarantined gate via resource_manager` +
-          (at === 'default' ? '' : ` (location: profile, ${profileGates()})`)
+          (at === 'default' ? '' : ` (location: profile, ${heldIn()})`)
       );
     });
+  });
+
+  /**
+   * A gate that loads from a group folder (`{location}/{group}/{id}/gate.yaml`) is held by that
+   * location as a flat one is: an update there edits it where it sits, and one that would copy it
+   * elsewhere names where it is served from.
+   */
+  describe('a healthy gate in a group folder', () => {
+    it.each([
+      ['the profile, named, the bundle holding a flat copy', 'profile'],
+      ['the default folder, no location named, the bundle holding a flat copy', 'default'],
+    ])('in %s, is edited in place, with no flat copy beside it', async (_label, at) => {
+      await mkdir(projectGates(), { recursive: true });
+      const targetRoot = at === 'default' ? projectGates() : profileGates();
+      const group = path.join(targetRoot, 'team');
+      await writeGateAt(group, 'GROUPED', { name: 'Grouped Gate' });
+      await start();
+      const bundledBefore = contentsUnder(bundledGates());
+
+      const response = await update({
+        description: 'edited in the group',
+        ...(at === 'default' ? {} : { location: at }),
+      });
+
+      expect(response.isError).toBe(false);
+      expect(firstLine(response)).toBe(
+        at === 'default'
+          ? `✅ Gate '${GATE_ID}' updated successfully`
+          : `"${GATE_ID}" is edited in place at ${group}.`
+      );
+      expect(filesUnder(targetRoot)).toEqual(
+        ['gate.yaml', 'guidance.md'].map((file) => path.join('team', GATE_ID, file))
+      );
+      expect(yamlOf(path.join(gateDirUnder(group), 'gate.yaml'))).toMatchObject({
+        name: 'Grouped Gate',
+        description: 'edited in the group',
+      });
+      expect(contentsUnder(bundledGates())).toEqual(bundledBefore);
+      expect(textOf(await call({ action: 'inspect', id: GATE_ID }))).toContain(
+        'edited in the group'
+      );
+    });
+
+    it('that only the bundle holds, is not copied by an update naming no location', async () => {
+      await mkdir(projectGates(), { recursive: true });
+      await rm(bundledGates(), { recursive: true, force: true });
+      await writeGateAt(path.join(bundledGates(), 'team'), 'GROUPED');
+      await start();
+      const before = everyLocation();
+
+      const response = await update({ description: 'meant for every project' });
+
+      expect(response.isError).toBe(true);
+      expect(firstLine(response)).toContain(`"${GATE_ID}" is served from ${bundledGates()} today.`);
+      expect(everyLocation()).toEqual(before);
+    });
+
+    it('is edited in its flat folder when a refused file of a group folder is no longer what loads', async () => {
+      await mkdir(projectGates(), { recursive: true });
+      const group = path.join(profileGates(), 'team');
+      await writeGateAt(group, 'TARGET');
+      await writeFile(path.join(gateDirUnder(group), 'gate.yaml'), REFUSED_GATE_YAML);
+      await start();
+      // Added after the refusal was recorded: the loader reads the flat file before a group's.
+      await writeGateAt(profileGates(), 'FLAT', { name: 'Flat Gate' });
+      const groupBefore = contentsUnder(group);
+
+      const response = await update({ description: 'edited flat', location: 'profile' });
+
+      expect(response.isError).toBe(false);
+      expect(firstLine(response)).toBe(`"${GATE_ID}" is edited in place at ${profileGates()}.`);
+      expect(yamlOf(path.join(gateDirUnder(profileGates()), 'gate.yaml'))).toMatchObject({
+        name: 'Flat Gate',
+        description: 'edited flat',
+      });
+      expect(contentsUnder(group)).toEqual(groupBefore);
+    });
+  });
+
+  /** A copied gate keeps the guidance file name its own `gate.yaml` declares. */
+  describe('a gate whose guidance file is not guidance.md', () => {
+    const declareGuidanceFile = async (name: string): Promise<void> => {
+      const yaml = path.join(gateDirUnder(bundledGates()), 'gate.yaml');
+      const text = readFileSync(yaml, 'utf8');
+      await writeFile(yaml, text.replace('guidanceFile: guidance.md', `guidanceFile: ${name}`));
+    };
+
+    it.each([
+      ['a description', { description: 'edited' }, 'BUNDLED guidance\n'],
+      ['the guidance', { guidance: 'New guidance' }, 'New guidance\n'],
+    ])(
+      'copied by an update of %s, loads with the right text under the same file name',
+      async (_label, fields, expected) => {
+        const source = gateDirUnder(bundledGates());
+        await rm(path.join(source, 'guidance.md'));
+        await writeFile(path.join(source, 'rules.md'), 'BUNDLED guidance\n');
+        await declareGuidanceFile('rules.md');
+        await mkdir(projectGates(), { recursive: true });
+        await start();
+
+        const response = await update({ ...fields, location: 'project' });
+
+        expect(response.isError).toBe(false);
+        const copy = gateDirUnder(projectGates());
+        expect(filesUnder(copy)).toEqual(['gate.yaml', 'rules.md']);
+        expect(yamlOf(path.join(copy, 'gate.yaml'))['guidanceFile']).toBe('rules.md');
+        const loader = new GateDefinitionLoader({ gatesDir: projectGates(), enableCache: false });
+        expect(loader.loadGate(GATE_ID)?.guidance).toBe(expected);
+      }
+    );
+
+    it.each([
+      ['the guidance, copied into the project', { guidance: 'New guidance' }, 'bundled'],
+      ['the description, edited in place', { description: 'edited' }, 'project'],
+    ])(
+      'outside the gate folder, refuses an update of %s, naming the gate and the file',
+      async (_label, fields, heldBy) => {
+        const heldIn = heldBy === 'project' ? projectGates() : bundledGates();
+        await mkdir(projectGates(), { recursive: true });
+        await declareGuidanceFile('../shared.md');
+        if (heldBy === 'project') {
+          await cp(bundledGates(), projectGates(), { recursive: true });
+        }
+        await writeFile(path.join(heldIn, 'shared.md'), 'SHARED guidance\n');
+        await start();
+        const before = everyLocation();
+        const rowsBefore = await versionCount();
+
+        const response = await update({ ...fields, location: 'project' });
+
+        expect(response.isError).toBe(true);
+        expect(textOf(response)).toBe(
+          `❌ Gate '${GATE_ID}' was not changed: ` +
+            `${path.join(gateDirUnder(heldIn), 'gate.yaml')} names '../shared.md' as its ` +
+            `guidance file, which is outside the gate's own folder, and a write stays inside ` +
+            `that folder. Nothing was written. Move the file into the gate's folder, set ` +
+            `\`guidanceFile\` to its name there, then send the call again.`
+        );
+        expect(everyLocation()).toEqual(before);
+        expect(await versionCount()).toBe(rowsBefore);
+      }
+    );
   });
 
   it('with nothing serving the gate and a refused file in the bundle, an unnamed whole-body update writes the project and leaves that file untouched', async () => {

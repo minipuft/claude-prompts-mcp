@@ -233,7 +233,7 @@ const FORECAST_WORDS = {
     is: 'would be',
     lands: 'would land',
     keeps: 'would keep',
-    landsBut: 'The draft would land there, but this project',
+    landsBut: 'The write would land there, but this project',
   },
 } as const;
 

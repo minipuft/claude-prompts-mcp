@@ -19,7 +19,7 @@
  *
  * The found set is compared, as ONE sorted value, against `PINNED_MAP` below — a file → what its
  * `JSON.parse` actually reads instead of config text. Every entry was opened and verified true
- * (see the reasons); none of the five parses config-file text strictly.
+ * (see the reasons); none of them parses config-file text strictly.
  */
 
 import { readdirSync, readFileSync } from 'node:fs';
@@ -76,9 +76,6 @@ const PINNED_MAP: Record<string, string> = {
   'server/src/infra/config/config-schema-validator.ts':
     "getOrLoadSchemaEntry's JSON.parse(schemaContent) reads config.schema.json, the generated JSON " +
     'Schema file itself — strict JSON by definition, never a `.jsonc` user config.',
-  'server/src/mcp/tools/resource-manager/prompt/services/prompt-mutation-receipt-service.ts':
-    "normalizeReloadShape's JSON.parse(JSON.stringify(snapshot)) is a deep clone of an in-memory " +
-    'prompt snapshot object used for a post-write comparison, not a read of config file text.',
   'server/src/modules/skills-sync/service.ts':
     'the three remaining JSON.parse calls (toolIndex output_files/source_snapshot rows, prompt ' +
     'mutation metadata_json) all decode SQLite row columns; resolveHarnessCovers itself now reads ' +

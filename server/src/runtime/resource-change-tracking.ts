@@ -57,10 +57,14 @@ let trackerInstance: ResourceChangeTracker | undefined;
  * a separate wiring step a caller could forget: mcp/ reads the log through that slot, and a
  * tracker that is running but unpublished loses every mcp-tool-sourced row while the filesystem
  * watcher keeps writing — the shape that reads as "tracking works" in a spot check.
+ *
+ * `roots` is a function because which root outranks which moves while the server runs: a project
+ * `.claude-prompts/` can appear after startup.
  */
 export async function initializeResourceChangeTracker(
   logger: Logger,
   dbPath: string,
+  roots: () => TrackedResourceRoots,
   defaultScope?: StateStoreOptions
 ): Promise<ResourceChangeTracker> {
   if (trackerInstance !== undefined) {
@@ -72,6 +76,10 @@ export async function initializeResourceChangeTracker(
     dbPath,
     trackPrompts: true,
     trackGates: true,
+    servedFile: async (resourceType, resourceId) =>
+      (await collectTrackedResources(roots(), logger)).find(
+        (resource) => resource.resourceType === resourceType && resource.resourceId === resourceId
+      )?.filePath,
     ...(defaultScope !== undefined ? { defaultScope } : {}),
   });
 

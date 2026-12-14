@@ -222,7 +222,11 @@ describe('an empty custom workspace is the write root (STDIO)', () => {
     expect(existsSync(path.join(workspace, 'resources'))).toBe(false);
     expect(bundled.structured['resource_root']).toBe(wsPrompts);
     expect(bundled.structured['source_root']).toBe(path.join(PACKAGE_RESOURCES, 'prompts'));
-    expect(bundled.structured['edit_copies_on_write']).toBe(true);
+    expect(bundled.structured['write_forecast']).toMatchObject({
+      root: wsPrompts,
+      forksFrom: path.join(PACKAGE_RESOURCES, 'prompts'),
+      createsLocation: true,
+    });
   }, 60_000);
 
   it('writes a created prompt under <workspace>/resources/prompts, and the receipt names that root', async () => {
@@ -248,7 +252,11 @@ describe('an empty custom workspace is the write root (STDIO)', () => {
     });
     expect(inspected.structured['source_root']).toBe(wsPrompts);
     expect(inspected.structured['resource_root']).toBe(wsPrompts);
-    expect(inspected.structured['edit_copies_on_write']).toBe(false);
+    expect(inspected.structured['write_forecast']).toMatchObject({
+      root: wsPrompts,
+      editsInPlace: true,
+      forksFrom: null,
+    });
 
     const rendered = await server.call('prompt_engine', { command: `>>${PROMPT_ID}` });
     expect(rendered.isError).toBe(false);
@@ -298,7 +306,11 @@ describe('an empty custom workspace is the write root (STDIO)', () => {
       id: BUNDLED_PROMPT_ID,
     });
     expect(inspected.structured['source_root']).toBe(wsPrompts);
-    expect(inspected.structured['edit_copies_on_write']).toBe(false);
+    expect(inspected.structured['write_forecast']).toMatchObject({
+      root: wsPrompts,
+      editsInPlace: true,
+      forksFrom: null,
+    });
   }, 120_000);
 
   it('writes a created gate and framework under <workspace>/resources, and loads each from there', async () => {

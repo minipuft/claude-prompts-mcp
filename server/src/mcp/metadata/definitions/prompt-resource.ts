@@ -44,7 +44,7 @@ const promptResourceActions = [
     status: 'working',
     requiredArgs: ['id', 'preview_action'],
     description:
-      'Render what update, delete, or rollback would do, without writing a file or recording a version. Needs no confirm — nothing is destroyed.',
+      'Render what update, delete, rollback, or copy would do, without writing a file or recording a version. Needs no confirm — nothing is destroyed.',
     issues: [],
   },
   {
@@ -139,6 +139,15 @@ const promptResourceActions = [
     status: 'working',
     requiredArgs: ['id', 'from_version', 'to_version'],
     description: 'Compare two versions of a prompt showing unified diff between snapshots.',
+  },
+  {
+    id: 'copy',
+    displayName: 'Copy Prompt',
+    category: 'lifecycle',
+    status: 'working',
+    requiredArgs: ['id', 'location'],
+    description:
+      "Place a copy of a prompt's whole folder in the location named by `location`, read from `from_location` or the location serving it.",
   },
 ] as const;
 

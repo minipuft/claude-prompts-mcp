@@ -76,6 +76,8 @@ export class CategoryToolHandler {
         return this.lifecycle.handleUpdate(args);
       case 'delete':
         return this.lifecycle.handleDelete(args);
+      case 'copy':
+        return this.lifecycle.handleCopy(args);
       case 'reload':
         return this.lifecycle.handleReload(args);
       case 'list':
@@ -96,7 +98,7 @@ export class CategoryToolHandler {
               type: 'text',
               text:
                 '❌ action:"preview" requires \'preview_action\' — a preview of WHAT. ' +
-                'Valid values for category are: "delete", "rollback".',
+                'Valid values for category are: "delete", "rollback", "copy".',
             },
           ],
           isError: true,

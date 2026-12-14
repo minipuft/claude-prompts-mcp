@@ -27,29 +27,69 @@ import type { GateGuide } from '#engine/gates/types.js';
 import type { ConfigManager, ToolResponse } from '#shared/types/index.js';
 import type { QuarantinedResource, QuarantineView } from '#shared/utils/resource-quarantine.js';
 import type { WriteAction } from '#shared/utils/resource-write-location.js';
+import type { DeleteSource } from '../../shared/delete-at-location.js';
 
 import { GateDefinitionLoader } from '#engine/gates/core/gate-definition-loader.js';
 import { createGenericGateGuide } from '#engine/gates/registry/generic-gate-guide.js';
 import { resolveContainedPath } from '#shared/utils/path-containment.js';
+import { resourceEntryRoots } from '#shared/utils/resource-root-lookup.js';
 
-/** Whether `root` holds gate `id`: `<root>/<id>/gate.yaml` exists. An id that escapes `root` is held nowhere. */
-function holdsGate(root: string, id: string): boolean {
+/**
+ * The folder `root`'s copy of gate `id` sits in: `root` itself (`<root>/<id>/gate.yaml`), else its
+ * `<root>/<group>`, the order the loader reads them in. Undefined when `root` holds none, and for
+ * an id that does not name one folder directly under `root` ("." would match any flat gate).
+ */
+export function gateFolderAt(root: string, id: string): string | undefined {
   try {
-    return existsSync(path.join(resolveContainedPath(root, id), 'gate.yaml'));
+    const dir = path.resolve(resolveContainedPath(root, id));
+    if (path.dirname(dir) !== path.resolve(root)) return undefined;
   } catch {
-    return false;
+    return undefined;
   }
+  return resourceEntryRoots([root], id, 'gate.yaml')[0];
 }
 
-/** The quarantine record of the gate file `root` holds for `id`, when the server refused it. */
+/**
+ * The quarantine record of the gate file `root` holds for `id`, when the server refused it. Only
+ * the file the loader reads there counts, so a refused file in a group folder says nothing of a
+ * flat copy beside it. With no file there, a record under `root` itself is one since removed.
+ */
 function refusedGateAt(
   quarantine: QuarantineView,
   root: string,
   id: string
 ): QuarantinedResource | undefined {
-  return quarantine
-    .byId(id.toLowerCase())
-    .find((record) => path.resolve(record.root) === path.resolve(root));
+  const target = path.resolve(gateFolderAt(root, id) ?? root);
+  return quarantine.byId(id.toLowerCase()).find((record) => path.resolve(record.root) === target);
+}
+
+/**
+ * Gate `id`'s folder under `root`: the one holding its `gate.yaml` (`<root>/<id>/`, or that of a
+ * group folder), else a `<root>/<id>/` without one, or null when there is neither.
+ */
+function locateGate(root: string, id: string): string | null {
+  const folder = gateFolderAt(root, id);
+  if (folder !== undefined) return path.join(folder, id);
+  try {
+    const dir = resolveContainedPath(root, id);
+    return existsSync(dir) ? dir : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The gate type's location source for a delete: its folder, its refused file. */
+export function gateDeleteSource(
+  configManager: ConfigManager,
+  quarantine: QuarantineView
+): DeleteSource {
+  return {
+    ...gateLocationSource(configManager, quarantine),
+    resourceType: 'gate',
+    label: 'Gate',
+    locate: locateGate,
+    refusedPath: (root, id) => refusedGateAt(quarantine, root, id)?.path,
+  };
 }
 
 /**
@@ -66,20 +106,31 @@ function gateLocationSource(
   return {
     listing: configManager.getResourceLocations('gates'),
     defaultRoot: configManager.getGatesDirectory(),
-    holds: (root, id) => holdsGate(root, id) && !refused(root, id),
+    holds: (root, id) => gateFolderAt(root, id) !== undefined && !refused(root, id),
     refused,
   };
 }
 
-/** `resolveWriteLocation` for a gate id, the registry's quarantine read for refused copies. */
+/**
+ * `resolveWriteLocation` for a gate id, the registry's quarantine read for refused copies. When the
+ * location holds the gate in a group folder, healthy or refused, the returned `root` and the
+ * forecast's are its `{root}/{group}`, so the write edits that copy and never places a flat one
+ * beside it, which would be served instead.
+ */
 export function resolveGateWriteLocation(
   ctx: { configManager: ConfigManager; gateManager: { getQuarantine(): QuarantineView } },
   id: string,
   requested: string | undefined,
   action: WriteAction
 ): WriteLocationOutcome {
-  const source = gateLocationSource(ctx.configManager, ctx.gateManager.getQuarantine());
-  return resolveWriteLocation(source, id, requested, action);
+  const quarantine = ctx.gateManager.getQuarantine();
+  const source = gateLocationSource(ctx.configManager, quarantine);
+  const outcome = resolveWriteLocation(source, id, requested, action);
+  if (!outcome.ok) return outcome;
+  const { location } = outcome;
+  const root = gateFolderAt(location.root, id);
+  if (root === undefined || root === location.root) return outcome;
+  return { ok: true, location: { ...location, root, forecast: { ...location.forecast, root } } };
 }
 
 /** One location's copy of a gate, or why the loader serves none there. */
@@ -89,9 +140,10 @@ type GateCopyRead =
 
 /**
  * The gate `id` as the loader reads it from `root` alone (no other root consulted, nothing
- * cached), or the loader's own reason when it refused the file there.
+ * cached), or the loader's own reason when it refused the file there. A copy reads its version
+ * snapshot from it (`gate-copy-at-location.ts`).
  */
-function readGateCopyAt(root: string, id: string): GateCopyRead {
+export function readGateCopyAt(root: string, id: string): GateCopyRead {
   const loader = new GateDefinitionLoader({ gatesDir: root, enableCache: false });
   const definition = loader.loadGate(id);
   if (definition !== undefined) return { ok: true, gate: createGenericGateGuide(definition) };

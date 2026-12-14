@@ -1,5 +1,7 @@
 // @lifecycle canonical - Gate read-only operations: list, inspect.
 
+import { resolveGateWriteLocation } from './gate-write-location.js';
+import { formatWriteForecast, inspectLocations } from '../../shared/inspect-locations.js';
 import {
   formatQuarantineSection,
   formatQuarantinedInspect,
@@ -136,17 +138,23 @@ export class GateDiscoveryProcessor {
         ? `\n  - Calibration Suite ID: ${JSON.stringify(definition.calibration_suite_id)}`
         : '';
 
+    const refused = this.ctx.gateManager.getQuarantine().byId(gate.gateId.toLowerCase());
+    const located = inspectLocations(
+      (action) => resolveGateWriteLocation(this.ctx, id, undefined, action),
+      id,
+      { refused }
+    );
     // Announce the fallback. The served definition is correct and the operator asked about it —
     // but if a file for the same id failed to load, their edit to that file is inert, and nothing
     // else in this response would tell them. Empty for every healthy gate.
     const shadowedNote = formatShadowedNote(
-      this.ctx.gateManager.getQuarantine().byId(gate.gateId.toLowerCase()),
+      refused,
       // The root serving what the operator is reading — the loader's own stamp, so the claim
       // "repairing that file will change what this id serves" can be checked before acting on it.
       gate.getDefinition().sourceRoot
     );
 
-    return this.success(
+    const response = this.success(
       `🚦 Gate: ${gate.name}\n\n` +
         `📋 Details:\n` +
         `  - ID: ${gate.gateId}\n` +
@@ -155,10 +163,15 @@ export class GateDiscoveryProcessor {
         `  - Tier: ${formatGateTierLabel(definition)}\n` +
         `  - Declared Type: ${gate.type}\n` +
         `  - Description: ${gate.description}` +
-        `${severityLine}${enforcementModeLine}${gateTypeLine}${blockResponseLine}${evaluationLine}${calibrationSuiteLine}${criteriaBlock}\n\n` +
+        `${severityLine}${enforcementModeLine}${gateTypeLine}${blockResponseLine}${evaluationLine}${calibrationSuiteLine}${criteriaBlock}` +
+        `${formatWriteForecast(located)}\n\n` +
         `📝 Guidance:\n${guidancePreview}` +
         shadowedNote
     );
+    return {
+      ...response,
+      structuredContent: { action: 'inspect', resource_type: 'gate', id, ...located },
+    };
   }
 
   private success(text: string): ToolResponse {

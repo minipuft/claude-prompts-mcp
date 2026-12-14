@@ -13,6 +13,7 @@ import type {
   ResourceRootOrigin,
 } from '#shared/utils/resource-file-set.js';
 import type { ByteRestoreAvailability } from './byte-restore.js';
+import type { RestorePlan } from './restore-plan.js';
 import type {
   VersionEntry,
   HistoryFile,
@@ -350,7 +351,11 @@ export class VersionHistoryService {
           [tenantId, resourceType, resourceId]
         );
 
-        if (row !== null && snapshotIdentity(row.snapshot) === snapshotIdentity(payload)) {
+        if (
+          row !== null &&
+          options?.filesChanged !== true &&
+          snapshotIdentity(row.snapshot) === snapshotIdentity(payload)
+        ) {
           return { version: row.version, recorded: false };
         }
 
@@ -755,6 +760,33 @@ export class VersionHistoryService {
       recordedOrigin: (row.tree_origin ?? 'unknown') as ResourceRootOrigin,
       location: await this.locateResourceFiles(resourceType, resourceId),
     });
+  }
+
+  /**
+   * The newest version whose byte restore `restores` accepts, or `undefined` when none is.
+   *
+   * PURE READ, and each candidate is the plan {@link planByteRestore} hands a real rollback. Only
+   * rows with a file tree are asked: a restore from a projection puts back no file outside it.
+   * Throws when the database refuses the read, so "no version" is never said of a history nobody
+   * could open.
+   */
+  async findRestoringVersion(
+    resourceType: ResourceType,
+    resourceId: string,
+    restores: (plan: RestorePlan, bytes: ReadonlyMap<string, Uint8Array>) => boolean
+  ): Promise<number | undefined> {
+    if (!this.isEnabled()) return undefined;
+    const rows = this.getDb().query<{ version: number }>(
+      `SELECT version FROM version_history
+       WHERE tenant_id = ? AND resource_type = ? AND resource_id = ? AND tree_hash IS NOT NULL
+       ORDER BY version DESC`,
+      [resolveContinuityScopeId(this.effectiveScope()), resourceType, resourceId]
+    );
+    for (const { version } of rows) {
+      const available = await this.planByteRestore(resourceType, resourceId, version);
+      if (available.status === 'ready' && restores(available.plan, available.bytes)) return version;
+    }
+    return undefined;
   }
 
   /**

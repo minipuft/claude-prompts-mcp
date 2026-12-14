@@ -1447,3 +1447,25 @@ scenarios:
       - tool: resource_manager
         args: { resource_type: prompt, action: list, location: profile }
     expect: { error_contains: "'location' is not read by 'list'" }
+
+  - id: resource-copy-reads-the-source-from-location-names
+    claim_source: >-
+      resource_manager contract — `from_location` names the location a copy reads, instead of the one
+      serving the id. `quick_decision` is served from this workspace's `resources/` and also held by
+      the server's own folder, so naming `bundled` copies the one that is not served.
+    requests:
+      # A copy that names no destination is refused with the paths it may name: the overlay's is a
+      # fresh temp dir per run, so it is read from there.
+      - tool: resource_manager
+        args: { resource_type: prompt, action: copy, id: quick_decision }
+        capture: { overlay: '(/\S+/overlay-library/prompts)' }
+      - tool: resource_manager
+        args:
+          resource_type: prompt
+          action: copy
+          id: quick_decision
+          location: '${overlay}'
+          from_location: bundled
+    # The reply names the folder it copied from. An ignored `from_location` would name the served
+    # copy's, `<workspace>/resources/prompts`, which has no `server/` in it.
+    expect: { text_contains: 'server/resources/prompts' }

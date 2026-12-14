@@ -81,18 +81,38 @@ function describeLocationRefusal(args: ResourceManagerInput): string | null {
     .filter((action) => valid.includes(action))
     .map((action) => `'${action}'`)
     .join(' or ');
-  const onPreview = previewable === '' ? '' : `, and on preview with preview_action ${previewable}`;
   return (
     `'location' is not read by '${sentAs}' — for ${args.resource_type} it is valid on ` +
-    `${valid.join(', ')}${onPreview}.\n\n` +
-    `It names the folder a write acts on, and '${sentAs}' acts on none. ` +
-    `Drop it from this call.`
+    `${valid.join(', ')}, and on preview with preview_action ${previewable}.\n\n` +
+    `It names the folder a write acts on, and '${sentAs}' acts on none. Drop it from this call.`
   );
 }
 
-/** Forward the caller's `location` under its own name, adding no key when it was not sent. */
-function forwardLocation(args: ResourceManagerInput, target: { location?: string }): void {
+/**
+ * Why this request may not carry `from_location`, or `null` when it may. It names the location a
+ * `copy` reads from, and every type's copy reads it; on any other action it would be accepted and
+ * read by nothing, so it is refused rather than ignored.
+ */
+function describeFromLocationRefusal(args: ResourceManagerInput): string | null {
+  const action = resolveDispatchAction(args);
+  if (args.from_location === undefined || action === 'copy') return null;
+  return (
+    `'from_location' is not read by resource_type:"${args.resource_type}" action:"${action}" — ` +
+    `only by action:"copy".\n\n` +
+    `It names the location a copy reads from, and '${action}' copies nothing. Drop it from this call.`
+  );
+}
+
+/**
+ * Forward the caller's `location` and `from_location` under their own names, adding no key for
+ * one that was not sent.
+ */
+function forwardLocation(
+  args: ResourceManagerInput,
+  target: { location?: string; from_location?: string }
+): void {
   if (args.location !== undefined) target.location = args.location;
+  if (args.from_location !== undefined) target.from_location = args.from_location;
 }
 
 /**
@@ -191,7 +211,7 @@ export class ResourceManagerRouter {
       );
     }
 
-    const locationRefusal = describeLocationRefusal(args);
+    const locationRefusal = describeLocationRefusal(args) ?? describeFromLocationRefusal(args);
     if (locationRefusal !== null) {
       return this.createErrorResponse(locationRefusal);
     }
@@ -342,6 +362,7 @@ export class ResourceManagerRouter {
       limit: args.limit,
       source_workspace: args.source_workspace,
       location: args.location,
+      from_location: args.from_location,
     };
 
     return await this.promptResourceHandler.handleAction(
@@ -397,7 +418,7 @@ export class ResourceManagerRouter {
       gateArgs.confirm = args.confirm;
     }
     if (args.preview_action !== undefined) {
-      gateArgs.preview_action = args.preview_action as 'delete' | 'rollback';
+      gateArgs.preview_action = args.preview_action as 'delete' | 'rollback' | 'copy';
     }
     if (args.source_workspace !== undefined) {
       gateArgs.source_workspace = args.source_workspace;
@@ -486,7 +507,7 @@ export class ResourceManagerRouter {
       frameworkArgs.confirm = args.confirm;
     }
     if (args.preview_action !== undefined) {
-      frameworkArgs.preview_action = args.preview_action as 'delete' | 'rollback';
+      frameworkArgs.preview_action = args.preview_action as 'delete' | 'rollback' | 'copy';
     }
     if (args.source_workspace !== undefined) {
       frameworkArgs.source_workspace = args.source_workspace;
@@ -585,7 +606,7 @@ export class ResourceManagerRouter {
       categoryArgs.confirm = args.confirm;
     }
     if (args.preview_action !== undefined) {
-      categoryArgs.preview_action = args.preview_action as 'delete' | 'rollback';
+      categoryArgs.preview_action = args.preview_action as 'delete' | 'rollback' | 'copy';
     }
     if (args.source_workspace !== undefined) {
       categoryArgs.source_workspace = args.source_workspace;

@@ -1282,8 +1282,15 @@ describe('preview coverage', () => {
     'framework:rollback': 'framework rollback case above',
     'category:rollback': 'category rollback case above',
   };
-  /** A delete preview lists what would be removed; it renders no diff that could disagree. */
-  const RENDERS_NO_DIFF = ['prompt:delete', 'gate:delete', 'framework:delete', 'category:delete'];
+  /**
+   * A delete preview names what would be removed and a copy preview what would be placed; neither
+   * renders a diff that could disagree. Both are compared with the real call in
+   * `resource-preview-location.integration.test.ts`.
+   */
+  const RENDERS_NO_DIFF = ['prompt', 'gate', 'framework', 'category'].flatMap((type) => [
+    `${type}:delete`,
+    `${type}:copy`,
+  ]);
 
   test('every previewable action is classified exactly once', () => {
     const previewable = Object.entries(PREVIEWABLE_ACTIONS_BY_TYPE)

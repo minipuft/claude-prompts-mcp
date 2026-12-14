@@ -33,7 +33,9 @@ export {
   describeRollbackPreview,
   describeIncompleteSnapshot,
   describeVersionRecord,
+  describeUpdateRecord,
   describeRollbackRecord,
+  describeCopyRecord,
 } from './snapshot-contract.js';
 
 // The per-resource-type projections: what a version row RECORDS for a gate, a framework and a

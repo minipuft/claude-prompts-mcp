@@ -4,10 +4,11 @@
  * Uses ResourceMutationTransaction for snapshot-based rollback on validation failure.
  */
 
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
+import { copyResourceTree } from '../../../shared/copy-resource.js';
 import { selectSavedPath } from '../../../shared/saved-line.js';
 import { overlayDecidedYamlKeys } from '../../../shared/yaml-key-overlay.js';
 import { OperationResult, PromptResourceDependencies } from '../core/types.js';
@@ -25,8 +26,6 @@ import type { FileContentChange } from '../analysis/object-diff-generator.js';
 import {
   discoverCategoryDirectories,
   findYamlPromptInCategory,
-  hasYamlPromptsInCategory,
-  deleteYamlPrompt,
 } from '#modules/prompts/category-maintenance.js';
 import {
   ResourceMutationTransaction,
@@ -199,6 +198,8 @@ export interface PromptWriteResult extends OperationResult {
    * deleted file is not a written one.
    */
   writtenFiles: string[];
+  /** Script tools whose folder this write deleted, in the order the call named them. */
+  deletedToolIds: string[];
 }
 
 export interface PromptWriteIntent {
@@ -480,6 +481,7 @@ export class FileOperations {
         const messages: string[] = [];
         const affectedFiles: string[] = [];
         const writtenFiles: string[] = [];
+        const deletedToolIds: string[] = [];
 
         // Ensure category directory exists
         const categoryDir = path.join(promptsDir, effectiveCategory);
@@ -507,10 +509,9 @@ export class FileOperations {
 
         if (copyOnWriteSource !== null) {
           // Before the content write, so everything below operates on the full prior state.
-          await fs.cp(copyOnWriteSource, promptDir, { recursive: true });
           // `promptDir` did not exist before the copy (the copy-on-write condition), so every file
           // under it now is one this call wrote.
-          writtenFiles.push(...(await this.listFilesUnder(promptDir)));
+          writtenFiles.push(...(await copyResourceTree(copyOnWriteSource, promptDir)));
         }
 
         // `fileSource` is a prior state too — `priorDir` alone would call this a `Created` prompt
@@ -557,12 +558,17 @@ export class FileOperations {
         // would leave the binding pointing at files that are gone.
         for (const toolId of plan.removedToolIds) {
           const toolDir = resolveContainedPath(promptDir, 'tools', toolId);
-          await fs.rm(toolDir, { recursive: true, force: true });
+          if (!existsSync(toolDir)) {
+            messages.push(`⚠️ Tool '${toolId}' had no folder to delete at ${toolDir}`);
+            continue;
+          }
+          await fs.rm(toolDir, { recursive: true });
           messages.push(`Removed tool '${toolId}' and deleted ${toolDir}`);
           affectedFiles.push(toolDir);
+          deletedToolIds.push(toolId);
         }
 
-        return { messages, affectedFiles, writtenFiles };
+        return { messages, affectedFiles, writtenFiles, deletedToolIds };
       },
       validate: () => this.validateProducedPrompt(yamlId, yamlPath, plan.promptFiles),
       ...(options.commit !== undefined ? { commit: options.commit } : {}),
@@ -575,7 +581,12 @@ export class FileOperations {
       throw new Error(errorMsg);
     }
 
-    const result = txResult.result ?? { messages: [], affectedFiles: [], writtenFiles: [] };
+    const result = txResult.result ?? {
+      messages: [],
+      affectedFiles: [],
+      writtenFiles: [],
+      deletedToolIds: [],
+    };
     // A file a copy wrote and the content write then rewrote is one written file, not two.
     const writtenFiles = [...new Set(result.writtenFiles)];
     return {
@@ -583,6 +594,7 @@ export class FileOperations {
       affectedFiles: result.affectedFiles,
       savedPath: selectSavedPath(writtenFiles, yamlPath),
       writtenFiles,
+      deletedToolIds: result.deletedToolIds,
     };
   }
 
@@ -891,9 +903,14 @@ export class FileOperations {
 
   /** Whether `root` holds `promptId`, in directory or single-file layout, under any category. */
   holdsPrompt(root: string, promptId: string): boolean {
+    return this.locatePrompt(root, promptId) !== null;
+  }
+
+  /** `promptId`'s folder under `root`, else its single file, under any category; null when absent. */
+  locatePrompt(root: string, promptId: string): string | null {
     return (
-      this.findExistingPromptDirectory(root, promptId, '') !== null ||
-      this.findExistingPromptFile(root, promptId) !== null
+      this.findExistingPromptDirectory(root, promptId, '') ??
+      this.findExistingPromptFile(root, promptId)
     );
   }
 
@@ -980,137 +997,6 @@ export class FileOperations {
     return [
       `Converted prompt '${promptId}' from single-file layout (${path.basename(fileSource)}) to directory layout${relocation}`,
     ];
-  }
-
-  /**
-   * Delete prompt implementation (YAML-only)
-   *
-   * Searches for YAML-format prompts in all category directories:
-   * - Directory format: {category}/{id}/ (deleted recursively)
-   * - File format: {category}/{id}.yaml (deleted as single file)
-   *
-   * Automatically cleans up empty category directories.
-   */
-  async deletePromptImplementation(id: string): Promise<OperationResult> {
-    const promptsDir = this.configManager.getResolvedPromptsDirectory();
-    const categoryDirs = this.categoryDirectoryPaths(promptsDir);
-
-    // Find the prompt first to determine the transaction target
-    let targetDir: string | null = null;
-    for (const categoryDir of categoryDirs) {
-      const yamlPrompt = findYamlPromptInCategory(categoryDir, id);
-      if (yamlPrompt !== null) {
-        targetDir =
-          yamlPrompt.format === 'directory' ? yamlPrompt.path : path.dirname(yamlPrompt.path);
-        break;
-      }
-    }
-
-    if (targetDir === null) {
-      // P1.3 — say why, truthfully.
-      //
-      // `Prompt not found` was FALSE for the case that actually reaches here most often: a prompt
-      // resident only in the bundled tree is served, inspectable and executable, and this search
-      // covers only the writable root. Measured 2026-08-30 — `delete quick_decision` answered
-      // "not found" for a prompt the same server had just inspected successfully. The refusal was
-      // correct; the reason was not, and a reason nobody can act on is the part that costs.
-      const bundledRoot = this.configManager.getBundledResourceDirectory('prompts');
-      if (bundledRoot !== undefined && path.resolve(bundledRoot) !== path.resolve(promptsDir)) {
-        const bundledDir = this.findExistingPromptDirectory(bundledRoot, id, '');
-        if (bundledDir !== null) {
-          throw new Error(
-            `'${id}' ships with the server and is served from the bundled resources tree ` +
-              `(${bundledDir}), which is read-only — deleting it is not possible. ` +
-              `Your resources root is ${promptsDir}. ` +
-              // "over the bundled one", not a bare "takes precedence" — this branch reaches only
-              // a prompt whose sole copy is in the bundled tree, and the writable root is no
-              // longer the top of the order (`shared/utils/resource-root-lookup.ts`
-              // §resourceRootPrecedence). Unqualified, an operator with a workspace overlay was
-              // told their copy wins a contest it can lose.
-              `To change how '${id}' behaves for you, update it: the update copies it into your ` +
-              `root first and your copy takes precedence over the bundled one. There is no way ` +
-              `to make '${id}' stop ` +
-              `resolving, because a higher-precedence root can shadow a prompt but cannot express ` +
-              `its absence.`
-          );
-        }
-      }
-      throw new Error(`Prompt not found: ${id}`);
-    }
-
-    const txResult = await this.mutationTransaction.run({
-      targets: [{ path: targetDir, kind: 'directory' }],
-      mutate: async () => {
-        const messages: string[] = [];
-        const affectedFiles: string[] = [];
-        let deletedFromCategoryDir: string | null = null;
-        let deletedFromCategoryId: string | null = null;
-
-        for (const categoryDir of categoryDirs) {
-          const yamlPrompt = findYamlPromptInCategory(categoryDir, id);
-          if (yamlPrompt !== null) {
-            const deletedPaths = await deleteYamlPrompt(yamlPrompt);
-            if (deletedPaths.length > 0) {
-              const formatLabel = yamlPrompt.format === 'directory' ? 'directory' : 'file';
-              messages.push(`Deleted prompt ${formatLabel}: ${yamlPrompt.id}`);
-              affectedFiles.push(...deletedPaths);
-              deletedFromCategoryDir = categoryDir;
-              deletedFromCategoryId = path.basename(categoryDir);
-              break;
-            }
-          }
-        }
-
-        // Clean up empty category directory
-        if (deletedFromCategoryDir !== null && deletedFromCategoryId !== null) {
-          const hasRemainingPrompts = hasYamlPromptsInCategory(deletedFromCategoryDir);
-          if (!hasRemainingPrompts) {
-            const entries = readdirSync(deletedFromCategoryDir, { withFileTypes: true });
-            const nonMetadataEntries = entries.filter(
-              (e) => e.name !== 'category.yaml' && !e.name.startsWith('.')
-            );
-            if (nonMetadataEntries.length === 0) {
-              await fs.rm(deletedFromCategoryDir, { recursive: true, force: true });
-              messages.push(`Cleaned up empty category directory: ${deletedFromCategoryId}`);
-            }
-          }
-        }
-
-        // P1.3 — a delete that leaves the id still resolving must say so.
-        //
-        // Deleting your own copy of a prompt that also ships with the server re-exposes the
-        // bundled one, because the bundled tree is always read as the lowest-precedence root.
-        // That is the intended behaviour — delete removes the copy you own — but silently it
-        // looks like a failed deletion: the caller deletes, re-inspects, and the prompt is still
-        // there.
-        const bundledRoot = this.configManager.getBundledResourceDirectory('prompts');
-        if (
-          deletedFromCategoryDir !== null &&
-          bundledRoot !== undefined &&
-          path.resolve(bundledRoot) !== path.resolve(promptsDir) &&
-          this.findExistingPromptDirectory(bundledRoot, id, '') !== null
-        ) {
-          messages.push(
-            `ℹ️ '${id}' still resolves — your copy is gone, and the bundled version is now being ` +
-              `served again. This prompt ships with the server, so deleting your copy reverts it ` +
-              `rather than removing it.`
-          );
-        }
-
-        return { messages, affectedFiles };
-      },
-      // No validation for delete — directory gone = success
-    });
-
-    if (!txResult.success) {
-      throw new Error(`Prompt deletion failed: ${txResult.error}`);
-    }
-
-    const deleteResult = txResult.result ?? { messages: [], affectedFiles: [] };
-    return {
-      message: deleteResult.messages.join('\n'),
-      affectedFiles: deleteResult.affectedFiles,
-    };
   }
 
   /**
@@ -1563,14 +1449,6 @@ export class FileOperations {
   }
 
   /** Write planned files beneath `baseDir`, creating their directories; returns the paths written. */
-  /** Absolute paths of every file under `dir`, at any depth. */
-  private async listFilesUnder(dir: string): Promise<string[]> {
-    const entries = await fs.readdir(dir, { recursive: true, withFileTypes: true });
-    return entries
-      .filter((entry) => entry.isFile())
-      .map((entry) => path.join(entry.parentPath, entry.name));
-  }
-
   private async writePlannedFiles(
     baseDir: string,
     files: readonly PlannedPromptFile[]

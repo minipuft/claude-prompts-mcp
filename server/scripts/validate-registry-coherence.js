@@ -85,7 +85,31 @@ const TOOLS_DIR = path.join(SERVER, 'src', 'mcp', 'tools');
 // gate's own success line then claimed "every mutating dispatch edge", which was true only under
 // this constant's definition of mutating. A scope that excludes a writer is a green run about a
 // question nobody asked.
-const MUTATING_ACTIONS = ['create', 'update', 'delete', 'reload', 'rollback'];
+const MUTATING_ACTIONS = ['create', 'update', 'delete', 'reload', 'rollback', 'copy'];
+
+const SHARED_COPY = 'src/mcp/tools/shared/copy-at-location.ts';
+const GATE_COPY = 'src/mcp/tools/gate-manager/services/gate-copy-at-location.ts';
+const GATE_REGISTRY = 'src/mcp/tools/gate-manager/services/gate-delete-at-location.ts';
+const FRAMEWORK_COPY = 'src/mcp/tools/framework-manager/services/framework-copy-at-location.ts';
+const FRAMEWORK_REGISTRY =
+  'src/mcp/tools/framework-manager/services/framework-delete-at-location.ts';
+const CATEGORY_COPY = 'src/mcp/tools/category-manager/services/category-copy-at-location.ts';
+const CATEGORY_DELETE = 'src/mcp/tools/category-manager/services/category-delete-at-location.ts';
+const PROMPT_DELETE = 'src/mcp/tools/resource-manager/prompt/services/prompt-delete-at-location.ts';
+
+/**
+ * A registration that runs through functions in other files, as ordered links: `fn`, declared in
+ * `file`, must contain `calls`. The handler itself must call the first link's `fn`.
+ *
+ * One pattern in the handler cannot see such a route: it would prove that the handler delegates
+ * and say nothing about whether the delegate still registers. Every link is checked, so removing
+ * the call at any of them is a finding.
+ */
+const SHARED_COPY_LINK = {
+  file: SHARED_COPY,
+  fn: 'copyAtLocation',
+  calls: 'hooks.followRegistry(',
+};
 
 /**
  * Per-processor registration rules. One entry per resource lifecycle processor; `actions` names,
@@ -93,6 +117,11 @@ const MUTATING_ACTIONS = ['create', 'update', 'delete', 'reload', 'rollback'];
  *
  * `why` is required on every entry and is not decoration — it is where the asymmetry is written
  * down. An entry claiming `onRefresh` is sufficient must say what makes it sufficient there.
+ *
+ * A route is a list of calls, any one of which must be reachable from the handler, or
+ * `{ via }`, whose every link must hold. Every `delete` and `copy` is the second kind: one function
+ * in another file does the work, whichever location the call acts on, so the handler holds no
+ * registration of its own for a list to find.
  */
 const RULES = {
   'src/mcp/tools/resource-manager/prompt/services/prompt-lifecycle-processor.ts': {
@@ -105,7 +134,19 @@ const RULES = {
     actions: {
       create: ['onRefresh'],
       update: ['onRefresh'],
-      delete: ['onRefresh'],
+      delete: {
+        via: [{ file: PROMPT_DELETE, fn: 'deletePrompt', calls: 'onRefresh' }],
+      },
+    },
+  },
+  'src/mcp/tools/resource-manager/prompt/services/prompt-copy-processor.ts': {
+    resource: 'prompt',
+    why:
+      'For PROMPTS ONLY, `onRefresh` IS the registration, for the reason the prompt lifecycle ' +
+      'entry states. A copy hands it to the receipt service, which runs it and then checks that ' +
+      'the copy loaded.',
+    actions: {
+      copy: ['onRefresh'],
     },
   },
   'src/mcp/tools/category-manager/services/category-lifecycle-processor.ts': {
@@ -120,8 +161,16 @@ const RULES = {
     actions: {
       create: ['onRefresh'],
       update: ['onRefresh'],
-      delete: ['onRefresh'],
+      delete: {
+        via: [{ file: CATEGORY_DELETE, fn: 'deleteCategoryAtLocation', calls: 'onRefresh' }],
+      },
       reload: ['onRefresh'],
+      copy: {
+        via: [
+          { file: CATEGORY_COPY, fn: 'copyCategoryToLocation', calls: 'onRefresh' },
+          SHARED_COPY_LINK,
+        ],
+      },
     },
   },
   'src/mcp/tools/category-manager/services/category-versioning-processor.ts': {
@@ -142,8 +191,21 @@ const RULES = {
     actions: {
       create: ['gateManager.reload('],
       update: ['gateManager.reload('],
-      delete: ['gateManager.unregister(', 'unregister('],
+      delete: {
+        via: [
+          { file: GATE_REGISTRY, fn: 'deleteGateAtLocation', calls: 'followGateRegistry(' },
+          { file: GATE_REGISTRY, fn: 'followGateRegistry', calls: 'gateManager.reload(' },
+          { file: GATE_REGISTRY, fn: 'followGateRegistry', calls: 'gateManager.unregister(' },
+        ],
+      },
       reload: ['gateManager.reload('],
+      copy: {
+        via: [
+          { file: GATE_COPY, fn: 'copyGateToLocation', calls: 'followGateRegistry(' },
+          { file: GATE_REGISTRY, fn: 'followGateRegistry', calls: 'gateManager.reload(' },
+          SHARED_COPY_LINK,
+        ],
+      },
     },
   },
   'src/mcp/tools/gate-manager/services/gate-versioning-processor.ts': {
@@ -192,8 +254,41 @@ const RULES = {
     actions: {
       create: ['registerFramework('],
       update: ['this.reregister(', 'reregisterFramework('],
-      delete: ['frameworkManager.removeFramework('],
+      delete: {
+        via: [
+          {
+            file: FRAMEWORK_REGISTRY,
+            fn: 'deleteFrameworkAtLocation',
+            calls: 'followFrameworkRegistry(',
+          },
+          {
+            file: FRAMEWORK_REGISTRY,
+            fn: 'followFrameworkRegistry',
+            calls: 'reregisterFramework(',
+          },
+          {
+            file: FRAMEWORK_REGISTRY,
+            fn: 'followFrameworkRegistry',
+            calls: 'frameworkManager.removeFramework(',
+          },
+        ],
+      },
       reload: ['this.reregister(', 'reregisterFramework('],
+      copy: {
+        via: [
+          {
+            file: FRAMEWORK_COPY,
+            fn: 'copyFrameworkToLocation',
+            calls: 'followFrameworkRegistry(',
+          },
+          {
+            file: FRAMEWORK_REGISTRY,
+            fn: 'followFrameworkRegistry',
+            calls: 'reregisterFramework(',
+          },
+          SHARED_COPY_LINK,
+        ],
+      },
     },
   },
 };
@@ -382,10 +477,13 @@ function braceMatch(text, open) {
   return '';
 }
 
-/** The body of `<method>(…) {…}` declared in `text`, or '' when it is not declared there. */
+/**
+ * The body of `<method>(…) {…}`, a method or a top-level function, declared in `text`, or '' when
+ * it is not declared there.
+ */
 function methodBody(text, method) {
   const declaration = new RegExp(
-    `(?:^|\\n)\\s*(?:private\\s+|public\\s+|protected\\s+)?(?:async\\s+)?${method}\\s*[(<]`
+    `(?:^|\\n)\\s*(?:private\\s+|public\\s+|protected\\s+)?(?:export\\s+)?(?:async\\s+)?(?:function\\s+)?${method}\\s*[(<]`
   );
   const match = text.match(declaration);
   if (match === null || match.index === undefined) return '';
@@ -409,6 +507,21 @@ function reachableText(text, method) {
     combined += `\n${methodBody(text, helper)}`;
   }
   return combined;
+}
+
+/**
+ * The first broken link of a `{ via }` route, as the finding's words, or null when the handler
+ * calls the first link and every link still makes its call.
+ */
+function brokenLink(sources, reachable, via) {
+  const [first] = via;
+  if (!reachable.includes(`${first.fn}(`)) return `it does not call ${first.fn}()`;
+  for (const { file, fn, calls } of via) {
+    const body = methodBody(sources.get(file) ?? '', fn);
+    if (body === '') return `${fn}() is not declared in ${file}`;
+    if (!body.includes(calls)) return `${fn}() in ${file} no longer calls ${calls}`;
+  }
+  return null;
 }
 
 // ── The check ────────────────────────────────────────────────────────────────
@@ -482,8 +595,8 @@ function check(sources, rules = RULES, handlerLocal = HANDLER_LOCAL_MUTATIONS) {
     const rule = rules[edge.processor];
     if (rule === undefined) continue; // already reported as unclassified above
 
-    const patterns = rule.actions[edge.action];
-    if (patterns === undefined) {
+    const route = rule.actions[edge.action];
+    if (route === undefined) {
       findings.push(
         `${rule.resource}:${edge.action} — dispatched to ${edge.method}() but the RULES entry ` +
           `for ${edge.processor} declares no registration route for '${edge.action}'`
@@ -508,10 +621,20 @@ function check(sources, rules = RULES, handlerLocal = HANDLER_LOCAL_MUTATIONS) {
       continue;
     }
 
-    if (!patterns.some((pattern) => reachable.includes(pattern))) {
+    if (!Array.isArray(route)) {
+      const broken = brokenLink(sources, reachable, route.via);
+      if (broken === null) continue;
+      findings.push(
+        `${rule.resource}:${edge.action} — ${edge.method}() writes but does not register: ` +
+          `${broken}. Registration here runs through other files — ${rule.why}`
+      );
+      continue;
+    }
+
+    if (!route.some((pattern) => reachable.includes(pattern))) {
       findings.push(
         `${rule.resource}:${edge.action} — ${edge.method}() writes but does not register: none ` +
-          `of [${patterns.join(', ')}] is reachable from it (own body + one hop). ` +
+          `of [${route.join(', ')}] is reachable from it (own body + one hop). ` +
           // No fixed claim about onRefresh here: for prompts `onRefresh` IS the registration, so
           // the old prefix rendered as "Awaiting onRefresh() is NOT registration here — For
           // PROMPTS ONLY, `onRefresh` IS the registration." Let the rule's own `why` speak.
@@ -598,9 +721,8 @@ function selfTest() {
   }
 
   // 1. Removing a real registration call reds it — once per resource that requires an explicit
-  //    one, so neither the gate nor the framework rule can quietly stop firing. Framework delete
-  //    gets its own case because its step, `removeFramework`, is not the one `update` uses; the
-  //    `update` mutation alone would leave the delete rule unexercised.
+  //    one, so neither the gate nor the framework rule can quietly stop firing. Deletes register in
+  //    another file and are cut link by link in 1b.
   for (const [file, marker] of [
     [
       'src/mcp/tools/gate-manager/services/gate-lifecycle-processor.ts',
@@ -609,10 +731,6 @@ function selfTest() {
     [
       'src/mcp/tools/framework-manager/services/framework-lifecycle-processor.ts',
       'await this.reregister(id)',
-    ],
-    [
-      'src/mcp/tools/framework-manager/services/framework-lifecycle-processor.ts',
-      'await this.ctx.frameworkManager.removeFramework(id)',
     ],
   ]) {
     const original = clean.get(file);
@@ -627,6 +745,59 @@ function selfTest() {
       `removing '${marker}' reds the gate`,
       findings.some((finding) => finding.includes('writes but does not register')),
       findings.length === 0 ? 'no findings at all' : findings[0]
+    );
+  }
+
+  // 1b. A copy and a delete register through other files, so the handler's own hand-off and each
+  //     link of each route are cut in turn, a link inside the one function that declares it. Without
+  //     this, a route that only proved the handler delegates would pass with the reload gone.
+  const links = Object.values(RULES).flatMap((rule) =>
+    Object.entries(rule.actions).flatMap(([action, route]) =>
+      (route.via ?? []).map((link) => ({ edge: `${rule.resource}:${action}`, ...link }))
+    )
+  );
+  const linked = [...new Set(links.map((link) => link.edge))].sort();
+  for (const edge of ['prompt', 'gate', 'framework', 'category'].map((type) => `${type}:delete`)) {
+    record(`${edge} declares the links of its route`, linked.includes(edge));
+  }
+  for (const [processor, rule] of Object.entries(RULES)) {
+    for (const [action, route] of Object.entries(rule.actions)) {
+      if (Array.isArray(route)) continue;
+      const edge = `${rule.resource}:${action}`;
+      const { fn } = route.via[0];
+      const method = resolveEdges(clean).find(
+        (candidate) => candidate.processor === processor && candidate.action === action
+      )?.method;
+      const original = clean.get(processor) ?? '';
+      const body = methodBody(original, method);
+      const mutated = new Map(clean);
+      mutated.set(
+        processor,
+        original.replace(body, () => body.split(`${fn}(`).join('removedCall('))
+      );
+      const cut = check(mutated).findings.find(
+        (finding) => finding.startsWith(`${edge} `) && finding.includes(`does not call ${fn}()`)
+      );
+      record(`cutting the hand-off to ${fn}() reds ${edge}`, cut !== undefined, cut);
+    }
+  }
+  for (const { edge, file, fn, calls } of links) {
+    const original = clean.get(file) ?? '';
+    const body = methodBody(original, fn);
+    const mutated = new Map(clean);
+    mutated.set(
+      file,
+      original.replace(body, () => body.split(calls).join('removedCall('))
+    );
+    const { findings } = check(mutated);
+    const cut = findings.find(
+      (finding) =>
+        finding.startsWith(`${edge} `) && finding.includes(`${fn}() in ${file} no longer calls`)
+    );
+    record(
+      `cutting '${calls}' out of ${fn}() reds ${edge}`,
+      cut !== undefined,
+      cut ?? findings[0] ?? 'no findings at all'
     );
   }
 
@@ -747,22 +918,27 @@ function selfTest() {
     );
   }
 
-  // 5. The prompt rule must be REAL, not a rubber stamp: strip prompt create's refresh and it
-  //    reds too. Otherwise `onRefresh` as a sanctioned route would be indistinguishable from an
+  // 5. The prompt rule must be REAL, not a rubber stamp: strip the refresh prompt create and
+  //    update hand to their receipt and both red too. Otherwise `onRefresh` as a sanctioned route would be indistinguishable from an
   //    exemption, and the asymmetry this file documents would be unenforced on one side.
   {
     const file = 'src/mcp/tools/resource-manager/prompt/services/prompt-lifecycle-processor.ts';
     const original = clean.get(file);
-    const marker = 'await this.context.dependencies.onRefresh();';
+    const marker = 'this.context.dependencies.onRefresh()';
     if (original === undefined || !original.includes(marker)) {
       record('prompt-refresh fixture', false, `marker not found: ${marker}`);
     } else {
       const mutated = new Map(clean);
-      mutated.set(file, original.split(marker).join('await Promise.resolve();'));
+      mutated.set(file, original.split(marker).join('Promise.resolve()'));
       const { findings } = check(mutated);
       record(
         'removing the prompt refresh reds the gate too (the prompt rule is enforced, not exempt)',
-        findings.some((finding) => finding.includes('writes but does not register')),
+        ['prompt:create', 'prompt:update'].every((edge) =>
+          findings.some(
+            (finding) =>
+              finding.startsWith(`${edge} `) && finding.includes('writes but does not register')
+          )
+        ),
         findings.join(' | ') || 'no findings'
       );
     }

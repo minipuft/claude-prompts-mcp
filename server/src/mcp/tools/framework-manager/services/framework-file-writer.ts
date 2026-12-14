@@ -7,10 +7,11 @@
  */
 
 import { existsSync } from 'fs';
-import { cp, mkdir, readdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { join, relative, sep } from 'path';
 
+import { copyResourceTree } from '../../shared/copy-resource.js';
 import { selectSavedPath } from '../../shared/saved-line.js';
 
 import type { ConfigManager, Logger } from '#shared/types/index.js';
@@ -486,15 +487,9 @@ export class FrameworkFileWriter {
         const writtenFiles: string[] = [];
 
         if (copyOnWriteSource !== null) {
-          await cp(copyOnWriteSource, frameworkDir, { recursive: true });
           // `frameworkDir` did not exist before the copy (the copy-on-write condition), so every
           // file under it now is one this call wrote.
-          const copied = await readdir(frameworkDir, { recursive: true, withFileTypes: true });
-          writtenFiles.push(
-            ...copied
-              .filter((entry) => entry.isFile())
-              .map((entry) => join(entry.parentPath, entry.name))
-          );
+          writtenFiles.push(...(await copyResourceTree(copyOnWriteSource, frameworkDir)));
         }
 
         await mkdir(frameworkDir, { recursive: true });

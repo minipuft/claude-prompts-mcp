@@ -3,7 +3,7 @@
   "version": 1,
   "summary": "Unified resource management for prompts, gates, frameworks, and prompt categories. Use resource_type to specify the resource kind, then action for the operation.",
   "toolDescription": {
-    "description": "\ud83d\uddc2\ufe0f RESOURCE MANAGER: CRUD for prompts, gates, frameworks, categories.\n\nresource_manager(resource_type, action, id?, name?, description?)\n\nTYPES: prompt | gate | framework | category\nACTIONS: create | validate | preview | update | delete | list | inspect | reload | analyze_type | analyze_gates | guide | switch | history | rollback | compare\n\nPROMPT AUTHORING: validate a complete draft without mutation, then create. Valid prompt content is user_message_template OR chain_steps OR system_message.\n\nPROMPT MAINTENANCE: inspect detail:\"full\" -> preview preview_action:\"update\" -> update with expected_version from the receipt -> verify the returned write receipt.\n\nVERSIONING: history (view versions), rollback (restore), compare (diff versions)\n\nCREATION GUIDES:\n\u2022 >>create_framework - Framework creation with validation\n\u2022 >>create_gate - Quality gate creation\n\u2022 >>create_prompt - Prompt/chain creation",
+    "description": "\ud83d\uddc2\ufe0f RESOURCE MANAGER: CRUD for prompts, gates, frameworks, categories.\n\nresource_manager(resource_type, action, id?, name?, description?)\n\nTYPES: prompt | gate | framework | category\nACTIONS: create | validate | preview | update | delete | list | inspect | reload | analyze_type | analyze_gates | guide | switch | history | rollback | compare | copy\n\nPROMPT AUTHORING: validate a complete draft without mutation, then create. Valid prompt content is user_message_template OR chain_steps OR system_message.\n\nPROMPT MAINTENANCE: inspect detail:\"full\" -> preview preview_action:\"update\" -> update with expected_version from the receipt -> verify the returned write receipt.\n\nVERSIONING: history (view versions), rollback (restore), compare (diff versions)\n\nCREATION GUIDES:\n\u2022 >>create_framework - Framework creation with validation\n\u2022 >>create_gate - Quality gate creation\n\u2022 >>create_prompt - Prompt/chain creation",
     "shortDescription": "Manage prompts, gates, and frameworks",
     "category": "management"
   },
@@ -17,8 +17,8 @@
     },
     {
       "name": "action",
-      "type": "enum[create|validate|update|delete|reload|list|inspect|preview|analyze_type|analyze_gates|guide|switch|history|rollback|compare]",
-      "description": "Operation to perform. Prompt-only: analyze_type/analyze_gates/guide. validate checks a prompt creation draft without writing; on a gate it runs the examples declared beside the gate through its own check and returns one line per example, listing them as not executed for a gate judged by the client model. preview renders what update/delete/rollback would do without writing, naming its target in `preview_action`; it is not destructive, so it takes no `confirm`. Framework-only: switch. Versioning: history/rollback/compare. A create or update reply ends with a `saved: <absolute path>` line naming the file it wrote.",
+      "type": "enum[create|validate|update|delete|reload|list|inspect|preview|analyze_type|analyze_gates|guide|switch|history|rollback|compare|copy]",
+      "description": "Operation to perform. Prompt-only: analyze_type/analyze_gates/guide. validate checks a prompt creation draft without writing; on a gate it runs the examples declared beside the gate through its own check and returns one line per example, listing them as not executed for a gate judged by the client model. preview renders what update/delete/rollback/copy would do without writing, naming its target in `preview_action`; it is not destructive, so it takes no `confirm`. copy places a copy of the resource in `location` (a category: its category.yaml only). Framework-only: switch. Versioning: history/rollback/compare. A create or update reply ends with a `saved: <absolute path>` line naming the file it wrote.",
       "status": "working",
       "required": true
     },
@@ -131,14 +131,21 @@
     {
       "name": "location",
       "type": "string",
-      "description": "Where create, update or prompt validate acts: project, profile, or a paths.resources folder's absolute path (bundled only if default). Omitted: the default folder; an update copying a resource served elsewhere is refused with the choices. Else refused.",
+      "description": "Where create, update, delete, copy or prompt validate acts: project, profile, or a paths.resources folder's absolute path (bundled only if default; never for delete). Omitted: the default folder; an update copying a resource served elsewhere is refused with the choices. Else refused.",
+      "status": "working",
+      "includeInDescription": false
+    },
+    {
+      "name": "from_location",
+      "type": "string",
+      "description": "The location a copy reads from, named as `location` is (bundled allowed). Omitted: the location serving the id.",
       "status": "working",
       "includeInDescription": false
     },
     {
       "name": "preview_action",
-      "type": "enum[update|delete|rollback]",
-      "description": "Required with `action:\"preview\"`, and refused without it — it names WHICH mutation is being previewed. `update` (prompt only): returns the resulting text bodies and the diff, for a full update or a `patch`. `rollback` (prompt|gate|framework): returns the diff between the current state and the version you would restore, and still refuses a version whose snapshot is incomplete. `delete` (prompt|gate|framework): reports what would be removed, including the prompts that reference it. A preview writes nothing, records no version, and needs no `confirm` — it is not a destructive action. `update` is refused for gate and framework, which have no update preview path and would perform the update.",
+      "type": "enum[update|delete|rollback|copy]",
+      "description": "Required with `action:\"preview\"`, and refused without it — it names WHICH mutation is being previewed. `update` (prompt only): returns where it would write, the resulting text bodies and the diff, for a full update or a `patch`. `rollback`: returns the diff between the current state and the version you would restore, and still refuses a version whose snapshot is incomplete. `delete`: reports what would be removed and what would serve afterwards; without `location`, a prompt's also lists the prompts that reference it. `copy`: reports where the copy would land and what would serve. A preview writes nothing, records no version, and needs no `confirm` — it is not a destructive action. `update` is refused for gate, framework and category, which have no update preview path and would perform the update.",
       "status": "working",
       "includeInDescription": false
     },
@@ -860,7 +867,14 @@
     {
       "id": "common:delete",
       "summary": "Delete a resource (with confirmation).",
-      "parameters": ["resource_type", "action", "id", "confirm", "full_restart"]
+      "parameters": [
+        "resource_type",
+        "action",
+        "id",
+        "location",
+        "confirm",
+        "full_restart"
+      ]
     },
     {
       "id": "common:history",
@@ -888,6 +902,18 @@
         "from_version",
         "to_version",
         "source_workspace"
+      ]
+    },
+    {
+      "id": "common:copy",
+      "summary": "Copy a resource's files into another location.",
+      "parameters": [
+        "resource_type",
+        "action",
+        "id",
+        "location",
+        "from_location",
+        "skip_version"
       ]
     }
   ],

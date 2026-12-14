@@ -993,7 +993,8 @@
           "switch",
           "history",
           "rollback",
-          "compare"
+          "compare",
+          "copy"
         ],
         "type": "string"
       },
@@ -1834,6 +1835,11 @@
         },
         "type": "array"
       },
+      "from_location": {
+        "description": "<present>",
+        "minLength": 1,
+        "type": "string"
+      },
       "from_version": {
         "description": "<present>",
         "type": "number"
@@ -2478,7 +2484,8 @@
         "enum": [
           "update",
           "delete",
-          "rollback"
+          "rollback",
+          "copy"
         ],
         "type": "string"
       },

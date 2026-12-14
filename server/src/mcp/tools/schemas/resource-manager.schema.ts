@@ -405,6 +405,7 @@ export const resourceManagerInputSchema = z
         'history',
         'rollback',
         'compare',
+        'copy',
       ])
       .describe(describe('action')),
     /** Resource identifier. Required for create, update, delete, inspect, reload, switch. */
@@ -510,7 +511,7 @@ export const resourceManagerInputSchema = z
      * `DESTRUCTIVE_ACTIONS`, which is a membership test rather than a polarity anyone can invert.
      *
      * Which pairs are previewable is PER RESOURCE TYPE and `PREVIEWABLE_ACTIONS_BY_TYPE` owns it:
-     * prompt supports all three, gate and framework support `delete` and `rollback` only. The
+     * every type previews `delete`, `rollback` and `copy`, and only prompt previews `update`. The
      * router refuses the rest by name rather than accepting a preview that would write.
      */
     preview_action: z.enum(PREVIEWABLE_ACTIONS).optional().describe(describe('preview_action')),
@@ -541,11 +542,16 @@ export const resourceManagerInputSchema = z
      */
     source_workspace: z.string().min(1).optional().describe(describe('source_workspace')),
     /**
-     * Which listed location a `create` or `update` acts on: a location word or the
+     * Which listed location a `create`, `update`, `delete` or `copy` acts on: a location word or the
      * absolute path of a listed folder. `chooseWriteLocation` (`resource-write-location.ts`) owns
      * which values resolve; the router refuses it on every other action.
      */
     location: z.string().min(1).optional().describe(describe('location')),
+    /**
+     * The location a `copy` reads from, named as `location` is; omitted, the location serving the
+     * id. The router refuses it on every other action.
+     */
+    from_location: z.string().min(1).optional().describe(describe('from_location')),
     /** [Prompt] Chain steps definition for multi-step prompts. */
     chain_steps: z
       .array(ChainStepSchema.passthrough())

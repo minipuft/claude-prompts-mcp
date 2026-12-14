@@ -28,6 +28,7 @@ import type { ConfigManager, ToolResponse } from '#shared/types/index.js';
 import type { QuarantinedResource, QuarantineView } from '#shared/utils/resource-quarantine.js';
 import type { WriteAction } from '#shared/utils/resource-write-location.js';
 import type { ExistingFrameworkData } from './framework-file-writer.js';
+import type { DeleteSource } from '../../shared/delete-at-location.js';
 import type { FrameworkResourceContext } from '../core/context.js';
 
 import { RuntimeFrameworkLoader } from '#engine/frameworks/definitions/runtime-framework-loader.js';
@@ -61,6 +62,30 @@ export function frameworkLocationSource(
       existsSync(join(resolveContainedPath(root, id.toLowerCase()), 'framework.yaml')) &&
       !refused(root, id),
     refused,
+  };
+}
+
+/** Framework `id`'s folder under `root` (`<root>/<lower-cased id>/`), or null when there is none. */
+function locateFramework(root: string, id: string): string | null {
+  try {
+    const dir = resolveContainedPath(root, id.toLowerCase());
+    return existsSync(dir) ? dir : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The framework type's location source for a delete. */
+export function frameworkDeleteSource(
+  configManager: ConfigManager,
+  quarantine: QuarantineView
+): DeleteSource {
+  return {
+    ...frameworkLocationSource(configManager, quarantine),
+    resourceType: 'framework',
+    label: 'Framework',
+    locate: locateFramework,
+    refusedPath: (root, id) => refusedFrameworkAt(quarantine, root, id)?.path,
   };
 }
 

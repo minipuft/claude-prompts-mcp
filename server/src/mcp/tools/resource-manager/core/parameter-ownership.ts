@@ -42,6 +42,9 @@ export const COMMON_PARAMETERS: ReadonlySet<string> = new Set<string>([
   'reason',
   'source_workspace',
   'location',
+  // Read by every type's `copy` alone; the router refuses it on every other action, as it
+  // refuses `location` outside `LOCATION_ACTIONS_BY_TYPE`.
+  'from_location',
   'preview_action',
   'version',
   'from_version',

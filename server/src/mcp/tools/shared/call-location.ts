@@ -128,7 +128,7 @@ export function resolveCallLocation(input: CallLocationInput): CallLocation {
 }
 
 /** One line per location a call may name; the bundle only when it is the default write folder. */
-function choiceLines(locations: readonly ResourceLocationView[], id: string): string {
+export function choiceLines(locations: readonly ResourceLocationView[], id: string): string {
   return locations
     .filter((view) => view.kind !== 'bundled' || view.defaultWrite)
     .map((view) => {
@@ -234,11 +234,38 @@ export function leadWithForecast(
   copyVerb?: 'copied' | 're-created',
   tense?: ForecastTense
 ): ToolResponse {
-  const line = forecastLine(location, id, action, copyVerb, tense);
+  return leadWith(response, forecastLine(location, id, action, copyVerb, tense));
+}
+
+/** `response` with `line` as its first line, or unchanged when that is null. */
+function leadWith(response: ToolResponse, line: string | null): ToolResponse {
   if (line === null) return response;
   const [first, ...rest] = response.content;
   const lead = first === undefined ? line : `${line}\n\n${first.text}`;
   return { ...response, content: [{ type: 'text', text: lead }, ...rest] };
+}
+
+/**
+ * The preview of a write, led by the forecast of that write. Unlike {@link leadWithForecast} it
+ * always leads: a preview is asked where the write would land, the default folder included.
+ */
+export function leadWithPreviewForecast(
+  preview: ToolResponse,
+  location: ResolvedLocation,
+  id: string,
+  action: WriteAction
+): ToolResponse {
+  return leadWith(preview, describeForecast(location.forecast, id, { action, tense: 'would' }));
+}
+
+/** The refusal the real call gives, as its preview gives it: the same text, then that nothing would be written (or removed). */
+export function previewRefusal(
+  refusal: ToolResponse,
+  nothing: 'written' | 'removed' = 'written'
+): ToolResponse {
+  const said = refusal.content.map((block) => block.text).join('\n');
+  const text = `${said}\n\nThis is a preview: the real call would be refused the same way, so nothing would be ${nothing}.`;
+  return { ...refusal, content: [{ type: 'text', text }] };
 }
 
 /** Refuses an update whose target holds a copy the loader cannot load and never quarantined. */

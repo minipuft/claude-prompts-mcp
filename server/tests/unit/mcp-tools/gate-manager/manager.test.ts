@@ -807,7 +807,16 @@ describe('GateToolHandler — refusals and failure reports', () => {
   function buildHandler(): GateToolHandler {
     const configManager = {
       getGatesDirectory: () => gatesDir,
-      getResourceLocations: () => undefined,
+      getResourceLocations: () =>
+        bundledDir === undefined || bundledDir === gatesDir
+          ? undefined
+          : {
+              writeRoot: gatesDir,
+              locations: [
+                { path: gatesDir, kind: 'profile', source: 'test' },
+                { path: bundledDir, kind: 'bundled', source: 'test' },
+              ],
+            },
       getBundledResourceDirectory: () => bundledDir,
       getVersioningConfig: () => versioning,
       getServerRoot: () => root,
@@ -1175,6 +1184,7 @@ describe('GateToolHandler — refusals and failure reports', () => {
       beforeEach(() => {
         bundledDir = join(root, 'bundled-gates');
         mkdirSync(join(bundledDir, 'shipped-gate'), { recursive: true });
+        writeFileSync(join(bundledDir, 'shipped-gate', 'gate.yaml'), 'id: shipped-gate\n');
         handler = buildHandler();
       });
 

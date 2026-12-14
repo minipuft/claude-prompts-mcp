@@ -28,8 +28,10 @@ import {
 
 import type { ConfigManager, Logger } from '#shared/types/index.js';
 import type { WriteAction } from '#shared/utils/resource-write-location.js';
+import type { DeleteSource } from '../../shared/delete-at-location.js';
 import type { CategoryCreationData } from '../core/types.js';
 
+import { discoverYamlPromptsInCategory } from '#modules/prompts/category-maintenance.js';
 import { resolveContainedPath } from '#shared/utils/path-containment.js';
 
 /** The category type's location list, default write folder and holds probe. */
@@ -43,6 +45,27 @@ function categoryLocationSource(configManager: ConfigManager): WriteLocationSour
         return existsSync(path.join(resolveContainedPath(root, id), CATEGORY_YAML_FILENAME));
       } catch {
         return false;
+      }
+    },
+  };
+}
+
+/**
+ * The category type's location source for a delete. Its entry is the
+ * declaration file `<root>/<id>/category.yaml` alone: the prompts in the folder are not the
+ * category's, and a category has no quarantine, so no refused copy is ever located.
+ */
+export function categoryDeleteSource(configManager: ConfigManager): DeleteSource {
+  return {
+    ...categoryLocationSource(configManager),
+    resourceType: 'category',
+    label: 'Category',
+    locate: (root, id) => {
+      try {
+        const yamlPath = path.join(resolveContainedPath(root, id), CATEGORY_YAML_FILENAME);
+        return existsSync(yamlPath) ? yamlPath : null;
+      } catch {
+        return null;
       }
     },
   };
@@ -92,4 +115,40 @@ export function carriedDeclarationKeys(
     registerWithMcp: supplied.registerWithMcp ?? served.registerWithMcp,
     mcpPromptMode: supplied.mcpPromptMode ?? served.mcpPromptMode,
   };
+}
+
+/**
+ * Why there is no declaration at `root` to update or delete, naming the state that is true: a folder
+ * of prompts that declares no metadata, a category served from the bundled tree, or no category.
+ */
+export function describeMissingDeclaration(
+  configManager: ConfigManager,
+  id: string,
+  root: string
+): string {
+  const categoryDir = resolveContainedPath(root, id);
+  if (existsSync(categoryDir)) {
+    const promptsHeld = discoverYamlPromptsInCategory(categoryDir).length;
+    return (
+      `Category '${id}' exists as a directory holding ${promptsHeld} prompt(s) but declares no ` +
+      `${CATEGORY_YAML_FILENAME}, so there is no metadata to change. Its name and description ` +
+      `are derived from the directory name at load. Use action:"create" to author the ` +
+      `declaration — it writes ${path.join(categoryDir, CATEGORY_YAML_FILENAME)} and touches no prompt.`
+    );
+  }
+
+  const bundledRoot = configManager.getBundledResourceDirectory('prompts');
+  if (bundledRoot !== undefined && path.resolve(bundledRoot) !== path.resolve(root)) {
+    const bundledCategoryDir = path.join(bundledRoot, id);
+    if (existsSync(bundledCategoryDir)) {
+      return (
+        `'${id}' ships with the server and is served from the bundled resources tree ` +
+        `(${bundledCategoryDir}), which is read-only. Your resources root is ${root}. ` +
+        `Use action:"create" there: your declaration is written to your own root and takes ` +
+        `precedence over the bundled one, and the bundled prompts keep loading underneath it.`
+      );
+    }
+  }
+
+  return `Category not found: '${id}'. Nothing was changed.`;
 }

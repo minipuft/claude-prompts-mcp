@@ -79,6 +79,8 @@ export class GateToolHandler {
         return this.lifecycle.handleUpdate(args);
       case 'delete':
         return this.lifecycle.handleDelete(args);
+      case 'copy':
+        return this.lifecycle.handleCopy(args);
       case 'reload':
         return this.lifecycle.handleReload(args);
       case 'list':
@@ -101,7 +103,7 @@ export class GateToolHandler {
               type: 'text',
               text:
                 '❌ action:"preview" requires \'preview_action\' — a preview of WHAT. ' +
-                'Valid values for gate are: "delete", "rollback".',
+                'Valid values for gate are: "delete", "rollback", "copy".',
             },
           ],
           isError: true,

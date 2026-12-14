@@ -41,6 +41,7 @@ describe('CategoryDiscoveryProcessor.handleInspect — declared-only read-back',
     } as unknown as Logger;
     const configManager = {
       getResolvedPromptsDirectory: () => promptsDir,
+      getResourceLocations: () => undefined,
       getBundledResourceDirectory: () => undefined,
       getOverlayResourceDirectories: () => [],
     } as unknown as ConfigManager;
@@ -167,6 +168,7 @@ describe('CategoryDiscoveryProcessor.handleInspect — which root wins after an 
     } as unknown as Logger;
     const configManager = {
       getResolvedPromptsDirectory: () => primaryDir,
+      getResourceLocations: () => undefined,
       getBundledResourceDirectory: () => bundled,
       // The port's answer carries the bundle in the list, lowest first, as `PathResolver` does
       // when no `paths.resources` list is in force.

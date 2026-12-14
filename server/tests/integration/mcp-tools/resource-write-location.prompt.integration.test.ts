@@ -229,7 +229,11 @@ describe('a prompt create or update lands in the location the call names', () =>
     (await versions.loadHistory('prompt', id))?.versions.length ?? 0;
 
   /** The forecast the processor should lead with, read off the same listing it reads. */
-  function expectedForecast(id: string, requested: string | undefined): string {
+  function expectedForecast(
+    id: string,
+    requested: string | undefined,
+    tense: 'done' | 'would' = 'done'
+  ): string {
     const fileOperations = new FileOperations({ logger, configManager });
     const location = resolveCallLocation({
       listing: configManager.getResourceLocations('prompts'),
@@ -239,7 +243,7 @@ describe('a prompt create or update lands in the location the call names', () =>
       holds: (root, promptId) => fileOperations.holdsPrompt(root, promptId),
     });
     if (!location.ok) throw new Error(location.refusal);
-    return describeForecast(location.forecast, id);
+    return describeForecast(location.forecast, id, { tense });
   }
 
   beforeEach(async () => {
@@ -708,7 +712,7 @@ describe('a prompt create or update lands in the location the call names', () =>
     });
 
     expect(response.isError).not.toBe(true);
-    expect(firstLine(response)).toBe(expectedForecast(PROMPT_ID, 'profile'));
+    expect(firstLine(response)).toBe(expectedForecast(PROMPT_ID, 'profile', 'would'));
     expect(textOf(response)).toContain('**Preview** — nothing written');
     expect(everyLocation()).toEqual(before);
     expect(await versionCount()).toBe(rowsBefore);
@@ -730,7 +734,9 @@ describe('a prompt create or update lands in the location the call names', () =>
     const real = await update({ description: 'meant for every project' });
 
     expect(preview.isError).toBe(true);
-    expect(textOf(preview)).toBe(textOf(real));
+    expect(textOf(preview)).toBe(
+      `${textOf(real)}\n\nThis is a preview: the real call would be refused the same way, so nothing would be written.`
+    );
     expect(textOf(preview)).toContain('Nothing was written.');
     expect(everyLocation()).toEqual(before);
     expect(await versionCount()).toBe(rowsBefore);

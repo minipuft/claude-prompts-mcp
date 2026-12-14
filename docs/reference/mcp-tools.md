@@ -1079,6 +1079,12 @@ rather than resolved in an order you cannot see.
 Only the last row destroys a file you sent no replacement for, which is why it is the only
 `update` that requires `confirm:true`.
 
+The reply to a `remove` says whether the version history can undo it. When a recorded version holds
+the tool as it is now (every file in its folder, and the binding), the removal is recorded as a new
+version and the reply names the version a `rollback` brings the tool back from. When none does,
+because the tool was added or edited since the last version or its folder holds a file no version
+records, the removal adds no version of its own and the reply says it cannot be undone.
+
 ### Undeclared parameters
 
 **All three tools refuse an argument key their contract does not declare, naming the key.** This is
@@ -2369,8 +2375,16 @@ still refuses an incomplete snapshot, so the preview and the real call agree. Wi
 that reference it — and it purges nothing. Neither needs `confirm`: `preview` is not a destructive
 action, so there is nothing to confirm.
 
-**A real `delete` purges the resource's version history with it**, for all four resource types, and
-the reply says how many rows it removed. Deleting a chain takes its steps' history too, since a step
+**A `delete` removes one location's copy**, for all four resource types: the one `location` names, or
+the default write location's when it names none, which is the copy an `update` without a `location`
+edits. When another location still holds the id, that copy is served from then on, without a reload,
+and the reply names it. When the default location holds no copy, a delete that names none is refused,
+and the refusal names the copy that is serving. A prompt's category folder is removed with it when nothing at
+all is left in that folder, and the reply says so; a folder that still holds anything, a
+`category.yaml` included, stays.
+
+**Deleting the last copy purges the resource's version history with it**, and the reply says how many
+rows it removed; while another location still holds the id, its history is kept. Deleting a chain takes its steps' history too, since a step
 is recorded under the composite id `chain/step`. `cpm delete` does the same. History left behind
 would be unreachable, because rollback resolves the resource first, and would be inherited by
 whatever is created under that id next. One caveat: rows `cpm` wrote are keyed by the tenant id

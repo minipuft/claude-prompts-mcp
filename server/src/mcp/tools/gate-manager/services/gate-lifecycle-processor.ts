@@ -1,9 +1,13 @@
 // @lifecycle canonical - Gate CRUD operations: create, update, delete, reload; validate runs examples.
-import { existsSync } from 'node:fs';
-import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { callerSuppliedGateKeys, ensureTrailingNewline } from './gate-file-writer.js';
+import { copyGateToLocation } from './gate-copy-at-location.js';
+import { deleteGateAtLocation } from './gate-delete-at-location.js';
+import {
+  callerSuppliedGateKeys,
+  ensureTrailingNewline,
+  GuidanceFileOutsideGateError,
+} from './gate-file-writer.js';
 import { gateSnapshotContract } from './gate-snapshot-contract.js';
 import {
   gateToEdit,
@@ -23,7 +27,6 @@ import type { GateResourceContext } from '../core/context.js';
 import type { GateManagerInput, GateCreationData } from '../core/types.js';
 
 import { runGateExamples } from '#engine/gates/services/gate-example-runner.js';
-import { purgeHistoryOnDelete } from '#modules/versioning/delete-purge.js';
 import { describeVersionRecord, projectWriteModel } from '#modules/versioning/index.js';
 import { logMcpToolChange } from '#shared/core/resource-change-log.js';
 import { resolveContainedPath } from '#shared/utils/path-containment.js';
@@ -192,7 +195,17 @@ export class GateLifecycleProcessor {
     return leadWithForecast(created, location, id, 'create');
   }
 
+  /** `update`: an edit or a repair; a gate whose guidance file no write may touch is refused. */
   async handleUpdate(args: GateManagerInput): Promise<ToolResponse> {
+    try {
+      return await this.updateGate(args);
+    } catch (error) {
+      if (error instanceof GuidanceFileOutsideGateError) return this.error(error.message);
+      throw error;
+    }
+  }
+
+  private async updateGate(args: GateManagerInput): Promise<ToolResponse> {
     const {
       id,
       name,
@@ -506,7 +519,11 @@ export class GateLifecycleProcessor {
     // one `formatRepairOutcome` compares the served stamp against. Named once rather than reached
     // for twice, so the path reported and the root ranked cannot describe different directories.
     const writtenRoot = location.root;
-    const writtenPath = path.join(writtenRoot, String(args.id).toLowerCase(), 'gate.yaml');
+    const writtenPath = resolveContainedPath(
+      writtenRoot,
+      String(args.id).toLowerCase(),
+      'gate.yaml'
+    );
 
     // Says what was recorded and why it carries no diff. The previous wording — "No version was
     // recorded" — became a lie the moment the record above was added, and a version line is the
@@ -604,101 +621,32 @@ export class GateLifecycleProcessor {
     );
   }
 
+  /** `copy`: a copy of the gate in the location the call names (`gate-copy-at-location.ts`). */
+  async handleCopy(args: GateManagerInput): Promise<ToolResponse> {
+    const { id } = args;
+    if (id === undefined || id === '') return this.error('Gate ID is required for copy action');
+    return copyGateToLocation(
+      this.ctx,
+      {
+        id,
+        location: args.location,
+        fromLocation: args.from_location,
+        preview: isPreviewRequest(args),
+      },
+      args.skip_version === true
+    );
+  }
+
+  /** `delete`: the one copy the call acts on (`gate-delete-at-location.ts`). */
   async handleDelete(args: GateManagerInput): Promise<ToolResponse> {
     const { id } = args;
-
     if (!id) return this.error('Gate ID is required for delete action');
-
-    // Deliberately NOT gated on registry membership. Delete removes a directory, so the directory
-    // is the authority — and the check below is exactly that. A registry check here refused to
-    // delete a gate that exists on disk but was never registered, which is precisely what a create
-    // used to produce: the tool could not clean up what it had just made, and the directory had to
-    // be removed by hand. The unregister call further down already tolerates a gate the registry
-    // does not know, and logs when that happens.
-    const gatesDir = this.ctx.configManager.getGatesDirectory();
-    // Contained before `existsSync`, and well before the `fs.rm(..., { recursive: true })` below.
-    // This join takes the same unvalidated caller id the writer does, and its consequence is
-    // strictly worse: a traversing id would have aimed a recursive delete outside the root.
-    let gateDir: string;
-    try {
-      gateDir = resolveContainedPath(gatesDir, id);
-    } catch (error) {
-      // `resolveContainedPath` throws only `Error` (its own refusal, or `path.join`'s TypeError).
-      return this.error((error as Error).message);
-    }
-
-    if (!existsSync(gateDir)) {
-      // P1.3 — the same false refusal prompts carried. A gate resident only in the bundled tree
-      // is loaded, selectable and enforced, and this path checks the writable root alone, so the
-      // message named a directory that was never supposed to exist and implied the gate did not.
-      const bundledRoot = this.ctx.configManager.getBundledResourceDirectory('gates');
-      if (bundledRoot !== undefined && path.resolve(bundledRoot) !== path.resolve(gatesDir)) {
-        const bundledGateDir = path.join(bundledRoot, id);
-        if (existsSync(bundledGateDir)) {
-          return this.error(
-            `'${id}' ships with the server and is served from the bundled resources tree ` +
-              `(${bundledGateDir}), which is read-only — deleting it is not possible. ` +
-              `Your resources root is ${gatesDir}. Update it instead: your copy is written to ` +
-              `your own root and takes precedence over the bundled one.`
-          );
-        }
-      }
-      return this.error(`Gate not found: '${id}'. Nothing was removed.`);
-    }
-
-    // A preview reports what would be removed and returns before anything is. Deletion is the one
-    // destructive action rollback cannot undo — there is no version row for a gate that no longer
-    // exists — so a preview is worth more here than anywhere else.
-    if (isPreviewRequest(args)) {
-      return this.success(
-        `🔍 **Preview** — deletion of gate '${id}'\n\n` +
-          `Nothing was removed.\n\n` +
-          `📁 Would remove the directory: ${gateDir}\n` +
-          `📜 Would also purge its \`version_history\` rows — a preview purges nothing\n` +
-          `⚠️ Deletion cannot be undone — rollback cannot restore a deleted gate.\n\n` +
-          `💡 Re-send as \`action:"delete"\` with \`confirm: true\` to apply it.`
-      );
-    }
-
-    try {
-      await fs.rm(gateDir, { recursive: true });
-    } catch (error) {
-      return this.error(
-        `Failed to delete gate directory: ${error instanceof Error ? error.message : String(error)}`
-      );
-    }
-
-    // AFTER the removal, and only if it succeeded. The other order destroys the rollback history of
-    // a resource that is still on disk when the `fs.rm` fails, which is unrecoverable; this order's
-    // failure mode is rows left behind, which is exactly the state before this was wired.
-    const purge = await purgeHistoryOnDelete(
-      this.ctx.versionHistoryService,
-      'gate',
+    return deleteGateAtLocation(this.ctx, {
       id,
-      `directory removed: ${gateDir}`
-    );
-    if (purge.failure !== undefined) return this.error(purge.failure);
-
-    const unregistered = this.ctx.gateManager.unregister(id);
-    if (!unregistered) {
-      this.ctx.logger.warn(`Gate '${id}' was not found in registry during deletion`);
-    }
-
-    await this.ctx.onRefresh?.();
-    this.trackChange('removed', id);
-
-    // Reports which of the two removals actually happened rather than asserting both. A gate that
-    // was on disk but never registered is now deletable (see the guard note above), and saying it
-    // was "unregistered from registry" in that case would repeat the create-side false claim this
-    // change exists to remove.
-    return this.success(
-      `✅ Gate '${id}' deleted successfully\n\n` +
-        `📁 Directory removed: ${gateDir}\n\n` +
-        `📜 Version history purged: ${purge.removed} row(s)\n\n` +
-        (unregistered
-          ? `🔄 Gate unregistered from registry`
-          : `ℹ️ It was not in the gate registry, so only the files were removed`)
-    );
+      location: args.location,
+      confirm: args.confirm,
+      preview: isPreviewRequest(args),
+    });
   }
 
   async handleReload(args: GateManagerInput): Promise<ToolResponse> {
@@ -789,13 +737,12 @@ export class GateLifecycleProcessor {
   }
 
   private trackChange(
-    operation: 'added' | 'modified' | 'removed',
+    operation: 'added' | 'modified',
     id: string,
-    writtenPath?: string
+    writtenPath: string | undefined
   ): void {
     try {
       const gatesDir = this.ctx.configManager.getGatesDirectory();
-      // A create or update names the file it wrote; a delete, the default folder's.
       const filePath = writtenPath ?? `${gatesDir}/${id}/gate.yaml`;
       void logMcpToolChange(this.ctx.logger, {
         operation,
