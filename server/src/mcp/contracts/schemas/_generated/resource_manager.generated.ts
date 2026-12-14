@@ -113,7 +113,7 @@ export const resource_managerParameters: ToolParameter[] = [
     name: 'action',
     type: 'enum[create|validate|update|delete|reload|list|inspect|preview|analyze_type|analyze_gates|guide|switch|history|rollback|compare|copy]',
     description:
-      'Operation to perform. Prompt-only: analyze_type/analyze_gates/guide. validate checks a prompt creation draft without writing; on a gate it runs the examples declared beside the gate through its own check and returns one line per example, listing them as not executed for a gate judged by the client model. preview renders what update/delete/rollback would do without writing, naming its target in `preview_action`; it is not destructive, so it takes no `confirm`. copy (prompt only) places a copy of the resource in `location`. Framework-only: switch. Versioning: history/rollback/compare. A create or update reply ends with a `saved: <absolute path>` line naming the file it wrote.',
+      'Operation to perform. Prompt-only: analyze_type/analyze_gates/guide. validate checks a prompt creation draft without writing; on a gate it runs the examples declared beside the gate through its own check and returns one line per example, listing them as not executed for a gate judged by the client model. preview renders what update/delete/rollback would do without writing, naming its target in `preview_action`; it is not destructive, so it takes no `confirm`. copy places a copy of the resource in `location` (a category: its category.yaml only). Framework-only: switch. Versioning: history/rollback/compare. A create or update reply ends with a `saved: <absolute path>` line naming the file it wrote.',
     required: true,
     status: 'working',
   },
@@ -244,7 +244,7 @@ export const resource_managerParameters: ToolParameter[] = [
     name: 'from_location',
     type: 'string',
     description:
-      '[Prompt copy] The location to copy from, named as `location` is (bundled allowed). Omitted: the location serving the id.',
+      'The location a copy reads from, named as `location` is (bundled allowed). Omitted: the location serving the id.',
     status: 'working',
     includeInDescription: false,
   },

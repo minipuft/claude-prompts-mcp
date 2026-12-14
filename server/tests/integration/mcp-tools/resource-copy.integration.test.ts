@@ -8,8 +8,8 @@
  *
  * Driven through the real `ConfigLoader` and `PathResolver` (project discovery on), the real prompt
  * loader over every root, the real `FileOperations`, the real copy transaction, and a real
- * `VersionHistoryService` over SQLite. Gate, framework and category copy are refused at the real
- * router before any handler runs.
+ * `VersionHistoryService` over SQLite. Gate, framework and category copy are covered in
+ * `resource-copy-types.integration.test.ts`.
  *
  * Classification: Integration (real resolver, real loader, real files, real SQLite).
  */
@@ -491,37 +491,4 @@ describe('a prompt copy places the whole prompt in the location the call names',
       `saved: ${path.join(promptDirUnder(profilePrompts()), 'prompt.yaml')}`
     );
   });
-});
-
-describe('copy of a gate, a framework or a category', () => {
-  it.each(['gate', 'framework', 'category'] as const)(
-    'is refused for a %s as not available yet, before any handler runs',
-    async (resourceType) => {
-      const handlers = {
-        promptResourceHandler: { handleAction: jest.fn() },
-        gateManager: { handleAction: jest.fn() },
-        frameworkManager: { handleAction: jest.fn() },
-        categoryManager: { handleAction: jest.fn() },
-      };
-      const router = createResourceManagerRouter({ logger, ...handlers } as never);
-
-      const response = await router.handleAction(
-        {
-          resource_type: resourceType,
-          action: 'copy',
-          id: 'anything',
-          location: 'profile',
-        } as ResourceManagerInput,
-        {}
-      );
-
-      expect(response.isError).toBe(true);
-      expect(textOf(response)).toBe(
-        `❌ Action "copy" is not available for resource_type: "${resourceType}" yet.`
-      );
-      for (const handler of Object.values(handlers)) {
-        expect(handler.handleAction).not.toHaveBeenCalled();
-      }
-    }
-  );
 });

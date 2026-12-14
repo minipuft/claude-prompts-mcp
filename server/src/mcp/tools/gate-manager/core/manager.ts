@@ -79,6 +79,8 @@ export class GateToolHandler {
         return this.lifecycle.handleUpdate(args);
       case 'delete':
         return this.lifecycle.handleDelete(args);
+      case 'copy':
+        return this.lifecycle.handleCopy(args);
       case 'reload':
         return this.lifecycle.handleReload(args);
       case 'list':

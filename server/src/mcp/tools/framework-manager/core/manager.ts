@@ -97,6 +97,8 @@ export class FrameworkToolHandler {
           return await this.lifecycle.handleUpdate(args);
         case 'delete':
           return await this.lifecycle.handleDelete(args);
+        case 'copy':
+          return await this.lifecycle.handleCopy(args);
         case 'reload':
           return await this.lifecycle.handleReload(args);
         case 'switch':

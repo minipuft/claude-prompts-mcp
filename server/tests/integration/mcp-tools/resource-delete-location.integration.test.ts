@@ -902,3 +902,165 @@ describe('a gate delete that names a location whose entry is a symbolic link', (
     expect(hashedTree(path.join(elsewhere, ID))).toEqual(targetBefore);
   });
 });
+
+/**
+ * A named delete of a framework an unnamed delete protects (shipped, or the configured default):
+ * the fork a named location holds is removed while another location still serves the framework,
+ * and refused, with nothing removed, when it is the last copy that serves it.
+ */
+describe('a framework delete that names a location, for a shipped or default framework', () => {
+  const SHIPPED = 'cageerf';
+  let scratch: string;
+  let project: string;
+  let workspace: string;
+  let packageRoot: string;
+  let locations: ResourceLocationScope;
+  let db: SqliteEngine;
+  let configManager: ConfigManager;
+
+  const projectRoot = (): string =>
+    path.join(project, '.claude-prompts', 'resources', 'frameworks');
+  const profileRoot = (): string => path.join(workspace, 'resources', 'frameworks');
+  const bundledRoot = (): string => path.join(packageRoot, 'resources', 'frameworks');
+  const everyLocation = (): Record<string, Record<string, string>> => ({
+    project: hashedTree(projectRoot()),
+    profile: hashedTree(profileRoot()),
+    bundled: hashedTree(bundledRoot()),
+  });
+
+  beforeEach(async () => {
+    scratch = testScratchPath('resource-delete-location-protected-framework');
+    project = path.join(scratch, 'project');
+    workspace = path.join(scratch, 'profile');
+    packageRoot = path.join(scratch, 'package');
+    await mkdir(projectRoot(), { recursive: true });
+    await mkdir(profileRoot(), { recursive: true });
+    await mkdir(bundledRoot(), { recursive: true });
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    locations.cleanup();
+    await db.shutdown();
+    await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  /** Start the framework handler; `defaultFramework` replaces the configured default when given. */
+  async function start(defaultFramework?: string): Promise<Call> {
+    locations = withResourceLocations({ workspace, projectDir: project });
+    const resolver = new PathResolver({
+      cli: {},
+      packageRoot,
+      projectDiscovery: true,
+      projectLaunch: { env: { CLAUDE_PROJECT_DIR: project }, cwd: scratch },
+    });
+    const loader = new ConfigLoader(resolver.getConfigPath(), resolver);
+    await loader.loadConfig();
+    resolver.readResourceLocationsFrom(() => loader.getConfig().paths);
+    configManager = loader as unknown as ConfigManager;
+    if (defaultFramework !== undefined) {
+      const configured = configManager.getFrameworksConfig();
+      jest
+        .spyOn(configManager, 'getFrameworksConfig')
+        .mockReturnValue({ ...configured, defaultFramework });
+    }
+    db = await SqliteEngine.getInstance(logger, {
+      dbPath: path.join(scratch, 'runtime-state', 'state.db'),
+    });
+    await db.initialize();
+    return frameworkRig.start({ configManager, resolver, db });
+  }
+
+  it('removes the profile fork of a shipped framework, and the shipped copy serves again', async () => {
+    await frameworkRig.plant(profileRoot(), SHIPPED, 'FORK');
+    await frameworkRig.plant(bundledRoot(), SHIPPED, 'SHIPPED');
+    const call = await start();
+    const bundledBefore = hashedTree(bundledRoot());
+
+    const response = await call({
+      action: 'delete',
+      id: SHIPPED,
+      location: 'profile',
+      confirm: true,
+    });
+
+    expect(response.isError).toBe(false);
+    expect(firstLine(response)).toBe(
+      `Removed the copy of "${SHIPPED}" at ${path.join(profileRoot(), SHIPPED)}. "${SHIPPED}" is ` +
+        `now served from ${bundledRoot()}, the copy that ships with the server.`
+    );
+    expect(textOf(response)).toContain(`🔄 Framework re-registered from ${bundledRoot()}`);
+    expect(existsSync(path.join(profileRoot(), SHIPPED))).toBe(false);
+    expect(hashedTree(bundledRoot())).toEqual(bundledBefore);
+  });
+
+  it('refuses to remove the one copy of a shipped framework that is the default, deleting nothing', async () => {
+    await frameworkRig.plant(profileRoot(), SHIPPED, 'ONLY');
+    const call = await start();
+    expect(configManager.getFrameworksConfig().defaultFramework.toLowerCase()).toBe(SHIPPED);
+    const before = everyLocation();
+
+    const response = await call({
+      action: 'delete',
+      id: SHIPPED,
+      location: 'profile',
+      confirm: true,
+    });
+
+    expect(response.isError).toBe(true);
+    expect(textOf(response)).toBe(
+      `Framework "${SHIPPED}" was not deleted: it ships with the server, and no other location ` +
+        `holds a copy of "${SHIPPED}" that would serve it afterwards. Nothing was deleted.`
+    );
+    expect(everyLocation()).toEqual(before);
+  });
+
+  it('refuses to remove the one copy of the configured default framework, deleting nothing', async () => {
+    await frameworkRig.plant(profileRoot(), ID, 'ONLY');
+    const call = await start(ID);
+    const before = everyLocation();
+
+    const response = await call({ action: 'delete', id: ID, location: 'profile', confirm: true });
+
+    expect(response.isError).toBe(true);
+    expect(textOf(response)).toBe(
+      `Framework "${ID}" was not deleted: it is the configured default framework ` +
+        `(frameworks.defaultFramework), which the active framework falls back to when its ` +
+        `framework is removed, and no other location holds a copy of "${ID}" that would serve ` +
+        `it afterwards. Nothing was deleted.`
+    );
+    expect(everyLocation()).toEqual(before);
+  });
+
+  it('removes the profile fork of the configured default framework while the project serves it', async () => {
+    await frameworkRig.plant(projectRoot(), ID, 'PROJECT');
+    await frameworkRig.plant(profileRoot(), ID, 'PROFILE');
+    const call = await start(ID);
+    const projectBefore = hashedTree(projectRoot());
+
+    const response = await call({ action: 'delete', id: ID, location: 'profile', confirm: true });
+
+    expect(response.isError).toBe(false);
+    expect(firstLine(response)).toBe(
+      `Removed the copy of "${ID}" at ${path.join(profileRoot(), ID)}. This project was serving ` +
+        `the copy at ${projectRoot()} and still is.`
+    );
+    expect(existsSync(path.join(profileRoot(), ID))).toBe(false);
+    expect(hashedTree(projectRoot())).toEqual(projectBefore);
+  });
+
+  it('keeps the unnamed delete of a shipped framework refused as before', async () => {
+    await frameworkRig.plant(projectRoot(), SHIPPED, 'FORK');
+    const call = await start();
+    const before = everyLocation();
+
+    const response = await call({ action: 'delete', id: SHIPPED, confirm: true });
+
+    expect(response.isError).toBe(true);
+    expect(textOf(response)).toContain(
+      `Cannot delete framework '${SHIPPED}': it ships with the server and is served from ` +
+        `${path.join(projectRoot(), SHIPPED)}, which is read-only for deletion.`
+    );
+    expect(everyLocation()).toEqual(before);
+  });
+});

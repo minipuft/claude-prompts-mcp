@@ -26,7 +26,8 @@ export type GateManagerActionId =
   | 'reload'
   | 'history'
   | 'rollback'
-  | 'compare';
+  | 'compare'
+  | 'copy';
 
 /**
  * Gate manager input parameters
@@ -102,8 +103,10 @@ export interface GateManagerInput {
   /** Workspace whose version history to READ. Honoured by `history`/`compare`; the router
    * refuses it on `rollback`. */
   source_workspace?: string;
-  /** The location a `create`, `update` or `delete` acts on, as the caller named it. */
+  /** The location a `create`, `update` or `delete` acts on, or a `copy` places its copy in, as the caller named it. */
   location?: string;
+  /** The location a `copy` reads from; absent, the location serving the id. */
+  from_location?: string;
   reason?: string;
   /** Skip automatic version saving for this update */
   skip_version?: boolean;

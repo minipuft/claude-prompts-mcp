@@ -228,16 +228,20 @@ export function copyRowDescription(plan: CopyPlan): string {
 
 /**
  * Copy `source` (a folder's whole subtree, or one file) to `destination`, byte for byte, and return
- * the absolute path of every file now under `destination`. `destination` must not exist yet, so
- * every file returned is one this copy wrote.
+ * the absolute path of every file this copy wrote. The list is read from `source`, so a file that
+ * was already under `destination` and that the copy did not write is never reported as written.
  */
 export async function copyResourceTree(source: string, destination: string): Promise<string[]> {
-  await cp(source, destination, { recursive: true });
-  if (!(await stat(destination)).isDirectory()) return [destination];
-  const entries = await readdir(destination, { recursive: true, withFileTypes: true });
-  return entries
+  if (!(await stat(source)).isDirectory()) {
+    await cp(source, destination);
+    return [destination];
+  }
+  const entries = await readdir(source, { recursive: true, withFileTypes: true });
+  const files = entries
     .filter((entry) => entry.isFile())
-    .map((entry) => path.join(entry.parentPath, entry.name));
+    .map((entry) => path.relative(source, path.join(entry.parentPath, entry.name)));
+  await cp(source, destination, { recursive: true });
+  return files.map((file) => path.join(destination, file));
 }
 
 /** The highest folder on `entry`'s path that does not exist yet: the one a rollback removes. */

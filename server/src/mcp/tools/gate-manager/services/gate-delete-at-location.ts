@@ -25,8 +25,11 @@ import type { GateManagerInput } from '../core/types.js';
 
 import { logMcpToolChange } from '#shared/core/resource-change-log.js';
 
-/** Load the copy that serves now, or unregister the gate when none does; the reply's line. */
-async function followRegistry(
+/**
+ * Load the copy that serves now, or unregister the gate when none does; the reply's line. A copy
+ * (`gate-copy-at-location.ts`) follows the disk through it too.
+ */
+export async function followGateRegistry(
   ctx: GateResourceContext,
   id: string,
   after: ResourceLocationView | undefined
@@ -64,7 +67,7 @@ export async function deleteGateAtLocation(
   if (!history.ok)
     return { content: [{ type: 'text', text: `❌ ${history.failure}` }], isError: true };
 
-  const registry = await followRegistry(ctx, id, servedAfter(source(), id));
+  const registry = await followGateRegistry(ctx, id, servedAfter(source(), id));
   await ctx.onRefresh?.();
   void logMcpToolChange(ctx.logger, {
     operation: 'removed',

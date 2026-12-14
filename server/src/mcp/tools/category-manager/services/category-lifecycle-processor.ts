@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
+import { copyCategoryToLocation } from './category-copy-at-location.js';
 import { deleteCategoryAtLocation } from './category-delete-at-location.js';
 import { CATEGORY_YAML_FILENAME } from './category-file-writer.js';
 import { categorySnapshotContract } from './category-snapshot-contract.js';
@@ -255,6 +256,17 @@ export class CategoryLifecycleProcessor {
       id,
       'update',
       're-created'
+    );
+  }
+
+  /** `copy`: a copy of the category in the location the call names (`category-copy-at-location.ts`). */
+  async handleCopy(args: CategoryManagerInput): Promise<ToolResponse> {
+    const { id } = args;
+    if (id === undefined || id === '') return this.error('Category ID is required for copy action');
+    return copyCategoryToLocation(
+      this.ctx,
+      { id, location: args.location, fromLocation: args.from_location },
+      args.skip_version === true
     );
   }
 

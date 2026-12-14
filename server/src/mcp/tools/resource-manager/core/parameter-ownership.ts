@@ -42,6 +42,9 @@ export const COMMON_PARAMETERS: ReadonlySet<string> = new Set<string>([
   'reason',
   'source_workspace',
   'location',
+  // Read by every type's `copy` alone; the router refuses it on every other action, as it
+  // refuses `location` outside `LOCATION_ACTIONS_BY_TYPE`.
+  'from_location',
   'preview_action',
   'version',
   'from_version',
@@ -88,8 +91,6 @@ export const PARAMETER_OWNERS: Readonly<Record<string, readonly ResourceType[]>>
   detail: ['prompt'],
   search_query: ['prompt'],
   expected_version: ['prompt'],
-  // The location a `copy` reads from; prompt is the one type with a copy so far.
-  from_location: ['prompt'],
 
   // Two keys a prompt and a category each own in their own file (`prompt.yaml` /
   // `category.yaml`). A gate or framework has no MCP registration to describe.

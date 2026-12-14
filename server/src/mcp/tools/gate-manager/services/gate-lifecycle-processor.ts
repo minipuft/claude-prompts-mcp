@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
+import { copyGateToLocation } from './gate-copy-at-location.js';
 import { deleteGateAtLocation } from './gate-delete-at-location.js';
 import { callerSuppliedGateKeys, ensureTrailingNewline } from './gate-file-writer.js';
 import { gateSnapshotContract } from './gate-snapshot-contract.js';
@@ -602,6 +603,17 @@ export class GateLifecycleProcessor {
     return (
       `\n🚧 **Still quarantined**: \`${target.path}\` did not load after the write — the gate ` +
       `remains absent from the registry. See the server log for the loader's reason.\n`
+    );
+  }
+
+  /** `copy`: a copy of the gate in the location the call names (`gate-copy-at-location.ts`). */
+  async handleCopy(args: GateManagerInput): Promise<ToolResponse> {
+    const { id } = args;
+    if (id === undefined || id === '') return this.error('Gate ID is required for copy action');
+    return copyGateToLocation(
+      this.ctx,
+      { id, location: args.location, fromLocation: args.from_location },
+      args.skip_version === true
     );
   }
 

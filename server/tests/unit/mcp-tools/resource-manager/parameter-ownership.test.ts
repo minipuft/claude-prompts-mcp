@@ -570,7 +570,7 @@ describe('resource_manager parameter ownership', () => {
       ];
 
       /**
-       * Three declared parameters carry an ACTION-scoped refusal of their own, all documented and
+       * Four declared parameters carry an ACTION-scoped refusal of their own, all documented and
        * all unrelated to this class. Paired with the action each is valid on rather than skipped:
        * a control that quietly drops the awkward members stops being a control.
        */
@@ -583,6 +583,8 @@ describe('resource_manager parameter ownership', () => {
         confirm: { action: 'rollback', probe: true },
         // Only meaningful with `action:"preview"`, and `delete` is previewable for all four types.
         preview_action: { action: 'preview', probe: 'delete' },
+        // The location a copy reads from; every other action refuses it by name.
+        from_location: { action: 'copy' },
       };
 
       for (const [parameter, owners] of declaredWithOwners) {

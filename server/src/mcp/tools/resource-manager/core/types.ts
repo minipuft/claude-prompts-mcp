@@ -40,7 +40,7 @@ export type ResourceAction =
   | 'history' // versioning (all types)
   | 'rollback' // versioning (all types)
   | 'compare' // versioning (all types)
-  | 'copy'; // prompt only until gate, framework and category copy land
+  | 'copy'; // all four types; reads `location` (destination) and `from_location` (source)
 
 /**
  * Actions specific to certain resource types
@@ -98,7 +98,7 @@ export const CROSS_WORKSPACE_READ_ACTIONS: ReadonlySet<ResourceAction> = new Set
 
 /**
  * The actions of each resource type that may name a location in `location`: a create or update acts
- * on one listed folder, a delete removes only the copy that folder holds, a prompt `copy` names its
+ * on one listed folder, a delete removes only the copy that folder holds, a `copy` names its
  * destination there, and a prompt `validate` answers where the draft it checks would land. A
  * gate `validate` runs example files and has no draft or destination, and every other action reads
  * no location, so the router refuses `location` there rather than ignoring it.
@@ -109,9 +109,9 @@ export const CROSS_WORKSPACE_READ_ACTIONS: ReadonlySet<ResourceAction> = new Set
  */
 export const LOCATION_ACTIONS_BY_TYPE: Readonly<Record<ResourceType, readonly string[]>> = {
   prompt: ['create', 'update', 'delete', 'validate', 'copy'],
-  gate: ['create', 'update', 'delete'],
-  framework: ['create', 'update', 'delete'],
-  category: ['create', 'update', 'delete'],
+  gate: ['create', 'update', 'delete', 'copy'],
+  framework: ['create', 'update', 'delete', 'copy'],
+  category: ['create', 'update', 'delete', 'copy'],
 };
 
 /**
@@ -122,8 +122,6 @@ export const LOCATION_ACTIONS_BY_TYPE: Readonly<Record<ResourceType, readonly st
 export const LOCATION_UNREAD_BY_PREVIEW: readonly string[] = ['delete'];
 
 export const PROMPT_ONLY_ACTIONS: ResourceAction[] = ['analyze_type', 'analyze_gates', 'guide'];
-/** The types `copy` places a copy of; every other type is refused as not available yet. */
-export const COPY_RESOURCE_TYPES: readonly ResourceType[] = ['prompt'];
 /**
  * The types `validate` answers for: a prompt validates a creation draft, a gate runs the examples
  * its author placed beside its definition. Neither writes.

@@ -131,9 +131,10 @@ type GateCopyRead =
 
 /**
  * The gate `id` as the loader reads it from `root` alone (no other root consulted, nothing
- * cached), or the loader's own reason when it refused the file there.
+ * cached), or the loader's own reason when it refused the file there. A copy reads its version
+ * snapshot from it (`gate-copy-at-location.ts`).
  */
-function readGateCopyAt(root: string, id: string): GateCopyRead {
+export function readGateCopyAt(root: string, id: string): GateCopyRead {
   const loader = new GateDefinitionLoader({ gatesDir: root, enableCache: false });
   const definition = loader.loadGate(id);
   if (definition !== undefined) return { ok: true, gate: createGenericGateGuide(definition) };

@@ -1,8 +1,9 @@
 // @lifecycle canonical - Service-layer gate file writes with verification and rollback guarantees.
 import { existsSync } from 'node:fs';
-import { cp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 
+import { copyResourceTree } from '../../shared/copy-resource.js';
 import { selectSavedPath } from '../../shared/saved-line.js';
 import { overlayDecidedYamlKeys } from '../../shared/yaml-key-overlay.js';
 
@@ -245,14 +246,6 @@ function guidanceFileOf(
   return declared;
 }
 
-/** Every file under `dir`, as paths relative to it. */
-async function filesUnder(dir: string): Promise<string[]> {
-  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
-  return entries
-    .filter((entry) => entry.isFile())
-    .map((entry) => path.relative(dir, path.join(entry.parentPath, entry.name)));
-}
-
 export class GateFileWriter {
   private readonly logger: Logger;
   private readonly configManager: ConfigManager;
@@ -288,9 +281,7 @@ export class GateFileWriter {
         const paths: string[] = [gateDir];
         const writtenFiles: string[] = [];
         if (copySource !== null) {
-          const copied = await filesUnder(copySource);
-          await cp(copySource, gateDir, { recursive: true });
-          writtenFiles.push(...copied.map((file) => path.join(gateDir, file)));
+          writtenFiles.push(...(await copyResourceTree(copySource, gateDir)));
         }
         await mkdir(gateDir, { recursive: true });
 

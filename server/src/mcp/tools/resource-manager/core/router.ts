@@ -8,7 +8,6 @@
 
 import { describeParameterRefusal } from './parameter-ownership.js';
 import {
-  COPY_RESOURCE_TYPES,
   CROSS_WORKSPACE_READ_ACTIONS,
   LOCATION_ACTIONS_BY_TYPE,
   LOCATION_UNREAD_BY_PREVIEW,
@@ -98,9 +97,31 @@ function describeLocationRefusal(args: ResourceManagerInput): string | null {
   );
 }
 
-/** Forward the caller's `location` under its own name, adding no key when it was not sent. */
-function forwardLocation(args: ResourceManagerInput, target: { location?: string }): void {
+/**
+ * Why this request may not carry `from_location`, or `null` when it may. It names the location a
+ * `copy` reads from, and every type's copy reads it; on any other action it would be accepted and
+ * read by nothing, so it is refused rather than ignored.
+ */
+function describeFromLocationRefusal(args: ResourceManagerInput): string | null {
+  const action = resolveDispatchAction(args);
+  if (args.from_location === undefined || action === 'copy') return null;
+  return (
+    `'from_location' is not read by resource_type:"${args.resource_type}" action:"${action}" — ` +
+    `only by action:"copy".\n\n` +
+    `It names the location a copy reads from, and '${action}' copies nothing. Drop it from this call.`
+  );
+}
+
+/**
+ * Forward the caller's `location` and `from_location` under their own names, adding no key for
+ * one that was not sent.
+ */
+function forwardLocation(
+  args: ResourceManagerInput,
+  target: { location?: string; from_location?: string }
+): void {
   if (args.location !== undefined) target.location = args.location;
+  if (args.from_location !== undefined) target.from_location = args.from_location;
 }
 
 /**
@@ -199,7 +220,7 @@ export class ResourceManagerRouter {
       );
     }
 
-    const locationRefusal = describeLocationRefusal(args);
+    const locationRefusal = describeLocationRefusal(args) ?? describeFromLocationRefusal(args);
     if (locationRefusal !== null) {
       return this.createErrorResponse(locationRefusal);
     }
@@ -273,13 +294,6 @@ export class ResourceManagerRouter {
       return {
         valid: false,
         error: `Action "validate" is only valid for resource_type: ${VALIDATE_RESOURCE_TYPES.map((type) => `"${type}"`).join(' or ')}`,
-      };
-    }
-
-    if (action === 'copy' && !COPY_RESOURCE_TYPES.includes(resourceType)) {
-      return {
-        valid: false,
-        error: `Action "copy" is not available for resource_type: "${resourceType}" yet.`,
       };
     }
 

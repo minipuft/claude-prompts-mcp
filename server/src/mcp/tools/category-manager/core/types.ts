@@ -24,7 +24,8 @@ export type CategoryManagerActionId =
   | 'reload'
   | 'history'
   | 'rollback'
-  | 'compare';
+  | 'compare'
+  | 'copy';
 
 /**
  * Category manager input parameters.
@@ -62,8 +63,10 @@ export interface CategoryManagerInput {
   preview_action?: 'delete' | 'rollback';
   /** Workspace whose version history to READ. Honoured by `history`/`compare`. */
   source_workspace?: string;
-  /** The location a `create`, `update` or `delete` acts on, as the caller named it. */
+  /** The location a `create`, `update` or `delete` acts on, or a `copy` places its copy in, as the caller named it. */
   location?: string;
+  /** The location a `copy` reads from; absent, the location serving the id. */
+  from_location?: string;
   reason?: string;
   /** Skip automatic version saving for this update */
   skip_version?: boolean;

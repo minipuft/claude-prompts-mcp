@@ -4,7 +4,8 @@ import { existsSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { deleteFrameworkAtLocation } from './framework-delete-at-location.js';
+import { copyFrameworkToLocation } from './framework-copy-at-location.js';
+import { deleteFrameworkAtLocation, frameworkProtection } from './framework-delete-at-location.js';
 import { reregisterFramework } from './framework-reregistration.js';
 import { frameworkSnapshotContract } from './framework-snapshot-contract.js';
 import {
@@ -573,11 +574,29 @@ export class FrameworkLifecycleProcessor {
     return this.error(`Framework '${id}' not found. Nothing was removed.`);
   }
 
+  /** `copy`: a copy of the framework in the location the call names (`framework-copy-at-location.ts`). */
+  async handleCopy(args: FrameworkManagerInput): Promise<ToolResponse> {
+    const { id } = args;
+    if (id === undefined || id === '')
+      return this.error('Framework ID is required for copy action');
+    return copyFrameworkToLocation(
+      this.ctx,
+      { id, location: args.location, fromLocation: args.from_location },
+      args.skip_version === true
+    );
+  }
+
   async handleDelete(args: FrameworkManagerInput): Promise<ToolResponse> {
     const { id } = args;
 
     if (id === undefined || id === '') {
       return this.error('Framework ID is required for delete action');
+    }
+
+    // A named delete first: it removes one location's copy, and refuses a shipped or default
+    // framework only when that copy is the last one serving it (`framework-delete-at-location.ts`).
+    if (args.location !== undefined) {
+      return deleteFrameworkAtLocation(this.ctx, { ...args, id, location: args.location });
     }
 
     // Deliberately NOT gated on registry membership. Delete removes a directory, so the directory
@@ -603,9 +622,6 @@ export class FrameworkLifecycleProcessor {
     const refusal = this.protectedDeletionRefusal(id, frameworkDir);
     if (refusal !== undefined) {
       return refusal;
-    }
-    if (args.location !== undefined) {
-      return deleteFrameworkAtLocation(this.ctx, { ...args, id, location: args.location });
     }
 
     if (!existsSync(frameworkDir)) {
@@ -866,7 +882,8 @@ export class FrameworkLifecycleProcessor {
    * case-insensitively, as the framework state store compares them.
    */
   private protectedDeletionRefusal(id: string, frameworkDir: string): ToolResponse | undefined {
-    if (this.ctx.frameworkManager.isShippedFramework(id)) {
+    const protection = frameworkProtection(this.ctx, id);
+    if (protection === 'shipped') {
       return this.error(
         `Cannot delete framework '${id}': it ships with the server and is served from ` +
           `${frameworkDir}, which is read-only for deletion. Only frameworks you created can be ` +
@@ -878,8 +895,7 @@ export class FrameworkLifecycleProcessor {
       );
     }
 
-    const configuredDefault = this.ctx.configManager.getFrameworksConfig().defaultFramework;
-    if (id.toLowerCase() === configuredDefault.toLowerCase()) {
+    if (protection === 'default') {
       return this.error(
         `Cannot delete framework '${id}': it is the configured default framework ` +
           `(frameworks.defaultFramework), which the active framework falls back to when its ` +
