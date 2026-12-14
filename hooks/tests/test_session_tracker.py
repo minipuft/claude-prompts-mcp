@@ -26,7 +26,6 @@ class TestSessionTracker:
         assert tracker.state["session_id"] == "test-session-003"
         assert tracker.state["original_goal"] == ""
         assert tracker.state["iterations"] == []
-        assert tracker.state["file_changes"] == {}
 
     def test_set_goal(self, patch_workspace):
         from session_tracker import SessionTracker
@@ -66,18 +65,6 @@ class TestSessionTracker:
         assert len(tracker.state["iterations"]) == 3
         assert tracker.state["iterations"][2]["number"] == 3
 
-    def test_record_file_change(self, patch_workspace):
-        from session_tracker import SessionTracker
-
-        tracker = SessionTracker("test-file-change")
-        tracker.record_file_change(
-            file_path="src/auth.ts",
-            change_type="modify",
-            details="Fixed import statement",
-        )
-        assert "src/auth.ts" in tracker.state["file_changes"]
-        assert len(tracker.state["file_changes"]["src/auth.ts"]) == 1
-
     def test_generate_story_no_iterations(self, patch_workspace):
         from session_tracker import SessionTracker
 
@@ -98,25 +85,6 @@ class TestSessionTracker:
         assert "Second try" in story
         assert "Iteration 1" in story
         assert "Iteration 2" in story
-
-    def test_generate_diff_summary_empty(self, patch_workspace):
-        from session_tracker import SessionTracker
-
-        tracker = SessionTracker("test-diff-empty")
-        summary = tracker.generate_diff_summary()
-        assert "No file changes" in summary
-
-    def test_generate_diff_summary_with_changes(self, patch_workspace):
-        from session_tracker import SessionTracker
-
-        tracker = SessionTracker("test-diff")
-        tracker.record_file_change("src/auth.ts", "modify", "Fixed import")
-        tracker.record_file_change("src/auth.ts", "modify", "Added validation")
-        tracker.record_file_change("src/test.ts", "add", "New test file")
-        summary = tracker.generate_diff_summary()
-        assert "src/auth.ts" in summary
-        assert "src/test.ts" in summary
-        assert "```diff" in summary
 
     def test_get_iteration_count(self, patch_workspace):
         from session_tracker import SessionTracker
@@ -154,23 +122,6 @@ class TestSessionTracker:
         tracker2 = SessionTracker("test-persist")
         assert tracker2.state["original_goal"] == "Fix auth"
         assert len(tracker2.state["iterations"]) == 1
-
-    def test_generate_task_context(self, patch_workspace):
-        from session_tracker import SessionTracker
-
-        tracker = SessionTracker("test-context")
-        tracker.set_goal("Fix login bug", "npm test")
-        tracker.record_iteration("Tried X", "FAIL", "X didn't work")
-        tracker.record_file_change("src/login.ts", "modify", "Changed import")
-
-        context = tracker.generate_task_context(last_failure_output="Error: test failed")
-        assert "## Original Goal" in context
-        assert "Fix login bug" in context
-        assert "## Session Story" in context
-        assert "## Last Failure" in context
-        assert "Error: test failed" in context
-        assert "## What To Try Next" in context
-        assert "## Instructions" in context
 
 
 class TestGetSessionTracker:

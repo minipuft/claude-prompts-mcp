@@ -7,10 +7,15 @@ Covers:
 - Round-trip: create → render → parse
 - Result file creation and parsing
 - Task ID generation
+- The change summary a fresh attempt is given
 """
 
+import os
+import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 HOOKS_LIB = Path(__file__).parent.parent / "lib"
 sys.path.insert(0, str(HOOKS_LIB))
@@ -140,7 +145,7 @@ class TestRenderTaskFile:
         task = TaskFile(
             metadata=metadata,
             session_story="Starting fresh.",
-            diff_summary="No file changes recorded.",
+            diff_summary="",
             current_state="No files modified yet.",
             last_failure="No previous failure.",
             what_to_try="Start investigating.",
@@ -249,3 +254,82 @@ class TestGenerateTaskId:
         task_id = generate_task_id()
         assert task_id.startswith("task-")
         assert len(task_id) == 13  # "task-" + 8 hex chars
+
+
+class TestChangeSummary:
+    """A fresh verify attempt is told what git says has changed, whichever tool changed it."""
+
+    @pytest.fixture(autouse=True)
+    def _outside_the_callers_repository(self, monkeypatch):
+        # A git hook exports GIT_DIR and GIT_INDEX_FILE, which would point these calls at that repository.
+        for name in [name for name in os.environ if name.startswith("GIT_")]:
+            monkeypatch.delenv(name)
+
+    @pytest.fixture
+    def repo(self, tmp_path):
+        root = tmp_path / "repo"
+        root.mkdir()
+        for name in ("auth.py", "config.ini", "untouched.py"):
+            (root / name).write_text("x = 1\n", encoding="utf-8")
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+        for args in (["init", "-q"], ["add", "."], [*identity, "commit", "-q", "--no-verify", "-m", "start"]):
+            subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+        return root
+
+    def briefing(self, directory):
+        from session_tracker import SessionTracker
+        from task_protocol import create_task_file
+
+        path, task = create_task_file(
+            tracker=SessionTracker("changes"), verification_command="true", working_directory=str(directory)
+        )
+        return path.read_text(encoding="utf-8"), task
+
+    def test_lists_edited_and_new_files_without_any_recorded_tool_call(self, patch_workspace, repo):
+        (repo / "auth.py").write_text("x = 2\n", encoding="utf-8")
+        subprocess.run("printf 'x = 3' > config.ini; printf 'new' > new_test.py", shell=True, cwd=repo, check=True)
+
+        text, task = self.briefing(repo)
+
+        assert task.diff_summary == "```text\n M auth.py\n M config.ini\n?? new_test.py\n```"
+        assert task.diff_summary in text
+        assert task.current_state.startswith("Uncommitted changes: 3, listed above.")
+
+    def test_paths_are_relative_to_the_attempts_own_directory(self, patch_workspace, repo):
+        (repo / "sub").mkdir()
+        (repo / "auth.py").write_text("x = 2\n", encoding="utf-8")
+
+        assert " M ../auth.py" in self.briefing(repo / "sub")[1].diff_summary
+
+    def test_a_clean_repository_has_no_summary_section(self, patch_workspace, repo):
+        text, task = self.briefing(repo)
+
+        assert "## Git-Style Change Summary" not in text
+        assert task.current_state == "No uncommitted changes."
+
+    def test_outside_a_repository_it_says_the_changes_are_unknown(self, patch_workspace, tmp_path, monkeypatch):
+        monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+        plain = tmp_path / "plain"
+        plain.mkdir()
+
+        text, task = self.briefing(plain)
+
+        assert "## Git-Style Change Summary" not in text
+        assert task.current_state == "Git could not list the changes made so far in this directory."
+
+    def test_a_missing_git_does_not_stop_the_attempt(self, patch_workspace, repo, monkeypatch):
+        monkeypatch.setenv("PATH", "")
+
+        assert self.briefing(repo)[1].current_state == "Git could not list the changes made so far in this directory."
+
+    def test_a_long_list_is_cut_and_counted(self, patch_workspace, repo):
+        from task_protocol import MAX_LISTED_CHANGES
+
+        for number in range(MAX_LISTED_CHANGES + 5):
+            (repo / f"new_{number:02}.py").write_text("", encoding="utf-8")
+
+        task = self.briefing(repo)[1]
+
+        assert len(task.diff_summary.splitlines()) == MAX_LISTED_CHANGES + 3
+        assert "... and 5 more" in task.diff_summary
+        assert task.current_state.startswith(f"Uncommitted changes: {MAX_LISTED_CHANGES + 5},")

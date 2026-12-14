@@ -169,11 +169,6 @@ class TestEnsureRalphSessionId:
         assert sid.startswith("ralph-")
         assert len(sid) > 8
 
-    def test_sets_environment_variable(self):
-        verify_state = {"state": {"sessionId": "ralph-env-test"}}
-        ensure_ralph_session_id(verify_state)
-        assert os.environ.get("RALPH_SESSION_ID") == "ralph-env-test"
-
 
 class TestLoadContextIsolationConfig:
     def test_defaults_when_no_config(self, patch_workspace):
@@ -416,7 +411,6 @@ class TestStopReadsRowsByExactIdentity:
 
     @pytest.fixture(autouse=True)
     def _store(self, patch_workspace, monkeypatch):
-        monkeypatch.setenv("RALPH_SESSION_ID", "unchanged")
         import verify_active_store
 
         self.store = verify_active_store
@@ -664,7 +658,6 @@ class TestStopEnforcesAnUnpausedWorkflowRun:
         import verify_active_store
         from test_db_reader import _extract_server_schema
 
-        monkeypatch.setenv("RALPH_SESSION_ID", "unchanged")
         monkeypatch.delenv("CLAUDE_PLUGIN_ROOT", raising=False)
         self.store = verify_active_store
         self.root = patch_workspace["root"]
