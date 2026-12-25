@@ -2127,22 +2127,28 @@ interface SkillPlacement {
   scope: 'user' | 'project';
   /** `outputDir.project` as configured, e.g. `.claude/skills` — relative to the project root. */
   projectRelativeDir: string;
+  /** `outputDir.user` as configured, e.g. `~/.claude/skills` — before `~` is expanded. */
+  userConfiguredDir: string;
 }
 
 /**
- * Absolute-or-`${CLAUDE_PROJECT_DIR}` path to a skill's gate-review hook.
+ * `$HOME`-, absolute- or `${CLAUDE_PROJECT_DIR}`-rooted path to a skill's gate-review hook.
  *
  * A hook `command` runs in whatever directory the session happens to be in, and
  * no `${CLAUDE_SKILL_DIR}` substitution is performed inside a `hooks` block, so a
  * relative path silently resolves against the wrong root. `${CLAUDE_PROJECT_DIR}`
- * is the one placeholder valid here and it only helps project scope; user-scope
- * skills get the absolute path resolved at export time. The trade-off is that a
- * user-scope skill is not relocatable — moving it means re-running the export.
+ * is the one placeholder valid here and it only helps project scope. A hook
+ * command runs through a shell, so a user-scope directory configured under `~`
+ * is written as `$HOME/...` and the exported file carries no machine path. A
+ * directory configured as an absolute path keeps the path resolved at export time.
  */
 function resolveHookCommandPath(placement: SkillPlacement, subDir: string): string {
   const relative = `${subDir}/${GATE_HOOK_RELATIVE_PATH}`;
   if (placement.scope === 'project') {
     return `\${CLAUDE_PROJECT_DIR}/${placement.projectRelativeDir}/${relative}`;
+  }
+  if (placement.userConfiguredDir.startsWith('~/')) {
+    return `$HOME${placement.userConfiguredDir.slice(1)}/${relative}`;
   }
   return `${placement.baseDir}/${relative}`;
 }
@@ -3471,7 +3477,12 @@ async function exportCommand(
       const adapted = adaptResourceOrRecord(
         ir,
         clientConfig,
-        { baseDir, scope, projectRelativeDir: clientConfig.outputDir.project },
+        {
+          baseDir,
+          scope,
+          projectRelativeDir: clientConfig.outputDir.project,
+          userConfiguredDir: clientConfig.outputDir.user,
+        },
         duplicateIds,
         harnessCovers,
         output,
@@ -3845,7 +3856,12 @@ async function syncCommand(
       const adapted = adaptResourceOrRecord(
         ir,
         clientConfig,
-        { baseDir, scope, projectRelativeDir: clientConfig.outputDir.project },
+        {
+          baseDir,
+          scope,
+          projectRelativeDir: clientConfig.outputDir.project,
+          userConfiguredDir: clientConfig.outputDir.user,
+        },
         duplicateIds,
         harnessCovers,
         output,
@@ -4096,7 +4112,12 @@ async function diffCommand(
       const adapted = adaptResourceOrRecord(
         ir,
         clientConfig,
-        { baseDir, scope, projectRelativeDir: clientConfig.outputDir.project },
+        {
+          baseDir,
+          scope,
+          projectRelativeDir: clientConfig.outputDir.project,
+          userConfiguredDir: clientConfig.outputDir.user,
+        },
         duplicateIds,
         harnessCovers,
         output,
@@ -4356,7 +4377,12 @@ async function pullCommand(
       const adapted = adaptResourceOrRecord(
         ir,
         clientConfig,
-        { baseDir, scope, projectRelativeDir: clientConfig.outputDir.project },
+        {
+          baseDir,
+          scope,
+          projectRelativeDir: clientConfig.outputDir.project,
+          userConfiguredDir: clientConfig.outputDir.user,
+        },
         duplicateIds,
         harnessCovers,
         output,

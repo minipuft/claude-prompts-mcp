@@ -18,12 +18,21 @@ describe('gate-review hook command path', () => {
     baseDir: '/home/dev/.claude/skills',
     scope: 'user',
     projectRelativeDir: '.claude/skills',
+    userConfiguredDir: '~/.claude/skills',
   };
 
-  it('resolves an absolute path for user scope', () => {
+  it('writes $HOME for a user directory configured under ~, with no machine path', () => {
     expect(resolveHookCommandPath(userPlacement, 'strategic_implement')).toBe(
-      '/home/dev/.claude/skills/strategic_implement/hooks/gate-review.py'
+      '$HOME/.claude/skills/strategic_implement/hooks/gate-review.py'
     );
+  });
+
+  it('keeps the resolved path for a user directory configured as absolute', () => {
+    const command = resolveHookCommandPath(
+      { ...userPlacement, baseDir: '/srv/skills', userConfiguredDir: '/srv/skills' },
+      'strategic_implement'
+    );
+    expect(command).toBe('/srv/skills/strategic_implement/hooks/gate-review.py');
   });
 
   it('never emits a cwd-relative command', () => {
@@ -31,7 +40,7 @@ describe('gate-review hook command path', () => {
     // ${CLAUDE_SKILL_DIR} substitution, so a relative path resolves against
     // whatever directory the user happened to be in.
     const command = resolveHookCommandPath(userPlacement, 'strategic_implement');
-    expect(command.startsWith('/')).toBe(true);
+    expect(command.startsWith('$HOME/')).toBe(true);
     expect(command).not.toMatch(/^\.{1,2}\//);
   });
 
@@ -41,6 +50,7 @@ describe('gate-review hook command path', () => {
         baseDir: '/machine/specific/path/resolved/at/export',
         scope: 'project',
         projectRelativeDir: '.claude/skills',
+        userConfiguredDir: '~/.claude/skills',
       },
       'strategic_implement'
     );
