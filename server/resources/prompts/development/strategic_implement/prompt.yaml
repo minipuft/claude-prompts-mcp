@@ -3,7 +3,7 @@ name: Strategic Implementation
 description: >-
   Acting as planner: cutting a plan slice into task rows and dispatching each to a worker. Loading binds the
   plan file, rules open questions, declares tier, effort and failure shape per row, then accepts handoffs,
-  merges and owns the PR boundary; never edits source. Not for one row, that is >>strategic_worker.
+  merges and owns the PR boundary. Not for one row, that is >>strategic_worker.
 category: development
 systemMessageFile: system-message.md
 userMessageTemplateFile: user-message.md
