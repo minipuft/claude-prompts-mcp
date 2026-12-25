@@ -17,17 +17,17 @@ For the full enforcement-mode taxonomy (`inline_guidance` / `framework_complianc
 | `handoff-artifacts` | check | tool requirement | high | explicit only | evidence | 191 | Fails a delegated step whose handoff names no artifacts, or names one that does not exist where the check runs |
 | `math-fidelity` | reminder | reminder | high | explicit only | math | 627 | New shader/GL math must ship as a complete derivation card: optical model naming the finest visible feature, continuous math with range contracts, MEASURED discretization (regime classified from probed numbers, never eyeballed), a LOCK/identity contract, an offline harness, and a live probe with a numeric threshold. |
 | `plan-quality` | reminder | reminder | high | artifacts: plan | planning | 39 | Ensures implementation plans are complete, actionable, and risk-aware |
-| `workflow-diagnosis` | reminder | reminder | high | workflow, refactoring | diagnosis | 233 | Validates that the Diagnosis Card synthesizes collected signals into a named pattern before implementation. Required when pre-flight has 2+ failures, multiple skills flag the same area, or multi-file changes are planned. |
-| `workflow-integration` | reminder | reminder | high | workflow, implementation | integration | 219 | Validates that replaced systems are fully removed, integration points are tested, and no orphaned references remain. Ensures clean state before marking work complete. |
+| `workflow-diagnosis` | reminder | reminder | high | workflow, refactoring | diagnosis | 238 | Validates that the Diagnosis Card synthesizes collected signals into a named pattern before implementation. Required when pre-flight has 2+ failures, multiple skills flag the same area, or multi-file changes are planned. |
+| `workflow-integration` | reminder | reminder | high | workflow, implementation | integration | 218 | Validates that replaced systems are fully removed, integration points are tested, and no orphaned references remain. Ensures clean state before marking work complete. |
 | `workflow-preflight` | reminder | reminder | high | workflow, refactoring | preflight | 372 | Validates that the mandatory pre-flight checklist from refactoring.md was completed before implementation begins. Checks domain ownership, complexity, layer identification, naming, and dependency analysis. |
 | `pr-performance` | reminder | reminder | medium (advisory) | artifacts: source · explicit only | performance | 388 | Flags performance concerns without blocking. Warns but allows merge. |
 | `workflow-changelog` | reminder | reminder | medium | artifacts: changelog | changelog | 147 | Validates that CHANGELOG.md [Unreleased] section was updated during implementation. Changes should be documented as they happen, not at release. |
-| `workflow-growth` | reminder | reminder | medium | workflow, implementation | growth | 291 | Validates that the task explicitly declares its learning outcome. Every task must state whether it produced novel patterns, confirmed existing ones, or found nothing new. Silence is not acceptable. |
+| `workflow-growth` | reminder | reminder | medium | workflow, implementation | growth | 290 | Validates that the task explicitly declares its learning outcome. Every task must state whether it produced novel patterns, confirmed existing ones, or found nothing new. Silence is not acceptable. |
 | `api-documentation` | reminder | reminder | — | artifacts: docs, readme | api-docs | 77 | Ensures API documentation includes all required sections and follows best practices |
 | `code-quality` | reminder | reminder | — | artifacts: source | code-quality | 91 | Ensures generated code follows best practices and quality standards |
 | `educational-clarity` | reminder | reminder | — | education, documentation, content_processing | education | 139 | Ensures educational content is clear, well-structured, and pedagogically sound |
 | `information-placement` | reminder | reminder | — | artifacts: docs, readme | doc-placement | 215 | Blocks documentation changes that place content in the wrong reader journey or Diátaxis category. |
-| `intent-quality` | reminder | reminder | — | opt-in | intent | 665 | Validates that Intent Declaration is complete, properly formatted for workflow routing, and extracts acceptance criteria when a source spec exists |
+| `intent-quality` | reminder | reminder | — | opt-in | intent | 661 | Validates that Intent Declaration is complete, properly formatted for workflow routing, and extracts acceptance criteria when a source spec exists |
 | `product-positioning-fidelity` | reminder | reminder | — | artifacts: docs, readme | positioning | 174 | Blocks public documentation that misstates the boundary between the AI client and Claude Prompts. |
 | `prose-hygiene` | reminder | reminder | — | artifacts: docs, readme | prose | 176 | Guides public documentation away from formulaic AI cadence while preserving a direct technical voice. |
 | `semantic-discoverability` | reminder | reminder | — | artifacts: docs, readme | discoverability | 182 | Guides documentation toward consistent reader terminology and factual search semantics without keyword stuffing. |
@@ -62,4 +62,4 @@ For the full enforcement-mode taxonomy (`inline_guidance` / `framework_complianc
 
 ---
 
-*Generated: 2026-11-28*
+*Generated: 2026-12-25*

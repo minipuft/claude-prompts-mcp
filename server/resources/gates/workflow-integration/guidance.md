@@ -30,5 +30,5 @@ All checks must pass. If any replaced system still has references, the gate fail
 
 ## Source
 
-dev-workflow.md Phase 4b
+/dev-workflow Phase 4b
 cleanup-standards.md

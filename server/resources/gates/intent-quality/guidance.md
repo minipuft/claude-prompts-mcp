@@ -18,13 +18,13 @@ This gate ensures the triage output is actionable and complete.
 
 ### Routing Rules
 
-| Work Type | Next Phase       | Rationale                     |
-| --------- | ---------------- | ----------------------------- |
-| bug_fix   | /testing         | Reproduce bug before fixing   |
-| feature   | /refactoring     | Pre-flight architecture check |
-| refactor  | /refactoring     | Validate structure changes    |
-| explore   | Continue /search | Need more information         |
-| optimize  | Profile first    | Measure before optimizing     |
+| Work Type | Next Phase    | Rationale                     |
+| --------- | ------------- | ----------------------------- |
+| bug_fix   | /testing      | Reproduce bug before fixing   |
+| feature   | /refactoring  | Pre-flight architecture check |
+| refactor  | /refactoring  | Validate structure changes    |
+| explore   | Smallest try  | Intent often emerges from it  |
+| optimize  | Profile first | Measure before optimizing     |
 
 When secondary type is declared, primary determines route. Secondary adds a constraint (see compound routing table in triage prompt).
 
@@ -51,4 +51,4 @@ When secondary type is declared, primary determines route. Secondary adds a cons
 - Acceptance Criteria extracted when Source Spec exists, each with observable behavior and verification method
 - Problem Statement follows 'Current state → Desired state' format
 - Recommended Approach provides actionable next steps (2-3 sentences)
-- Next Phase matches Work Type routing: bug_fix→/testing, feature→/refactoring, refactor→/refactoring, explore→continue, optimize→profile
+- Next Phase matches Work Type routing: bug_fix→/testing, feature→/refactoring, refactor→/refactoring, explore→smallest try, optimize→profile
