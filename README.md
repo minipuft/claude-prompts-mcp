@@ -42,6 +42,11 @@ Claude Prompts adds reusable prompt resources, composable chains, validation gat
 - **Skip if** your client's built-in `/commands` already handle what you need, or you're looking for a no-code prompt library.
 - **Works with** Claude Code, Claude Desktop, Cursor, VS Code, OpenCode, Gemini CLI, Codex, and Windsurf. Hook coverage differs by client; the [client list](#every-client) shows it.
 
+<div align="center">
+<video src="https://github.com/user-attachments/assets/ad1e3024-3f8c-4c9a-8b74-0fd86c3d87d8" width="720" autoplay loop muted playsinline controls title="Animated short. A creature wakes with nothing in its head, is told everything and forgets it. A second one writes three lines down and runs them by name, and the next one knows them. Steps chain, one step is handed off, a gate checks the work and it passes. The film ends on the two install lines for Claude Code"></video>
+<br><sub>An animated short, 52 seconds, with sound. It ends on the two lines that open the Quick Start below. <a href="https://github.com/user-attachments/assets/ad1e3024-3f8c-4c9a-8b74-0fd86c3d87d8">Open the film</a> if it does not play here.</sub>
+</div>
+
 ---
 
 <!-- diataxis: how-to -->
