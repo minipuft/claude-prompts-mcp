@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The `strategic_implement` planner owns its outcome, edits included.** It delegates a row only for a named reason, makes a mechanical change directly, and points at `/claude-code` for spawn caps and dispatch surfaces.
 - **BREAKING: an `update` that would copy a resource into another folder is refused until you name the folder.** An update naming no `location` used to copy a resource served elsewhere into the default write folder; now nothing is written and the reply lists the locations to send back, for example `location:"profile"`.
 - **BREAKING: a prompt `inspect` no longer returns `edit_copies_on_write`.** Read `write_forecast` instead: `requiresLocation` is true when an update naming no location would copy and so be refused.
 - **`tech_recommendation` names the field before it searches, for any kind of work.** Each run first lists the field(s) the subject belongs to and, for each, its standards, maintained libraries, research, practitioner communities, tools already installed and the words practitioners search with; a new optional `field` argument seeds that list. The baseline now probes installed dependencies and code that hand-writes a published standard, and asks for a measurable target. A subject with separable parts gets one verdict per part, and example code follows the project's language instead of TypeScript. The fixed source table (web-design blogs, game-dev talks, shader sites) is gone.
