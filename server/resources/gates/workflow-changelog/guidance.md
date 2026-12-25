@@ -29,4 +29,4 @@ Validates that implementation includes a corresponding CHANGELOG.md update.
 
 ## Source
 
-dev-workflow.md Phase 3
+/dev-workflow Phase 3

@@ -1,17 +1,10 @@
 id: strategic_worker
 name: Strategic Worker
-description: >
-  Worker brief (single-shot): one task row owned end to end under a planner
-  session. Sibling search, then the probed pre-flight trio (domain, defined,
-  contracts), then the implementation, then the row's own artifact check — the
-  check reads what the row wrote, never the full suite, because green is
-  required once at the planner's PR boundary. Commits the row's files to its own
-  branch, or nothing at all under the shared-tree mode, and returns a
-  five-heading work product — done, concerns, deviations, findings, feedback —
-  followed by any requested delegated HANDOFF RESULT transport envelope, since
-  the planner cannot read a worker's transcript. Edits only the files the row
-  names, moves no git refs, and leaves no TODO behind. Dispatched by
-  >>strategic_implement; a compiled delegated node carries this id.
+description: >-
+  Worker brief: one task row owned end to end under a planner session. Sibling search, probed pre-flight,
+  implementation, then the row's own artifact check, never the full suite. Commits to its own branch, or nothing under
+  shared-tree mode, and returns a five-heading work product plus any requested HANDOFF RESULT envelope. Edits only the
+  files the row names. Dispatched by >>strategic_implement; a compiled delegated node carries this id.
 category: development
 systemMessageFile: system-message.md
 userMessageTemplateFile: user-message.md

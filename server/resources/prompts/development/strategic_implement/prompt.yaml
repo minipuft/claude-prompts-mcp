@@ -1,19 +1,9 @@
 id: strategic_implement
 name: Strategic Implementation
 description: >-
-  Planner-mode entry point (single-shot). Classifies the work type, binds the
-  session to its plan file (arming the plan-hygiene hooks), rules the plan's
-  open questions before any task is cut, then cuts a slice of 3–8 task rows with
-  numeric bounds and dispatches each to a worker under >>strategic_worker — row
-  ids become node ids, the Depends column becomes the dependency edges, per-row
-  gate ids fire on their own node instead of batching to end-of-tier. Every
-  dispatch row declares tier, effort, and the failure shape that justifies them,
-  and names the surface that binds them. Owns tier re-measurement, handoff
-  acceptance, branch merges, plan writeback, and the PR boundary; it never edits
-  source, and adds no thresholds of its own, since the dev loop lives in
-  ~/.claude/rules/dev-workflow.md and the skills it dispatches. Vocabulary:
-  master plans have phases, phase plans have tiers, tiers have task rows, a
-  compiled row is a node, a dispatched row is a worker's brief.
+  Acting as planner: cutting a plan slice into task rows and dispatching each to a worker. Loading binds the
+  plan file, rules open questions, declares tier, effort and failure shape per row, then accepts handoffs,
+  merges and owns the PR boundary. Not for one row, that is >>strategic_worker.
 category: development
 systemMessageFile: system-message.md
 userMessageTemplateFile: user-message.md

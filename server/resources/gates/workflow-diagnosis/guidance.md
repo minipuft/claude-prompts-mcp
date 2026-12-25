@@ -29,8 +29,8 @@ Cross-reference against:
 
 - refactoring.md Pattern Diagnostics
 - CLAUDE.md Pattern Escalation
-- CLAUDE.md Multi-Skill Synthesis
+- refactoring.md Pattern Diagnostics (multi-skill signals)
 
 ## Source
 
-dev-workflow.md Phase 2→3 Gate
+/dev-workflow Phase 2→3 Gate

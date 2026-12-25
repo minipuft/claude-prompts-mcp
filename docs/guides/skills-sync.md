@@ -203,10 +203,10 @@ The hook reads `last_assistant_message` for a `GATE_REVIEW: PASS|FAIL` verdict a
 
 Two constraints shape the emitted command path. A hook command runs in the session's current directory, and `${CLAUDE_SKILL_DIR}` is **not** substituted inside a `hooks` block, so a relative path would resolve against the wrong root. Therefore:
 
-| Scope     | Emitted command                                                                               |
-| --------- | --------------------------------------------------------------------------------------------- |
-| `user`    | Absolute path resolved at export time — not relocatable; move the skill and re-run the export |
-| `project` | `${CLAUDE_PROJECT_DIR}/...` — portable across checkouts                                       |
+| Scope     | Emitted command                                                                       |
+| --------- | ------------------------------------------------------------------------------------- |
+| `user`    | `$HOME/...` when the output directory is configured under `~`, else its absolute path |
+| `project` | `${CLAUDE_PROJECT_DIR}/...` — portable across checkouts                               |
 
 Clients on the Agent Skills adapter (Cursor, Codex, OpenCode, Agent Plugins) assign no meaning to a frontmatter `hooks` key, so they receive the prose protocol and their gate section says so explicitly rather than claiming enforcement that is not there.
 

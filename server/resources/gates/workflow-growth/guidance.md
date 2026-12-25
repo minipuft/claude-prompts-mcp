@@ -28,4 +28,4 @@ Validates that the task declares its learning outcome before completion.
 
 ## Source
 
-dev-workflow.md Phase 4c
+/dev-workflow Phase 4c
