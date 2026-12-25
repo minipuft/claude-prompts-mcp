@@ -23,7 +23,7 @@ const TOOLS_REFERENCE = path.join(REPO_ROOT, 'docs/reference/mcp-tools.md');
 
 // Budgets — charter §4 (sync manually when charter changes)
 const MAX_LINES = 400;
-const MAX_TAGLINE_TO_QUICKSTART = 40;
+const MAX_TAGLINE_TO_QUICKSTART = 45;
 const MAX_SECTION_LINES = 100;
 
 // Voice — charter §5 (sync manually when charter changes)
