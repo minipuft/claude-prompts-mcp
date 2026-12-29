@@ -85,9 +85,9 @@ const SEEDS: Readonly<Record<string, Seed>> = {
   skills_sync_manifests: {
     sql: `INSERT INTO skills_sync_manifests
             (client, scope, resource_key, resource_id, resource_type, source_hash, output_hash,
-             output_files, exported_at, config_hash, source_snapshot)
-          VALUES ('claude', 'project', 'prompt:seed', 'seed', 'prompt', 'src', 'out', ?, ?,
-                  'cfg', '{}')`,
+             output_files, exported_at, version, version_date, config_hash, source_snapshot)
+          VALUES ('claude', 'project', 'prompt:seed', 'seed', 'prompt', 'src', 'out', ?, ?, 3,
+                  '2026-01-01', 'cfg', '{}')`,
     params: [JSON.stringify(['skills/seed/SKILL.md']), '2026-01-01T00:00:00.000Z'],
   },
   version_history: {

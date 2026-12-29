@@ -36,8 +36,8 @@ function versionsOf(plan: ReturnType<typeof planDurableMigrations>): number[] {
 }
 
 describe('planDurableMigrations', () => {
-  it('ships the v37 manifest column drop above a floor of 35', () => {
-    expect(DURABLE_MIGRATIONS.map((shipped) => shipped.toVersion)).toEqual([37]);
+  it('ships an empty registry above a floor of 35', () => {
+    expect(DURABLE_MIGRATIONS).toEqual([]);
     expect(MIGRATION_FLOOR).toBe(35);
   });
 
