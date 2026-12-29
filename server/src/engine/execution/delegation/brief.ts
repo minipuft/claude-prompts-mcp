@@ -10,7 +10,11 @@
  * imports.
  */
 
-import { buildHandoffResultSection, handoffNodeToken } from './handoff-contract.js';
+import {
+  buildHandoffResultSection,
+  classifyHandoffBody,
+  handoffNodeToken,
+} from './handoff-contract.js';
 import { renderDelegatedStepHandoff } from './renderer.js';
 
 import type { RequestClientProfile } from '#shared/types/request-identity.js';
@@ -52,13 +56,35 @@ export interface BriefHistoryEntry {
 }
 
 /**
- * Chain-history section (S1): outputs of the steps BEFORE the previous one. The previous step's
- * output is not repeated here — it already reaches the worker through the rendered template's
- * `{{previous_step_output}}`, and `chain_history` / `previous_step_output` are distinct
- * {@link VisibilityItem}s precisely so an author can withhold one without the other.
+ * Whether the step's own template put `output` into its rendered text. Counted against the
+ * template source, so a short answer ("no") that the author's own words contain is not mistaken
+ * for a placed one. A template that reshapes the output (truncates, indents) reads as not having
+ * placed it, and the worker gets the whole answer in the history section.
+ */
+export function templatePlacedOutput(rendered: string, source: string, output: string): boolean {
+  const needle = output.trim();
+  const copies = (text: string): number => text.split(needle).length - 1;
+  return copies(rendered) > copies(source);
+}
+
+/**
+ * `output` without the `HANDOFF RESULT` block its worker closed it with. That block names the
+ * node it answered; carried into a later brief it is a second `node:` line, ahead of the one the
+ * new worker is asked to return.
+ */
+export function withoutHandoffEnvelope(output: string): string {
+  const { envelope } = classifyHandoffBody(output);
+  if (envelope === null) return output;
+  return `${output.slice(0, envelope.start)}${output.slice(envelope.end)}`.trim();
+}
+
+/**
+ * Chain-history section (S1): the outputs of earlier steps. The previous step's is among them
+ * unless the step's template already placed it ({@link templatePlacedOutput}).
  *
- * Caller applies the P5 visibility decision BEFORE calling (withheld history = do not call);
- * this builder only formats what the policy admitted.
+ * Caller applies the P5 visibility decision BEFORE calling: `previous_step_output` governs the
+ * previous step's entry and `chain_history` the ones before it, so an author can withhold one
+ * without the other.
  */
 export function buildChainHistorySection(entries: readonly BriefHistoryEntry[]): string | null {
   if (entries.length === 0) {

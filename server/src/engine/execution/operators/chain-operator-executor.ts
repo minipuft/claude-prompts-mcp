@@ -1,7 +1,11 @@
 // @lifecycle canonical - Executes chain operator steps within the pipeline.
 import { declaresFrameworkSections } from '../../frameworks/declared-sections.js';
 import { hasFrameworkGuidance } from '../../frameworks/utils/framework-detection.js';
-import { buildDelegatedStepLines } from '../delegation/brief.js';
+import {
+  buildDelegatedStepLines,
+  templatePlacedOutput,
+  withoutHandoffEnvelope,
+} from '../delegation/brief.js';
 import { withResponseStyle } from '../formatting/response-style.js';
 import {
   describeReviewForRender,
@@ -140,7 +144,7 @@ export class ChainOperatorExecutor {
     const systemMessage = this.reviewSystemMessage(targetStep, chainContext, isRetry);
     const systemMessageLines = (systemMessage ?? '') === '' ? [] : [`> ${systemMessage}`];
 
-    const originalContent = await this.renderReviewedTask({
+    const reviewedTask = await this.renderReviewedTask({
       targetStep,
       convertedPrompt,
       chainContext,
@@ -150,6 +154,7 @@ export class ChainOperatorExecutor {
       isRetry,
       reviewExhausted: input.review.phase === 'exhausted',
     });
+    const originalContent = reviewedTask.content;
     const gateGuidance = await this.renderReviewGateGuidance({
       input,
       targetStep,
@@ -226,12 +231,14 @@ export class ChainOperatorExecutor {
             totalSteps: stepPrompts.length,
             promptName: this.getPromptDisplayName(targetStep),
             clientProfile: this.extractClientProfile(chainContext),
-            historyEntries: this.collectBriefHistory(
+            historyEntries: this.collectBriefHistory({
               stepPrompts,
-              targetIndex,
+              currentStepIndex: targetIndex,
               chainContext,
-              reviewWithheld
-            ),
+              withheld: reviewWithheld,
+              renderedTemplate: reviewedTask.renderedTemplate,
+              templateSource: convertedPrompt?.userMessageTemplate ?? '',
+            }),
             manifest: reviewVisibility.manifest,
             workerLines: [frameworkGuidance, ...systemMessageLines, reviewPrompt].filter(
               (part) => part.trim().length > 0
@@ -306,14 +313,18 @@ export class ChainOperatorExecutor {
     reviewWithheld: ReadonlySet<VisibilityItem>;
     isRetry: boolean;
     reviewExhausted: boolean;
-  }): Promise<string> {
+  }): Promise<{ content: string; renderedTemplate: string }> {
     // An exhausted review offers only gate actions; its omitted criteria cannot be reviewed.
-    if (isRetry && reviewExhausted) return '';
+    if (isRetry && reviewExhausted) return { content: '', renderedTemplate: '' };
     if (isRetry) {
-      return '## Review Context\n\nReview the original task and your output above against the gate criteria.\n\n---\n';
+      const content =
+        '## Review Context\n\nReview the original task and your output above against the gate criteria.\n\n---\n';
+      return { content, renderedTemplate: '' };
     }
     // The catalog may have moved after execution; a review still renders without a task quote.
-    if (targetStep === undefined || convertedPrompt === undefined) return '';
+    if (targetStep === undefined || convertedPrompt === undefined) {
+      return { content: '', renderedTemplate: '' };
+    }
     const ownArgs =
       (chainContext['currentStepArgs'] as Record<string, unknown> | undefined) ?? targetStep.args;
     const stepArgs = this.normalizeStepArgs(ownArgs ?? {}, convertedPrompt);
@@ -329,7 +340,7 @@ export class ChainOperatorExecutor {
     const unknowns = reviewWithheld.has('unknowns_ledger')
       ? null
       : this.buildUnknownsSection(chainContext);
-    return [
+    const content = [
       '## Original Task Instructions',
       '',
       ...(intent === null ? [] : [intent, '']),
@@ -339,6 +350,7 @@ export class ChainOperatorExecutor {
       '---',
       '',
     ].join('\n');
+    return { content, renderedTemplate };
   }
 
   /** Render only guidance the review can act on, using the existing gate renderer/fallback. */
@@ -577,12 +589,14 @@ export class ChainOperatorExecutor {
         totalSteps,
         promptName: this.getPromptDisplayName(step),
         clientProfile: this.extractClientProfile(chainContext),
-        historyEntries: this.collectBriefHistory(
+        historyEntries: this.collectBriefHistory({
           stepPrompts,
           currentStepIndex,
           chainContext,
-          withheld
-        ),
+          withheld,
+          renderedTemplate,
+          templateSource: convertedPrompt.userMessageTemplate,
+        }),
         manifest: visibility.manifest,
         workerLines: lines.splice(0, lines.length),
         gateGuidanceEnabled,
@@ -841,38 +855,42 @@ export class ChainOperatorExecutor {
   }
 
   /**
-   * Assemble the worker-facing EXECUTION BRIEF body for a delegated CURRENT step (R-1).
-   * `workerLines` are the already-rendered inline sections (intent, unknowns, framework,
-   * system message, template with prior output substituted per visibility). History (S1) and
-   * per-step gate text (S4) are appended here; the result contract (R-2) closes the brief.
+   * Visibility-admitted prior outputs for a delegated step's brief (S1). A spawned worker has no
+   * conversation to read them from, so the previous step's output is one of them whenever the
+   * step's template did not place it. Withheld items are left out, not summarised (P5
+   * semantics); the brief's manifest line names what was withheld.
    */
-  /**
-   * Visibility-admitted prior outputs for a delegated step's brief (S1): steps BEFORE the
-   * previous one — the previous step's output already reaches the worker via
-   * `{{previous_step_output}}` in the template. Withheld history returns empty, not a summary
-   * (P5 semantics); the brief's manifest line names what was withheld.
-   */
-  private collectBriefHistory(
-    stepPrompts: readonly ChainStepPrompt[],
-    currentStepIndex: number,
-    chainContext: Record<string, unknown>,
-    withheld: ReadonlySet<VisibilityItem>
-  ): BriefHistoryEntry[] {
-    if (withheld.has('chain_history')) {
-      return [];
-    }
+  private collectBriefHistory({
+    stepPrompts,
+    currentStepIndex,
+    chainContext,
+    withheld,
+    renderedTemplate,
+    templateSource,
+  }: {
+    stepPrompts: readonly ChainStepPrompt[];
+    currentStepIndex: number;
+    chainContext: Record<string, unknown>;
+    withheld: ReadonlySet<VisibilityItem>;
+    renderedTemplate: string;
+    templateSource: string;
+  }): BriefHistoryEntry[] {
     const entries: BriefHistoryEntry[] = [];
-    for (let i = 0; i < currentStepIndex - 1; i++) {
+    for (let i = 0; i < currentStepIndex; i++) {
       const prior = stepPrompts[i];
-      if (prior === undefined) continue;
+      const isPrevious = i === currentStepIndex - 1;
+      const item = isPrevious ? 'previous_step_output' : 'chain_history';
+      if (prior === undefined || withheld.has(item)) continue;
       const output = this.getStoredStepResult(chainContext, prior.stepNumber);
-      if (output !== undefined && output.length > 0) {
-        entries.push({
-          stepNumber: prior.stepNumber,
-          stepName: this.getPromptDisplayName(prior),
-          output,
-        });
-      }
+      if (output === undefined || output.length === 0) continue;
+      if (isPrevious && templatePlacedOutput(renderedTemplate, templateSource, output)) continue;
+      const work = withoutHandoffEnvelope(output);
+      if (work.length === 0) continue;
+      entries.push({
+        stepNumber: prior.stepNumber,
+        stepName: this.getPromptDisplayName(prior),
+        output: work,
+      });
     }
     return entries;
   }

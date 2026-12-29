@@ -597,6 +597,13 @@ INSTRUCTIONS that point the parent at the delimited block as the sub-agent's pro
   omits a second framework block.
 - **Template content** — the step's rendered prompt and args, identical to what an inline step
   would render.
+- **`### Chain History (prior step outputs)`** — the earlier steps' outputs. The previous step's
+  is listed here when the template did not place it (`{{previous_step_output}}` or another name
+  for the same text), so a prompt needs no change to hand off its context. A template that
+  truncates or reshapes that output gets the whole of it here as well. `visibility` still
+  applies: withholding `previous_step_output` leaves out that step's entry, `chain_history` the
+  ones before it. An earlier worker's closing `HANDOFF RESULT` block is left off these entries,
+  so the brief names one node only.
 - **`### Quality Gates`** — the step's own gate text. The heading is load-bearing: Python hooks
   key on it. Omitted when the step declares no gates.
 - **`### Chain History`** — prior-step output and chain history for steps before the previous
