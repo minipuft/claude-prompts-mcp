@@ -15,7 +15,7 @@
 import { afterAll, beforeAll, describe, expect, test } from '@jest/globals';
 
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -351,6 +351,33 @@ const SHELL_RETRY_CASES = [
       expect((await resume({ user_response: FULL_REACT, gate_verdict: PASS })).text).toContain(
         CHAIN_COMPLETE
       );
+    },
+  },
+  {
+    name: 'skipping a spent shell check with a short note opens no structural review',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      // The case before this one leaves the marker behind, and with it the command would pass.
+      rmSync(retryMarker(runtimeRoot), { force: true });
+      const { chainId, resume } = await startReactShellChain(
+        tool,
+        `"${retryCommand(runtimeRoot)}" max:1`
+      );
+      const spent = await resume({ user_response: FULL_REACT, gate_verdict: PASS });
+      expect(spent.text).toContain('**Exit Code:** 1');
+      expect(spent.text).toContain('Resume with:');
+      expect(spent.text).toContain("holding the step's whole corrected answer");
+      expect(readRun(runtimeRoot, chainId).current).toBe('n1');
+
+      const skipped = await resume({
+        gate_action: 'skip',
+        user_response: 'Leaving the check for later.',
+        gate_verdict: PASS,
+      });
+
+      expect(skipped.isError).toBe(false);
+      expect(skipped.text).not.toContain(STRUCTURAL);
+      expect(skipped.text).toContain('BODY-g2');
+      expect(readRun(runtimeRoot, chainId)).toEqual({ current: 'n2', reviews: {} });
     },
   },
 ];

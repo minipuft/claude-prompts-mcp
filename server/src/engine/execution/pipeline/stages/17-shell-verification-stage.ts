@@ -49,6 +49,16 @@ import {
 } from '#shared/utils/request-identity-scope.js';
 
 /**
+ * How to resume after the check held the step. A resent answer is graded like the first one,
+ * structure included, so the hint asks for the whole answer and not a note that it is fixed.
+ */
+function resumeHintFor(chainId: string | undefined): string {
+  return chainId !== undefined
+    ? `\n\n---\n**Resume with:** \`chain_id: "${chainId}"\` and \`user_response\` holding the step's whole corrected answer. It is checked like the first one.`
+    : '';
+}
+
+/**
  * Shell Verification Stage - thin orchestration layer.
  *
  * Delegates to:
@@ -261,10 +271,7 @@ export class ShellVerificationStage extends BasePipelineStage {
 
     // Include chain_id so the LLM can resume the chain after fixing (prefer human-readable ID)
     const chainId = context.getRequestedChainId() ?? context.state.session.resumeChainId;
-    const resumeHint =
-      chainId !== undefined
-        ? `\n\n---\n**Resume with:** \`chain_id: "${chainId}"\` and \`user_response\` containing your fix.`
-        : '';
+    const resumeHint = resumeHintFor(chainId);
 
     context.setResponse({
       content: [{ type: 'text', text: feedbackMessage + resumeHint }],
@@ -299,10 +306,7 @@ export class ShellVerificationStage extends BasePipelineStage {
     pending: PendingShellVerification
   ): void {
     const chainId = context.getRequestedChainId() ?? context.state.session.resumeChainId;
-    const resumeHint =
-      chainId !== undefined
-        ? `\n\n---\n**Resume with:** \`chain_id: "${chainId}"\` and \`user_response\` containing your fix.`
-        : '';
+    const resumeHint = resumeHintFor(chainId);
     context.setResponse({
       content: [
         {
@@ -553,10 +557,7 @@ export class ShellVerificationStage extends BasePipelineStage {
           gateId: pending.gateId,
         });
 
-        const resumeHint =
-          chainId !== undefined
-            ? `\n\n---\n**Resume with:** \`chain_id: "${chainId}"\` and \`user_response\` containing your fix.`
-            : '';
+        const resumeHint = resumeHintFor(chainId);
         context.setResponse({
           content: [
             {
