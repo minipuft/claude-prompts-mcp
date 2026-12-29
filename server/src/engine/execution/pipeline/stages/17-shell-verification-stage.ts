@@ -194,7 +194,7 @@ export class ShellVerificationStage extends BasePipelineStage {
       await this.releaseLoopState(context);
     }
 
-    // Signal which gates' shell criteria passed (for GateReviewStage auto-pass)
+    // Include these gate IDs in the review's tool coverage.
     if (pending.sourceGateIds && pending.sourceGateIds.length > 0) {
       context.state.gates.shellVerifyPassedForGates = pending.sourceGateIds;
     }

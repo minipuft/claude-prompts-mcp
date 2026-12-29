@@ -119,13 +119,11 @@ Shell verification uses actual command execution for validation—exit code 0 = 
 The first reply for a step presents its task and gate instructions. Shell and script checks
 wait for that step's answer, including when the previous answer opened the step.
 
-The command runs on the call that answers the step, against the answer it carries. Send
-`user_response` alone and the reply shows the result under `Shell Verification Results` and asks
-for the verdict; send `user_response` and `gate_verdict` in one call and the command runs before
-the verdict lands, so a `PASS` over a failing command is refused and the run stays on the step.
-A verdict sent alone is judged on the result recorded when the answer was captured. Before
-2026-10-21 the one-call form opened the review without running anything, and a `PASS` cleared a
-`shell_verify` gate that had never run.
+Send `user_response` alone to see the result under `Shell Verification Results`, then submit
+`gate_verdict`. The review keeps the result for that verdict, including when every check passes.
+For a review without semantic criteria you can send the answer and verdict together. The check
+runs on the submitted answer before the verdict lands. A failed check holds the step and the
+server refuses `PASS`.
 
 An inline `:: verify:"command"` check works the same way on a chain step: the command runs on the
 call that answers the step, a `PASS` sent with the answer grades the step once, and a passing
@@ -598,13 +596,17 @@ result or recorded a failure. It names the gate that needs attention.
 
 ```
 Gate verdict refused: <gate-id[, gate-id...]> recorded a failing check (<summary[; summary...]>).
-Fix the cause and resubmit; the check re-runs on the next review.
+Fix the cause, then resubmit the step's answer.
 ```
 
 For a tool check held in a chain review, send a corrected `user_response` to check the replacement
-answer. If the answer is still correct and the check depended on something outside it, resume
-with `chain_id` alone to rerun the check on the captured answer. A mixed review with a bound
-semantic report also requires a fresh review attempt before replacing that report's answer.
+answer. A corrected answer sent alone to a review with both tool and semantic criteria also
+issues a fresh semantic binding. Use that binding when you submit the new report.
+
+For a held tool check without semantic criteria, you can resume with `chain_id` alone to rerun
+the check on the saved answer after fixing an external cause. This also works after a blocking
+FAIL or after the retry action reopens an exhausted review. Submit a new answer first if an
+inline `verify:` check is holding the step.
 
 Use `per_gate` for indexed checks and [semantic reports](../reference/mcp-tools.md#bound-semantic-report-acceptance).
 Attest reminders once for the whole review through `reminders`. For a reminder-only review

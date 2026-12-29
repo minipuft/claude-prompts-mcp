@@ -137,7 +137,12 @@ describe('GateReviewStage — recording check evidence on the pending review', (
   };
 
   const createStore = (review: Record<string, unknown>) => ({
-    getReview: jest.fn().mockReturnValue({ ...review, nodeId: 'n1' }),
+    getReview: jest.fn().mockReturnValue({
+      ...review,
+      nodeId: 'n1',
+      kind: 'gate',
+      phase: 'awaiting-verdict',
+    }),
     setPendingGateReview: jest.fn().mockResolvedValue(undefined as never),
     clearReview: jest.fn().mockResolvedValue(undefined as never),
     getChainContext: jest.fn().mockReturnValue({ step_results: {} }),
@@ -211,7 +216,7 @@ describe('GateReviewStage — recording check evidence on the pending review', (
     expect(context.sessionContext?.pendingReview?.checkResults).toEqual(written.checkResults);
   });
 
-  test('records nothing when coverage is satisfied — the auto-clear path is untouched', async () => {
+  test('keeps the review and records passing evidence for the next verdict', async () => {
     const review = {
       combinedPrompt: 'Review prompt',
       gateIds: ['test-suite'],
@@ -222,7 +227,7 @@ describe('GateReviewStage — recording check evidence on the pending review', (
     };
     const store = createStore(review);
     const stage = new GateReviewStage(
-      { renderStep: jest.fn() } as any,
+      { renderStep: jest.fn().mockResolvedValue(createExecutionResult() as never) } as any,
       store as any,
       { loadGates: jest.fn().mockResolvedValue([failingGate] as never) } as any,
       logger(),
@@ -244,21 +249,19 @@ describe('GateReviewStage — recording check evidence on the pending review', (
     const context = createContext(review);
     await stage.execute(context);
 
-    expect(store.clearReview).toHaveBeenCalledWith('session-1', 'n1');
-    expect(store.setPendingGateReview).not.toHaveBeenCalled();
-    expect(context.executionResults?.metadata?.gateReview).toEqual(
-      expect.objectContaining({ autoCleared: true })
-    );
+    expect(store.clearReview).not.toHaveBeenCalled();
+    expect(store.setPendingGateReview).toHaveBeenCalledTimes(1);
+    expect(context.sessionContext?.pendingReview?.checkResults).toMatchObject([
+      { gateId: 'test-suite', passed: true },
+    ]);
   });
 });
 
 /**
- * Row 3.12: stage 20 renders the review a bare verdict answers (`resolveReviewTarget`) and, when
- * ground truth covers it, clears THAT node's review — never "the" review of the run. The store is
- * real, so two reviews are open at once: step 1's, opened FIRST, and the review of step 2, the
- * node the run stands on.
+ * Stage 20 records evidence on the review a bare verdict answers (`resolveReviewTarget`).
+ * The real store holds reviews for step 1 and step 2 while the run stands on step 2.
  */
-describe('GateReviewStage — renders and clears the review of the node it names', () => {
+describe('GateReviewStage — records evidence on the review of the node it names', () => {
   const coveredGate: LightweightGateDefinition = {
     id: 'test-suite',
     name: 'Test Suite',
@@ -373,9 +376,9 @@ describe('GateReviewStage — renders and clears the review of the node it names
     expect(context.sessionContext?.pendingReview?.nodeId).toBe('n2');
   });
 
-  test("ground truth covering the rendered review clears only that node's review", async () => {
+  test('passing evidence belongs only to the reviewed node', async () => {
     const stage = new GateReviewStage(
-      { renderStep: jest.fn() } as any,
+      { renderStep: jest.fn().mockResolvedValue(createExecutionResult() as never) } as any,
       store,
       { loadGates: jest.fn().mockResolvedValue([coveredGate] as never) } as any,
       logger(),
@@ -397,11 +400,10 @@ describe('GateReviewStage — renders and clears the review of the node it names
     const context = contextOnStep2('step two answer');
     await stage.execute(context);
 
-    // Positive control: the auto-clear path ran.
-    expect(context.executionResults?.metadata?.gateReview).toEqual(
-      expect.objectContaining({ autoCleared: true, gateIds: ['test-suite'] })
-    );
-    expect(Object.keys(store.getSession('s1')?.reviews ?? {})).toEqual(['n1']);
+    expect(store.getReview('s1', 'n1')?.checkResults).toBeUndefined();
+    expect(store.getReview('s1', 'n2')?.checkResults).toMatchObject([
+      { gateId: 'test-suite', passed: true },
+    ]);
   });
 
   test('a failing check on a frozen review records tiers from the issued definitions, not the provider', async () => {
@@ -514,6 +516,8 @@ describe('GateReviewStage — review metadata variants', () => {
 
   const makeReview = (gateIds: string[], extra: Record<string, unknown> = {}) => ({
     nodeId: 'n1',
+    kind: 'gate',
+    phase: 'awaiting-verdict',
     combinedPrompt: 'Review prompt',
     gateIds,
     prompts: [],
@@ -565,20 +569,20 @@ describe('GateReviewStage — review metadata variants', () => {
       collaborators
     );
 
-  describe('verifiedBy names the mechanism that cleared the review', () => {
-    test('shell_verify alone clears as "shell_verify"', async () => {
+  describe('tool evidence retained for the verdict', () => {
+    test('records a passing shell check', async () => {
       const review = makeReview(['shell-gate']);
       const context = makeContext(review);
       await makeStage(makeStore(review), [shellGate], {
         shellVerifyExecutor: passingShell(),
       }).execute(context);
 
-      expect(context.executionResults?.metadata?.gateReview).toEqual(
-        expect.objectContaining({ autoCleared: true, verifiedBy: 'shell_verify' })
-      );
+      expect(context.sessionContext?.pendingReview?.checkResults).toMatchObject([
+        { gateId: 'shell-gate', passed: true },
+      ]);
     });
 
-    test('script_tool alone clears as "script_tool"', async () => {
+    test('records a passing script tool check', async () => {
       const review = makeReview(['script-gate']);
       const store = makeStore(review);
       const context = makeContext(review);
@@ -586,14 +590,14 @@ describe('GateReviewStage — review metadata variants', () => {
         context
       );
 
-      expect(store.clearReview).toHaveBeenCalledWith('session-1', 'n1');
-      expect(context.executionResults?.metadata?.gateReview).toEqual(
-        expect.objectContaining({ autoCleared: true, verifiedBy: 'script_tool' })
-      );
+      expect(store.clearReview).not.toHaveBeenCalled();
+      expect(context.sessionContext?.pendingReview?.checkResults).toMatchObject([
+        { gateId: 'script-gate', passed: true },
+      ]);
       expect(context.executionResults?.content).toContain('lint clean');
     });
 
-    test('a shell gate and a script gate together clear as "shell_verify+script_tool"', async () => {
+    test('records both mechanisms when a shell gate and a script gate pass', async () => {
       const review = makeReview(['shell-gate', 'script-gate']);
       const context = makeContext(review);
       await makeStage(makeStore(review), [shellGate, scriptGate], {
@@ -601,13 +605,10 @@ describe('GateReviewStage — review metadata variants', () => {
         scriptToolRuntime: scriptRuntime(true),
       }).execute(context);
 
-      expect(context.executionResults?.metadata?.gateReview).toEqual(
-        expect.objectContaining({
-          autoCleared: true,
-          gateIds: ['shell-gate', 'script-gate'],
-          verifiedBy: 'shell_verify+script_tool',
-        })
-      );
+      expect(context.sessionContext?.pendingReview?.checkResults).toMatchObject([
+        { gateId: 'shell-gate', passed: true },
+        { gateId: 'script-gate', passed: true },
+      ]);
     });
 
     test('a failing script_tool does not clear: no autoCleared, no verifiedBy, verdict still owed', async () => {

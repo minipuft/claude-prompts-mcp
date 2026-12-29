@@ -38,14 +38,11 @@ export function resolveReviewCheckAnswer(
   captured: { readonly nodeId: string; readonly content: string | undefined } | undefined,
   recheck: boolean
 ): string | undefined {
+  if (review.phase !== 'awaiting-verdict') return undefined;
   if (captured?.nodeId === review.nodeId) {
     return review.semanticContext?.target?.content ?? captured.content;
   }
-  if (
-    recheck &&
-    review.phase === 'awaiting-verdict' &&
-    requiredToolReviewGateIds(review).length > 0
-  ) {
+  if (recheck && captured === undefined && requiredToolReviewGateIds(review).length > 0) {
     return review.semanticContext?.target?.content;
   }
   return undefined;
@@ -65,7 +62,7 @@ export async function gradeReviewChecks(
   scope: () => StateStoreOptions | undefined,
   options: GradeReviewOptions = { onInconsistentAuthority: 'throw' }
 ): Promise<GateReview> {
-  if (runner === undefined) return review;
+  if (runner === undefined || review.phase !== 'awaiting-verdict') return review;
   let issued: GateReviewSemanticContext['definitions'] | undefined;
   try {
     issued = physicalReviewDefinitionIndex(review);

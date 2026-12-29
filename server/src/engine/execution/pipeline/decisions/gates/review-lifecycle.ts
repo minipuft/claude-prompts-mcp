@@ -25,6 +25,7 @@
  * A fresh verdict attempt is requested by `renewAttempt`, never issued here. Ordinary retries
  * request renewal immediately; detached retries wait until replacement output arrives. The
  * returned review keeps its frozen definitions and old pins until the caller applies the intent.
+ * Old tool results are dropped when the next attempt is opened.
  *
  * Pure: never mutates the review it is given; the caller persists what it returns.
  */
@@ -162,9 +163,10 @@ function applyVerdict(
   if (attempt >= review.maxAttempts) {
     return { outcome: 'exhausted', review: { ...charged, phase: 'exhausted' }, attempt };
   }
+  const { checkResults: _stale, ...renewed } = charged;
   return {
     outcome: 'failed',
-    review: { ...charged, phase: awaitingAnswer(review) },
+    review: { ...renewed, phase: awaitingAnswer(review) },
     attempt,
     ...(review.kind === 'detached' ? {} : { renewAttempt: true as const }),
   };
@@ -174,8 +176,9 @@ function applyAction(review: GateReview, action: GateAction, at: number): Review
   if (action === 'skip') {
     return { outcome: 'cleared', review: null, attempt: review.attemptCount };
   }
+  const { checkResults: _stale, ...kept } = review;
   const reset: GateReview = {
-    ...review,
+    ...kept,
     attemptCount: 0,
     history: [
       ...(review.history ?? []),

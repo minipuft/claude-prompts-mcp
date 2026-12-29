@@ -32,10 +32,11 @@ export function describeRefusal(reason: ReviewRefusal, review: GateReview): stri
     const failed = (review.checkResults ?? []).filter((result) => !result.passed);
     const gateIds = [...new Set(failed.map((result) => result.gateId))].join(', ');
     const summaries = failed.map((result) => result.summary).join('; ');
-    return (
-      `❌ Gate verdict refused: ${gateIds} recorded a failing check (${summaries}). ` +
-      'Fix the cause and resubmit; the check re-runs on the next review.'
-    );
+    const recovery =
+      review.kind === 'detached'
+        ? 'Submit FAIL to request a replacement worker result.'
+        : "Fix the cause, then resubmit the step's answer.";
+    return `❌ Gate verdict refused: ${gateIds} recorded a failing check (${summaries}). ${recovery}`;
   }
   const waitingFor: Record<GateReview['phase'], string> = {
     'awaiting-verdict': 'a gate_verdict',

@@ -873,9 +873,9 @@ export class GateVerdictProcessor {
       context,
       advanceReview(adjudicated.review, event, enforcement)
     );
-    // Validate structured indexes and renewal authority before any freshly graded review write.
-    // A renewed review is persisted below once; the original stays available to failed capture.
-    if (review !== found && advance.renewAttempt !== true) {
+    // Detached grading reads the saved result. An ordinary combined submission graded its
+    // proposed answer, which has not been captured and cannot supply evidence for a bare PASS.
+    if (advance.outcome === 'refused' && review.kind === 'detached' && review !== found) {
       await this.chainSessionStore.setReview(session.sessionId, review);
     }
     if (advance.outcome === 'refused') {
@@ -1029,7 +1029,7 @@ export class GateVerdictProcessor {
       }
       return advance;
     }
-    return { ...advance, review: authority.renewReviewAttempt(advance.review) };
+    return { ...advance, review: authority.renewReviewAttempt(advance.review, true) };
   }
 
   /** A verdict without an answer depends on the reviewed node's stored capture and evidence. */
