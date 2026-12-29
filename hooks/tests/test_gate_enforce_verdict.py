@@ -238,3 +238,23 @@ class TestConversationPause:
     )
     def test_pause_does_not_reach_beyond_the_owned_exact_run(self, monkeypatch, capsys, tool_input, state, extra):
         assert self.run_paused(monkeypatch, capsys, tool_input, state=state, **extra) == (0, {})
+
+
+@pytest.mark.parametrize(
+    "projected, deny",
+    [
+        (None, False),
+        ({"pending_gate": None, "capture_required": True}, False),
+        ({"pending_gate": "confirmed-review"}, True),
+    ],
+)
+def test_only_bound_live_review_can_hold_step_output(monkeypatch, capsys, projected, deny):
+    tracked = {"chain_id": CALL["chain_id"], "run_identity": IDENTITY, "pending_gate": "stale"}
+    monkeypatch.setattr(hook_mod, "load_session_state", lambda _: tracked)
+    seen = []
+    monkeypatch.setattr(hook_mod, "read_run_projection", lambda run: seen.append(run) or projected)
+    _, result = run_hook(monkeypatch, capsys, CALL)
+    assert seen == [IDENTITY]
+    assert (result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny") is deny
+    assert run_hook(monkeypatch, capsys, {**CALL, "chain_id": "chain-other#1"}) == (0, {})
+    assert seen == [IDENTITY]

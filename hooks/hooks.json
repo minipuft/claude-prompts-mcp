@@ -1,5 +1,5 @@
 {
-  "description": "Claude Prompts plugin hooks - syntax detection, chain tracking, gate reminders",
+  "description": "Claude Prompts plugin hooks - syntax detection, chain tracking, answer capture and gate review",
   "hooks": {
     "PreToolUse": [
       {

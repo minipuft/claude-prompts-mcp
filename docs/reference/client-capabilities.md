@@ -2,6 +2,17 @@
 
 Lookup table for client presets, handoff profiles, and integration limits.
 
+## Gate review across clients
+
+Use `resource_manager(resource_type:"gate", action:"list")` for the connected registry. Filter
+for `[check]` and inspect the criteria with `action:"inspect"`. A registered shell check still
+requires a permitted command. The [gates guide](../guides/gates.md) explains how to verify execution.
+
+The shared Python hooks distinguish an answer awaiting capture from an answer ready for review.
+Send the output first when requested, then the structured report against that capture. An inline
+guidance heading alone requires no verdict. Packaged adapters need an updated hook library.
+OpenCode has its own response parser.
+
 ## Client Presets
 
 | `--client` value | Handoff profile      | Status               | Primary behavior                                       |

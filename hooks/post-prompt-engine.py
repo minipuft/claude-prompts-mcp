@@ -27,7 +27,7 @@ from pathlib import Path
 # Add hooks lib to path
 sys.path.insert(0, str(Path(__file__).parent / "lib"))
 
-from db_reader import resolve_run_identity
+from db_reader import read_run_projection, resolve_run_identity
 from session_state import (
     UNKNOWN_INTERRUPT_LABEL,
     ChainState,
@@ -238,6 +238,10 @@ def main():
     identity = _step_identity(state.get("chain_id", ""), tracked)
     if identity is not None:
         state["run_identity"] = identity
+        projected = read_run_projection(identity)
+        if projected and state.get("pending_gate") != UNKNOWN_INTERRUPT_LABEL:
+            state["pending_gate"] = projected.get("pending_gate")
+            state["capture_required"] = projected.get("capture_required", False)
 
     # Save state for this session
     save_session_state(session_id, state)
@@ -255,7 +259,7 @@ def main():
     subagent_match = re.search(r'subagent_type:\s*"([^"]+)"', content)
     has_delegation_cta = bool(subagent_match) or "Handoff via Task tool" in content
 
-    if has_delegation_cta and step > 0 and step < total and not pending_gate:
+    if has_delegation_cta and 0 < step < total and not pending_gate and not state.get("capture_required"):
         state["pending_delegation"] = True
         # Fallback mirrors CLAUDE_CODE_DEFAULT_AGENT_TYPE (server/src/engine/execution/delegation/
         # strategy.ts). The Claude strategy always emits subagent_type, so this only fires for a
@@ -266,7 +270,7 @@ def main():
         state["delegation_mode"] = "detached" if "run_in_background: true" in content else "blocking"
         save_session_state(session_id, state)
 
-    if pending_gate:
+    if pending_gate or state.get("capture_required"):
         directive = format_gate_directive(state)
 
         hook_response = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": directive}}

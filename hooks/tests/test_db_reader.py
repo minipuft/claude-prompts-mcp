@@ -1318,3 +1318,39 @@ class TestVerifyStateBesideStateDb:
             verify_active_store.get_verify_state_db_path()
             == workspace_root / "server" / "runtime-state" / "verify-state.db"
         )
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+@pytest.mark.parametrize("phase", ["ordinary", "capture", "report", "exhausted"])
+def test_only_uncaptured_semantic_review_needs_an_answer(state_db, fallback, phase):
+    if fallback:
+        state_db.execute("DROP VIEW v_execution_status")
+    kind = "inline_guidance" if phase == "ordinary" else "semantic_evaluation"
+    context = {
+        "nodeId": "one",
+        "attemptId": "a",
+        "definitions": {"proof": {"definition": {"pass_criteria": [{"type": kind}]}}},
+    }
+    if phase == "report":
+        context["target"] = {"kind": "step_output", "content": "answer", "digest": "example"}
+    review = {
+        "nodeId": "one",
+        "phase": "exhausted" if phase == "exhausted" else "awaiting-verdict",
+        "gateIds": ["proof"],
+        "semanticContext": context,
+    }
+    _insert_session(state_db, str(LIVE_PID), _chain_session_state(current_step_review=review))
+    result = db_reader.load_active_chain_state("chain-demo")
+    assert result is not None
+    assert result.get("capture_required", False) == (phase == "capture")
+    assert result["pending_gate"] == (None if phase == "capture" else "proof")
+
+
+def test_review_refresh_does_not_borrow_a_same_named_run(state_db):
+    _insert_session(state_db, str(LIVE_PID), _chain_session_state(current_step_review={"gateIds": ["first"]}))
+    identity = db_reader.resolve_run_identity("chain-demo")
+    assert identity
+    _insert_session(state_db, str(LIVE_PID), _chain_session_state(session_id="two"), continuity_scope_id="other")
+    assert db_reader.resolve_run_identity("chain-demo") is None
+    assert db_reader.read_run_projection(identity)["pending_gate"] == "first"
+    assert db_reader.read_run_projection({**identity, "continuity_scope_id": "other"}) is None
