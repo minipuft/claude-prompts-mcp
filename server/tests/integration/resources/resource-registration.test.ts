@@ -329,7 +329,7 @@ describe('MCP Resources Registration Integration', () => {
       };
 
       expect(result.contents[0].text).toBe(
-        'Gates (2):\nsem-only: sem-only [evaluation]\nsem-and-tool: sem-and-tool [check + evaluation]'
+        'Gates (2):\nsem-only: sem-only [evaluation]\nsem-and-tool: sem-and-tool [check + evaluation] · shell allowlist: blocked'
       );
     });
 
@@ -372,7 +372,7 @@ describe('MCP Resources Registration Integration', () => {
       expect(semantic).not.toContain('**Type:**');
 
       const mixed = await read('sem-and-tool');
-      expect(mixed).toContain('**Tier:** check + evaluation');
+      expect(mixed).toContain('**Tier:** check + evaluation · shell allowlist: blocked');
       expect(mixed).toContain('**Declared Type:** validation');
     });
 

@@ -18,6 +18,7 @@ import type { GateResourceMetadata, ResourceDependencies } from '../types.js';
 import type { McpServer, ReadResourceResult } from '@modelcontextprotocol/server';
 
 import { formatGateTierLabel, type GateTierSource } from '#engine/gates/core/gate-tier.js';
+import { permissionHint } from '#engine/gates/services/gate-shell-verify-runner.js';
 
 /**
  * Build resource URI from pattern and optional ID
@@ -72,12 +73,13 @@ export function registerGateResources(server: McpServer, dependencies: ResourceD
     },
     async (): Promise<ReadResourceResult> => {
       // When reading the list resource itself, return compact text format
-      // Format: id: name [tier] - 4x more token-efficient than JSON. The tier is derived from the
+      // Show command permission only for shell checks. The tier is derived from the
       // criteria (same label as resource_manager gate list); the authored `type` cannot say
       // whether a semantic-only gate declared `validation` runs a check.
       const guides = gateManager.list(false);
       const lines = guides.map(
-        (g) => `${g.gateId}: ${g.name} [${formatGateTierLabel(g.getDefinition())}]`
+        (g) =>
+          `${g.gateId}: ${g.name} [${formatGateTierLabel(g.getDefinition())}]${permissionHint(g.getDefinition())}`
       );
 
       return {
@@ -186,7 +188,9 @@ function buildGateContent(guide: {
   lines.push(`**ID:** \`${guide.gateId}\``);
   // The tier is derived from what the criteria require; the authored `type` stays visible under
   // its own name, since a semantic-only gate declared `validation` runs no check.
-  lines.push(`**Tier:** ${formatGateTierLabel(guide.getDefinition())}`);
+  lines.push(
+    `**Tier:** ${formatGateTierLabel(guide.getDefinition())}${permissionHint(guide.getDefinition())}`
+  );
   lines.push(`**Declared Type:** ${guide.type}`);
   lines.push(`**Severity:** ${guide.severity}`);
 

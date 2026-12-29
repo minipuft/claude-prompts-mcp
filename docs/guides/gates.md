@@ -218,6 +218,16 @@ Refused environment keys: `PATH`, anything starting `LD_` or `DYLD_`, `NODE_OPTI
 `BASHOPTS`, `PERL5LIB`, `PERL5OPT`, `RUBYLIB`, `RUBYOPT`. Ordinary variables — including
 anything your own scripts read — pass through untouched.
 
+### Check permissions before running a gate
+
+Read `resource://gate/` when enabled, or list gates with `resource_manager`.
+Shell checks show `shell allowlist: allowed` when every declared command
+matches after resolving scripts shipped with the gate. A single missing
+permission shows `blocked`. Only the command policy is checked here.
+Directory, environment, runtime switch and execution checks still apply.
+Use `validate` on a gate with examples to confirm its behavior, then check
+the actual review result. Reconnect after changing the server environment.
+
 ### Allowlist entry format
 
 Both `MCP_SHELL_VERIFY_ALLOWLIST` and `MCP_SHELL_VERIFY_ALLOWED_DIRS` take **newline-separated**

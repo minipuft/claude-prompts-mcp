@@ -1317,6 +1317,13 @@ resource_manager(resource_type:"gate", action:"update", id:"source-verification"
 resource_manager(resource_type:"gate", action:"delete", id:"old-gate", confirm:true)
 ```
 
+Gate list and inspect show `[check]` for tool checks, `[evaluation]` for
+evidence review and `[reminder]` for guidance. Mixed gates show
+`[check + evaluation]`. Only shell checks add a command allowlist status.
+The compact `resource://gate/` and individual gate resources use the same
+labels. Permission describes the current server process. The result of a
+check appears when it runs.
+
 `validate` on a gate runs the examples its author placed beside `gate.yaml` (`examples:`, each a
 file and the outcome it should get) through the gate's own check, with the same allowlist, allowed
 directories and refused environment keys a review uses, and appends one line per example. It
