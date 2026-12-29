@@ -91,7 +91,7 @@
         "}",
         "```",
         "",
-        "Restart Claude Desktop and test: `>>research_chain topic:'remote team policies'`"
+        "Restart Claude Desktop and test by asking Claude to run `system_control(action:\"status\")`. The result is headed **System Status Overview**."
       ]
     },
     {

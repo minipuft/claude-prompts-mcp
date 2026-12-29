@@ -15,6 +15,8 @@
 >>refactor :: verify:"cargo test" loop:true
 ```
 
+A new server refuses every `verify:` command until [`MCP_SHELL_VERIFY_ALLOWLIST`](./gates.md#allowlist-entry-format) lists it.
+
 ## How It Works
 
 1. Claude implements the requested change
