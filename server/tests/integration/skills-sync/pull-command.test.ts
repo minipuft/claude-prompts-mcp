@@ -188,9 +188,7 @@ describe('Pull Command Integration', () => {
     expect(report.failures).toEqual([
       { id: 'linked', reason: expect.stringContaining('not pulled') },
     ]);
-    expect(out.warns.some((w) => w.includes('linked') && w.includes('resolves outside'))).toBe(
-      true
-    );
+    expect(out.warns.some((w) => w.includes('linked') && w.includes('is a link'))).toBe(true);
   });
 
   it('preserves Nunjucks conditionals in unedited sections', async () => {

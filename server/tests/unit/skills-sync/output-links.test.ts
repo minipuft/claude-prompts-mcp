@@ -1,7 +1,7 @@
 // @lifecycle test - What a read command may read behind a link, decided from what was found on disk.
 import { describe, expect, it } from '@jest/globals';
 
-import { planLinkedRead, type OutsideLink } from '../../../src/modules/skills-sync/output-links.js';
+import { planLinkedRead, type OutputLink } from '../../../src/modules/skills-sync/output-links.js';
 import { injectManagedSkillMarker } from '../../../src/modules/skills-sync/sync-engine.js';
 
 const expected = {
@@ -14,8 +14,8 @@ const skillMd = (
   marker: typeof expected | { clientId: string; scope: 'user' | 'project'; resourceKey: string }
 ) => injectManagedSkillMarker('---\nname: review\ndescription: review\n---\n\nBody.\n', marker);
 
-const folderLink: OutsideLink = { path: 'review', target: '/dot/review', kind: 'directory' };
-const gatesLink: OutsideLink = { path: 'review/gates', target: '/other/gates', kind: 'directory' };
+const folderLink: OutputLink = { path: 'review', target: '/dot/review', kind: 'directory' };
+const gatesLink: OutputLink = { path: 'review/gates', target: '/other/gates', kind: 'directory' };
 
 const SKILL = 'review/SKILL.md';
 const GATE = 'review/gates/g1/gate.yaml';

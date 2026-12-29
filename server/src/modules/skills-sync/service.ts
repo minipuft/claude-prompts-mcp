@@ -46,7 +46,7 @@ import {
 import {
   describeUnreadSkill,
   describeWriteRefusal,
-  findOutsideLink,
+  findOutputLink,
   inspectLinkedSkill,
 } from './output-links.js';
 import {
@@ -2891,8 +2891,11 @@ async function pruneStaleGates(
   const skillDir = resolveContainedPath(baseDir, subDir);
   const staleIds = await staleGateDirectories(skillDir, currentGateIds);
   if (staleIds.length === 0) return;
-  // A linked `gates/` holds another location's files: removing there is a write through the link.
-  const link = findOutsideLink(baseDir, [`${subDir}/gates`]);
+  // Removing behind a linked `gates/` is a write through the link.
+  const link = findOutputLink(
+    baseDir,
+    staleIds.map((id) => `${subDir}/gates/${id}/gate.yaml`)
+  );
   if (link) {
     const reason = describeWriteRefusal(
       baseDir,
@@ -3461,7 +3464,7 @@ async function exportCommand(
       outputFiles = attachManagedMarkerToSkillFiles(outputFiles, clientId, scope, resourceKey);
       const outputHash = hashOutputFiles(outputFiles);
 
-      const link = findOutsideLink(
+      const link = findOutputLink(
         baseDir,
         outputFiles.map((file) => file.relativePath)
       );
@@ -3608,8 +3611,8 @@ async function findAdoptableSkillDirs(baseDir: string): Promise<string[]> {
   const entries = await readdir(baseDir, { withFileTypes: true });
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    // Adopting writes the marker into SKILL.md, which must not go through a link out of the base.
-    if (findOutsideLink(baseDir, [`${entry.name}/SKILL.md`])) continue;
+    // Adopting writes the marker into SKILL.md, which must not go through a link.
+    if (findOutputLink(baseDir, [`${entry.name}/SKILL.md`])) continue;
     const skillContent = await readOptionalFile(path.join(baseDir, entry.name, 'SKILL.md'));
     if (!skillContent) continue;
     if (isAdoptableSkillMarkdown(skillContent)) {
@@ -3633,6 +3636,8 @@ async function collectManagedSkillDirsFromMarkers(
   const entries = await readdir(baseDir, { withFileTypes: true });
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
+    // A marker read through a link is the linked file's: it must not get this folder pruned.
+    if (findOutputLink(baseDir, [`${entry.name}/SKILL.md`])) continue;
     const skillContent = await readOptionalFile(path.join(baseDir, entry.name, 'SKILL.md'));
     if (!skillContent) continue;
     const marker = parseManagedSkillMarker(skillContent);
@@ -3825,7 +3830,7 @@ async function syncCommand(
       outputFiles = attachManagedMarkerToSkillFiles(outputFiles, clientId, scope, resourceKey);
       const outputHash = hashOutputFiles(outputFiles);
 
-      const link = findOutsideLink(
+      const link = findOutputLink(
         baseDir,
         outputFiles.map((file) => file.relativePath)
       );
@@ -4095,6 +4100,11 @@ async function diffCommand(
         driftEntries.push({ type: 'new', id: ir.id, files: [] });
         continue;
       }
+      if (rowRefused) {
+        output.log(
+          `  ${ir.id}: no manifest row is saved for a linked skill — compared with what an export would write now`
+        );
+      }
       if (adapted === null) continue;
       let outputFiles = adapted;
       outputFiles = attachManagedMarkerToSkillFiles(outputFiles, clientId, scope, resourceKey);
@@ -4141,11 +4151,12 @@ async function diffCommand(
         }
       }
       if (changedOutputFiles.length > 0) {
-        output.log(
-          rowRefused
-            ? `  [OUTPUT DRIFT] ${ir.id} — files differ from what an export would write now (a linked skill has no manifest row)`
-            : `  [OUTPUT DRIFT] ${ir.id} — exported files modified locally`
-        );
+        // Behind a refused link a file may never have been exported, so no local edit is claimed.
+        const what =
+          rowRefused || unread.size > 0
+            ? 'files differ from what an export would write now'
+            : 'exported files modified locally';
+        output.log(`  [OUTPUT DRIFT] ${ir.id} — ${what}`);
         for (const patch of outputPatches) {
           output.log(formatPatchForDisplay(patch));
         }

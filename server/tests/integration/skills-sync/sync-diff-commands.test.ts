@@ -147,9 +147,7 @@ describe('sync and diff commands end to end (F11)', () => {
 
     expect(await readFile(path.join(foreignDir, 'SKILL.md'), 'utf-8')).toBe(sentinel);
     expect(report.failures.map((f) => f.id)).toContain('aliased');
-    expect(out.warns.some((w) => w.includes('aliased') && w.includes('resolves outside'))).toBe(
-      true
-    );
+    expect(out.warns.some((w) => w.includes('aliased') && w.includes('is a link'))).toBe(true);
     await access(path.join(outputDir, 'plain', 'SKILL.md'));
   });
 
@@ -181,7 +179,7 @@ describe('sync and diff commands end to end (F11)', () => {
         { type: 'output', id: 'plain', files: ['plain/SKILL.md'] },
       ]);
       expect(report.failures).toEqual([
-        { id: 'aliased', reason: expect.stringContaining('resolves outside') },
+        { id: 'aliased', reason: expect.stringContaining('is a link') },
       ]);
       expect(report.failures[0]?.reason).toContain('not compared');
       expect(report.failures[0]?.reason).toContain('Replace the link with a real directory');

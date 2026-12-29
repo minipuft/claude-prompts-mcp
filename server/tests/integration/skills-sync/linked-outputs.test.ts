@@ -1,4 +1,4 @@
-// @lifecycle test - Every command against a skills directory holding links that lead out of it.
+// @lifecycle test - Every command against a skills directory holding links.
 /**
  * Real links on disk and the real database engine, because both halves of the question are on
  * disk: where a path leads, and whether a manifest row survives the export that refused it.
@@ -23,7 +23,7 @@ import { createMockLogger } from '../../helpers/test-database.js';
 
 import type { ResourceLocationScope } from '../../helpers/resource-locations.js';
 
-describe('links that lead out of a client skills directory', () => {
+describe('links below a client skills directory', () => {
   let tmpDir: string;
   let serverRoot: string;
   let claudeDir: string;
@@ -167,9 +167,7 @@ describe('links that lead out of a client skills directory', () => {
 
           expect(await readFile(codexSkill(), 'utf-8')).toBe(before);
           expect(report.failures.map((f) => f.id)).toEqual(['linked']);
-          expect(report.failures[0]?.reason).toContain(
-            'does not write or remove through a link that leaves that directory'
-          );
+          expect(report.failures[0]?.reason).toContain('does not write or remove through a link');
           expect(report.failures[0]?.reason).not.toContain('another client');
         }
       );
@@ -196,7 +194,10 @@ describe('links that lead out of a client skills directory', () => {
 
         expect(await readFile(claudeSkill, 'utf-8')).toBe(before);
         expect(report.failures).toEqual([
-          { id: 'linked', reason: expect.stringContaining('output file linked/SKILL.md') },
+          {
+            id: 'linked',
+            reason: expect.stringContaining(`output file ${codexSkill()} is a link`),
+          },
         ]);
       }
     );
@@ -289,25 +290,144 @@ describe('links that lead out of a client skills directory', () => {
     expect(manifest.notCompared[0]?.files).toContain('linked/SKILL.md');
     const report = await readFile(path.join(clientDir, 'drift-report.md'), 'utf-8');
     expect(report).toContain('## Not compared');
-    expect(report).toContain('- linked: output directory linked resolves outside');
+    expect(report).toContain(
+      `- linked: output directory ${path.join(codexDir, 'linked')} is a link`
+    );
   });
 
-  it.each(['export', 'sync'] as const)(
-    '%s does not remove a stale gate behind a linked gates/',
-    async (command) => {
+  describe.each([
+    ['outside the skills directory', () => path.join(elsewhere, 'gates')],
+    ['inside the skills directory', () => path.join(codexDir, '.store', 'gates')],
+  ])('gates/ linked to a folder %s, then dropped from the prompt', (_label, target) => {
+    it.each(['export', 'sync'] as const)(
+      '%s does not remove the gate behind it',
+      async (command) => {
+        await run('sync');
+        await mkdir(path.dirname(target()), { recursive: true });
+        await rename(path.join(codexDir, 'linked', 'gates'), target());
+        await symlink(target(), path.join(codexDir, 'linked', 'gates'), 'dir');
+        await writePrompt('linked');
+
+        const { report } = await run(command);
+
+        expect(existsSync(path.join(target(), 'g1', 'gate.yaml'))).toBe(true);
+        expect(report.pruned).toBe(0);
+        expect(report.failures).toEqual([
+          { id: 'linked', reason: expect.stringContaining('stale gates not removed: g1') },
+        ]);
+      }
+    );
+  });
+
+  describe.each([
+    ['SKILL.md linked to the neighbouring skill file', 'linked/SKILL.md', '../plain/SKILL.md'],
+    ['its folder linked to the neighbouring skill folder', 'linked', 'plain'],
+  ])('a skill with %s', (_label, relative, to) => {
+    const plainSkill = () => path.join(codexDir, 'plain', 'SKILL.md');
+    const sourceFiles = () =>
+      Promise.all(
+        ['prompt.yaml', 'user-message.md'].map((file) =>
+          readFile(
+            path.join(serverRoot, 'resources', 'prompts', 'general', 'linked', file),
+            'utf-8'
+          )
+        )
+      );
+
+    beforeEach(async () => {
       await run('sync');
-      const gates = await moveBehindLink('linked/gates');
-      await writePrompt('linked');
+      await rm(path.join(codexDir, relative), { recursive: true });
+      await symlink(to, path.join(codexDir, relative));
+    });
 
-      const { report } = await run(command);
+    it.each(['export', 'sync'] as const)(
+      '%s leaves the neighbour byte-identical',
+      async (command) => {
+        const before = await readFile(plainSkill(), 'utf-8');
 
-      expect(existsSync(path.join(gates, 'g1', 'gate.yaml'))).toBe(true);
-      expect(report.pruned).toBe(0);
+        const { report } = await run(command, command === 'export' ? { id: 'linked' } : {});
+
+        expect(await readFile(plainSkill(), 'utf-8')).toBe(before);
+        expect(report.failures.map((f) => f.id)).toEqual(['linked']);
+      }
+    );
+
+    it('pull leaves the source byte-identical', async () => {
+      const before = await sourceFiles();
+
+      const { report } = await run('pull');
+
+      expect(await sourceFiles()).toEqual(before);
+      expect(report.failures[0]?.reason).toContain('resource prompt:general/plain');
+    });
+  });
+
+  describe.each([
+    ['gates/ folder', 'linked/gates'],
+    ['skill folder', 'linked'],
+  ])('a dangling link for the %s', (_label, relative) => {
+    beforeEach(async () => {
+      await mkdir(path.dirname(path.join(codexDir, relative)), { recursive: true });
+      await symlink(path.join(elsewhere, 'gone'), path.join(codexDir, relative));
+    });
+
+    it.each(['export', 'sync'] as const)(
+      '%s reports the skill and goes on to the next one',
+      async (command) => {
+        const { report } = await run(command);
+
+        expect(report.failures).toEqual([
+          { id: 'linked', reason: expect.stringContaining('is a link') },
+        ]);
+        expect(existsSync(path.join(codexDir, 'plain', 'SKILL.md'))).toBe(true);
+        expect(existsSync(path.join(elsewhere, 'gone'))).toBe(false);
+      }
+    );
+
+    it('diff names the link and reports no edit', async () => {
+      const { report, log } = await run('diff', { dbManager: undefined });
+
       expect(report.failures).toEqual([
-        { id: 'linked', reason: expect.stringContaining('stale gates not removed: g1') },
+        { id: 'linked', reason: expect.stringContaining(path.join(codexDir, relative)) },
       ]);
-    }
-  );
+      expect(log).not.toContain('exported files modified locally');
+    });
+  });
+
+  it.each([
+    ['with no edit', false],
+    ['with an edit', true],
+  ])('diff says which comparison it ran for a linked skill with no row, %s', async (_l, edited) => {
+    await run('sync');
+    await moveBehindLink('linked');
+    await run('sync');
+    if (edited) await reword(codexSkill(), 'Edited wording.');
+
+    const { drift, log } = await run('diff');
+
+    expect(drift).toEqual(edited ? ['output:linked'] : []);
+    expect(log).toContain(
+      'linked: no manifest row is saved for a linked skill — compared with what an export would write now'
+    );
+  });
+
+  it('sync does not prune a folder for the marker it reads through a linked SKILL.md', async () => {
+    await run('sync');
+    const notes = path.join(codexDir, 'linked', 'notes.md');
+    await writeFile(notes, 'kept by hand');
+    await rm(codexSkill());
+    await symlink('../plain/SKILL.md', codexSkill());
+    await rm(path.join(serverRoot, 'resources', 'prompts', 'general', 'plain'), {
+      recursive: true,
+    });
+
+    const { report } = await run('sync');
+
+    // Control: the removed skill's own folder is pruned.
+    expect(report.pruned).toBe(1);
+    expect(existsSync(path.join(codexDir, 'plain'))).toBe(false);
+    expect(await readFile(notes, 'utf-8')).toBe('kept by hand');
+  });
 
   it('sync does not stamp a marker through a linked SKILL.md', async () => {
     const mine = path.join(elsewhere, 'SKILL.md');

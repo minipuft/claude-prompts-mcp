@@ -1,17 +1,18 @@
-// @lifecycle canonical - Links that lead out of a client's skills directory, and what may be done through them.
+// @lifecycle canonical - Links on a client's output paths, and what may be done through them.
 /**
- * A link under a client's skills directory can put another location's files at this client's
- * output paths. Two rules follow, and every command takes them from here:
+ * A link below a client's skills directory can put other files at this client's output paths:
+ * another client's export, another skill's, or nothing at all. Two rules follow, wherever the link
+ * leads and whether or not its target exists, and every command takes them from here:
  *
- * - nothing is written or removed through a link that leaves the base directory;
- * - a file behind such a link is read as this client's export only when the `SKILL.md` found
- *   through the link carries this export's own marker.
+ * - nothing is written or removed through a link;
+ * - a file behind a link is read as this export only when the `SKILL.md` found through the link
+ *   carries this export's own marker.
  *
- * The base-directory collision guard in `export` and `sync` does not cover this: it compares the
+ * The base directory may itself be a link. The collision guard in `export` and `sync` compares the
  * real paths of the base directories, so two clients with distinct bases pass it while one skill
  * folder under them is the same folder (`~/.codex/skills/x -> ~/.claude/skills/x`).
  */
-import { existsSync, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -21,12 +22,13 @@ import type { ManagedSkillMarker } from './sync-engine.js';
 
 import { isPathInside } from '#shared/utils/path-containment.js';
 
-/** A link on an output path that resolves outside the client's base directory. */
-export interface OutsideLink {
+/** A link met on an output path below the client's base directory. */
+export interface OutputLink {
   /** Where the link sits, relative to the base directory. */
   path: string;
-  /** Where it leads; for a dangling link, the path a write through it would create. */
+  /** Where it leads; for a dangling link, the path it names. */
   target: string;
+  /** What the output path needs at that place, which is what should replace the link. */
   kind: 'file' | 'directory';
 }
 
@@ -38,7 +40,7 @@ export interface LinkedReadPlan {
   /** Output files behind a link that is not this export's. */
   unread: string[];
   /** The links those files sit behind. */
-  links: OutsideLink[];
+  links: OutputLink[];
   /** What was found through a linked `SKILL.md`, when that is not this export. */
   finding?: string;
 }
@@ -51,55 +53,41 @@ function isLink(candidate: string): boolean {
   }
 }
 
-/** Where a read or write through `link` lands, following a dangling chain to the path it names. */
-function linkTarget(link: string, hops = 0): string {
-  if (existsSync(link)) return realpathSync(link);
-  const next = path.resolve(realpathSync(path.dirname(link)), readlinkSync(link));
-  // 40 is the hop limit Linux applies before it reports a loop.
-  if (hops < 40 && isLink(next)) return linkTarget(next, hops + 1);
-  const parent = path.dirname(next);
-  return existsSync(parent) ? path.join(realpathSync(parent), path.basename(next)) : next;
-}
-
-function outsideLinksOn(baseDir: string, baseReal: string, relativePath: string): OutsideLink[] {
+function linksOn(baseDir: string, relativePath: string): OutputLink[] {
   const segments = relativePath.split('/');
-  const found: OutsideLink[] = [];
+  const found: OutputLink[] = [];
   let current = baseDir;
   for (const [index, segment] of segments.entries()) {
     current = path.join(current, segment);
     if (!isLink(current)) continue;
-    // A dangling folder link is left to `mkdir`, which fails on it; a dangling file link is
-    // different, because a write through it creates the target.
-    if (index < segments.length - 1 && !existsSync(current)) break;
-    const target = linkTarget(current);
-    if (isPathInside(baseReal, target)) continue;
-    const kind = existsSync(target) && statSync(target).isDirectory() ? 'directory' : 'file';
+    const target = existsSync(current)
+      ? realpathSync(current)
+      : path.resolve(path.dirname(current), readlinkSync(current));
+    const kind = index < segments.length - 1 ? 'directory' : 'file';
     found.push({ path: path.relative(baseDir, current), target, kind });
   }
   return found;
 }
 
-/** The output paths that go through a link out of `baseDir`, each with those links. */
-function scanOutsideLinks(
+/** The output paths that go through a link, each with the links on it. */
+function scanOutputLinks(
   baseDir: string,
   relativePaths: readonly string[]
-): Map<string, OutsideLink[]> {
-  const scanned = new Map<string, OutsideLink[]>();
-  if (!existsSync(baseDir)) return scanned;
-  const baseReal = realpathSync(baseDir);
+): Map<string, OutputLink[]> {
+  const scanned = new Map<string, OutputLink[]>();
   for (const relativePath of relativePaths) {
-    const links = outsideLinksOn(baseDir, baseReal, relativePath);
+    const links = linksOn(baseDir, relativePath);
     if (links.length > 0) scanned.set(relativePath, links);
   }
   return scanned;
 }
 
 /** The first link that stops a write or removal at any of `relativePaths`, or `null`. */
-export function findOutsideLink(
+export function findOutputLink(
   baseDir: string,
   relativePaths: readonly string[]
-): OutsideLink | null {
-  return scanOutsideLinks(baseDir, relativePaths).values().next().value?.[0] ?? null;
+): OutputLink | null {
+  return scanOutputLinks(baseDir, relativePaths).values().next().value?.[0] ?? null;
 }
 
 /** Why the `SKILL.md` found through a link is not this export, or undefined when it is. */
@@ -123,10 +111,10 @@ function describeForeignSkill(
 /**
  * Decide, from what was found on disk, which of one skill's output files a read command leaves
  * alone. A link on the `SKILL.md` path that leads to this export's own marker makes whatever it
- * holds this export's; a file behind any other link that leaves the base directory is unread.
+ * holds this export's; a file behind any other link is unread.
  */
 export function planLinkedRead(found: {
-  linksByFile: ReadonlyMap<string, readonly OutsideLink[]>;
+  linksByFile: ReadonlyMap<string, readonly OutputLink[]>;
   skillFile: string;
   /** The text read at `skillFile`, links followed; null when nothing could be read. */
   skillText: string | null;
@@ -138,7 +126,7 @@ export function planLinkedRead(found: {
   const ownLinks = finding === undefined ? skillLinks : [];
 
   const unread: string[] = [];
-  const links = new Map<string, OutsideLink>();
+  const links = new Map<string, OutputLink>();
   for (const [file, fileLinks] of found.linksByFile) {
     const foreign = fileLinks.filter(
       (link) => !ownLinks.some((own) => isPathInside(own.target, link.target))
@@ -156,7 +144,7 @@ export async function inspectLinkedSkill(
   relativePaths: readonly string[],
   expected: ExportIdentity
 ): Promise<LinkedReadPlan & { exportRefused: boolean }> {
-  const linksByFile = scanOutsideLinks(baseDir, relativePaths);
+  const linksByFile = scanOutputLinks(baseDir, relativePaths);
   const skillFile = relativePaths.find((file) => file.endsWith('/SKILL.md')) ?? '';
   const skillText = linksByFile.has(skillFile)
     ? await readFile(path.join(baseDir, skillFile), 'utf-8').catch(() => null)
@@ -168,11 +156,11 @@ export async function inspectLinkedSkill(
   };
 }
 
-function describeLink(baseDir: string, link: OutsideLink): string {
-  return `output ${link.kind} ${link.path} resolves outside ${baseDir} (→ ${link.target})`;
+function describeLink(baseDir: string, link: OutputLink): string {
+  return `output ${link.kind} ${path.join(baseDir, link.path)} is a link (→ ${link.target})`;
 }
 
-function describeRepair(links: readonly OutsideLink[]): string {
+function describeRepair(links: readonly OutputLink[]): string {
   const [first] = links;
   return links.length === 1 && first !== undefined
     ? `Replace the link with a real ${first.kind} and re-run.`
@@ -180,10 +168,10 @@ function describeRepair(links: readonly OutsideLink[]): string {
 }
 
 /** Why `export` and `sync` left a skill alone, or left one of its directories alone. */
-export function describeWriteRefusal(baseDir: string, link: OutsideLink, outcome: string): string {
+export function describeWriteRefusal(baseDir: string, link: OutputLink, outcome: string): string {
   return (
     `${describeLink(baseDir, link)}; ${outcome} — skills-sync does not write or remove through ` +
-    `a link that leaves that directory. ${describeRepair([link])}`
+    `a link. ${describeRepair([link])}`
   );
 }
 
