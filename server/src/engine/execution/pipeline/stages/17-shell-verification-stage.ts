@@ -89,6 +89,7 @@ export class ShellVerificationStage extends BasePipelineStage {
       this.logExit({ skipped: 'No pending shell verification' });
       return;
     }
+    if (await this.disarmAfterLastStep(context, pending)) return;
 
     // Handle gate_action response (retry/skip); run-level abort exits in the executor.
     const gateAction = context.mcpRequest.gate_action;
@@ -271,8 +272,8 @@ export class ShellVerificationStage extends BasePipelineStage {
   }
 
   /**
-   * One call acts once (P6.56): an action the step's exhausted review already answered on this
-   * call is not also applied to the check, which keeps holding the step.
+   * One call acts once (P6.56). The review consumes the action. If verification still holds an
+   * answer, show that hold. If the review advanced, let execution render the next prompt.
    */
   private reviewAnsweredAction(
     context: PromptRequestContext,
@@ -282,7 +283,9 @@ export class ShellVerificationStage extends BasePipelineStage {
     if (gateAction === undefined || context.state.gates.gateActionAnsweredReview !== true) {
       return false;
     }
-    if (gateAction === 'skip') this.renderStillPending(context, pending);
+    if (gateAction === 'skip' && this.heldNodeId(context) !== undefined) {
+      this.renderStillPending(context, pending);
+    }
     this.logExit({ skipped: 'gate_action answered the step review' });
     return true;
   }
@@ -317,6 +320,21 @@ export class ShellVerificationStage extends BasePipelineStage {
     if (outcome === 'foreign' || outcome === 'unbound') {
       throw new Error(`Failed to clear verify-loop state for run ${runSessionId}: ${outcome}`);
     }
+  }
+
+  /** A review can advance past the last step with verification still armed for the next answer. */
+  private async disarmAfterLastStep(
+    context: PromptRequestContext,
+    pending: PendingShellVerification
+  ): Promise<boolean> {
+    if (context.sessionContext?.currentNodeId !== null || this.hasAnswerToGrade(context)) {
+      return false;
+    }
+    if (pending.shellVerify.loop === true) await this.releaseLoopState(context);
+    await this.clearFromSession(context);
+    context.state.gates.pendingShellVerification = undefined;
+    this.logExit({ skipped: 'No next step to verify' });
+    return true;
   }
 
   /**

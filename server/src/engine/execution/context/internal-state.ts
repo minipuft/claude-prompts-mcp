@@ -317,7 +317,7 @@ export interface PipelineInternalState {
      */
     phaseGuardReviewClearedNodeId?: string;
     /**
-     * This call's grade of the answer it captured, taken once (R170). Writer:
+     * This call's grade of a captured answer or a shell retry, taken once (R170). Writer:
      * `PhaseGuardVerificationStage.gradeAnswer` — called by StepResponseCaptureStage before it
      * decides the advance, else by stage 19 itself. Readers: stage 16 (a `holdsNodeId` keeps the
      * run on the answered step), stage 17 (a passing shell check respects that hold), stage 18

@@ -15,7 +15,7 @@
 import { afterAll, beforeAll, describe, expect, test } from '@jest/globals';
 
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -34,6 +34,7 @@ const SERVER_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'
 const DIST_ENTRY = path.join(SERVER_ROOT, 'dist', 'index.js');
 
 const PASS = { overall: 'PASS', rationale: 'ok' };
+const FAIL = { overall: 'FAIL', rationale: 'Action still needs expansion' };
 /** Assembled, so no command literal in this file carries the operator as prose. */
 const ARROW = ' -' + '-> ';
 const UNGATED = { exclude: ['content-structure'], framework_gates: false };
@@ -205,20 +206,162 @@ const reactAnswer = (action: string): string =>
     'The greeting changes only the first letter of a supplied name and uses a generic greeting when the name is empty.',
   ].join('\n\n');
 
-/** The recorded retry sends an expanded ReACT section and a verdict for its structural review. */
-async function verifyStructuralRetry(tool: CallTool, runtimeRoot: string): Promise<void> {
+const SHORT_REACT = reactAnswer('Updated the greeting.');
+const FULL_REACT = reactAnswer(
+  'Updated the greeting to trim input, capitalise the first letter of a name, and choose a generic greeting when no name is given.'
+);
+const retryMarker = (runtimeRoot: string): string => path.join(runtimeRoot, 'shell-retry-ready');
+const retryCommand = (runtimeRoot: string): string => `test -f ${retryMarker(runtimeRoot)}`;
+
+async function startReactShellChain(tool: CallTool, verification: string) {
   const first = await tool('prompt_engine', {
-    command: ['^ReACT >>g1 :: verify:"true"', '>>g2'].join(ARROW),
+    command: [`^ReACT >>g1 :: verify:${verification}`, '>>g2'].join(ARROW),
   });
   expect(first.isError).toBe(false);
   expect(first.text).toContain('BODY-g1');
   expect(first.text).not.toContain(SHELL_PASS);
   const chainId = /chain_id[=:] ?"(chain-[A-Za-z0-9_#-]+)"/.exec(first.text)?.[1];
   if (chainId === undefined) throw new Error(`no chain id in: ${first.text}`);
+  return {
+    chainId,
+    resume: (args: Record<string, unknown>) =>
+      tool('prompt_engine', { chain_id: chainId, ...args }),
+  };
+}
+
+function readLoopObligation(runtimeRoot: string, chainId: string) {
+  const { sessionId, armed } = withStateDb(runtimeRoot, (db) => {
+    const row = db
+      .prepare('SELECT session_id, state FROM chain_runs WHERE chain_id = ?')
+      .get(chainId);
+    if (row === undefined) throw new Error(`no run for ${chainId}`);
+    const state = JSON.parse(String(row['state'])) as { pendingShellVerification?: unknown };
+    return { sessionId: row['session_id'], armed: state.pendingShellVerification !== undefined };
+  });
+  const db = new DatabaseSync(path.join(runtimeRoot, 'runtime-state', 'verify-state.db'), {
+    readOnly: true,
+  });
+  try {
+    const row = db
+      .prepare(
+        "SELECT 1 FROM verify_active_state WHERE json_extract(state_json, '$.runSessionId') = ?"
+      )
+      .get(sessionId ?? null);
+    return { armed, hookRow: row !== undefined };
+  } finally {
+    db.close();
+  }
+}
+
+function stopWithoutSession(runtimeRoot: string): string {
+  const result = spawnSync('python3', [path.join(HOOKS_LIB, '..', 'ralph-stop.py')], {
+    input: JSON.stringify({ hook_event_name: 'Stop' }),
+    encoding: 'utf8',
+    env: {
+      PATH: process.env['PATH'] ?? '',
+      HOME: runtimeRoot,
+      MCP_RUNTIME_ROOT: runtimeRoot,
+      PYTHONDONTWRITEBYTECODE: '1',
+    },
+  });
+  if (result.status !== 0) throw new Error(`Stop hook failed: ${result.stderr}`);
+  return result.stdout.trim();
+}
+
+const SHELL_RETRY_CASES = [
+  {
+    name: 'a final structural review releases the armed check and its Stop-hook row',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const { chainId, resume } = await startReactShellChain(tool, '"true" loop:true');
+      expect(readLoopObligation(runtimeRoot, chainId)).toEqual({ armed: true, hookRow: true });
+      expect((await resume({ user_response: FULL_REACT, gate_verdict: PASS })).text).toContain(
+        'BODY-g2'
+      );
+      const held = await resume({ user_response: SHORT_REACT, gate_verdict: PASS });
+      expect(held.text).toContain(STRUCTURAL);
+      expect(held.text).toContain(SHELL_PASS);
+      expect(readRun(runtimeRoot, chainId)).toEqual({
+        current: 'n2',
+        reviews: { n2: ['__phase_guard__'] },
+      });
+      expect(stopWithoutSession(runtimeRoot)).toContain(
+        'Shell verification could not be attributed'
+      );
+
+      const corrected = await resume({ user_response: FULL_REACT, gate_verdict: PASS });
+
+      expect(corrected.isError).toBe(false);
+      expect(corrected.text).toContain(CHAIN_COMPLETE);
+      expect(readRunStatus(runtimeRoot, chainId)).toBe('completed');
+      expect({
+        ...readLoopObligation(runtimeRoot, chainId),
+        stopReply: stopWithoutSession(runtimeRoot),
+      }).toEqual({ armed: false, hookRow: false, stopReply: '' });
+    },
+  },
+  {
+    name: 'skipping an exhausted structural review shows the next prompt',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const { chainId, resume } = await startReactShellChain(tool, '"true"');
+      expect((await resume({ user_response: SHORT_REACT, gate_verdict: PASS })).text).toContain(
+        STRUCTURAL
+      );
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await resume({ user_response: SHORT_REACT, gate_verdict: FAIL });
+      }
+
+      const skipped = await resume({ gate_action: 'skip' });
+
+      expect(skipped.isError).toBe(false);
+      expect(readRun(runtimeRoot, chainId)).toEqual({ current: 'n2', reviews: {} });
+      expect(skipped.text).not.toContain('Shell Verification — Still Pending');
+      expect(skipped.text).toContain('BODY-g2');
+      expect(skipped.text).not.toContain(CHAIN_COMPLETE);
+      const final = await resume({ user_response: FULL_REACT, gate_verdict: PASS });
+      expect(final.text).toContain(SHELL_PASS);
+      expect(final.text).toContain(CHAIN_COMPLETE);
+    },
+  },
+  {
+    name: 'a passing shell rerun still checks the structure of its answer',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const { chainId, resume } = await startReactShellChain(
+        tool,
+        `"${retryCommand(runtimeRoot)}"`
+      );
+      const bounced = await resume({ user_response: FULL_REACT, gate_verdict: PASS });
+      expect(bounced.text).toContain('Shell Verification FAILED');
+      expect(bounced.text).toContain('**Exit Code:** 1');
+      expect(readRun(runtimeRoot, chainId).current).toBe('n1');
+      writeFileSync(retryMarker(runtimeRoot), 'ready');
+
+      const rerun = await resume({ user_response: SHORT_REACT, gate_verdict: PASS });
+
+      expect(rerun.isError).toBe(false);
+      expect(rerun.text).toContain(SHELL_PASS);
+      expect(rerun.text).toContain('Section "## Action" is too short');
+      expect(rerun.text).not.toContain('BODY-g2');
+      expect(readRun(runtimeRoot, chainId)).toEqual({
+        current: 'n1',
+        reviews: { n1: ['__phase_guard__'] },
+      });
+      expect((await resume({ user_response: FULL_REACT, gate_verdict: PASS })).text).toContain(
+        'BODY-g2'
+      );
+      expect((await resume({ user_response: FULL_REACT, gate_verdict: PASS })).text).toContain(
+        CHAIN_COMPLETE
+      );
+    },
+  },
+];
+
+/** The recorded retry sends an expanded ReACT section and a verdict for its structural review. */
+async function verifyStructuralRetry(tool: CallTool, runtimeRoot: string): Promise<void> {
+  const { chainId } = await startReactShellChain(tool, '"true"');
 
   const rejected = await tool('prompt_engine', {
     chain_id: chainId,
-    user_response: reactAnswer('Updated the greeting.'),
+    user_response: SHORT_REACT,
     gate_verdict: PASS,
   });
   expect(rejected.isError).toBe(false);
@@ -231,9 +374,7 @@ async function verifyStructuralRetry(tool: CallTool, runtimeRoot: string): Promi
 
   const retry = await tool('prompt_engine', {
     chain_id: chainId,
-    user_response: reactAnswer(
-      'Updated the greeting to trim input, capitalise the first letter of a name, and choose a generic greeting when no name is given.'
-    ),
+    user_response: FULL_REACT,
     gate_verdict: {
       ...PASS,
       per_gate: [{ index: 1, passed: true, rationale: '__phase_guard__: Action expanded' }],
@@ -370,7 +511,7 @@ describe('Streamable HTTP: an answer is graded before the run advances (P6.274, 
         HOME: roots.home,
         MCP_WORKSPACE: workspace,
         MCP_RUNTIME_ROOT: runtimeRoot,
-        MCP_SHELL_VERIFY_ALLOWLIST: 'true',
+        MCP_SHELL_VERIFY_ALLOWLIST: `true\n${retryCommand(runtimeRoot)}`,
       },
     });
     cleanup.push(() => killServer(proc));
@@ -417,6 +558,10 @@ describe('Streamable HTTP: an answer is graded before the run advances (P6.274, 
 
   test('a passing shell check leaves a structural retry on its own step', async () => {
     await verifyStructuralRetry(tool, runtimeRoot);
+  });
+
+  test.each(SHELL_RETRY_CASES)('$name', async ({ check }) => {
+    await check(tool, runtimeRoot);
   });
 
   test('(c) control: a PASS on a conforming answer advances as before', async () => {
@@ -548,7 +693,7 @@ describe('STDIO: an answer is graded before the run advances (P6.303, R170 trans
         HOME: roots.home,
         MCP_WORKSPACE: workspace,
         MCP_RUNTIME_ROOT: runtimeRoot,
-        MCP_SHELL_VERIFY_ALLOWLIST: 'true',
+        MCP_SHELL_VERIFY_ALLOWLIST: `true\n${retryCommand(runtimeRoot)}`,
       }),
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -611,6 +756,10 @@ describe('STDIO: an answer is graded before the run advances (P6.303, R170 trans
 
   test('over STDIO a passing shell check leaves a structural retry on its own step', async () => {
     await verifyStructuralRetry(tool, runtimeRoot);
+  });
+
+  test.each(SHELL_RETRY_CASES)('$name', async ({ check }) => {
+    await check(tool, runtimeRoot);
   });
 
   test("(d) over STDIO the held step's review is what a hook reads, on both paths (P6.20)", async () => {

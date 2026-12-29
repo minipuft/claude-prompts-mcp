@@ -267,11 +267,11 @@ review has the phase guard's own). The FAIL that spends the last attempt answers
 Limit Reached" block. From then on the review is exhausted: a further `gate_verdict` is refused,
 and nothing is recorded. Resolve it with `gate_action`:
 
-| `gate_action` | Effect                                                                                                       |
-| ------------- | ------------------------------------------------------------------------------------------------------------ |
-| `"retry"`     | Resets the attempt counter and reopens the review for another verdict.                                       |
-| `"skip"`      | Closes the review without a verdict. The step renders again with no review; a detached step's result stands. |
-| `"abort"`     | Stops the whole run at any time, independently of the review phase or detached routing.                      |
+| `gate_action` | Effect                                                                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `"retry"`     | Resets the attempt counter and reopens the review for another verdict.                                                                                       |
+| `"skip"`      | Closes the review without a verdict. If the review was the only hold, the run shows the next prompt or finishes at the end. A detached step's result stands. |
+| `"abort"`     | Stops the whole run at any time, independently of the review phase or detached routing.                                                                      |
 
 Abort is run control, so it is admitted before command parsing, report routing and review
 selection. `prompt_engine(chain_id:"...", gate_action:"abort")` needs no node, trailer, report,
@@ -307,12 +307,14 @@ can complete without a verdict. Concretely:
   the call's answer is graded, so an answer that opens a review cannot complete the run.
 - `notifications/chain/complete` is sent on the call that finishes the run, after the answer and
   applicable verdict are processed. It is not sent while a final review still holds the run open.
-- A pending inline shell verification (`:: verify:`) holds the run like an open review: when it
-  fails on the last step, the run stays `working` and completes on the call whose re-run passes,
-  which carries `chain/complete`.
-- When the shell check passes and the same answer fails an enforced structural check, the reply
-  shows the shell result and asks for a correction on that step. Accepting the structural review
-  advances the run to the next prompt. That prompt still needs its own answer.
+- A pending inline shell verification (`:: verify:`) holds the run like an open review. When it
+  fails on the last step, the run stays `working`. A passing rerun can complete the chain and
+  send `chain/complete` once no other work holds the run open.
+- When the shell check passes and the answer fails an enforced structural check, the reply shows
+  the shell result and asks for a correction on that step. This applies to the first answer and
+  to answers sent after a failed shell check. Accepting the structural review or skipping it
+  after exhaustion shows the next prompt, which needs its own answer. On the last step, the run
+  can finish and release its armed verification loop.
 - The first step is ledgered in `execution_records` on the chain-start call, so
   `system_control(action: "execution_history")` reports the step as planned and executed from the
   first response onward rather than undercounting by one.

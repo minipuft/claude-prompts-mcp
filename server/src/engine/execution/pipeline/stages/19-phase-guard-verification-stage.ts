@@ -125,9 +125,8 @@ export class PhaseGuardVerificationStage extends BasePipelineStage {
       return;
     }
 
-    // A call that captured no step graded no node's answer: the failure is said, and no review
-    // opens (R28) — with no captured node there is nothing to grade against or to hold. A
-    // detached node's late report is graded by its own review (`gradeLateReport`), not here.
+    // A grade without an answered node can report the failure but cannot open a review (R28).
+    // A detached node's late report is graded by its own review (`gradeLateReport`).
     if (reviewedStep === undefined) {
       context.diagnostics.warn(this.name, 'Structural failure on a call that captured no step', {
         failedPhases: result.failedPhases,
@@ -179,8 +178,8 @@ export class PhaseGuardVerificationStage extends BasePipelineStage {
   }
 
   /**
-   * Grade the answer this call captured against the framework's phase guards, ONCE per call, and
-   * keep the grade on the call's context (R170).
+   * Grade the captured answer or shell retry against the framework's phase guards once and keep
+   * the grade on the call's context (R170).
    *
    * StepResponseCaptureStage calls this (through the builder's wiring) after it captured the
    * answer and before it decides the advance, so an answer that fails in `enforce` mode holds the
@@ -233,11 +232,9 @@ export class PhaseGuardVerificationStage extends BasePipelineStage {
       return { kind: 'skipped', reason: 'No user_response to evaluate' };
     }
 
-    // 6. Skip if the graded step's review already carries a structural finding (avoid duplicate
-    // reviews). Read by the node this call CAPTURED, never the shown review (R16): that one may
-    // grade an earlier step, and skipping on it left this step's answer ungraded. A call that
-    // captured nothing has no review to read.
-    const reviewedStep = this.resolveReviewedStepIdentity(context);
+    // 6. Read the answered node's own review (R16). The review shown to the client may grade
+    // another node. Leave an existing structural finding to its review.
+    const reviewedStep = this.resolveReviewedStepIdentity(context, sessionId);
     const gradedReview =
       reviewedStep === undefined
         ? undefined
@@ -527,20 +524,24 @@ export class PhaseGuardVerificationStage extends BasePipelineStage {
   /**
    * The identity of the step this stage is grading, for the review's metadata (row 2.11).
    *
-   * Read from what the capture RECORDED (`context.state.session.capturedStep`), never derived
-   * from the run's position: this stage runs after StepResponseCaptureStage has already advanced
-   * the run, and `currentStep - 1` is wrong exactly on the calls where no advance happened — the
-   * final step, and any step whose advance a pending review blocked.
-   *
-   * Empty when this call captured nothing. The caller then opens no review (a review is keyed by
-   * the node it grades, R8); stamping a guess instead would grade a step nobody answered.
+   * Use the captured answer's node or, on a shell retry, the node the saved check holds.
+   * A shell retry can supply text for a node whose answer was already captured. Its binding
+   * identifies the node, and the run must still be standing on it.
    */
   private resolveReviewedStepIdentity(
-    context: PromptRequestContext
+    context: PromptRequestContext,
+    sessionId: string
   ): { stepNumber: number; nodeId: string } | undefined {
     const captured = context.state.session.capturedStep;
-    if (captured === undefined) return undefined;
-    return { stepNumber: captured.ordinal, nodeId: captured.nodeId };
+    if (captured !== undefined) return { stepNumber: captured.ordinal, nodeId: captured.nodeId };
+    if (context.mcpRequest.gate_action !== undefined) return undefined;
+
+    const heldNodeId = this.chainSessionStore.getPendingShellVerification(sessionId)?.nodeId;
+    const { currentNodeId, currentStep } = context.sessionContext ?? {};
+    if (heldNodeId === undefined || currentNodeId !== heldNodeId || currentStep === undefined) {
+      return undefined;
+    }
+    return { stepNumber: currentStep, nodeId: heldNodeId };
   }
 
   /**
