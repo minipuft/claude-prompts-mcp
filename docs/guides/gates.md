@@ -70,7 +70,11 @@ to the model and which never are.
 
 ## Criteria Gates (LLM Self-Evaluation)
 
-Criteria gates use inline text criteria that Claude evaluates against its own output.
+A sentence typed after `::` is a reminder. The model that wrote the answer judges it against the
+sentence and reports PASS or FAIL. The server runs no check and cannot tell a careful PASS from a
+careless one. To hold a step on more than the model's word, use
+[`:: verify:"command"`](#shell-verification-gates-ground-truth) or a gate with a `shell_verify`,
+`script_tool` or `semantic_evaluation` [criterion](#criterion-types).
 
 ### Syntax
 
@@ -84,6 +88,8 @@ Criteria gates use inline text criteria that Claude evaluates against its own ou
 # Named gate reference
 >>prompt :: code-quality
 ```
+
+A comma, semicolon or `|` inside the quotes splits the sentence into separate criteria.
 
 ### Examples
 
@@ -102,10 +108,16 @@ Criteria gates use inline text criteria that Claude evaluates against its own ou
 
 1. Claude executes the prompt
 2. Gate criteria are injected into the response context
-3. Claude submits a `gate_verdict` in the structured form the review template shows — the only
-   shape the parameter accepts; a string is refused — see [Gate Responses](#gate-responses)
-4. A blocking FAIL holds the step for correction within its retry budget
-5. After retry exhaustion, resolve the review with an accepted `gate_action`
+3. The reply ends on a form with the verdict left open, and lists each reminder's id beside what
+   it asks. Sent back unfilled, the form is refused
+4. Claude submits a `gate_verdict` in that structured form — the only shape the parameter
+   accepts; a string is refused — see [Gate Responses](#gate-responses)
+5. A blocking FAIL holds the step for correction within its retry budget. The next reply repeats
+   the sentence and the reason given for the FAIL
+6. After retry exhaustion, resolve the review with an accepted `gate_action`
+
+On a prompt run alone, a typed sentence is guidance: a FAIL adds a warning and the run completes.
+See [Single prompts and pending reviews](#single-prompts-and-pending-reviews).
 
 A step's own inline gates (`inlineGateIds`, `inlineGateCriteria`) run whether or not its prompt
 binds a script tool. The `%clean` default that script-tool prompts get is applied only to a step
@@ -617,6 +629,8 @@ advertising these two IDs, send this `gate_verdict` object.
 Use only reminder IDs advertised by that review. `satisfied` is an array of IDs;
 `not_applicable` is an array of `{id, reason}` objects, with a reason for each exemption.
 Neither field is a map keyed by gate ID. Reminder attestations are distinct from executed checks.
+The form arrives with both arrays empty. If the output misses a reminder, the verdict is `FAIL`:
+leave that ID out of both arrays and name it in the rationale.
 
 When the review advertised reminders but nothing is being attested or excused, send
 `"reminders": {}` — present and empty, which says something an absent field does not.

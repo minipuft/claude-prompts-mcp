@@ -17,7 +17,9 @@ import { getHandoffFooterInstruction } from '../delegation/strategy.js';
 import { rerunCommandText } from '../parsers/command-parser.js';
 import { formatShellVerifyToken } from '../parsers/symbolic-operator-parser.js';
 import {
-  buildStructuredVerdictTemplate,
+  afterForm,
+  buildVerdictForm,
+  OVERALL_VERDICT_GUIDE,
   semanticResumePointer,
   semanticReviewResume,
 } from '../pipeline/decisions/gates/describe-review-for-render.js';
@@ -371,7 +373,7 @@ export class ResponseAssembler {
     const semantic = semanticReviewResume(pendingReview, chainId);
     if (semantic !== undefined) return semantic;
 
-    const structuredTemplate = buildStructuredVerdictTemplate(
+    const form = buildVerdictForm(
       pendingReview.gateIds,
       pendingReview.prompts,
       this.resolveGateTiers(context),
@@ -380,9 +382,8 @@ export class ResponseAssembler {
     );
 
     return (
-      `Resume:\n\n\`\`\`\nchain_id="${chainId}"\ngate_verdict=${structuredTemplate}\n\`\`\`\n\n` +
-      'Set `"overall": "FAIL"` and say what needs improvement if the gates are still not met. ' +
-      'Rationales are single-line.'
+      `Resume:\n\n\`\`\`\nchain_id="${chainId}"\ngate_verdict=${form.template}\n\`\`\`\n\n` +
+      `${OVERALL_VERDICT_GUIDE}${afterForm(form)}`
     );
   }
 
@@ -919,7 +920,7 @@ export class ResponseAssembler {
       gatesLine = '';
     }
 
-    const structuredTemplate = buildStructuredVerdictTemplate(
+    const form = buildVerdictForm(
       pendingReview.gateIds ?? [],
       pendingReview.prompts,
       this.resolveGateTiers(context),
@@ -934,7 +935,7 @@ export class ResponseAssembler {
     if (semantic !== undefined)
       return `\n---\n\n**${header}**${attemptInfo}\n\n${judgeBlock}\n\n${semantic}`;
 
-    return `\n---\n\n**${header}**${attemptInfo}\n\n${gatesLine}${this.buildFailedGateSummary(context)}${judgeBlock}\n\nReview your output above against the gates, then submit:\n\n\`\`\`\nchain_id="${chainId}"\ngate_verdict=${structuredTemplate}\n\`\`\`\n\nSet \`"overall": "FAIL"\` and say what needs improvement if the gates are not met. Rationales are single-line.`;
+    return `\n---\n\n**${header}**${attemptInfo}\n\n${gatesLine}${this.buildFailedGateSummary(context)}${judgeBlock}\n\nReview your output above against the gates, then submit:\n\n\`\`\`\nchain_id="${chainId}"\ngate_verdict=${form.template}\n\`\`\`\n\n${OVERALL_VERDICT_GUIDE}${afterForm(form)}`;
   }
 
   /**
@@ -1422,7 +1423,7 @@ export class ResponseAssembler {
     }
 
     const checkResults = this.resolveCheckResults(context);
-    const structuredTemplate = buildStructuredVerdictTemplate(
+    const form = buildVerdictForm(
       gateIds,
       pendingReview.prompts,
       this.resolveGateTiers(context),
@@ -1445,8 +1446,9 @@ export class ResponseAssembler {
     lines.push('');
     lines.push('```');
     lines.push(`chain_id="${chainId}"`);
-    lines.push(`gate_verdict=${structuredTemplate}`);
+    lines.push(`gate_verdict=${form.template}`);
     lines.push('```');
+    lines.push('', `${OVERALL_VERDICT_GUIDE}${afterForm(form)}`);
     return true;
   }
 

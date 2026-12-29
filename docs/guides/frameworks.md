@@ -60,7 +60,7 @@ Before committing to a treatment, name what the audience should notice on first 
 ```text
 ^EDITORIAL >>showcase_story brief:"Plan a silent demo of creating and reusing one prompt."
 ^EDITORIAL >>showcase_motion brief:"Stage the save and submission for a 360px embed." context:"Use the storyboard and the original session recording."
-^EDITORIAL >>showcase_review brief:"Show a new user how a failed test changes the next step" context:"Review assets/demos/hero-demo.gif at 720px and 360px."
+^EDITORIAL >>showcase_review brief:"Show a new user how a failed test changes the next step" context:"Review the rendered clip at 720px and 360px."
 ```
 
 The reviewer works as a film editor and information designer. In a demo, follow an input through the operation to the first frame that proves the outcome. In a wordless film, follow a gesture or an object across the cut and look for the consequence. A change of material can keep the same object recognizable, as the tiles do in [LCSlates’ mosaic study](https://x.com/LCSlates/status/2102503027340988559).
