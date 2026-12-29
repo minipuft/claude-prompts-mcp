@@ -12,7 +12,7 @@
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 cd "$HERO_DIR"
-OUT="${OUT:-$HERO_DIR/../..}"                      # OUT=/tmp/x to render a rehearsal without touching the README assets
+OUT="${OUT:-$HERO_DIR/../..}"                      # OUT=/tmp/x to render a rehearsal without touching the renders here
 BEATS="${BEATS:-beats.json}"; CAST="${CAST:-hero.cast}"; TRACE_CAST="${TRACE_CAST:-trace.cast}"
 WORK="${WORK:-/tmp/cpm-hero-render}"; mkdir -p "$WORK"
 AGG=(agg --theme "${THEME:-monokai}" --font-family "Fira Code" --font-size "${FONT_SIZE:-15}" --fps-cap "${FPS:-12}" --idle-time-limit 3600 --last-frame-duration 4)   # idle is already capped by warp.mjs; agg capping it again shrank the trace track against the session (2026-10-21)
@@ -29,7 +29,7 @@ if [ -f "$TRACE_CAST" ]; then
 else
   cp "$WORK/session.mp4" "$OUT/hero-demo.mp4"
 fi
-# The README's GIF fallback has to stay small: fewer frames, fewer colours and a narrower frame
+# The GIF has to stay small: fewer frames, fewer colours and a narrower frame
 # than the MP4, which keeps the full-size composition. 12 fps: 8 stuttered on the panel slides,
 # 15 cost another 0.7 MB for no visible gain (compared 2026-10-27, .grade/2026-10-21/hero-demo-take3/compare).
 ffmpeg -v error -y -i "$OUT/hero-demo.mp4" -vf "fps=${GIF_FPS:-12},scale=${GIF_WIDTH:-900}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=${GIF_COLORS:-64}:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle" "$OUT/hero-demo.gif"
