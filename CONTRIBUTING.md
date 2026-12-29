@@ -362,8 +362,8 @@ Run validations that match what you changed:
 
 | I changed...               | Run this                                                                                            | Required? |
 | -------------------------- | --------------------------------------------------------------------------------------------------- | --------- |
-| Server source code         | Minimum Validation below (all four)                                                                 | Yes       |
-| Pipeline stages            | `npm test` + smoke test both transports                                                             | Yes       |
+| Server source code         | Run the checks that observe the change and the pre-push commands below                              | Yes       |
+| Pipeline stages            | Run affected stage tests and smoke test both transports                                             | Yes       |
 | MCP tool schemas/contracts | `npm run generate:contracts && npm run validate:contracts && npm run validate:tool-parameter-reads` | Yes       |
 | A prompt or chain template | Execute via `prompt_engine`, describe results in PR                                                 | Yes       |
 | A gate definition          | Execute via `resource_manager`, verify gate triggers                                                | Yes       |
@@ -371,36 +371,34 @@ Run validations that match what you changed:
 | Documentation only         | Verify references against `server/dist/**`                                                          | Yes       |
 | Dependencies               | `npm audit` + full test suite                                                                       | Yes       |
 
-Push validation is impact-aware and fail-closed:
+Hosted validation selects work by impact. A draft needing full coverage defers those checks
+and reports a failing `Test Suite` until marked ready. Reopening or updating a ready PR
+rechecks its cumulative diff. Batch related changes and plan notes before pushing.
 
 | Push contents                                                                             | Hosted/local route                                                               |
 | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | Canonical docs/plan Markdown only                                                         | Text hygiene and formatting; protected CI job names still report success/failure |
-| `hooks/**` plus optional docs                                                             | Python validation plus text hygiene                                              |
+| Python files under `hooks/` plus optional docs                                            | Python validation plus text hygiene                                              |
 | Source, tests, dependency files, workflows, configuration, mixed, empty, or unknown paths | Full validation, CLI, build, and Node test matrix                                |
 
 The canonical routing rules live in `scripts/classify-validation-scope.js`. Do not add
 a competing path list to a hook or required workflow.
 
-### Minimum Validation (before any commit)
+### Before pushing
+
+Run the affected check while developing. From `server/`, run these additional checks on the candidate before publishing it for review.
 
 ```bash
-npm run typecheck && npm run lint:ratchet && npm run typecheck:tests:ratchet && npm run test:ci
+npm run typecheck && npm run lint:ratchet && npm run typecheck:tests:ratchet && npm run validate:all
 ```
 
 `typecheck:tests:ratchet` is not optional. `tsconfig.json` excludes `tests/`, so `npm run typecheck`
 cannot see the call sites a signature change breaks, and Jest compiles per file without checking the
 project. A test file can pass both while carrying type errors.
 
-### Full Validation (before pushing)
-
-```bash
-npm run typecheck && npm run lint:ratchet && npm test && npm run validate:all
-```
-
-> [!TIP]
-> Pre-push hooks select the appropriate route automatically. If a push is blocked, fix
-> the issue -- don't bypass hooks.
+CI owns the unit, integration and end-to-end suites. Run `npm run test:all` locally to reproduce
+a CI failure or when there will be no PR. A merge can reuse complete CI evidence for the same
+tree and base. Unverified changes on `main` still get the selected checks.
 
 ### Adding or editing a validation script
 
@@ -675,7 +673,7 @@ Runs on staged files only, in order:
    `npm --prefix server run format`
 3. `AGENTS.md` is regenerated when `CLAUDE.md` or `.claude/rules/` changed
 4. `validate:python`, only when `hooks/**` changed
-5. `npm run typecheck`, skipped for docs-only and `hooks/**`-only commits
+5. `npm run typecheck`, skipped for docs and Python hook scopes
 
 Commits are blocked if a check fails.
 
@@ -689,8 +687,7 @@ Runs before every `git push`, on every route:
 1. Type checking (`typecheck`)
 2. Linting (`lint:ratchet`)
 
-Everything else (format, lockfile sync, architecture, versions, Python hooks, tests, build) runs
-once in CI on the pull request. A push that only deletes remote branches runs nothing.
+CI runs the checks selected for each candidate. A push that only deletes remote branches runs nothing.
 
 </details>
 

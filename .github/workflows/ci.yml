@@ -9,10 +9,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   NODE_ENV: test
@@ -27,10 +28,16 @@ jobs:
   classify:
     name: Classify validation scope
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
     outputs:
       scope: ${{ steps.changes.outputs.scope }}
-      full: ${{ steps.changes.outputs.full }}
-      python: ${{ steps.changes.outputs.python }}
+      tree: ${{ steps.changes.outputs.tree }}
+      image: ${{ steps.changes.outputs.image }}
+      node: ${{ steps.changes.outputs.node }}
+      covered: ${{ steps.coverage.outputs.result }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,30 +53,57 @@ jobs:
         id: changes
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
           PUSH_BASE_SHA: ${{ github.event.before }}
         run: |
-          changed_files="$RUNNER_TEMP/changed-files.txt"
+          changed_files="$RUNNER_TEMP/changed-files.raw"
+          echo "tree=$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
+          echo "image=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+          echo "node=$(node -p process.version)" >> "$GITHUB_OUTPUT"
 
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
-            git diff --name-only --diff-filter=ACMRD "$PR_BASE_SHA...$GITHUB_SHA" > "$changed_files"
+            git diff --raw --no-renames -z "$PR_BASE_SHA...$GITHUB_SHA" > "$changed_files"
             git diff --check "$PR_BASE_SHA...$GITHUB_SHA"
           elif [ -n "$PUSH_BASE_SHA" ] && ! printf '%s' "$PUSH_BASE_SHA" | grep -Eq '^0+$' && git cat-file -e "$PUSH_BASE_SHA^{commit}"; then
-            git diff --name-only --diff-filter=ACMRD "$PUSH_BASE_SHA..$GITHUB_SHA" > "$changed_files"
+            git diff --raw --no-renames -z "$PUSH_BASE_SHA..$GITHUB_SHA" > "$changed_files"
             git diff --check "$PUSH_BASE_SHA..$GITHUB_SHA"
+            # Only an immediate successor with unchanged workflow, verifier and toolchain
+            # definitions is eligible. A missing record or a direct push still runs CI.
+            if [ "$(git rev-parse HEAD^1)" = "$PUSH_BASE_SHA" ] &&
+              git diff --quiet "$PUSH_BASE_SHA" HEAD -- .github scripts .node-version \
+                ':(glob)**/package*.json' ':(glob)**/requirements*.txt' ':(glob)**/*.config.*'; then
+              echo "eligible=true" >> "$GITHUB_OUTPUT"
+            fi
           else
-            git ls-tree -r --name-only "$GITHUB_SHA" > "$changed_files"
+            : > "$changed_files"
             git show --check --format= "$GITHUB_SHA"
           fi
 
-          node scripts/classify-validation-scope.js --github-output "$GITHUB_OUTPUT" < "$changed_files"
-          echo "Changed paths:"
-          cat "$changed_files"
+          node scripts/classify-validation-scope.js --raw --github-output "$GITHUB_OUTPUT" < "$changed_files"
+
+      - name: Check for complete PR evidence on the merged tree
+        if: github.event_name == 'push' && steps.changes.outputs.eligible == 'true' && steps.changes.outputs.scope == 'full'
+        id: coverage
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          TREE: ${{ steps.changes.outputs.tree }}
+          IMAGE: ${{ steps.changes.outputs.image }}
+          NODE_VERSION: ${{ steps.changes.outputs.node }}
+        with:
+          script: |
+            try {
+              const { coveredByPullRequest } = require('./scripts/ci-validation-receipt.js');
+              const { TREE: tree, IMAGE: image, NODE_VERSION: node } = process.env;
+              return await coveredByPullRequest({ github, context, tree, image, node });
+            } catch {
+              core.warning('PR evidence unavailable. Running fresh CI.');
+              return false;
+            }
 
       - name: Summarize routing decision
         run: |
           echo "### Validation scope: \`${{ steps.changes.outputs.scope }}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "Full Node validation: \`${{ steps.changes.outputs.full }}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "Python validation: \`${{ steps.changes.outputs.python }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Covered by a successful PR on this tree: \`${{ steps.coverage.outputs.result || 'false' }}\`" >> "$GITHUB_STEP_SUMMARY"
 
       # Advisory, never a gate: a retirement ledger entry passing its forgetAfter date is a fact
       # about the repository, and only a separate deleting change clears it, so a date must not
@@ -88,7 +122,7 @@ jobs:
   lint:
     name: Lint & Validate
     needs: classify
-    if: always()
+    if: always() && needs.classify.outputs.scope != 'deferred' && needs.classify.outputs.covered != 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -248,7 +282,7 @@ jobs:
   cli:
     name: CLI
     needs: classify
-    if: always()
+    if: always() && needs.classify.outputs.scope != 'deferred' && needs.classify.outputs.covered != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Assert change classification passed
@@ -306,7 +340,7 @@ jobs:
   build:
     name: Build
     needs: classify
-    if: always()
+    if: always() && needs.classify.outputs.scope != 'deferred' && needs.classify.outputs.covered != 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -550,7 +584,7 @@ jobs:
   test-suite:
     name: Test Suite
     needs: [classify, test, e2e]
-    if: always()
+    if: always() && needs.classify.outputs.covered != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Assert selected test scope passed
@@ -560,10 +594,22 @@ jobs:
           echo "unit/integration matrix aggregate result: ${{ needs.test.result }}"
           echo "e2e matrix aggregate result: ${{ needs.e2e.result }}"
           [ "${{ needs.classify.result }}" = "success" ] || exit 1
-          if [ "${{ needs.classify.outputs.scope }}" = "full" ]; then
-            [ "${{ needs.test.result }}" = "success" ] || exit 1
-            [ "${{ needs.e2e.result }}" = "success" ] || exit 1
-          fi
+          case "${{ needs.classify.outputs.scope }}" in
+            full)
+              [ "${{ needs.test.result }}" = "success" ] || exit 1
+              [ "${{ needs.e2e.result }}" = "success" ] || exit 1 ;;
+            docs|hooks)
+              [ "${{ needs.test.result }}" = "skipped" ] || exit 1
+              [ "${{ needs.e2e.result }}" = "skipped" ] || exit 1 ;;
+            deferred)
+              echo "::notice::Full validation deferred. Mark this draft ready for review to qualify it."
+              exit 1 ;;
+            *) exit 1 ;;
+          esac
+
+      - name: Qualified ${{ needs.classify.outputs.tree }} on ${{ github.event.pull_request.base.sha }} for PR ${{ github.event.pull_request.number }} image ${{ needs.classify.outputs.image }} node ${{ needs.classify.outputs.node }}
+        if: github.event_name == 'pull_request' && needs.classify.outputs.scope == 'full'
+        run: echo "Full test matrices passed for the checked-out merge tree."
 
   # ============================================================
   # PR Summary: Comment with validation results
@@ -571,7 +617,7 @@ jobs:
   pr-summary:
     name: PR Summary
     needs: [classify, lint, cli, build, test-suite]
-    if: always() && github.event_name == 'pull_request'
+    if: always() && github.event_name == 'pull_request' && needs.classify.outputs.scope != 'deferred'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
