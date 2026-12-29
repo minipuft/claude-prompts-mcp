@@ -116,6 +116,9 @@ instead of running the step ungated.
 
 Shell verification uses actual command execution for validation—exit code 0 = PASS, non-zero = FAIL.
 
+The first reply for a step presents its task and gate instructions. Shell and script checks
+wait for that step's answer, including when the previous answer opened the step.
+
 The command runs on the call that answers the step, against the answer it carries. Send
 `user_response` alone and the reply shows the result under `Shell Verification Results` and asks
 for the verdict; send `user_response` and `gate_verdict` in one call and the command runs before
@@ -658,6 +661,11 @@ Gates can be combined with other operators:
 # Multiple gate types
 >>implement :: verify:"npm test" :: code-quality :: "follows DRY principle"
 ```
+
+In an arrow chain, a gate reference such as `:: code-quality` applies to the step it follows.
+Write the reference after each step you want checked, or pass the registered gate in the
+`prompt_engine` `gates` list to check every step. The Claude Code plugin sends the typed command
+with its gates in place.
 
 ## Assertion + Gate Composition
 

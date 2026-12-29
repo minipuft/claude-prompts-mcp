@@ -422,6 +422,7 @@ describe('frozen semantic source rendering', () => {
       structural?: boolean;
       collision?: boolean;
       verificationProvider?: boolean;
+      capturedThisCall?: boolean;
     } = {}
   ) {
     let liveReads = 0;
@@ -511,6 +512,9 @@ describe('frozen semantic source rendering', () => {
       },
     } as unknown as ChainSessionService;
     const context = new PromptRequestContext({ command: '>>source-task' });
+    if (options.capturedThisCall === true) {
+      context.state.session.capturedStep = { nodeId: 'n1', ordinal: 1 };
+    }
     context.parsedCommand = {
       steps: [
         { stepNumber: 1, nodeId: 'n1', promptId: prompt.id, args: {}, convertedPrompt: prompt },
@@ -658,15 +662,18 @@ describe('frozen semantic source rendering', () => {
     expect(result.assembled).toContain('gate_verdict=');
   });
 
-  test('Stage20 derives issued tiers even when verification DTOs are unavailable', async () => {
-    const result = await fixture('self', { verificationProvider: true });
-    expect(result.verificationReads()).toBeGreaterThan(0);
-    expect(result.context.sessionContext?.pendingReview?.gateTiers?.['semantic-source']).toBe(
-      'evaluation'
-    );
-    expect(result.assembled).toContain('PUBLIC QUESTION A');
-    expect(result.liveReads()).toBe(0);
-  });
+  test.each([true, false])(
+    'Stage20 derives issued tiers without live verification DTOs (capture this call: %s)',
+    async (capturedThisCall) => {
+      const result = await fixture('self', { verificationProvider: true, capturedThisCall });
+      expect(result.verificationReads() > 0).toBe(capturedThisCall);
+      expect(result.context.sessionContext?.pendingReview?.gateTiers?.['semantic-source']).toBe(
+        'evaluation'
+      );
+      expect(result.assembled).toContain('PUBLIC QUESTION A');
+      expect(result.liveReads()).toBe(0);
+    }
+  );
 
   test('disabled gates with no issued review do not create an obligation', async () => {
     const result = await fixture('self', { disabled: true, noReview: true });

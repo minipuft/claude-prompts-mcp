@@ -50,6 +50,9 @@ Triggers on every user message. Detects `>>prompt` syntax and suggests the corre
 Annotations preserve whole slash-qualified references and typed case; display resolves through
 the authored catalog ID. Quoted markers and delimiters do not create invocations or chain previews.
 
+The tool directive carries inline gates inside `command`, in the segments where you wrote them.
+To apply a registered gate across all steps, pass it in the tool's `gates` list.
+
 A server built-in (`>>status`, `>>help`, `>>listprompts`, `>>gates`, …) has no catalog row and is
 routed to `prompt_engine` like a known prompt, never reported as unknown; the list lives in
 `lib/builtin_commands.py` and `tests/test_builtin_commands_parity.py` pins it to the server parser.

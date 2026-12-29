@@ -6,8 +6,8 @@
  * `GateLoader`; before the converters became one function the provider dropped `sourceRoot`, and
  * the script resolved against the server's working directory (`server/`), where it does not exist.
  *
- * Live case: a real spawned server over a hermetic workspace. Step A of a chain carries the gate;
- * answering it renders the gate review, and stage 20 runs the check and prints the command it ran.
+ * A spawned server runs the workspace check for a final-step gate and for a gate that applies
+ * across the run. The script logs the answer from stdin on each invocation.
  * MEASURED on `1161853f` before the fix: `sh check.sh`, exit 2, "cannot open check.sh".
  * Twin: the same gate directory loaded through `GateLoader` and run through the same runner
  * in-process — the path that always carried `sourceRoot`.
@@ -17,14 +17,13 @@
 
 import { afterEach, describe, expect, jest, test } from '@jest/globals';
 
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { GateLoader } from '../../src/engine/gates/core/gate-loader.js';
 import { runGateShellVerifications } from '../../src/engine/gates/services/gate-shell-verify-runner.js';
 import { createShellVerifyExecutor } from '../../src/engine/gates/shell/shell-verify-executor.js';
 import { createHermeticRoots } from './helpers/child-env.js';
-import { cageerfAnswer } from './helpers/cageerf-answer.js';
 import {
   getAvailablePort,
   killServer,
@@ -39,7 +38,7 @@ const SCRIPT_MARKER = 'SHIPPED-SCRIPT-RAN';
 const OPT_OUT = { exclude: ['content-structure'], framework_gates: false };
 
 /** Write `<workspace>/resources/gates/<id>/{gate.yaml,check.sh}` and return the gates root. */
-function writeWorkspaceGate(workspace: string): string {
+function writeWorkspaceGate(workspace: string, checkedAnswers?: string): string {
   const gatesRoot = path.join(workspace, 'resources', 'gates');
   const gateDir = path.join(gatesRoot, GATE_ID);
   mkdirSync(gateDir, { recursive: true });
@@ -52,12 +51,23 @@ function writeWorkspaceGate(workspace: string): string {
       'description: runs a script that ships beside gate.yaml',
       'pass_criteria:',
       '  - type: shell_verify',
-      '    shell_command: [sh, check.sh]',
+      `    shell_command: ${JSON.stringify(['sh', 'check.sh', ...(checkedAnswers === undefined ? [] : [checkedAnswers])])}`,
+      ...(checkedAnswers === undefined ? [] : ['    shell_stdin_source: agent_response']),
       '',
     ].join('\n'),
     'utf8'
   );
-  writeFileSync(path.join(gateDir, 'check.sh'), `echo ${SCRIPT_MARKER}\n`, 'utf8');
+  writeFileSync(
+    path.join(gateDir, 'check.sh'),
+    [
+      ...(checkedAnswers === undefined
+        ? []
+        : ['answer=$(cat)', 'printf "%s\\n" "$answer" >> "$1"', 'test -n "$answer" || exit 1']),
+      `echo ${SCRIPT_MARKER}`,
+      '',
+    ].join('\n'),
+    'utf8'
+  );
   return gatesRoot;
 }
 
@@ -68,67 +78,89 @@ describe('a gate-shipped shell_verify script resolves from the gate directory (P
     cleanup = [];
   });
 
-  test('live provider path: the review shows the shipped script ran', async () => {
-    const roots = createHermeticRoots('gate-shipped-script-e2e');
-    const workspace = path.join(roots.root, 'workspace');
-    const script = path.join(writeWorkspaceGate(workspace), GATE_ID, 'check.sh');
+  test.each(['typed on the final step', 'sent in the gates list'] as const)(
+    'live provider path: checks only the answers in scope when %s',
+    async (placement) => {
+      const roots = createHermeticRoots('gate-shipped-script-e2e');
+      const workspace = path.join(roots.root, 'workspace');
+      const checkedAnswers = path.join(roots.root, 'checked-answers.txt');
+      writeFileSync(checkedAnswers, '');
+      const script = path.join(writeWorkspaceGate(workspace, checkedAnswers), GATE_ID, 'check.sh');
 
-    const port = await getAvailablePort();
-    const baseUrl = `http://127.0.0.1:${port}`;
-    const proc = startServerWithHttp(port, {
-      env: {
-        HOME: roots.home,
-        MCP_WORKSPACE: workspace,
-        MCP_RUNTIME_ROOT: roots.runtimeRoot,
-        MCP_SHELL_VERIFY_ALLOWLIST: 'sh *',
-      },
-    });
-    cleanup.push(roots.cleanup, () => killServer(proc));
-    await waitForHealth(baseUrl, { timeout: 45000, interval: 200 });
-
-    const client = new ModernMcpClient(baseUrl, 'gate-shipped-script-e2e');
-    let nextId = 1;
-    const call = async (name: string, args: Record<string, unknown>): Promise<string> => {
-      const outcome = await client.callToolWithNotifications(name, args, nextId++);
-      const result = outcome.result as { content?: Array<{ text?: string }> } | undefined;
-      return (result?.content ?? []).map((part) => part.text ?? '').join('\n');
-    };
-
-    for (const [id, template, extra] of [
-      ['sv_step', 'SV-STEP-BODY', {}],
-      [
-        'sv_chain',
-        'chain',
-        { chain_steps: [{ promptId: 'sv_step', stepName: 'A', inlineGateIds: [GATE_ID] }] },
-      ],
-    ] as const) {
-      await call('resource_manager', {
-        resource_type: 'prompt',
-        action: 'create',
-        id,
-        category: 'general',
-        name: id,
-        description: `e2e ${id}`,
-        user_message_template: template,
-        gate_configuration: OPT_OUT,
-        ...extra,
+      const port = await getAvailablePort();
+      const baseUrl = `http://127.0.0.1:${port}`;
+      const proc = startServerWithHttp(port, {
+        env: {
+          HOME: roots.home,
+          MCP_WORKSPACE: workspace,
+          MCP_RUNTIME_ROOT: roots.runtimeRoot,
+          MCP_SHELL_VERIFY_ALLOWLIST: `sh ${script} ${checkedAnswers}`,
+        },
       });
-    }
+      cleanup.push(roots.cleanup, () => killServer(proc));
+      await waitForHealth(baseUrl, { timeout: 45000, interval: 200 });
 
-    const start = await call('prompt_engine', { command: '>>sv_chain' });
-    const chainId = /chain_id="(chain-[A-Za-z0-9_#-]+)"/.exec(start)?.[1];
-    expect(chainId).toBeDefined();
-    const review = await call('prompt_engine', {
-      chain_id: chainId,
-      user_response: cageerfAnswer('step A output'),
-    });
+      const client = new ModernMcpClient(baseUrl, 'gate-shipped-script-e2e');
+      let nextId = 1;
+      const call = async (name: string, args: Record<string, unknown>): Promise<string> => {
+        const outcome = await client.callToolWithNotifications(name, args, nextId++);
+        const result = outcome.result as { content?: Array<{ text?: string }> } | undefined;
+        return (result?.content ?? []).map((part) => part.text ?? '').join('\n');
+      };
 
-    // Positive control: the check ran at all, so a wrong path below is a resolution failure and
-    // not a review that never happened. A passing check prints its command, not its stdout.
-    expect(review).toContain('## Shell Verification Results');
-    expect(review).toContain(`**Command:** \`sh ${script}\``);
-    expect(review).toContain('### Shipped Script — PASSED');
-  }, 120000);
+      for (const [id, template] of [
+        ['sv_first', 'SV-FIRST-BODY'],
+        ['sv_final', 'SV-FINAL-BODY'],
+      ] as const) {
+        await call('resource_manager', {
+          resource_type: 'prompt',
+          action: 'create',
+          id,
+          category: 'general',
+          name: id,
+          description: `e2e ${id}`,
+          user_message_template: template,
+          gate_configuration: OPT_OUT,
+        });
+      }
+
+      const globalGate = placement === 'sent in the gates list';
+      const command = '>>sv_first --> sv_final';
+      const start = await call(
+        'prompt_engine',
+        globalGate ? { command, gates: [GATE_ID] } : { command: `${command} :: ${GATE_ID}` }
+      );
+      expect(start).toContain('SV-FIRST-BODY');
+      expect(readFileSync(checkedAnswers, 'utf8')).toBe('');
+      expect(start).not.toContain('Shell Verification Results');
+      const chainId = /chain_id="(chain-[A-Za-z0-9_#-]+)"/.exec(start)?.[1];
+      expect(chainId).toBeDefined();
+
+      const first = 'step A output';
+      const next = await call('prompt_engine', {
+        chain_id: chainId,
+        user_response: first,
+        ...(globalGate ? { gate_verdict: { overall: 'PASS', rationale: 'the check passed' } } : {}),
+      });
+      expect(next).toContain('SV-FINAL-BODY');
+      expect(readFileSync(checkedAnswers, 'utf8')).toBe(globalGate ? `${first}\n` : '');
+      expect(next).not.toContain('Shell Verification Results');
+
+      const final = 'step B output';
+      const review = await call('prompt_engine', {
+        chain_id: chainId,
+        user_response: final,
+      });
+
+      expect(readFileSync(checkedAnswers, 'utf8')).toBe(
+        globalGate ? `${first}\n${final}\n` : `${final}\n`
+      );
+      expect(review).toContain('## Shell Verification Results');
+      expect(review).toContain(`**Command:** \`sh ${script} ${checkedAnswers}\``);
+      expect(review).toContain('### Shipped Script — PASSED');
+    },
+    120000
+  );
 
   test('twin: the same gate through GateLoader resolves the same script', async () => {
     const roots = createHermeticRoots('gate-shipped-script-twin');

@@ -68,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A gate typed after an arrow-chain step stays on that step in Claude Code.** The hook forwards the command with the gate in place. Pass a registered gate in `gates` to apply it to every step. Shell and script checks wait for the answer to the step they review.
 - **An exported skill's gate hook no longer carries the exporting machine's path.** A user-scope export whose output directory is configured under `~` writes `$HOME/...` into the `Stop` hook command. Export again to update a skill exported earlier.
 - **A `>>prompt` call suggested by the hook carries its arguments once.** The prompt-suggest hook repeated a command's inline arguments in `options`. On an ad-hoc chain that copy handed the first step the arguments written for the second, and a `:: verify:"..."` criterion was sent to the prompt as an argument. The hook now sends the command alone, and a launch-mode prompt returns its arguments in `inputs`, the one place a call carries argument values outside the command.
 - **A chain step's inline gates run whether or not its prompt binds a script tool.** A step that declared inline gates was planned `clean` when its prompt was a script tool, and the step ran without them; the clean default now applies only to a step that declares no gate, and a step plan carrying both is refused by name.

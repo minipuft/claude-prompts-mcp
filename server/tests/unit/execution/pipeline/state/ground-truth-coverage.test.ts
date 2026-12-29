@@ -166,10 +166,9 @@ function stageFixture(
     () => undefined,
     { shellVerifyExecutor: shell }
   );
-  const context = new PromptRequestContext(
-    { command: '>>draft', ...(options.body !== undefined ? { user_response: options.body } : {}) },
-    logger
-  );
+  const body = options.body ?? 'Actual output';
+  const context = new PromptRequestContext({ command: '>>draft', user_response: body }, logger);
+  if (body !== '') context.state.session.capturedStep = { nodeId: 'n1', ordinal: 1 };
   context.parsedCommand = {
     commandType: 'chain',
     promptId: 'draft',
@@ -656,7 +655,7 @@ describe('ordinary frozen tool evidence caller and legacy response I/O', () => {
   );
 
   test.each(['', 'Payload 😀'])(
-    'legacy ordinary response %j maps only tool I/O and preserves carrier',
+    'legacy ordinary response %j reaches the check only after capture',
     async (body) => {
       const root = await mkdtemp(path.join(tmpdir(), 'stage-response-'));
       try {
@@ -684,16 +683,19 @@ describe('ordinary frozen tool evidence caller and legacy response I/O', () => {
         const executed = jest.spyOn(executor, 'execute');
         const f = stageFixture('tool', false, true, { live: [gate], shell: executor, body });
         await f.stage.execute(f.context);
+        expect(f.context.mcpRequest.user_response).toBe(body);
+        if (body === '') {
+          expect(executed).not.toHaveBeenCalled();
+          expect(f.store.clearReview).not.toHaveBeenCalled();
+          return;
+        }
         expect(executed).toHaveBeenCalledTimes(1);
-        expect(executed.mock.calls[0][0].stdin).toBe(body === '' ? undefined : body);
-        expect(executed.mock.calls[0][0].env?.[key]).toBe(body === '' ? undefined : body);
+        expect(executed.mock.calls[0][0].stdin).toBe(body);
+        expect(executed.mock.calls[0][0].env?.[key]).toBe(body);
         const result = (await executed.mock.results[0].value) as Awaited<
           ReturnType<ShellVerifyExecutor['execute']>
         >;
-        expect(JSON.parse(result.stdout)).toEqual(
-          body === '' ? { stdin: '', hasEnv: false } : { stdin: body, hasEnv: true, body }
-        );
-        expect(f.context.mcpRequest.user_response).toBe(body);
+        expect(JSON.parse(result.stdout)).toEqual({ stdin: body, hasEnv: true, body });
         expect(f.store.clearReview).toHaveBeenCalledTimes(1);
       } finally {
         await rm(root, { recursive: true, force: true });

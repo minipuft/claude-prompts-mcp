@@ -145,7 +145,8 @@ describe('GateReviewStage — recording check evidence on the pending review', (
   });
 
   const createContext = (review: Record<string, unknown>) => {
-    const context = new PromptRequestContext({ command: '>>chain' });
+    const context = new PromptRequestContext({ command: '>>chain', user_response: 'step answer' });
+    context.state.session.capturedStep = { nodeId: 'n1', ordinal: 1 };
     context.parsedCommand = {
       steps: [{ stepNumber: 1, promptId: 'analyze', args: {} }],
     } as any;
@@ -330,8 +331,12 @@ describe('GateReviewStage — renders and clears the review of the node it names
     spies.splice(0).forEach((spy) => spy.mockRestore());
   });
 
-  const contextOnStep2 = () => {
-    const context = new PromptRequestContext({ command: '>>chain' });
+  const contextOnStep2 = (answer?: string) => {
+    const context = new PromptRequestContext({
+      command: '>>chain',
+      ...(answer !== undefined ? { user_response: answer } : {}),
+    });
+    if (answer !== undefined) context.state.session.capturedStep = { nodeId: 'n2', ordinal: 2 };
     context.parsedCommand = {
       steps: [
         { stepNumber: 1, promptId: 'draft', args: {} },
@@ -389,7 +394,7 @@ describe('GateReviewStage — renders and clears the review of the node it names
       }
     );
 
-    const context = contextOnStep2();
+    const context = contextOnStep2('step two answer');
     await stage.execute(context);
 
     // Positive control: the auto-clear path ran.
@@ -421,7 +426,7 @@ describe('GateReviewStage — renders and clears the review of the node it names
       }
     );
 
-    const context = contextOnStep2();
+    const context = contextOnStep2('step two answer');
     await stage.execute(context);
 
     const recorded = store.getReview('s1', 'n2');
@@ -527,8 +532,9 @@ describe('GateReviewStage — review metadata variants', () => {
     getSession: jest.fn().mockReturnValue(run ?? runReviewing(review)),
   });
 
-  const makeContext = (review: Record<string, unknown>, request: Record<string, unknown> = {}) => {
-    const context = new PromptRequestContext({ command: '>>chain', ...request });
+  const makeContext = (review: Record<string, unknown>, answer = 'step answer') => {
+    const context = new PromptRequestContext({ command: '>>chain', user_response: answer });
+    if (answer !== '') context.state.session.capturedStep = { nodeId: 'n1', ordinal: 1 };
     context.parsedCommand = {
       steps: [{ stepNumber: 1, promptId: 'analyze', args: {} }],
     } as any;
@@ -629,6 +635,25 @@ describe('GateReviewStage — review metadata variants', () => {
   });
 
   describe('what the stage records onto the pending review', () => {
+    test('an answer captured for another node leaves the rendered review unchecked', async () => {
+      const review = makeReview(['shell-gate', 'script-gate']);
+      const context = makeContext(review, 'an answer to another step');
+      context.state.session.capturedStep = { nodeId: 'another-node', ordinal: 2 };
+      const store = makeStore(review);
+      const shell = passingShell();
+      const tools = jest.fn(scriptRuntime(true));
+      await makeStage(store, [shellGate, scriptGate], {
+        shellVerifyExecutor: shell,
+        scriptToolRuntime: tools,
+      }).execute(context);
+
+      expect(shell.execute).not.toHaveBeenCalled();
+      expect(tools).not.toHaveBeenCalled();
+      expect(store.clearReview).not.toHaveBeenCalled();
+      expect(context.sessionContext?.pendingReview?.checkResults).toBeUndefined();
+      expect(context.executionResults?.content).toBe('Gate review content');
+    });
+
     test('a reminder-only review records tiers but no checkResults', async () => {
       const review = makeReview(['code-quality']);
       const store = makeStore(review);
@@ -932,7 +957,7 @@ describe('GateReviewStage — review metadata variants', () => {
       expect(store.recordStepDeclaration).not.toHaveBeenCalled();
     });
 
-    test("the call's agent response reaches an opted-in shell gate as stdin; an empty one does not", async () => {
+    test('the captured answer reaches an opted-in shell gate as stdin and an unanswered step runs no check', async () => {
       const stdinGate = {
         ...shellGate,
         pass_criteria: [
@@ -947,21 +972,21 @@ describe('GateReviewStage — review metadata variants', () => {
       const withResponse = failingShell();
       await makeStage(makeStore(review), [stdinGate], {
         shellVerifyExecutor: withResponse,
-      }).execute(makeContext(review, { user_response: 'the agent answer' }));
+      }).execute(makeContext(review, 'the agent answer'));
       const withoutResponse = failingShell();
       await makeStage(makeStore(review), [stdinGate], {
         shellVerifyExecutor: withoutResponse,
-      }).execute(makeContext(review, { user_response: '' }));
+      }).execute(makeContext(review, ''));
 
       expect((withResponse.execute.mock.calls[0] as any[])[0].stdin).toBe('the agent answer');
-      expect((withoutResponse.execute.mock.calls[0] as any[])[0].stdin).toBeUndefined();
+      expect(withoutResponse.execute).not.toHaveBeenCalled();
     });
   });
 
   describe('first rendered step is ledgered', () => {
     const lifecycle = (decision: string | undefined) => {
       const review = makeReview(['shell-gate']);
-      const context = makeContext(review);
+      const context = makeContext(review, '');
       context.state.session.lifecycleDecision = decision;
       context.sessionContext = { ...context.sessionContext!, currentNodeId: 'n1' };
       return { review, context };
@@ -990,17 +1015,19 @@ describe('GateReviewStage — review metadata variants', () => {
       }
     );
 
-    test('the auto-clear path owes the same row', async () => {
+    test('a new run renders its first step even when its check would pass', async () => {
       const { review, context } = lifecycle('create-new');
       const append = jest.fn();
-      await makeStage(makeStore(review), [shellGate], {
-        shellVerifyExecutor: passingShell(),
+      const shell = passingShell();
+      const store = makeStore(review);
+      await makeStage(store, [shellGate], {
+        shellVerifyExecutor: shell,
         executionRecordStore: { append } as any,
       }).execute(context);
 
-      expect(context.executionResults?.metadata?.gateReview).toEqual(
-        expect.objectContaining({ autoCleared: true })
-      );
+      expect(context.executionResults?.content).toContain('Gate review content');
+      expect(shell.execute).not.toHaveBeenCalled();
+      expect(store.clearReview).not.toHaveBeenCalled();
       expect(append).toHaveBeenCalledTimes(1);
     });
 
