@@ -35,6 +35,7 @@ import {
   startServerWithHttp,
   waitForHealth,
 } from './helpers/http-mcp-client.js';
+import { advertisedReminders } from '../helpers/advertised-reminders.js';
 
 const PASS = { overall: 'PASS', rationale: 'ok' };
 const FAIL = { overall: 'FAIL', rationale: 'the step misses its gate' };
@@ -3531,8 +3532,7 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
       .join('\n\n');
 
     /** The gate reminders a step render asks the verdict to attest. */
-    const reminders = (text: string): string | undefined =>
-      /"reminders": \{"satisfied": (\[[^\]]*\])/.exec(text)?.[1];
+    const reminders = (text: string): string[] => advertisedReminders(text);
 
     const blockingUnknown = {
       observations: [
@@ -3556,7 +3556,7 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
       // step's own FAIL review is not the comparison: its CAGEERF phase guard grades the answer
       // first and the review it opens is the structural one.
       const planned = await start({ command: `>>sv_d${ARROW}>>sv_e` });
-      const plannedGates = JSON.parse(reminders(planned.text) ?? '[]') as string[];
+      const plannedGates = advertisedReminders(planned.text);
       expect(plannedGates).toEqual(['content-structure', 'framework-compliance']);
 
       const { run, reply } = await appendTo(remainder({ promptId: 'sv_dpair' }));

@@ -19,7 +19,7 @@ import {
   resolveHandoffEvidenceMode,
 } from '../../delegation/handoff-contract.js';
 import {
-  buildStructuredVerdictTemplate,
+  buildVerdictForm,
   describeReviewForRender,
   semanticReviewResume,
 } from '../decisions/gates/describe-review-for-render.js';
@@ -628,7 +628,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
               chainId: after.chainId,
               attempt: review.attemptCount + 1,
               maxAttempts: review.maxAttempts,
-              verdictTemplate: buildStructuredVerdictTemplate(
+              verdictForm: buildVerdictForm(
                 review.gateIds,
                 review.prompts,
                 new Map(Object.entries(review.gateTiers ?? {})),

@@ -46,6 +46,9 @@ const FORBIDDEN_WORDS = [
 const DIATAXIS_MARKER = /<!--\s*diataxis:\s*(tutorial|how-to|reference|explanation)\s*-->/;
 const ALLOW_COMMENT = /<!--\s*charter-allow:\s*([^>]+?)\s*-->/g;
 const LINK_PATTERN = /\[[^\]]+\]\(([^)]+)\)/g;
+// An <img> or <video> names its file in src="…", which the markdown-link pattern never reads. A
+// local one that is missing renders as a broken frame on GitHub.
+const MEDIA_SRC_PATTERN = /\bsrc="([^"]+)"/g;
 const HEADING_H2 = /^## /;
 
 function escapeRegExp(str) {
@@ -229,10 +232,11 @@ function checkReaderFacingTerminology(lines) {
 function checkInternalLinks(lines, readmeDir) {
   const violations = [];
   for (let i = 0; i < lines.length; i++) {
-    LINK_PATTERN.lastIndex = 0;
-    let m;
-    while ((m = LINK_PATTERN.exec(lines[i])) !== null) {
-      const target = m[1];
+    const targets = [
+      ...lines[i].matchAll(LINK_PATTERN),
+      ...lines[i].matchAll(MEDIA_SRC_PATTERN),
+    ].map((m) => m[1]);
+    for (const target of targets) {
       if (/^(https?:|mailto:|#|tel:)/.test(target)) continue;
       const cleanPath = target.split('#')[0];
       if (!cleanPath) continue;

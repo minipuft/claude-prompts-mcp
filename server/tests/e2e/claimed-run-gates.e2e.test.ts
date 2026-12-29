@@ -47,6 +47,7 @@ import { resolvePinnedSemanticContext } from '../../src/engine/execution/pipelin
 import type { ChildProcess } from 'node:child_process';
 import type { GateReview, GateVerdictSummary } from '../../src/shared/types/chain-execution.js';
 import type { SemanticEvaluationReport } from '../../src/shared/types/gate-evaluation.js';
+import { advertisedReminders } from '../helpers/advertised-reminders.js';
 
 const PASS = { overall: 'PASS', rationale: 'ok' };
 const FAIL = { overall: 'FAIL', rationale: 'the step misses its gate' };
@@ -599,7 +600,7 @@ describe('Streamable HTTP: a claimed run keeps its temporary gates', () => {
     expect(runRow(roots, chainId)?.reviews).toEqual({ a: ['sv-block', 'g140-2'] });
     // The remapped gate is still a reminder the verdict attests (stage 20 derives the tiers from
     // the review's rewritten ids; the store's own tier-map rewrite is pinned in the unit test).
-    expect(failed).toContain('"satisfied": ["sv-block", "g140-2"]');
+    expect(advertisedReminders(failed)).toEqual(['sv-block', 'g140-2']);
 
     // P6.141 (a): the run's inline gate ids read through the same remap.
     expect(await reportedInlineGateIds(second, chainId, sessionId)).toEqual({
