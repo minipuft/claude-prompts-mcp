@@ -77,8 +77,9 @@ export interface PreviousStep {
 }
 
 /**
- * Where a render context publishes the answer of the previous step, and of no other step.
- * `step{N}_result` is one above the step it holds (`TextReferenceStore.buildChainVariables`).
+ * Where a render context publishes the previous step's answer. `step{N}_result` is one above the
+ * step it holds (`TextReferenceStore.buildChainVariables`). On a step asked again after it
+ * answered, `previous_step_result` holds that step's own answer instead, which loses nothing.
  * A place missing here costs a repeated answer, never a lost one.
  */
 function previousAnswerPaths({ stepNumber, outputMapping }: PreviousStep): readonly string[] {
@@ -114,10 +115,13 @@ function markPreviousAnswer(
  * Whether the step's own template put the previous step's answer, `output`, into its rendered
  * text. Rendered a second time with a marker wherever the context publishes that step's answer:
  * it is placed only when putting the answer back over the marker gives the real render exactly.
- * The marker goes by place, not by text, so the same words from an argument, from the author or
- * from an earlier step's answer are not taken for it. Any doubt (a reshaped answer, a `{{ref:}}`
- * or `{{script:}}` template, which is not run twice) reads as not placed, and the worker gets the
- * whole answer in the history section.
+ * The marker goes by place, not by text, so the same words from the author, from an earlier
+ * step's answer or from an argument under a name of its own are not taken for it. One case still
+ * is: an argument that a caller passes under a name the previous answer is also published under
+ * (an `inputMapping` name the server did not apply, or a result key itself) and that holds exactly
+ * the answer's words. The template then prints those words, and the step is not listed again.
+ * Any doubt (a reshaped answer, a `{{ref:}}` or `{{script:}}` template, which is not run twice)
+ * reads as not placed, and the worker gets the whole answer in the history section.
  */
 export function templatePlacedOutput(
   render: TemplateRender,

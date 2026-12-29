@@ -174,6 +174,20 @@ describe('ChainOperatorExecutor delegation rendering (R-1)', () => {
     expect(brief).toContain('#### Step 2: step2');
   });
 
+  test('an inputMapping name for an earlier step with the same answer does not count either', async () => {
+    const brief = await briefAfter(
+      'Choose from: {{first}}',
+      ['approved', 'approved'],
+      {},
+      false,
+      // `step2_result` is step 1's answer and `step3_result` step 2's (`buildChainVariables`).
+      { step2_result: 'approved', step3_result: 'approved' },
+      { inputMapping: { first: 'step2_result' } }
+    );
+    expect(brief).toContain('Choose from: approved');
+    expect(brief).toContain('#### Step 2: step2');
+  });
+
   test('a cut answer is carried whole, though the marker itself survives the cut', async () => {
     const answer = 'long '.repeat(240).trim();
     const brief = await briefAfter('Plan from: {{previous_step_output | truncate(500)}}', answer);
