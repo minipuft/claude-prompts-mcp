@@ -103,7 +103,14 @@ function classifyGitDiff(raw, draft) {
       paths.push(path);
     }
   }
-  const selected = classifyValidationScope(paths);
+  const selected =
+    raw.length > 0 && paths.length === 0
+      ? {
+          scope: "full",
+          reason:
+            "The diff contains an executable, a type change or an unrecognized record.",
+        }
+      : classifyValidationScope(paths);
   return draft && selected.scope === "full"
     ? {
         scope: "deferred",

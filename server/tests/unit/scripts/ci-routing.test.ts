@@ -29,6 +29,11 @@ describe('CI routing', () => {
     expect(classifyGitDiff(docs + record('hooks/task.py', '100755 100755'), false).scope).toBe(
       'hooks'
     );
+    const executable = record('README.md', '100755 100755');
+    expect(classifyGitDiff(executable, false)).toMatchObject({
+      scope: 'full',
+      reason: expect.stringContaining('executable'),
+    });
     for (const raw of [
       '',
       docs + record('src/api.ts', '100644 000000', 'D'),
