@@ -29,6 +29,8 @@
  * Pure: never mutates the review it is given; the caller persists what it returns.
  */
 
+import { missingReviewCheckEvidence } from './ground-truth-coverage.js';
+
 import type {
   GateReview,
   GateReviewHistoryEntry,
@@ -47,6 +49,8 @@ export type ReviewEvent =
       readonly type: 'verdict';
       readonly verdict: ParsedVerdict;
       readonly at: number;
+      /** This verdict relies on stored check results because it brings no answer to grade. */
+      readonly answerless?: boolean;
       /** Neither the call nor the graded node carries an answer (R26). */
       readonly unanswered?: boolean;
     }
@@ -54,7 +58,7 @@ export type ReviewEvent =
   | { readonly type: 'gate_action'; readonly action: GateAction; readonly at: number };
 
 /** Why an event was not applied. Nothing is charged or changed. */
-type ReviewRefusal = 'phase' | 'failing-check';
+export type ReviewRefusal = 'phase' | 'failing-check' | 'missing-check';
 
 /**
  * The review after an event, and what the event did. `review: null` means the review is over and
@@ -125,7 +129,7 @@ export function advanceReview(
 
 function applyVerdict(
   review: GateReview,
-  { verdict, at, unanswered }: Extract<ReviewEvent, { type: 'verdict' }>,
+  { verdict, at, answerless, unanswered }: Extract<ReviewEvent, { type: 'verdict' }>,
   enforcement: EnforcementMode
 ): ReviewAdvance {
   if (verdict.verdict === 'PASS' && (review.checkResults ?? []).some((result) => !result.passed)) {
@@ -133,6 +137,9 @@ function applyVerdict(
   }
   const attempt = review.attemptCount + 1;
   if (verdict.verdict === 'PASS') {
+    if (answerless === true && missingReviewCheckEvidence(review).length > 0) {
+      return refuse(review, 'missing-check');
+    }
     return { outcome: 'passed', review: null, attempt };
   }
   if (enforcement !== 'blocking' && unanswered !== true) {

@@ -17,8 +17,25 @@
  */
 
 import { readSemanticReviewCriteria } from './semantic-review-context.js';
+import { selectToolReviewGateIds } from './structural-review-composition.js';
 
+import type { GateReview } from '#shared/types/chain-execution.js';
 import type { GroundTruthCoverage, GroundTruthCoverageInput } from './gate-enforcement-types.js';
+
+/** The tier declares which evidence a review requires. */
+export function requiredToolReviewGateIds(review: GateReview): string[] {
+  return selectToolReviewGateIds(review).filter((gateId) => review.gateTiers?.[gateId] === 'check');
+}
+
+/** Results may still describe the previous answer while a renewed attempt waits for capture. */
+export function missingReviewCheckEvidence(review: GateReview): string[] {
+  const required = requiredToolReviewGateIds(review);
+  if (review.semanticContext !== undefined && review.semanticContext.target === undefined) {
+    return required;
+  }
+  const results = review.checkResults ?? [];
+  return required.filter((gateId) => !results.some((result) => result.gateId === gateId));
+}
 
 /**
  * Decide whether ground-truth verification alone clears a pending review.

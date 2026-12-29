@@ -1,5 +1,6 @@
 // @lifecycle canonical - Grades a gate review's check-tier gates against one output.
 import { physicalReviewDefinitionIndex } from '../../execution/pipeline/decisions/gates/frozen-review-definitions.js';
+import { requiredToolReviewGateIds } from '../../execution/pipeline/decisions/gates/ground-truth-coverage.js';
 import { selectToolReviewGateIds } from '../../execution/pipeline/decisions/gates/structural-review-composition.js';
 
 import type {
@@ -29,6 +30,25 @@ export interface GradeReviewOptions {
    * the adjudication that follows refuses it by name instead of a grader throwing first.
    */
   readonly onInconsistentAuthority: 'throw' | 'skip';
+}
+
+/** A new reply must belong to the review. An explicit recheck can use its bound answer. */
+export function resolveReviewCheckAnswer(
+  review: GateReview,
+  captured: { readonly nodeId: string; readonly content: string | undefined } | undefined,
+  recheck: boolean
+): string | undefined {
+  if (captured?.nodeId === review.nodeId) {
+    return review.semanticContext?.target?.content ?? captured.content;
+  }
+  if (
+    recheck &&
+    review.phase === 'awaiting-verdict' &&
+    requiredToolReviewGateIds(review).length > 0
+  ) {
+    return review.semanticContext?.target?.content;
+  }
+  return undefined;
 }
 
 /**

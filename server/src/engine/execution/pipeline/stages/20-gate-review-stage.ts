@@ -6,6 +6,7 @@ import {
   composeJudgeReviewPrompt,
 } from '../../../gates/core/review-utils.js';
 import { runGateReviewEvidence } from '../../../gates/services/gate-review-evidence.js';
+import { resolveReviewCheckAnswer } from '../../../gates/services/gate-review-grading.js';
 import { recordedStep } from '../../capture/step-capture-service.js';
 import { planNodeDrivenRender } from '../../operators/node-step-projection.js';
 import { describeFrozenJudgeReview } from '../decisions/gates/describe-review-for-render.js';
@@ -42,15 +43,6 @@ import type { ChainOperatorExecutor } from '../../operators/chain-operator-execu
 import type { ChainStepRenderResult } from '../../operators/types.js';
 
 type GatesConfigProvider = () => GatesConfig | undefined;
-
-/** A call can capture one node's answer and render a review for the next node. */
-function capturedReviewAnswer(
-  context: PromptRequestContext,
-  review: GateReview
-): string | undefined {
-  if (context.state.session.capturedStep?.nodeId !== review.nodeId) return undefined;
-  return review.semanticContext?.target?.content ?? context.mcpRequest.user_response?.trim();
-}
 
 /** Optional collaborators for {@link GateReviewStage}. */
 export interface GateReviewCollaborators {
@@ -92,8 +84,8 @@ function verifiedByLabel(ranShell: boolean, ranScriptTool: boolean): string {
  *
  * Renders synthetic gate review steps when a session has a pending review.
  * When gates declare ground-truth criteria — `shell_verify` (exit codes) or `script_tool`
- * (a registered tool returning a structured verdict) — runs them when this call captures
- * the reviewed step's answer and enriches the review feedback with the results.
+ * (a registered tool returning a structured verdict) — checks the reviewed step's captured
+ * answer and enriches the review feedback with the results.
  *
  * The verdict processor runs the same checks when a verdict arrives with its answer.
  */
@@ -274,13 +266,21 @@ export class GateReviewStage extends BasePipelineStage {
     return typeof rendered === 'string' && rendered.trim().length > 0 ? rendered : '';
   }
 
-  private async verifyCapturedAnswer(
+  private async verifyReviewAnswer(
     context: PromptRequestContext,
     review: GateReview,
     provider: GateDefinitionProvider,
     definitions: ReturnType<typeof physicalReviewDefinitionIndex>
   ): Promise<GateReviewEvidence> {
-    const answer = capturedReviewAnswer(context, review);
+    const captured = context.state.session.capturedStep;
+    const response = context.mcpRequest.user_response?.trim();
+    const answer = resolveReviewCheckAnswer(
+      review,
+      captured === undefined ? undefined : { nodeId: captured.nodeId, content: response },
+      response === undefined &&
+        context.getGateVerdict() === undefined &&
+        context.mcpRequest.gate_action === undefined
+    );
     if (answer === undefined) {
       return { shellResults: [], scriptResults: [], section: '', checkResults: [] };
     }
@@ -346,7 +346,7 @@ export class GateReviewStage extends BasePipelineStage {
       let shellSection = '';
       const gateDefinitionProvider = this.gateDefinitionProvider;
       if (gateDefinitionProvider && pendingReview.gateIds.length > 0) {
-        const evidence = await this.verifyCapturedAnswer(
+        const evidence = await this.verifyReviewAnswer(
           context,
           pendingReview,
           gateDefinitionProvider,

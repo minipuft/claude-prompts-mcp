@@ -3,6 +3,7 @@
 import { projectBypassSummaries } from '../../gates/services/gate-verdict-summary.js';
 import { handoffNodeToken, resolveHandoffEvidenceReason } from '../delegation/handoff-contract.js';
 import { planNodeDrivenRender } from '../operators/node-step-projection.js';
+import { requiredToolReviewGateIds } from '../pipeline/decisions/gates/ground-truth-coverage.js';
 import { readSemanticReviewCriteria } from '../pipeline/decisions/gates/semantic-review-context.js';
 import { buildPipelineHookContext } from '../pipeline/hook-context.js';
 
@@ -170,12 +171,11 @@ export class StepCaptureService {
     }
 
     const existingState = this.chainSessionStore.getStepState(sessionId, target.nodeId);
-    const issued = this.chainSessionStore.getReview(sessionId, target.nodeId)?.semanticContext;
-    const renewedCapture =
-      captureResponse !== undefined &&
-      issued?.nodeId === target.nodeId &&
-      issued.target === undefined;
-    if (existingState?.state === 'completed' && !existingState.isPlaceholder && !renewedCapture) {
+    if (
+      existingState?.state === 'completed' &&
+      !existingState.isPlaceholder &&
+      !this.canReplaceCompletedResponse(context, sessionId, target.nodeId, captureResponse)
+    ) {
       return undefined;
     }
 
@@ -222,6 +222,34 @@ export class StepCaptureService {
       }
       throw error;
     }
+  }
+
+  private canReplaceCompletedResponse(
+    context: PromptRequestContext,
+    sessionId: string,
+    nodeId: string,
+    response: string | undefined
+  ): boolean {
+    if (response === undefined) return false;
+    const review = this.chainSessionStore.getReview(sessionId, nodeId);
+    const issued = review?.semanticContext;
+    return (
+      (issued?.nodeId === nodeId && issued.target === undefined) ||
+      this.acceptsCheckRetry(context, review)
+    );
+  }
+
+  /** A held check can take a replacement answer without a model verdict or a semantic renewal. */
+  private acceptsCheckRetry(
+    context: PromptRequestContext,
+    review: GateReview | undefined
+  ): boolean {
+    return (
+      review?.kind === 'gate' &&
+      review.phase === 'awaiting-verdict' &&
+      context.getGateVerdict() === undefined &&
+      requiredToolReviewGateIds(review).length > 0
+    );
   }
 
   /**
@@ -328,7 +356,14 @@ export class StepCaptureService {
     responseContent: string,
     outputMapping?: Record<string, string>
   ): Promise<void> {
-    const review = this.reviewForCapture(context, sessionId, target.nodeId, responseContent);
+    let review = this.reviewForCapture(context, sessionId, target.nodeId, responseContent);
+    if (review?.checkResults !== undefined && this.acceptsCheckRetry(context, review)) {
+      // Invalidate evidence before writing a replacement, even if inline verification stops
+      // the request before the review's checks can run again.
+      const { checkResults: _priorResults, ...pending } = review;
+      await this.chainSessionStore.setReview(sessionId, pending);
+      review = pending;
+    }
     this.logger.debug(
       `Capturing real response for step ${target.ordinal} (${target.nodeId}) in chain ${chainId}: ${responseContent.substring(0, 50)}...`
     );

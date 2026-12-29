@@ -860,7 +860,7 @@ export class GateVerdictProcessor {
 
     const adjudicated = this.adjudicateReviewEvent(
       review,
-      this.markUnanswered(entry, review.nodeId, session)
+      this.withAnswerState(entry, review.nodeId, session)
     );
     if (adjudicated.kind === 'refused') return adjudicated;
     const { event } = adjudicated;
@@ -1032,13 +1032,11 @@ export class GateVerdictProcessor {
     return { ...advance, review: authority.renewReviewAttempt(advance.review) };
   }
 
-  /** The entry's event, flagged `unanswered` when neither the call nor the node holds an answer. */
-  private markUnanswered(entry: ReviewEntry, nodeId: string, session: ChainSession): ReviewEvent {
+  /** A verdict without an answer depends on the reviewed node's stored capture and evidence. */
+  private withAnswerState(entry: ReviewEntry, nodeId: string, session: ChainSession): ReviewEvent {
     const { event } = entry;
-    return event.type === 'verdict' &&
-      entry.answerless === true &&
-      !this.holdsAnswer(nodeId, session)
-      ? { ...event, unanswered: true }
+    return event.type === 'verdict' && entry.answerless === true
+      ? { ...event, answerless: true, unanswered: !this.holdsAnswer(nodeId, session) }
       : event;
   }
 

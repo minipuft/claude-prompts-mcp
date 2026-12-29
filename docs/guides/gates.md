@@ -593,12 +593,18 @@ runs return a non-applied refusal. Start a fresh run with the chain command or `
 ## Verdicts and reminders
 
 The review template includes recorded check results. A gate's tier alone does not prove that
-a check ran. The server refuses a `PASS` that contradicts a recorded failure and names the gate.
+a check ran. The server refuses a verdict-only `PASS` when a required tool check has no recorded
+result or recorded a failure. It names the gate that needs attention.
 
 ```
 Gate verdict refused: <gate-id[, gate-id...]> recorded a failing check (<summary[; summary...]>).
 Fix the cause and resubmit; the check re-runs on the next review.
 ```
+
+For a tool check held in a chain review, send a corrected `user_response` to check the replacement
+answer. If the answer is still correct and the check depended on something outside it, resume
+with `chain_id` alone to rerun the check on the captured answer. A mixed review with a bound
+semantic report also requires a fresh review attempt before replacing that report's answer.
 
 Use `per_gate` for indexed checks and [semantic reports](../reference/mcp-tools.md#bound-semantic-report-acceptance).
 Attest reminders once for the whole review through `reminders`. For a reminder-only review
