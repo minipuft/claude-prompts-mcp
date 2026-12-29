@@ -64,6 +64,20 @@ describe('a sentence typed after ::', () => {
     );
   }, 60000);
 
+  test('a sentence typed with a name, or over two lines, is still shown whole', async () => {
+    const next = ` --> >>review target:'src/b.js'`;
+    const named = await call({
+      command: `>>review target:'src/a.js' :: security:"no secrets in logs"${next}`,
+    });
+    expect(named).toContain('- `security`: no secrets in logs');
+
+    const twoLines = await call({
+      command: `>>review target:'src/a.js' :: "names the file\nand the line it changed"${next}`,
+    });
+    const [typed] = advertisedReminders(twoLines);
+    expect(twoLines).toContain(`- \`${typed}\`: names the file and the line it changed`);
+  }, 60000);
+
   test('the form sent back untouched does not pass the step; a filled-in one does', async () => {
     const { text, chainId } = await start();
     const form = JSON.parse(/gate_verdict=(\{\n[\s\S]*?\n\})/.exec(text)?.[1] ?? 'null');

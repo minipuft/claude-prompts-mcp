@@ -458,9 +458,9 @@ export const OVERALL_VERDICT_GUIDE =
   'improvement. Rationales are single-line.';
 
 /**
- * Pairs each reminder id with what it asks. A typed sentence registers under a generated
- * `temp_…` id, which says nothing on its own, so its label is the sentence; every other gate has
- * a name.
+ * Pairs each reminder id with what it asks. A typed sentence has no name of its own: it registers
+ * under a generated `temp_…` id, or under the id the caller typed before it, which is its name
+ * again. Neither says what it asks, so its label is the sentence; every other gate has a name.
  */
 function renderReminderGuide(
   reminderIds: readonly string[],
@@ -469,7 +469,9 @@ function renderReminderGuide(
   if (reminderIds.length === 0) return '';
   const lines = reminderIds.map((id) => {
     const prompt = prompts.get(id);
-    const label = id.startsWith('temp_') ? prompt?.criteriaSummary : prompt?.gateName;
+    const name = prompt?.gateName;
+    const unnamed = id.startsWith('temp_') || name === undefined || name === '' || name === id;
+    const label = unnamed ? prompt?.criteriaSummary : name;
     return label === undefined || label === '' || label === id
       ? `- \`${id}\``
       : `- \`${id}\`: ${label}`;
