@@ -12,3 +12,16 @@ export function formatCriteriaAsGuidance(criteria: readonly string[]): string {
 
   return criteria.map((item, index) => `${index + 1}. ${item}`).join('\n');
 }
+
+const NUMBERED_CRITERION = /^\d+\. /;
+
+/**
+ * The criteria {@link formatCriteriaAsGuidance} numbered, on one line and without the numbers.
+ * Undefined for any other guidance, whose lines are prose rather than one criterion each.
+ */
+export function summarizeCriteriaGuidance(guidance: string): string | undefined {
+  const lines = guidance.trim().split('\n');
+  return lines.every((line) => NUMBERED_CRITERION.test(line))
+    ? lines.map((line) => line.replace(NUMBERED_CRITERION, '')).join('; ')
+    : undefined;
+}

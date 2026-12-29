@@ -306,14 +306,21 @@ export function semanticReviewResume(
   if (action === undefined) return undefined;
   if (protocol.exhausted === true) return action;
   if (protocol.submission === 'unavailable') return action;
+  const form = buildVerdictForm(
+    review.gateIds,
+    review.prompts,
+    new Map(Object.entries(review.gateTiers ?? {})),
+    new Map((review.checkResults ?? []).map((result) => [result.gateId, result])),
+    protocol
+  );
   const args =
     protocol.submission === 'capture-first'
       ? `user_response="${route?.captureResponse ?? '<complete node output>'}"`
       : [
-          `gate_verdict=${buildStructuredVerdictTemplate(review.gateIds, review.prompts, new Map(Object.entries(review.gateTiers ?? {})), new Map((review.checkResults ?? []).map((result) => [result.gateId, result])), protocol)}`,
+          `gate_verdict=${form.template}`,
           ...(route === undefined ? [] : [`user_response="${route.verdictResponse}"`]),
         ].join('\n');
-  return `${renderFrozenReviewInstructions(protocol, action)}\n\nResume:\n\n\`\`\`\nchain_id=${JSON.stringify(chainId)}\n${args}\n\`\`\``;
+  return `${renderFrozenReviewInstructions(protocol, action)}\n\nResume:\n\n\`\`\`\nchain_id=${JSON.stringify(chainId)}\n${args}\n\`\`\`${afterForm(form)}`;
 }
 
 /**
@@ -335,22 +342,30 @@ const MAX_GATE_VERDICT_ENTRIES = 10;
  * with five fallback regexes. Advertising the fragile form first would keep
  * steering clients into the path that can fail.
  *
- * Rendered as JSON rather than prose so it can be copied into the call
- * directly. Rationale placeholders are single-line, which is what the
- * schema requires.
+ * Laid out as the call's own object. Rationale placeholders are single-line,
+ * which is what the schema requires.
+ *
+ * The judgment is left open: `overall`, an unrecorded check's `passed` and `satisfied` carry
+ * no answer, so the form sent back untouched is refused by the schema. A form that arrived
+ * reading PASS, every reminder already satisfied, was accepted as sent (measured 2026-12-29).
  *
  * A module function, not a method: a detached node's review renders the same template from
  * `StepResponseCaptureStage`, which holds no assembler.
  */
-export function buildStructuredVerdictTemplate(
+export function buildVerdictForm(
   gateIds: readonly string[],
   prompts: readonly GateReviewPrompt[],
   tiers: ReadonlyMap<string, GateTier>,
   checkResults: ReadonlyMap<string, GateCheckResult>,
   protocol?: FrozenReviewProjection
-): string {
-  if (protocol?.exhausted === true) return '';
-  if (protocol?.submission === 'capture-first' || protocol?.submission === 'unavailable') return '';
+): VerdictForm {
+  if (
+    protocol?.exhausted === true ||
+    protocol?.submission === 'capture-first' ||
+    protocol?.submission === 'unavailable'
+  ) {
+    return { template: '', reminderGuide: '' };
+  }
   const promptMap = buildPromptLookup(prompts);
 
   const entries: string[] = [];
@@ -388,7 +403,7 @@ export function buildStructuredVerdictTemplate(
     const recorded = checkResults.get(gateId);
     const slot = recorded !== undefined ? `<recorded: ${recorded.summary}>` : '<why>';
     const rationale = `${label}${suffix}: ${slot}`.replace(/"/g, '\\"');
-    const passed = recorded?.passed ?? true;
+    const passed = recorded?.passed ?? 'true|false';
     if (semantic?.binding !== undefined) {
       entries.push(
         '    ' +
@@ -413,17 +428,59 @@ export function buildStructuredVerdictTemplate(
   });
 
   const perGate = entries.length > 0 ? `,\n  "per_gate": [\n${entries.join(',\n')}\n  ]` : '';
-  // One field for every reminder, never one entry each. Pre-listed under
-  // `satisfied` because that is the common answer; an id that did not apply moves to
-  // `not_applicable` WITH a reason, which the schema requires.
+  // One field for every reminder, never one entry each. The ids are listed beside the form, with
+  // what each one asks, rather than inside `satisfied`: that list is the reviewer's to fill.
   const reminders =
-    reminderIds.length > 0
-      ? `,\n  "reminders": {"satisfied": [${reminderIds
-          .map((id) => `"${id.replace(/"/g, '\\"')}"`)
-          .join(', ')}], "not_applicable": []}`
-      : '';
-  const overall = protocol?.submission === 'report' ? 'FAIL' : 'PASS';
-  return `{\n  "overall": "${overall}",\n  "rationale": "<overall assessment>"${perGate}${reminders}\n}`;
+    reminderIds.length > 0 ? `,\n  "reminders": {"satisfied": [], "not_applicable": []}` : '';
+  // A semantic report starts at FAIL and `insufficient_evidence`: its default refuses, not passes.
+  const overall = protocol?.submission === 'report' ? 'FAIL' : 'PASS|FAIL';
+  return {
+    template: `{\n  "overall": "${overall}",\n  "rationale": "<overall assessment>"${perGate}${reminders}\n}`,
+    reminderGuide: renderReminderGuide(reminderIds, promptMap),
+  };
+}
+
+/** The reminder guide as its own paragraph below the form, or nothing. */
+export function afterForm(form: VerdictForm): string {
+  return form.reminderGuide === '' ? '' : `\n\n${form.reminderGuide}`;
+}
+
+/** The verdict object to fill in, and the text that goes with it wherever it is shown. */
+export interface VerdictForm {
+  readonly template: string;
+  /** What each reminder id asks and how to answer it; empty when the review has no reminder. */
+  readonly reminderGuide: string;
+}
+
+/** How to answer `overall`, for a reply that ends on the form. */
+export const OVERALL_VERDICT_GUIDE =
+  'PASS only if every gate is met. Otherwise set `"overall": "FAIL"` and say what needs ' +
+  'improvement. Rationales are single-line.';
+
+/**
+ * Pairs each reminder id with what it asks. A typed sentence registers under a generated
+ * `temp_…` id, which says nothing on its own, so its label is the sentence; every other gate has
+ * a name.
+ */
+function renderReminderGuide(
+  reminderIds: readonly string[],
+  prompts: ReadonlyMap<string, GateReviewPrompt>
+): string {
+  if (reminderIds.length === 0) return '';
+  const lines = reminderIds.map((id) => {
+    const prompt = prompts.get(id);
+    const label = id.startsWith('temp_') ? prompt?.criteriaSummary : prompt?.gateName;
+    return label === undefined || label === '' || label === id
+      ? `- \`${id}\``
+      : `- \`${id}\`: ${label}`;
+  });
+  return [
+    'Nothing but your own reading checks these reminders. Add an id to `satisfied` only if the ' +
+      'output meets it, or to `not_applicable` as `{"id", "reason"}`. If the output misses one, ' +
+      'the verdict is FAIL: leave its id out and name it in the rationale.',
+    '',
+    ...lines,
+  ].join('\n');
 }
 
 /**

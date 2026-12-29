@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A gate review asks for a verdict instead of handing over a filled-in PASS.** The form in a review reply used to arrive reading `"overall": "PASS"` with every reminder already listed as satisfied, and sending it back untouched passed the step. It now reads `"PASS|FAIL"` with nothing listed, shows each reminder's id beside what it asks (for a sentence typed after `::`, the sentence), and is refused if sent back unfilled. A typed sentence is still a reminder the model judges for itself; the README and the gates guide now say so.
 - **The `strategic_implement` planner owns its outcome, edits included.** It delegates a row only for a named reason, makes a mechanical change directly, and points at `/claude-code` for spawn caps and dispatch surfaces.
 - **Full CI waits for review on code drafts.** Mark a draft ready to run its deferred checks. After merging, `main` can reuse a recent successful PR run when the checked tree, base and required jobs match. Direct pushes and missing evidence still get validation.
 

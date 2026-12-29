@@ -188,7 +188,7 @@ Four primitives you author, version, and compose. The bundled set ships 53 promp
 | Primitive       | Symbol | What it is                                                                                                                                                                                                               | Example                                      |
 | --------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- |
 | Prompt template | `>>`   | Versioned YAML with named arguments; hot-reload on save                                                                                                                                                                  | `>>review target:'src/auth/'`                |
-| Gate            | `::`   | Validation criterion the AI checks its own output against; blocking or advisory; can shell-verify                                                                                                                        | `:: 'cite sources'` · `:: verify:"npm test"` |
+| Gate            | `::`   | A quoted sentence is a reminder the AI judges its own answer by; `verify:` runs a command and reads its exit code                                                                                                        | `:: 'cite sources'` · `:: verify:"npm test"` |
 | Framework       | `^`    | Reasoning framework that shapes how the AI works through the problem; plug in your own or use built-ins like `^ReACT`, `^5W1H`, or the project's own `^CAGEERF` scaffold ([Frameworks Guide](docs/guides/frameworks.md)) | `^ReACT` · `^your_framework`                 |
 | Style           | `#`    | Output formatting and tone                                                                                                                                                                                               | `#analytical` · `#procedural`                |
 
@@ -230,7 +230,7 @@ Read top-to-bottom:
 
 - `>>review target:'src/auth/'` runs the `review` prompt against your auth folder.
 - `^ReACT` overlays the ReACT reasoning framework on this step.
-- `:: 'cite sources'` adds a gate the AI must satisfy (cite sources, or retry).
+- `:: 'cite sources'` adds a reminder. The AI judges its own answer against it, and nothing else checks; if it answers FAIL, the step waits for another try. To hold a step on more than the AI's word, use `verify:` or a gate that [runs a check or asks for evidence](docs/guides/gates.md#criterion-types).
 - `--> security_scan :: verify:"npm test"` chains to step 2, which must pass `npm test` before producing output.
 - `==> implementation` hands the final step off to a client-native agent (a subagent in Claude Code).
 

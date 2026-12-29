@@ -10,6 +10,7 @@ import { TemporaryGateRegistrar } from '../../../../src/engine/gates/services/te
 
 import type { RunStepView } from '../../../../src/engine/gates/services/run-step-view.js';
 import type { PendingGateReview } from '../../../../src/shared/types/chain-execution.js';
+import { advertisedReminders } from '../../../helpers/advertised-reminders.js';
 
 /**
  * P4-F3: a gate bound to ONE node entered EVERY step's review, because the review feed read the
@@ -524,7 +525,7 @@ describe('gate review scoping (P4-F3)', () => {
       expect(rendered).toContain('"index": 1');
       expect(rendered).not.toContain('"index": 2');
       expect(rendered).toContain('"passed": false');
-      expect(rendered).toContain('"reminders": {"satisfied": ["prose-hygiene"]');
+      expect(advertisedReminders(rendered)).toEqual(['prose-hygiene']);
     });
 
     test('an empty scope cannot suppress an actual pending review', () => {

@@ -35,6 +35,7 @@ import {
   startServerWithHttp,
   waitForHealth,
 } from './helpers/http-mcp-client.js';
+import { advertisedReminders } from '../helpers/advertised-reminders.js';
 
 const SERVER_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DIST_ENTRY = path.join(SERVER_ROOT, 'dist', 'index.js');
@@ -677,7 +678,7 @@ describe('Streamable HTTP: a gates-only call joins its step open review (P6.279,
       tool('prompt_engine', { chain_id: chainId, user_response: answer, gate_verdict: FAIL });
 
     const first = await fail('B again');
-    expect(first.text).toContain('"satisfied": ["gj-block", "j279g"]');
+    expect(advertisedReminders(first.text)).toEqual(['gj-block', 'j279g']);
     expect(first.text).toContain('(attempt 2/2)');
     expect(twins.run(chainId).reviews['b']).toEqual({
       gateIds: ['gj-block', 'j279g'],

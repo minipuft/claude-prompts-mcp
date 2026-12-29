@@ -28,6 +28,7 @@ import {
   waitForHealth,
   type StreamNotification,
 } from './helpers/http-mcp-client.js';
+import { advertisedReminders } from '../helpers/advertised-reminders.js';
 
 const GATE = 'dr-block';
 const STEP_C_MARKER = 'DR-STEP-C-BODY';
@@ -173,7 +174,7 @@ describe('Streamable HTTP: a detached step is reviewed at its late report (row 4
     expect(report.isError).toBe(false);
     expect(report.methods).toContain(STEP_COMPLETE); // positive control: the stream is read
     expect(report.text).toContain(`Gate Review Required — detached node ${token} (step 2)`);
-    expect(report.text).toContain(`"satisfied": ["${GATE}"]`);
+    expect(advertisedReminders(report.text)).toEqual([GATE]);
 
     // C answered (with the verdict on C's own review) while A's review is open: the run walks
     // past its end and is held, not complete.
