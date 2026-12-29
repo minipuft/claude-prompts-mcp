@@ -46,6 +46,22 @@ describe('validate-readme reader-facing terminology', () => {
   });
 });
 
+describe('validate-readme local media', () => {
+  test('rejects an image whose local file is missing, naming it', () => {
+    const errors = validateFixture(`${BASE_README}\n<img src="assets/gone.gif" alt="a demo" />\n`);
+
+    expect(errors).toContain('internal link "assets/gone.gif"');
+  });
+
+  test('accepts a hosted video, which it cannot look up', () => {
+    const errors = validateFixture(
+      `${BASE_README}\n<video src="https://example.com/film.mp4" controls></video>\n`
+    );
+
+    expect(errors).not.toContain('internal link');
+  });
+});
+
 describe('validate-readme prompt operands', () => {
   // Resolution runs against the repo's real shipped prompt set, so the ids below are ones that
   // shipped before the operand check existed; `ghost_*` ids ship nowhere.
