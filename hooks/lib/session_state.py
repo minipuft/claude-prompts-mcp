@@ -24,7 +24,7 @@ UNKNOWN_INTERRUPT_GATE_ID = "__unknown_interrupt__"
 UNKNOWN_INTERRUPT_LABEL = "blocking unknown interrupt"
 
 GATE_VERDICT_GUIDANCE = (
-    'gate_verdict={"overall":"PASS","rationale":"<reason>"}. Use FAIL for unmet criteria. '
+    'gate_verdict={"overall":"PASS|FAIL","rationale":"<reason>"}. Use FAIL for unmet criteria. '
     "Follow the returned server template for per_gate, reminders and semantic evaluation."
 )
 

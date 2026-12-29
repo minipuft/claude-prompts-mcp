@@ -93,7 +93,7 @@ function isStructuredVerdict(value: unknown): value is GateVerdictSubmission {
 /** The shape a refused `gate_verdict` is told to resend. */
 const GATE_VERDICT_RESEND_SHAPE =
   'Resend it as {"overall": "PASS"|"FAIL", "rationale": "<one line>", ' +
-  '"per_gate": [{"index": 1, "passed": true, "rationale": "<one line>"}]}: per_gate grades ' +
+  '"per_gate": [{"index": 1, "passed": true|false, "rationale": "<one line>"}]}: per_gate grades ' +
   'each check-tier gate by its 1-based index (a semantic gate adds its "evaluation" report), ' +
   'and "reminders": {"satisfied": [...], "not_applicable": [...]} attests reminder gates. ' +
   'The review reply carries a template with its indexes filled in.';

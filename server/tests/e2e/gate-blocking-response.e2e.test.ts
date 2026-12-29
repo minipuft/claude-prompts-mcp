@@ -280,7 +280,7 @@ describe.each([
     // caused this block, and 5 is the gate's own `retry_config`, not the built-in default of 2.
     // Both halves of the number distinguish this from a counter reading a wrong source.
     expect(blocked.text).toContain('**Attempt 2/5** — 3 attempts remain after this one.');
-    expect(blocked.text).toContain('"overall": "PASS"');
+    expect(blocked.text).toContain('gate_verdict={\n  "overall": "PASS|FAIL"');
     expect(blocked.text).not.toContain('GATE_REVIEW');
   }, 120000);
 
