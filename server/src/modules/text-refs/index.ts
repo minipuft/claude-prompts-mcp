@@ -151,6 +151,14 @@ export class TextReferenceStore {
     variables['chain_id'] = chainId;
     variables['step_results'] = stepResults;
 
+    // Which positions hold the server's placeholder instead of an answer. Omitted while none do.
+    const placeholders = Object.values(this.chainStepResults[sessionId] ?? {})
+      .filter((stored) => stored.metadata?.['isPlaceholder'] === true)
+      .map((stored) => stored.ordinal);
+    if (placeholders.length > 0) {
+      variables['placeholder_step_numbers'] = placeholders;
+    }
+
     // Named outputs land in their own namespace object, never spread flat.
     const namedOutputs = this.namedOutputs[sessionId];
     if (namedOutputs && Object.keys(namedOutputs).length > 0) {

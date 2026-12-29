@@ -6,6 +6,7 @@ import {
   templatePlacedOutput,
   withoutHandoffEnvelope,
 } from '../delegation/brief.js';
+import { handoffNodeToken } from '../delegation/handoff-contract.js';
 import { withResponseStyle } from '../formatting/response-style.js';
 import {
   describeReviewForRender,
@@ -30,7 +31,7 @@ import type {
   NormalStepInput,
 } from './types.js';
 import type { DeclaredSection } from '../../frameworks/declared-sections.js';
-import type { BriefHistoryEntry } from '../delegation/brief.js';
+import type { BriefHistoryEntry, TemplateRender } from '../delegation/brief.js';
 import type { ReviewRenderFacts } from '../pipeline/decisions/gates/describe-review-for-render.js';
 import type { InjectionState } from '../pipeline/decisions/injection/types.js';
 import type { VisibilityDecision } from '../pipeline/decisions/visibility/index.js';
@@ -236,8 +237,7 @@ export class ChainOperatorExecutor {
               currentStepIndex: targetIndex,
               chainContext,
               withheld: reviewWithheld,
-              renderedTemplate: reviewedTask.renderedTemplate,
-              templateSource: convertedPrompt?.userMessageTemplate ?? '',
+              render: reviewedTask.render,
             }),
             manifest: reviewVisibility.manifest,
             workerLines: [frameworkGuidance, ...systemMessageLines, reviewPrompt].filter(
@@ -313,17 +313,17 @@ export class ChainOperatorExecutor {
     reviewWithheld: ReadonlySet<VisibilityItem>;
     isRetry: boolean;
     reviewExhausted: boolean;
-  }): Promise<{ content: string; renderedTemplate: string }> {
+  }): Promise<{ content: string; render?: TemplateRender }> {
     // An exhausted review offers only gate actions; its omitted criteria cannot be reviewed.
-    if (isRetry && reviewExhausted) return { content: '', renderedTemplate: '' };
+    if (isRetry && reviewExhausted) return { content: '' };
     if (isRetry) {
       const content =
         '## Review Context\n\nReview the original task and your output above against the gate criteria.\n\n---\n';
-      return { content, renderedTemplate: '' };
+      return { content };
     }
     // The catalog may have moved after execution; a review still renders without a task quote.
     if (targetStep === undefined || convertedPrompt === undefined) {
-      return { content: '', renderedTemplate: '' };
+      return { content: '' };
     }
     const ownArgs =
       (chainContext['currentStepArgs'] as Record<string, unknown> | undefined) ?? targetStep.args;
@@ -350,7 +350,12 @@ export class ChainOperatorExecutor {
       '---',
       '',
     ].join('\n');
-    return { content, renderedTemplate };
+    const render = {
+      source: convertedPrompt.userMessageTemplate,
+      context: templateContext,
+      rendered: renderedTemplate,
+    };
+    return { content, render };
   }
 
   /** Render only guidance the review can act on, using the existing gate renderer/fallback. */
@@ -594,8 +599,12 @@ export class ChainOperatorExecutor {
           currentStepIndex,
           chainContext,
           withheld,
-          renderedTemplate,
-          templateSource: convertedPrompt.userMessageTemplate,
+          render: {
+            source: convertedPrompt.userMessageTemplate,
+            context: templateContext,
+            rendered: renderedTemplate,
+            inputMapping: step.inputMapping,
+          },
         }),
         manifest: visibility.manifest,
         workerLines: lines.splice(0, lines.length),
@@ -857,7 +866,7 @@ export class ChainOperatorExecutor {
   /**
    * Visibility-admitted prior outputs for a delegated step's brief (S1). A spawned worker has no
    * conversation to read them from, so the previous step's output is one of them whenever the
-   * step's template did not place it. Withheld items are left out, not summarised (P5
+   * step's template did not place it (`render` absent: it placed nothing). Withheld items are left out, not summarised (P5
    * semantics); the brief's manifest line names what was withheld.
    */
   private collectBriefHistory({
@@ -865,26 +874,29 @@ export class ChainOperatorExecutor {
     currentStepIndex,
     chainContext,
     withheld,
-    renderedTemplate,
-    templateSource,
+    render,
   }: {
     stepPrompts: readonly ChainStepPrompt[];
     currentStepIndex: number;
     chainContext: Record<string, unknown>;
     withheld: ReadonlySet<VisibilityItem>;
-    renderedTemplate: string;
-    templateSource: string;
+    render: TemplateRender | undefined;
   }): BriefHistoryEntry[] {
+    const unanswered = (chainContext['placeholder_step_numbers'] ?? []) as readonly number[];
     const entries: BriefHistoryEntry[] = [];
     for (let i = 0; i < currentStepIndex; i++) {
       const prior = stepPrompts[i];
       const isPrevious = i === currentStepIndex - 1;
       const item = isPrevious ? 'previous_step_output' : 'chain_history';
-      if (prior === undefined || withheld.has(item)) continue;
+      // A placeholder is the server's own line, chain id included, not a step's answer.
+      if (prior === undefined || withheld.has(item) || unanswered.includes(prior.stepNumber)) {
+        continue;
+      }
       const output = this.getStoredStepResult(chainContext, prior.stepNumber);
       if (output === undefined || output.length === 0) continue;
-      if (isPrevious && templatePlacedOutput(renderedTemplate, templateSource, output)) continue;
-      const work = withoutHandoffEnvelope(output);
+      if (isPrevious && render !== undefined && templatePlacedOutput(render, output)) continue;
+      const work =
+        prior.delegated === true ? withoutHandoffEnvelope(output, handoffNodeToken(prior)) : output;
       if (work.length === 0) continue;
       entries.push({
         stepNumber: prior.stepNumber,

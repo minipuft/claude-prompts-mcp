@@ -14,10 +14,13 @@ import {
   buildHandoffResultSection,
   classifyHandoffBody,
   handoffNodeToken,
+  parseHandoffTrailer,
 } from './handoff-contract.js';
 import { renderDelegatedStepHandoff } from './renderer.js';
 
 import type { RequestClientProfile } from '#shared/types/request-identity.js';
+
+import { processTemplate } from '#shared/utils/jsonUtils.js';
 
 const BRIEF_DELIMITER = '═'.repeat(65);
 
@@ -55,26 +58,71 @@ export interface BriefHistoryEntry {
   readonly output: string;
 }
 
-/**
- * Whether the step's own template put `output` into its rendered text. Counted against the
- * template source, so a short answer ("no") that the author's own words contain is not mistaken
- * for a placed one. A template that reshapes the output (truncates, indents) reads as not having
- * placed it, and the worker gets the whole answer in the history section.
- */
-export function templatePlacedOutput(rendered: string, source: string, output: string): boolean {
-  const needle = output.trim();
-  const copies = (text: string): number => text.split(needle).length - 1;
-  return copies(rendered) > copies(source);
+/** The keys a step's render context publishes earlier steps' results under. */
+const PRIOR_RESULT_KEYS =
+  /^(previous_step_(output|result|results)|step_results|step\d+_result|outputs)$/;
+
+/** Stands for the previous answer in the probe render. Two lines, so indent or cut breaks it. */
+const PLACEMENT_MARKER = '\u27e6previous-step\u27e7\n\u27e6answer\u27e7';
+
+/** One render of a step's own template, as far as placement is concerned. */
+export interface TemplateRender {
+  readonly source: string;
+  readonly context: Record<string, unknown>;
+  readonly rendered: string;
+  /** The step's `inputMapping`, which republishes results under the author's own names. */
+  readonly inputMapping?: Readonly<Record<string, string>> | undefined;
+}
+
+function markValue(value: unknown, output: string): unknown {
+  if (value === output) return PLACEMENT_MARKER;
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [key, markValue(entry, output)])
+  );
 }
 
 /**
- * `output` without the `HANDOFF RESULT` block its worker closed it with. That block names the
- * node it answered; carried into a later brief it is a second `node:` line, ahead of the one the
- * new worker is asked to return.
+ * Whether the step's own template put `output` into its rendered text. Rendered a second time
+ * with a marker where the result keys hold `output`: it is placed only when putting the answer
+ * back over the marker gives the real render exactly. The same words arriving from an argument,
+ * from the author's text or from an earlier answer are therefore not mistaken for it. Any doubt
+ * (a reshaped answer, a `{{ref:}}` or `{{script:}}` template, which is not run twice) reads as
+ * not placed, and the worker gets the whole answer in the history section.
  */
-export function withoutHandoffEnvelope(output: string): string {
+export function templatePlacedOutput(render: TemplateRender, output: string): boolean {
+  if (/\{\{\s*(ref|script):/.test(render.source)) return false;
+  const aliases = Object.entries(render.inputMapping ?? {})
+    .filter(([, sourceKey]) => PRIOR_RESULT_KEYS.test(sourceKey))
+    .map(([alias]) => alias);
+  const context = Object.fromEntries(
+    Object.entries(render.context).map(([key, value]) => [
+      key,
+      PRIOR_RESULT_KEYS.test(key) || aliases.includes(key) ? markValue(value, output) : value,
+    ])
+  );
+  let probe: string;
+  try {
+    probe = processTemplate(render.source, context, {});
+  } catch {
+    return false;
+  }
+  return (
+    probe.includes(PLACEMENT_MARKER) &&
+    probe.split(PLACEMENT_MARKER).join(output) === render.rendered
+  );
+}
+
+/**
+ * `output` without the `HANDOFF RESULT` block that the worker of node `token` closed it with,
+ * which in a later brief is a second `node:` line. Only a complete block naming that node is
+ * taken: anything else in an answer is the answer. Call only for a step that was handed off.
+ */
+export function withoutHandoffEnvelope(output: string, token: string): string {
   const { envelope } = classifyHandoffBody(output);
   if (envelope === null) return output;
+  const block = output.slice(envelope.start, envelope.end);
+  if (parseHandoffTrailer(block).node !== token) return output;
   return `${output.slice(0, envelope.start)}${output.slice(envelope.end)}`.trim();
 }
 
@@ -115,7 +163,7 @@ export interface BriefBodyInputs {
   readonly workerLines: readonly string[];
   /** The delegated step's OWN gate text (stage 11's per-step field) — S4. */
   readonly stepGateText: string | undefined;
-  /** Visibility-admitted prior outputs — empty when `chain_history` is withheld (S1). */
+  /** Prior outputs that visibility admits and the template did not place (S1). */
   readonly historyEntries: readonly BriefHistoryEntry[];
   /** Withheld item names for the manifest line. */
   readonly manifest: readonly string[];

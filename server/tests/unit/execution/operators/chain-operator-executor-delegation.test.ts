@@ -44,22 +44,38 @@ const prompts: ConvertedPrompt[] = [
 ];
 
 describe('ChainOperatorExecutor delegation rendering (R-1)', () => {
-  /** Step two, handed off, rendering `template`; step one answered `previous`. */
+  const handedOff = { delegated: true, nodeId: 'n1' };
+
+  /**
+   * The last step, handed off, rendering `template`; the steps before it answered `answers`.
+   * `firstStep` and `context` add to step one and to the chain context.
+   */
   const briefAfter = async (
     template: string,
-    previous: string,
+    answers: string | string[],
     firstStep: Record<string, unknown> = {},
-    review = false
+    review = false,
+    context: Record<string, unknown> = {},
+    lastStep: Record<string, unknown> = {}
   ): Promise<string> => {
+    const given = [answers].flat();
+    const last = given.length + 1;
     const executor = new ChainOperatorExecutor(mockLogger, [
-      prompts[0]!,
-      { ...prompts[1]!, userMessageTemplate: template },
+      ...prompts.slice(0, given.length),
+      { ...prompts[given.length]!, userMessageTemplate: template },
     ]);
-    const stepPrompts = [
-      { stepNumber: 1, promptId: 'step1', args: {}, ...firstStep },
-      { stepNumber: 2, promptId: 'step2', args: {}, delegated: true, nodeId: 'n2' },
-    ];
-    const chainContext = { current_step: 2, step_results: { '1': previous } };
+    const stepPrompts = Array.from({ length: last }, (_, i) => ({
+      stepNumber: i + 1,
+      promptId: `step${i + 1}`,
+      args: {},
+      ...(i === 0 ? firstStep : {}),
+      ...(i === last - 1 ? { delegated: true, nodeId: `n${last}`, ...lastStep } : {}),
+    }));
+    const chainContext = {
+      current_step: last,
+      step_results: Object.fromEntries(given.map((answer, i) => [String(i + 1), answer])),
+      ...context,
+    };
     const result = await executor.renderStep(
       review
         ? {
@@ -67,7 +83,7 @@ describe('ChainOperatorExecutor delegation rendering (R-1)', () => {
             stepPrompts,
             chainContext,
             review: {
-              nodeId: 'n2',
+              nodeId: `n${last}`,
               kind: 'gate',
               phase: 'awaiting-verdict',
               combinedPrompt: 'Review the output',
@@ -78,7 +94,7 @@ describe('ChainOperatorExecutor delegation rendering (R-1)', () => {
               maxAttempts: 2,
             },
           }
-        : { executionType: 'normal', stepPrompts, currentStepIndex: 1, chainContext }
+        : { executionType: 'normal', stepPrompts, currentStepIndex: last - 1, chainContext }
     );
     const { content } = result;
     return content.slice(content.indexOf(BRIEF_START), content.indexOf(BRIEF_END));
@@ -96,25 +112,79 @@ describe('ChainOperatorExecutor delegation rendering (R-1)', () => {
 
     test(`${path}: an answer the template placed is not repeated`, async () => {
       const brief = await briefAfter(
-        'Plan from: {{previous_step_output}}',
+        'Plan from: {{step_results[1]}}',
         'the previous answer',
         {},
         review
       );
       expect(copies(brief, 'the previous answer')).toBe(1);
+      expect(brief).not.toContain('#### Step 1');
     });
   }
 
-  test('a carried answer leaves its own node line behind', async () => {
-    const answered = 'the previous answer\n\n```\nHANDOFF RESULT\nnode: n1\n```';
-    const brief = await briefAfter('Write the plan.', answered);
-    expect(brief).toContain('the previous answer');
-    expect(brief.match(/^node: .*$/gm)).toEqual(['node: n2']);
+  test('a handed-off answer leaves its own node line behind, however far back', async () => {
+    const block = '```\nHANDOFF RESULT\nnode: n1\n```';
+    for (const answers of [[`first\n\n${block}`], [`first\n\n${block}`, 'second']]) {
+      const brief = await briefAfter('Write the plan.', answers, handedOff);
+      expect(brief).toContain('first');
+      expect(brief.match(/^node: .*$/gm)).toEqual([`node: n${answers.length + 1}`]);
+    }
   });
 
-  test('an answer placed under another name is not repeated', async () => {
-    const brief = await briefAfter('Plan from: {{step_results[1]}}', 'the previous answer');
+  test('a result block that is part of an answer stays in it', async () => {
+    const quoted = (node: string): string =>
+      `Workers close with:\n\n\`\`\`\nHANDOFF RESULT\nnode: ${node}\n\`\`\`\n\nevery time.`;
+    // Never handed off, and handed off but naming a node that is not its own.
+    expect(await briefAfter('Write the plan.', quoted('n1'))).toContain('node: n1');
+    expect(await briefAfter('Write the plan.', quoted('step-x'), handedOff)).toContain(
+      'node: step-x'
+    );
+  });
+
+  test('an answer placed under an inputMapping name is not repeated', async () => {
+    const brief = await briefAfter(
+      'Plan from: {{research}}',
+      'the previous answer',
+      {},
+      false,
+      { step1_result: 'the previous answer' },
+      { inputMapping: { research: 'step1_result' } }
+    );
     expect(copies(brief, 'the previous answer')).toBe(1);
+    expect(brief).not.toContain('#### Step 1');
+  });
+
+  test('the same words from an argument or an earlier answer do not count as placed', async () => {
+    const argument = await briefAfter('Topic: {{topic}}', 'approved', {}, false, {
+      topic: 'approved vendors',
+    });
+    expect(argument).toContain('#### Step 1: step1');
+
+    const earlier = await briefAfter('Choose. {{step_results[1]}}', [
+      'Options: Postgres, SQLite.',
+      'SQLite',
+    ]);
+    expect(earlier).toContain('#### Step 2: step2');
+  });
+
+  test('a template that reshapes the answer gets the whole of it too', async () => {
+    const brief = await briefAfter(
+      'Plan from: {{previous_step_output | upper}}',
+      'the previous answer'
+    );
+    expect(brief).toContain('#### Step 1: step1');
+  });
+
+  test('a placeholder standing in for an answer is not listed', async () => {
+    const brief = await briefAfter(
+      'Write the plan.',
+      ['first', 'Step 2/3 for chain "chain-x#1" marked complete.'],
+      {},
+      false,
+      { placeholder_step_numbers: [2] }
+    );
+    expect(brief).toContain('#### Step 1: step1');
+    expect(brief).not.toContain('chain-x#1');
   });
 
   test('a short answer the template text happens to contain is still carried', async () => {
