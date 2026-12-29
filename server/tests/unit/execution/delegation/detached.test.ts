@@ -530,7 +530,12 @@ describe('the words a detached review says', () => {
   });
 
   test('a review opened on a result missing sections names each one; a sectioned one names none', () => {
-    const review = { chainId: 'c', attempt: 1, maxAttempts: 2, verdictTemplate: '{}' };
+    const review = {
+      chainId: 'c',
+      attempt: 1,
+      maxAttempts: 2,
+      verdictForm: { template: '{}', reminderGuide: '' },
+    };
     const missing = describeDetachedReview(node, {
       ...review,
       structuralHints: ['Ensure your response includes the required "## Context" section'],
@@ -546,7 +551,12 @@ describe('the words a detached review says', () => {
   });
 
   test('a semantic FAIL hint renders under its own heading, never as missing structure', () => {
-    const review = { chainId: 'c', attempt: 2, maxAttempts: 2, verdictTemplate: '{}' };
+    const review = {
+      chainId: 'c',
+      attempt: 2,
+      maxAttempts: 2,
+      verdictForm: { template: '{}', reminderGuide: '' },
+    };
     const semanticHint = "Semantic gate 'sem' failed: criterion-A: unmet";
     const structuralHint = 'Ensure your response includes the required "## Context" section';
     const semanticOnly = describeDetachedReview(node, {
@@ -651,7 +661,7 @@ describe("a detached semantic review renders one resume call, routed by the node
       chainId: 'chain#1',
       attempt: 1,
       maxAttempts: 2,
-      verdictTemplate: '',
+      verdictForm: { template: '', reminderGuide: '' },
       ...(semanticResume !== undefined ? { semanticResume } : {}),
     });
   };

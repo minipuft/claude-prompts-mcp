@@ -160,7 +160,7 @@ class TestVerdictParameterGuidance:
             },
             mode,
         )
-        assert 'gate_verdict={"overall":"PASS","rationale":"<reason>"}' in message
+        assert 'gate_verdict={"overall":"PASS|FAIL","rationale":"<reason>"}' in message
         assert "Use FAIL" in message
         assert "returned server template for per_gate, reminders and semantic evaluation" in message
         assert "GATE_REVIEW" not in message

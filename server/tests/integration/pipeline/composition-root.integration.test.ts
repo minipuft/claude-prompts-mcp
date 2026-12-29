@@ -59,6 +59,7 @@ import type { ModuleInitResult } from '../../../src/runtime/module-initializer.j
 import type { RuntimeLaunchOptions } from '../../../src/runtime/options.js';
 import { withResourceLocations } from '../../helpers/resource-locations.js';
 import type { ResourceLocationScope } from '../../helpers/resource-locations.js';
+import { advertisedReminders } from '../../helpers/advertised-reminders.js';
 
 const SERVER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 /** A developer shell may export the location variables at a personal library. */
@@ -753,9 +754,7 @@ describe('composition-root blocking-unknown capture and resume', () => {
       ([, nodeId, , metadata]) => nodeId === 'root' && metadata?.['source'] === 'user_response'
     ).length;
   const passForReply = (reply: Reply) => {
-    const emitted = /"satisfied": (\[[^\]]*\])/.exec(reply.text)?.[1];
-    if (emitted === undefined) throw new Error(`no issued reminder template in:\n${reply.text}`);
-    const satisfied = JSON.parse(emitted) as string[];
+    const satisfied = advertisedReminders(reply.text);
     expect(satisfied).toEqual(['cr-block']);
     return {
       overall: 'PASS',
@@ -1166,7 +1165,7 @@ describe('prompt_engine over the pipeline the composition root builds', () => {
     const answered = await promptEngine({ chain_id: chainId, user_response: 'DEF-ANSWER' });
     expect(answered.isError).toBe(false);
     expect(answered.text).toContain('GUIDANCE-CR-DEF');
-    expect(answered.text).toContain('"satisfied": ["cr-def"]');
+    expect(advertisedReminders(answered.text)).toEqual(['cr-def']);
 
     const advanced = await promptEngine({ chain_id: chainId, gate_verdict: PASS });
     expect(advanced.isError).toBe(false);
@@ -1747,9 +1746,7 @@ describe('a run whose temporary gates were released gets them back when it resum
     const failed = await promptEngine({ chain_id: chainId, gate_verdict: FAIL });
     const held = registry.getRunGates(sessionId).map((gate) => gate.id);
     if (release) registry.releaseRun(sessionId);
-    const satisfied = JSON.parse(
-      /"satisfied": (\[[^\]]*\])/.exec(failed.text)?.[1] ?? '[]'
-    ) as string[];
+    const satisfied = advertisedReminders(failed.text);
     const passed = await promptEngine({
       chain_id: chainId,
       gate_verdict: {
