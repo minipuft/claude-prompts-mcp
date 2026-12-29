@@ -1,4 +1,4 @@
-/** Materialize the current engine and shared hooks behind unchanged Codex adapters. */
+/** Stage Codex adapters linked to one verified checkout build. */
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -20,6 +20,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
+import { checkoutBuild } from "./codex-dev-link.mjs";
 
 const MANAGER = "claude-prompts-codex-dev";
 const MARKER = ".codex-dev-plugin.json";
@@ -37,7 +39,7 @@ const OMIT = new Set([
   "caches",
   "tests",
 ]);
-const PACKAGE_PREFIX = "node_modules/claude-prompts/";
+const RETIRED_TRACKER = "hooks/ralph-context-tracker.py";
 
 function hash(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
@@ -69,7 +71,7 @@ async function optionalManifest(root) {
   const manifest = JSON.parse(await readFile(path, "utf8"));
   if (
     manifest.manager !== MANAGER ||
-    manifest.schemaVersion !== 1 ||
+    ![1, 2].includes(manifest.schemaVersion) ||
     !manifest.files
   ) {
     throw new Error(`Unrecognized managed artifact: ${root}`);
@@ -108,7 +110,7 @@ function wrapperRuntimePath(path) {
     path === "package.json" ||
     path === "downstream-contract.json" ||
     path.startsWith(".codex-plugin/") ||
-    path.startsWith("bin/") ||
+    path === "bin/start-mcp.mjs" ||
     (path.startsWith("hooks/") &&
       path !== "hooks/lib" &&
       !path.startsWith("hooks/lib/"))
@@ -124,7 +126,7 @@ async function wrapperEntries(root) {
     throw new Error(`Cannot enumerate tracked wrapper runtime: ${root}`);
   const entries = new Map();
   for (const path of result.stdout.split("\0").filter(wrapperRuntimePath)) {
-    if (path.split("/").some(isExcluded)) continue;
+    if (path.split("/").some(isExcluded) || path === RETIRED_TRACKER) continue;
     entries.set(path, await requireFile(join(root, path)));
   }
   for (const path of [
@@ -132,7 +134,6 @@ async function wrapperEntries(root) {
     ".codex-plugin/plugin.json",
     "package.json",
     "bin/start-mcp.mjs",
-    "bin/resource-config.mjs",
     "hooks/hooks.json",
     "hooks/_codex_bootstrap.py",
   ]) {
@@ -142,99 +143,174 @@ async function wrapperEntries(root) {
   return entries;
 }
 
-async function engineEntries(upstreamRoot) {
-  const server = join(upstreamRoot, "server");
-  const entries = new Map();
-  for (const path of [
-    "dist/index.js",
-    "dist/index.js.map",
-    "config.json",
-    "config.schema.json",
-    "package.json",
-  ]) {
-    entries.set(
-      `${PACKAGE_PREFIX}${path}`,
-      await requireFile(join(server, path)),
+function shellArgument(value) {
+  return "'" + value.replaceAll("'", "'\\''") + "'";
+}
+
+export function rebuildCommand({ upstreamRoot, wrapperRoot, destination }) {
+  const script = join(upstreamRoot, "scripts/codex-server.mjs");
+  const config = resolve(destination, "../../..", "config.toml");
+  return `node ${shellArgument(script)} dev --wrapper ${shellArgument(wrapperRoot)} --config ${shellArgument(config)}`;
+}
+
+async function verifyBuildSources(server, command) {
+  const { checkDistFreshness } = await import(
+    pathToFileURL(join(server, "scripts/lib/dist-freshness.js")).href
+  );
+  const fresh = checkDistFreshness(
+    join(server, "dist/index.js"),
+    join(server, "src"),
+  );
+  if (!fresh.fresh) throw new Error(`${fresh.reason}\n${command}`);
+  // A backdated source edit can predate the bundle. Compare esbuild's embedded
+  // sources once before staging; launches only need the verified content pins.
+  const map = JSON.parse(
+    await readFile(join(server, "dist/index.js.map"), "utf8"),
+  );
+  if (!map.sources?.includes("../src/index.ts"))
+    throw new Error(
+      `Missing server entry in build source map. Run:\n${command}`,
     );
+  for (const [index, path] of map.sources.entries()) {
+    if (!path.startsWith("../src/")) continue;
+    const name = path.slice(3);
+    assertRelativeArtifactPath(name);
+    if (
+      map.sourcesContent?.[index] !==
+      (await readFile(join(server, name), "utf8"))
+    )
+      throw new Error(`Stale server build for ${name}. Run:\n${command}`);
   }
-  const metadata = JSON.parse(
-    await readFile(join(server, "package.json"), "utf8"),
-  );
-  // Package identity declares the CLI too; ship declared executable entries, not its dependencies.
-  for (const path of Object.values(metadata.bin ?? {})) {
-    const normalized = path.replace(/^\.\//, "");
-    if (!normalized.startsWith("dist/") || normalized.includes(".."))
-      throw new Error(`Unsupported package bin: ${path}`);
-    entries.set(
-      `${PACKAGE_PREFIX}${normalized}`,
-      await requireFile(join(server, normalized)),
+}
+
+function devBootstrap(source, upstreamRoot) {
+  // Both supported wrappers have different resolvers but the same import and
+  // workspace boundaries. Keep the adapter's tool translation and client routing.
+  const start = source.indexOf("_HOOKS_DIR = Path(__file__)");
+  const end = source.indexOf('os.environ.setdefault("MCP_WORKSPACE"');
+  const suffix = source.indexOf("\n", end);
+  if (start === -1 || end <= start)
+    throw new Error("Unsupported Codex bootstrap layout");
+  const imports = source
+    .slice(0, start)
+    .replace(
+      /"""[\s\S]*?"""/,
+      '"""Codex adapters using the verified development checkout."""',
     );
-    const map = join(server, `${normalized}.map`);
-    if (await optionalStat(map))
-      entries.set(`${PACKAGE_PREFIX}${normalized}.map`, await requireFile(map));
+  return (
+    imports +
+    `UPSTREAM_HOOKS_DIR = Path(${JSON.stringify(join(upstreamRoot, "hooks"))})
+LIB_DIR = UPSTREAM_HOOKS_DIR / "lib"
+if not (LIB_DIR / "workspace.py").is_file():
+    raise FileNotFoundError(f"Missing checkout hook library at {LIB_DIR}")
+sys.dont_write_bytecode = True
+_dev_workspace = Path(tempfile.gettempdir()) / "codex-prompts-dev"
+_dev_runtime = Path(os.environ.get("MCP_RUNTIME_ROOT") or _dev_workspace / "server")
+_dev_runtime.mkdir(parents=True, exist_ok=True)
+os.environ["MCP_RUNTIME_ROOT"] = str(_dev_runtime)
+os.environ["MCP_WORKSPACE"] = str(_dev_runtime.parent if _dev_runtime.name == "server" else _dev_runtime)
+` +
+    (suffix < 0 ? "" : source.slice(suffix))
+  );
+}
+
+function devHooks(source, entries) {
+  const manifest = JSON.parse(source);
+  for (const [event, groups] of Object.entries(manifest.hooks)) {
+    manifest.hooks[event] = groups.filter((group) => {
+      group.hooks = group.hooks.filter((hook) => {
+        if (!hook.command?.endsWith("/" + RETIRED_TRACKER)) return true;
+        // Running sessions can retain an old command after Codex replaces the
+        // same-version cache. Leave an inert target only for those wrappers.
+        if (event === "PostToolUse")
+          entries.set(
+            RETIRED_TRACKER,
+            Buffer.from(
+              "# Retired event retained by an existing Codex session.\n",
+            ),
+          );
+        return false;
+      });
+      return group.hooks.length > 0;
+    });
   }
-  for (const path of ["README.md", "LICENSE"]) {
-    const candidate = (await optionalStat(join(server, path)))
-      ? join(server, path)
-      : join(upstreamRoot, path);
-    if (await optionalStat(candidate))
-      entries.set(`${PACKAGE_PREFIX}${path}`, await requireFile(candidate));
-  }
-  await collectTree(
-    join(server, "resources"),
-    `${PACKAGE_PREFIX}resources/`,
-    entries,
-  );
-  await collectTree(
-    join(upstreamRoot, "hooks"),
-    `${PACKAGE_PREFIX}hooks/`,
-    entries,
-  );
-  return entries;
+  return JSON.stringify(manifest, null, 2) + "\n";
 }
 
-function groupFiles(files, predicate) {
-  return Object.fromEntries(
-    Object.entries(files).filter(([path]) => predicate(path)),
+async function linkAdapters(entries, pin) {
+  const registration = JSON.parse(
+    await readFile(entries.get(".mcp.json"), "utf8"),
+  ).mcpServers?.["codex-prompts"];
+  if (
+    registration?.command !== "node" ||
+    registration.args?.join(" ") !==
+      "./bin/start-mcp.mjs --transport=stdio --client=codex"
+  )
+    throw new Error(
+      "Expected a Codex stdio registration for bin/start-mcp.mjs",
+    );
+  const bootstrap = "hooks/_codex_bootstrap.py";
+  const hooks = "hooks/hooks.json";
+  entries.set(
+    bootstrap,
+    Buffer.from(
+      devBootstrap(
+        await readFile(entries.get(bootstrap), "utf8"),
+        pin.upstreamRoot,
+      ),
+    ),
+  );
+  entries.set(
+    hooks,
+    Buffer.from(devHooks(await readFile(entries.get(hooks), "utf8"), entries)),
+  );
+  entries.set(
+    "bin/codex-dev-link.mjs",
+    join(import.meta.dirname, "codex-dev-link.mjs"),
+  );
+  entries.set(
+    "bin/start-mcp.mjs",
+    Buffer.from(
+      `import { launchCheckout } from "./codex-dev-link.mjs";\nawait launchCheckout(${JSON.stringify(pin, null, 2)});\n`,
+    ),
   );
 }
 
-function provenanceFor(files, metadata) {
-  const sharedHooksHash = hashEntries(
-    groupFiles(files, (path) => path.startsWith(`${PACKAGE_PREFIX}hooks/`)),
-  );
-  const adaptersHash = hashEntries(
-    groupFiles(files, (path) => !path.startsWith(PACKAGE_PREFIX)),
-  );
-  const resourcesHash = hashEntries(
-    groupFiles(files, (path) => path.startsWith(`${PACKAGE_PREFIX}resources/`)),
-  );
-  const artifactHash = hashEntries(files);
-  return {
-    schemaVersion: 1,
-    manager: MANAGER,
-    ...metadata,
-    bundleHash: files[`${PACKAGE_PREFIX}dist/index.js`],
-    sharedHooksHash,
-    adaptersHash,
-    resourcesHash,
-    sourceHash: artifactHash,
-    artifactHash,
-    files,
-  };
-}
-
-async function inventory({ upstreamRoot, wrapperRoot }) {
-  const [wrapper, engine] = await Promise.all([
-    wrapperEntries(wrapperRoot),
-    engineEntries(upstreamRoot),
-  ]);
-  const entries = new Map([...wrapper, ...engine]);
+async function fileHashes(entries) {
   const files = {};
   for (const [path, input] of entries)
-    files[path] = hash(await readFile(input));
+    files[path] = hash(Buffer.isBuffer(input) ? input : await readFile(input));
+  return files;
+}
+
+async function liveHash(root, prefix, extra = []) {
+  const entries = new Map();
+  await collectTree(root, prefix, entries);
+  entries.delete(RETIRED_TRACKER);
+  for (const name of extra)
+    entries.set(name, await requireFile(join(root, "..", name)));
+  return hashEntries(await fileHashes(entries));
+}
+
+async function inventory(
+  { upstreamRoot, wrapperRoot, destination },
+  verify = false,
+) {
+  upstreamRoot = await realpath(upstreamRoot);
+  wrapperRoot = await realpath(wrapperRoot);
+  const server = join(upstreamRoot, "server");
+  const command = rebuildCommand({ upstreamRoot, wrapperRoot, destination });
+  const build = checkoutBuild(server);
+  if (verify) await verifyBuildSources(server, command);
+  const entries = await wrapperEntries(wrapperRoot);
+  await linkAdapters(entries, {
+    upstreamRoot,
+    ...build,
+    rebuildCommand: command,
+  });
+  const files = await fileHashes(entries);
   const enginePackage = JSON.parse(
-    await readFile(join(upstreamRoot, "server/package.json"), "utf8"),
+    await readFile(join(server, "package.json"), "utf8"),
   );
   const pluginPackage = JSON.parse(
     await readFile(join(wrapperRoot, ".codex-plugin/plugin.json"), "utf8"),
@@ -244,19 +320,35 @@ async function inventory({ upstreamRoot, wrapperRoot }) {
     pluginPackage.name !== "codex-prompts" ||
     typeof enginePackage.version !== "string" ||
     typeof pluginPackage.version !== "string"
-  ) {
+  )
     throw new Error(
       "Runtime package identities do not match Claude Prompts and Codex Prompts.",
     );
-  }
+  const metadata = {
+    schemaVersion: 2,
+    manager: MANAGER,
+    mode: "checkout",
+    upstreamRoot,
+    wrapperRoot,
+    engineVersion: enginePackage.version,
+    pluginVersion: pluginPackage.version,
+    ...build,
+    sharedHooksHash: await liveHash(join(upstreamRoot, "hooks"), "hooks/"),
+    resourcesHash: await liveHash(join(server, "resources"), "resources/", [
+      "config.json",
+      "config.schema.json",
+    ]),
+    adaptersHash: hashEntries(files),
+  };
+  const sourceHash = hashEntries(metadata);
   return {
     entries,
-    provenance: provenanceFor(files, {
-      upstreamRoot: resolve(upstreamRoot),
-      wrapperRoot: resolve(wrapperRoot),
-      engineVersion: enginePackage.version,
-      pluginVersion: pluginPackage.version,
-    }),
+    provenance: {
+      ...metadata,
+      sourceHash,
+      artifactHash: hashEntries({ ...files, sourceHash }),
+      files,
+    },
   };
 }
 
@@ -272,6 +364,20 @@ function assertRelativeArtifactPath(path) {
 async function compareArtifact(root, expected) {
   const missing = [];
   const changed = [];
+  if (expected.schemaVersion === 2) {
+    const {
+      files,
+      artifactHash,
+      sourceHash,
+      stagedAt: _stagedAt,
+      ...metadata
+    } = expected;
+    if (
+      sourceHash !== hashEntries(metadata) ||
+      artifactHash !== hashEntries({ ...files, sourceHash })
+    )
+      changed.push(MARKER);
+  }
   for (const [path, digest] of Object.entries(expected.files)) {
     assertRelativeArtifactPath(path);
     const candidate = join(root, path);
@@ -307,7 +413,8 @@ async function materialize(stage, snapshot) {
   for (const [path, source] of snapshot.entries) {
     const output = join(stage, path);
     await mkdir(dirname(output), { recursive: true });
-    await copyFile(source, output);
+    if (Buffer.isBuffer(source)) await writeFile(output, source);
+    else await copyFile(source, output);
     if (hash(await readFile(output)) !== snapshot.provenance.files[path]) {
       throw new Error(`Runtime input changed during staging: ${source}`);
     }
@@ -338,7 +445,8 @@ function cleanProbeEnvironment(workspace, pluginRoot) {
   return {
     ...env,
     MCP_WORKSPACE: workspace,
-    MCP_RUNTIME_ROOT: workspace,
+    HOME: workspace,
+    MCP_RUNTIME_ROOT: join(workspace, "server"),
     CLAUDE_PLUGIN_ROOT: pluginRoot,
     PLUGIN_ROOT: pluginRoot,
     PYTHONDONTWRITEBYTECODE: "1",
@@ -458,8 +566,15 @@ function runPython(pluginRoot, env, args, input = "") {
 /** Runtime checks create writable state only in a private temporary workspace. */
 export async function verifyDevPlugin({ pluginRoot }) {
   if (await optionalStat(join(pluginRoot, "hooks/lib")))
+    throw new Error("Root hooks/lib must be absent; use checkout hooks.");
+  const marker = await optionalManifest(pluginRoot);
+  if (
+    marker?.schemaVersion !== 2 ||
+    marker.mode !== "checkout" ||
+    !(await compareArtifact(pluginRoot, marker)).matches
+  )
     throw new Error(
-      "Root hooks/lib must be absent; use packaged upstream hooks.",
+      "Expected a managed checkout plugin with verified launchers",
     );
   const workspace = await mkdtemp(join(tmpdir(), "codex-dev-probe-"));
   try {
@@ -469,8 +584,8 @@ export async function verifyDevPlugin({ pluginRoot }) {
       'import sys,json; sys.path.insert(0,"hooks"); import _codex_bootstrap as b; print(json.dumps([str(b.LIB_DIR),str(b.UPSTREAM_HOOKS_DIR)]))',
     ]);
     const [lib, hooks] = JSON.parse(resolved);
-    const packagedHooks = join(pluginRoot, PACKAGE_PREFIX, "hooks");
-    if (lib !== join(packagedHooks, "lib") || hooks !== packagedHooks)
+    const checkoutHooks = join(marker.upstreamRoot, "hooks");
+    if (lib !== join(checkoutHooks, "lib") || hooks !== checkoutHooks)
       throw new Error("Codex bootstrap resolved the wrong upstream hook tree.");
     const mcp = await verifyInitialize(pluginRoot, env, () => {
       const output = runPython(
@@ -495,6 +610,8 @@ export async function verifyDevPlugin({ pluginRoot }) {
         );
       }
     });
+    if (mcp.initialized?.serverInfo?.version !== marker.engineVersion)
+      throw new Error("MCP server version does not match the checkout package");
     const tools = mcp.tools?.map((tool) => tool.name).sort();
     if (
       !mcp.initialized?.protocolVersion ||
@@ -507,6 +624,8 @@ export async function verifyDevPlugin({ pluginRoot }) {
       );
     }
     return {
+      bundleHash: marker.bundleHash,
+      engineVersion: mcp.initialized.serverInfo.version,
       protocolVersion: mcp.initialized.protocolVersion,
       tools,
       routing: true,
@@ -547,13 +666,16 @@ export async function stageDevPlugin({
   try {
     const exists = await assertDestinationOwnership(destination, wrapperRoot);
     const before = exists ? await lstat(destination) : null;
-    const snapshot = await inventory({ upstreamRoot, wrapperRoot });
+    const snapshot = await inventory(
+      { upstreamRoot, wrapperRoot, destination },
+      true,
+    );
     stage = await mkdtemp(join(dirname(destination), ".codex-dev-stage-"));
     const provenance = await materialize(stage, snapshot);
     const verification = await verifyDevPlugin({ pluginRoot: stage });
     if (
-      (await inventory({ upstreamRoot, wrapperRoot })).provenance.sourceHash !==
-      provenance.sourceHash
+      (await inventory({ upstreamRoot, wrapperRoot, destination })).provenance
+        .sourceHash !== provenance.sourceHash
     ) {
       throw new Error("Source changed during verification; retry staging.");
     }
@@ -627,7 +749,9 @@ export async function readDevPluginStatus({
     errors: [],
   };
   try {
-    status.source = (await inventory({ upstreamRoot, wrapperRoot })).provenance;
+    status.source = (
+      await inventory({ upstreamRoot, wrapperRoot, destination })
+    ).provenance;
   } catch (error) {
     status.errors.push(`Source: ${error.message}`);
   }
@@ -648,12 +772,23 @@ export async function readDevPluginStatus({
       status.installed = await optionalManifest(installedRoot);
       const expected = status.staged ?? status.source;
       if (expected)
-        status.installedDrift = !(
-          await compareArtifact(installedRoot, expected)
-        ).matches;
+        status.installedDrift =
+          JSON.stringify(status.installed) !== JSON.stringify(expected) ||
+          !(await compareArtifact(installedRoot, expected)).matches;
     } catch (error) {
       status.errors.push(`Installed: ${error.message}`);
     }
+  }
+  const selected = installedRoot ? status.installed : status.staged;
+  status.buildDrift = null;
+  if (selected) {
+    if (selected.schemaVersion === 1) status.buildDrift = true;
+    else if (status.source)
+      status.buildDrift = [
+        "upstreamRoot",
+        "bundleHash",
+        "buildInputsHash",
+      ].some((key) => selected[key] !== status.source[key]);
   }
   return status;
 }

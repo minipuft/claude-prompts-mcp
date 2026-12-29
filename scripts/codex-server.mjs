@@ -190,14 +190,23 @@ async function cachedPlugins(configPath, marketplace) {
     const manifest = await optionalJson(
       join(path, ".codex-plugin/plugin.json"),
     );
-    const engine = await optionalJson(
-      join(path, "node_modules/claude-prompts/package.json"),
-    );
+    const marker =
+      marketplace === "codex-prompts-dev"
+        ? await optionalJson(join(path, ".codex-dev-plugin.json"))
+        : null;
+    const checkout = marker?.schemaVersion === 2 && marker.mode === "checkout";
+    const engine = checkout
+      ? null
+      : await optionalJson(
+          join(path, "node_modules/claude-prompts/package.json"),
+        );
     if (manifest?.name === "codex-prompts")
       entries.push({
         path,
         plugin: manifest.version ?? "unknown",
-        engine: engine?.version ?? "unknown",
+        engine: checkout
+          ? `checkout ${marker.engineVersion} at ${marker.upstreamRoot}`
+          : `package ${engine?.version ?? "unknown"}`,
       });
   }
   return entries;
@@ -226,12 +235,13 @@ async function status(configPath, wrapperRoot) {
     const cached = await cachedPlugins(configPath, marketplace);
     for (const item of cached)
       console.log(
-        `  Cached artifact: ${item.path}; plugin ${item.plugin}; engine package ${item.engine}`,
+        `  Cached artifact: ${item.path}; plugin ${item.plugin}; engine ${item.engine}`,
       );
     if (cached.length === 0)
       console.log("  No cached artifact found beside this config.");
   }
-  const { readDevPluginStatus } = await import("./codex-dev-plugin.mjs");
+  const { readDevPluginStatus, rebuildCommand } =
+    await import("./codex-dev-plugin.mjs");
   const installed = await cachedPlugins(configPath, "codex-prompts-dev");
   const evidence = await readDevPluginStatus({
     upstreamRoot: repoRoot,
@@ -245,6 +255,10 @@ async function status(configPath, wrapperRoot) {
       item &&
       Object.fromEntries(
         [
+          "mode",
+          "upstreamRoot",
+          "wrapperRoot",
+          "buildInputsHash",
           "engineVersion",
           "pluginVersion",
           "bundleHash",
@@ -260,12 +274,20 @@ async function status(configPath, wrapperRoot) {
     );
   }
   for (const label of [
+    "buildDrift",
     "sourceDrift",
     "stagedDrift",
     "installedDrift",
     "errors",
   ])
     console.log(`${label}: ${JSON.stringify(evidence[label])}`);
+  if (evidence.buildDrift === true)
+    console.log(
+      "Stale dev build or legacy snapshot. Refresh before reconnecting.",
+    );
+  console.log(
+    `Rebuild and refresh with ${rebuildCommand({ upstreamRoot: repoRoot, wrapperRoot, destination: devDestination(configPath) })}`,
+  );
   console.log(
     `Hook feature: ${config.features?.hooks === true ? "enabled" : "not explicitly enabled"}; hook trust is reviewed by Codex, not granted here.`,
   );
@@ -361,7 +383,11 @@ function nativeCodex(configPath, args) {
   const result = spawnSync("codex", ["plugin", ...args, "--json"], {
     env: { ...process.env, CODEX_HOME: dirname(configPath) },
     encoding: "utf8",
+    timeout: 30_000,
+    killSignal: "SIGKILL",
   });
+  if (result.error?.code === "ETIMEDOUT")
+    throw new Error(`Codex plugin ${args[0]} timed out after 30 seconds.`);
   if (result.error || result.status !== 0)
     throw new Error(
       `Codex plugin ${args[0]} failed; native output withheld to protect configuration values.`,
@@ -428,7 +454,11 @@ async function ensureMarketplace(configPath, original) {
 }
 
 async function installedDevelopment(configPath) {
-  const listed = nativeCodex(configPath, ["list"]);
+  const listed = nativeCodex(configPath, [
+    "list",
+    "--marketplace",
+    "codex-prompts-dev",
+  ]);
   const installed = listed.installed?.filter(
     (item) => item.pluginId === developmentId,
   );
@@ -641,10 +671,14 @@ async function installDevelopment(
         "Installed dev plugin does not match the verified current source artifact.",
       );
 
+    const verified = await helper.verifyDevPlugin({
+      pluginRoot: installedRoot,
+    });
+    await assertConfigState(configPath, changed);
     if (context.snapshot)
       await rm(dirname(context.snapshot), { recursive: true });
     console.log(
-      `Installed engine ${stage.provenance.engineVersion}; hooks/adapters verified; artifact ${stage.provenance.artifactHash}.`,
+      `Verified staged and installed checkout engine ${verified.engineVersion} with --client=codex, MCP ${verified.protocolVersion}, hooks at ${verified.upstreamHooks} and symbolic routing. Bundle SHA-256 ${verified.bundleHash}. Artifact ${stage.provenance.artifactHash}.`,
     );
     console.log(
       "Hook trust remains subject to Codex review; this switch does not approve hook hashes.",
