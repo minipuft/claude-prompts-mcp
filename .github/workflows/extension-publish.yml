@@ -5,11 +5,11 @@ on:
   workflow_run:
     workflows: ["Publish to npm"]
     types: [completed]
-  # Manual trigger for testing (bypasses npm dependency)
+  # Manual recovery builds and syncs the selected commit.
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to build (e.g., 1.1.0)"
+        description: "Version at the selected ref (e.g., 1.1.0)"
         required: true
         type: string
 
@@ -21,15 +21,17 @@ jobs:
   desktop-extension:
     # Run if: npm-publish succeeded OR manual trigger
     if: >-
-      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+      (github.event_name == 'workflow_run'
+        && github.event.workflow_run.event == 'release'
+        && github.event.workflow_run.head_repository.full_name == github.repository
+        && github.event.workflow_run.conclusion == 'success')
       || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # For workflow_run: use the branch/tag from the triggering workflow
-          # For workflow_dispatch: use current ref
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
+          # All jobs use the same immutable commit, including a manual retry.
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -39,22 +41,32 @@ jobs:
             package-lock.json
             server/package-lock.json
 
-      - name: Extract version
+      - &release-version
+        name: Verify release version
         id: version
+        env:
+          REQUESTED: ${{ inputs.version }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "version=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
-          else
-            # Extract version from head_branch (tag name) or package.json
-            branch='${{ github.event.workflow_run.head_branch }}'
-            if [[ "$branch" =~ ^v([0-9]+\.[0-9]+\.[0-9]+) ]]; then
-              version="${BASH_REMATCH[1]}"
-            else
-              # Fallback: read from package.json
-              version=$(node -p "require('./server/package.json').version")
-            fi
-            echo "version=$version" >> $GITHUB_OUTPUT
+          set -euo pipefail
+          node server/scripts/validate-versions.js
+          version=$(node -p "require('./server/package.json').version")
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid package version"
+            exit 1
           fi
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            expected="$REQUESTED"
+          elif [[ "$HEAD_BRANCH" =~ ^v[0-9] ]]; then
+            expected="${HEAD_BRANCH#v}"
+          else
+            expected="$version"
+          fi
+          if [[ "$expected" != "$version" ]]; then
+            echo "::error::Selected release does not match checked-out package $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Validate required files
         run: |
@@ -117,7 +129,10 @@ jobs:
 
   plugin-dist:
     if: >-
-      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+      (github.event_name == 'workflow_run'
+        && github.event.workflow_run.event == 'release'
+        && github.event.workflow_run.head_repository.full_name == github.repository
+        && github.event.workflow_run.conclusion == 'success')
       || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
@@ -128,7 +143,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -136,20 +151,7 @@ jobs:
           cache: npm
           cache-dependency-path: server/package-lock.json
 
-      - name: Extract version
-        id: version
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "version=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
-          else
-            branch='${{ github.event.workflow_run.head_branch }}'
-            if [[ "$branch" =~ ^v([0-9]+\.[0-9]+\.[0-9]+) ]]; then
-              version="${BASH_REMATCH[1]}"
-            else
-              version=$(node -p "require('./server/package.json').version")
-            fi
-            echo "version=$version" >> $GITHUB_OUTPUT
-          fi
+      - *release-version
 
       - name: Validate required files
         run: |
@@ -239,7 +241,10 @@ jobs:
 
   publish-dist:
     if: >-
-      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+      (github.event_name == 'workflow_run'
+        && github.event.workflow_run.event == 'release'
+        && github.event.workflow_run.head_repository.full_name == github.repository
+        && github.event.workflow_run.conclusion == 'success')
       || github.event_name == 'workflow_dispatch'
     needs: plugin-dist
     runs-on: ubuntu-latest
@@ -248,7 +253,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
 
       - name: Download dist artifact
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -298,9 +303,12 @@ jobs:
     # and v3.0.1 syncs failed on a downstream token permission, re-dispatching reported
     # success while silently skipping the sync — a green run that fixed nothing.
     if: >-
-      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+      (github.event_name == 'workflow_run'
+        && github.event.workflow_run.event == 'release'
+        && github.event.workflow_run.head_repository.full_name == github.repository
+        && github.event.workflow_run.conclusion == 'success')
       || github.event_name == 'workflow_dispatch'
-    needs: publish-dist
+    needs: [plugin-dist, publish-dist]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -326,13 +334,19 @@ jobs:
       - name: Checkout upstream (for version)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           path: upstream
 
       - name: Extract version
         id: version
+        env:
+          RELEASE_VERSION: ${{ needs.plugin-dist.outputs.version }}
         run: |
           version=$(node -p "require('./upstream/server/package.json').version")
+          [ "$version" = "$RELEASE_VERSION" ] || {
+            echo "::error::Checked-out package $version differs from published dist $RELEASE_VERSION"
+            exit 1
+          }
           major=$(echo "$version" | cut -d. -f1)
           # License is read from plugin.json, never hardcoded — a literal here
           # silently re-stamps stale licensing onto every downstream on release.
@@ -382,55 +396,26 @@ jobs:
               ' .claude-plugin/marketplace.json > tmp.json && mv tmp.json .claude-plugin/marketplace.json
               ;;
 
-            gemini)
-              # `gemini-extension.json.version` is NOT written here. Gemini CLI resolves an
-              # extension's version from the git HEAD commit and treats that field as metadata,
-              # so stamping the upstream claude-prompts version onto a manifest whose `name` is
-              # "gemini-prompts" only created two version identities in one repo. release-please
-              # owns that field downstream; this job owns the dependency range below.
-              jq --arg r "^${MAJOR}.0.0" '.dependencies["claude-prompts"] = $r' package.json > tmp.json && mv tmp.json package.json
+            gemini|opencode|codex)
+              # Keep the adapter's own version and dependency section. A missing
+              # declaration must fail before an edit can turn it into a consumer.
+              jq -e --arg r "^${MAJOR}.0.0" '
+                if (.dependencies // {} | has("claude-prompts")) then
+                  .dependencies["claude-prompts"] = $r
+                elif (.devDependencies // {} | has("claude-prompts")) then
+                  .devDependencies["claude-prompts"] = $r
+                else error("missing claude-prompts dependency")
+                end
+              ' package.json > tmp.json
+              mv tmp.json package.json
+              # The marketplace has its own tooling lock and no engine dependency.
+              node ../upstream/server/scripts/synchronize-downstream-lock.js \
+                --workspace . \
+                --package claude-prompts \
+                --version "$VERSION"
               ;;
-
-            opencode)
-              # Update npm dependency range to match major
-              jq --arg r "^${MAJOR}.0.0" '.dependencies["claude-prompts"] = $r' package.json > tmp.json && mv tmp.json package.json
-              ;;
-
-            codex)
-              # Same range edit as its siblings. The plugin manifest version is NOT written
-              # here, for the reason spelled out in the gemini case: `.codex-plugin/plugin.json`
-              # carries codex-prompts' own identity, and stamping the engine's version onto it
-              # would create two version identities in one repo.
-              jq --arg r "^${MAJOR}.0.0" '.dependencies["claude-prompts"] = $r' package.json > tmp.json && mv tmp.json package.json
-              ;;
+            *) echo "::error::Unknown downstream"; exit 1 ;;
           esac
-
-          # Regenerate the lockfile whenever package.json was touched.
-          #
-          # Editing package.json without the lockfile emits a PR that desynchronizes the two.
-          # That is not theoretical: it left opencode-prompts with `package.json ^2.0.0` against
-          # `lockfile claude-prompts@1.7.0`, which fails `npm ci` and therefore blocked its
-          # npm-publish workflow for months. The repo's own CI used `bun install` (which migrates
-          # the lockfile) so nothing surfaced it.
-          #
-          # Which members go through the lock sync is decided by what their package.json
-          # DECLARES, never by whether a lockfile exists. minipuft-plugins gained a lockfile
-          # for commitlint and husky (its #12) and declares no claude-prompts, so a
-          # `-f package-lock.json` guard sent the marketplace through a sync that always fails
-          # with "claude-prompts is absent from package-lock.json" — and that failed 5.1.0 and
-          # 5.1.1 for every member, because the matrix job fails as a whole. The marketplace
-          # takes the jq listing edit above and nothing else.
-          #
-          # The registry lags a new publication (npm took 2m38s for 5.1.1 and 6m13s for 5.1.0).
-          # The script first waits until `npm view` lists this version (15 minutes), then
-          # retries a bounded number of fresh lock resolutions, and fails rather than opening a
-          # PR whose lock points at another version.
-          if [ -f package.json ] && jq -e '((.dependencies // {}) + (.devDependencies // {})) | has("claude-prompts")' package.json >/dev/null; then
-            node ../upstream/server/scripts/synchronize-downstream-lock.js \
-              --workspace . \
-              --package claude-prompts \
-              --version "$VERSION"
-          fi
 
       - name: Validate update
         working-directory: downstream
@@ -489,20 +474,20 @@ jobs:
             gemini)
               jq empty gemini-extension.json
               jq empty package.json
-              dep=$(jq -r '.dependencies["claude-prompts"]' package.json)
+              dep=$(jq -r '.dependencies["claude-prompts"] // .devDependencies["claude-prompts"]' package.json)
               echo "Dependency range updated to: $dep"
               ;;
 
             opencode)
               jq empty package.json
-              dep=$(jq -r '.dependencies["claude-prompts"]' package.json)
+              dep=$(jq -r '.dependencies["claude-prompts"] // .devDependencies["claude-prompts"]' package.json)
               echo "Dependency range updated to: $dep"
               ;;
 
             codex)
               jq empty package.json
               jq empty .codex-plugin/plugin.json
-              dep=$(jq -r '.dependencies["claude-prompts"]' package.json)
+              dep=$(jq -r '.dependencies["claude-prompts"] // .devDependencies["claude-prompts"]' package.json)
               echo "Dependency range updated to: $dep"
               # A `file:` range would silently reintroduce the defect this repo shipped for
               # months: a vendored tarball is gitignored, so a clone cannot install it and the
@@ -522,9 +507,7 @@ jobs:
           # sync PR is never opened and the release surfaces the problem here instead of silently
           # downstream.
           #
-          # Gated on the same declaration as the lock sync above: a member that does not
-          # declare claude-prompts has no `node_modules/claude-prompts` to read back.
-          if [ -f package.json ] && jq -e '((.dependencies // {}) + (.devDependencies // {})) | has("claude-prompts")' package.json >/dev/null; then
+          if [ "${{ matrix.name }}" != "marketplace" ]; then
             echo "Asserting package.json and package-lock.json agree (npm ci)..."
             if ! npm ci --ignore-scripts --no-audit --no-fund; then
               echo "::error::${{ matrix.name }}: npm ci failed — package.json and package-lock.json are out of sync. Refusing to open a sync PR that would break the downstream publish path."
@@ -578,7 +561,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -586,20 +569,7 @@ jobs:
           cache: npm
           cache-dependency-path: server/package-lock.json
 
-      - name: Extract version
-        id: version
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "version=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
-          else
-            branch='${{ github.event.workflow_run.head_branch }}'
-            if [[ "$branch" =~ ^v([0-9]+\.[0-9]+\.[0-9]+) ]]; then
-              version="${BASH_REMATCH[1]}"
-            else
-              version=$(node -p "require('./server/package.json').version")
-            fi
-            echo "version=$version" >> $GITHUB_OUTPUT
-          fi
+      - *release-version
 
       - name: Validate required files
         run: |
@@ -693,5 +663,6 @@ jobs:
   # - minipuft/minipuft-plugins (marketplace.json version + license)
   # - minipuft/gemini-prompts (package.json dependency range + lockfile)
   # - minipuft/opencode-prompts (package.json dependency range + lockfile)
+  # - minipuft/codex-prompts (package.json dependency range + lockfile)
   # gemini-extension.json's own version is NOT synced — release-please owns it downstream.
   # Every downstream has a required consumer contract, so PRs use protected auto-merge.

@@ -25,7 +25,7 @@ function downstreamEntries(source) {
   for (const line of matrix.split(/\r?\n/)) {
     const repo = line.match(/^\s+- repo:\s*(\S+)\s*$/);
     if (repo) {
-      current = { repo: repo[1] };
+      current = { repo: repo[1], mergeMode: undefined };
       entries.push(current);
       continue;
     }
@@ -94,12 +94,14 @@ function findViolations(source) {
   for (const path of REQUIRED_RELEASE_PATHS) {
     if (!source.includes(path)) violations.push(`release asset is not explicit: ${path}`);
   }
-  if (
-    !source.includes(
-      "github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref"
-    )
-  ) {
-    violations.push('checkout does not support both workflow_run and workflow_dispatch');
+  const refs = [...source.matchAll(/^ +ref: (.+)$/gm)];
+  const releaseRef =
+    "github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha";
+  if (!refs.length || refs.some(([, ref]) => !ref.includes(releaseRef))) {
+    violations.push('each upstream checkout must use the triggering or dispatched commit');
+  }
+  if (!source.includes('[ "$version" = "$RELEASE_VERSION" ]')) {
+    violations.push('downstream version must match the published dist artifact');
   }
   return violations;
 }
@@ -125,9 +127,12 @@ function runSelfTest() {
       cpm-\${{ steps.version.outputs.version }}.js
       cpm-\${{ steps.version.outputs.version }}.js.sha256
       claude-prompts-\${{ steps.version.outputs.version }}-sourcemaps.tar.gz
-      github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref
+      ref: github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha
+      [ "$version" = "$RELEASE_VERSION" ]
   `;
   const cases = [
+    ['one floating checkout', healthy + '      ref: github.ref\n'],
+    ['unchecked dist version', healthy.replace('[ "$version" = "$RELEASE_VERSION" ]', '')],
     ['missing merge mode', healthy.replace('            merge_mode: auto\n', '')],
     ['codex marketplace ref unasserted', healthy.replace('      [ "$codex_ref" = "dist" ]\n', '')],
     [
@@ -165,7 +170,7 @@ function runSelfTest() {
     [
       'single-trigger checkout',
       healthy.replace(
-        "github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref",
+        "github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha",
         'github.event.workflow_run.head_sha'
       ),
     ],
