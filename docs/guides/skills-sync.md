@@ -120,7 +120,7 @@ The CLI knows how to target each client without configuration:
 | ----------- | ---------------------------- | -------------------- | ----------------------------- |
 | claude-code | `~/.claude/skills/`          | `.claude/skills/`    | Claude Code frontmatter       |
 | cursor      | `~/.cursor/skills/`          | `.cursor/skills/`    | Agent Skills (Cursor variant) |
-| codex       | `~/.codex/skills/`           | `agents/`            | Agent Skills (standard)       |
+| codex       | `~/.codex/skills/`           | `.codex/skills/`     | Agent Skills (standard)       |
 | opencode    | `~/.config/opencode/skills/` | `.opencode/skills/`  | Agent Skills (strict subset)  |
 
 Override any output directory via the `overrides` key in `skills-sync.yaml`.
@@ -315,6 +315,13 @@ measured case — is skipped and reported as a failure naming the real target, b
 replace another client's render with this client's. Each client gets its own directory; if two
 clients should share one, register the resource for only one of them.
 
+**`diff` and `pull` leave a linked directory alone too.** The files behind the link are another
+location's, so comparing them would report that client's render as a local edit, and pulling them
+would merge it into your source YAML. Both report the resource in `failures` with the real target
+and the same repair. `diff` still reports source drift for it from the manifest, lists no output
+drift for it, and ends the client's report with the count and names of the skills it did not
+compare.
+
 ### Consuming exports from automation
 
 The exporter runs no command after an export and writes no catalog of its own. Tooling that
@@ -328,7 +335,9 @@ does.
   directory only when the saved manifest lists it or its `SKILL.md` carries this marker, so a
   directory with neither is never touched.
 - **`diff --json`.** The machine-readable drift surface is the `drift` array described under
-  [Commands](#commands): one element per client and scope examined, empty when clean.
+  [Commands](#commands): one element per client and scope examined, empty when everything compared
+  is in step. Read it together with `failures`, which names the resources that could not be
+  compared.
 
 ## Commands
 
@@ -355,7 +364,7 @@ listing (see [Auto-Deregistration](#auto-deregistration)).
 
 Every command accepts `--json`, which suppresses the progress log and writes a single
 machine-readable run summary to stdout — counts plus a `failures` array naming each resource
-that did not export cleanly and why. A `diff` run adds `drift`: one element per client and scope
+that did not export, compare or pull cleanly, and why. A `diff` run adds `drift`: one element per client and scope
 it examined, each with `client`, `scope`, and an `entries` array of `{ type, id, files }`. The
 element is present with `entries: []` when that client and scope are clean, because "examined and
 in step" and "never looked at" are different answers and only a present element says the first.

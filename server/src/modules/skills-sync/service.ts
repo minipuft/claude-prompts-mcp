@@ -520,7 +520,7 @@ export interface SkillsSyncOptions {
   dbManager?: DatabasePort;
 }
 
-/** One resource that did not export cleanly, with the reason. */
+/** One resource a run could not fully export, compare or pull, with the reason. */
 export interface SkillsSyncFailure {
   /** Resource id, or `{promptId}/{toolId}` for a degraded script tool */
   id: string;
@@ -548,7 +548,10 @@ interface SkillsSyncDriftEntry {
 interface SkillsSyncDriftGroup {
   client: string;
   scope: 'user' | 'project';
-  /** Empty when that client + scope is clean — examined and found in step with the sources */
+  /**
+   * Empty when that client + scope is clean — everything compared was in step with the sources.
+   * A resource that could not be compared is named in the report's `failures`, not here.
+   */
   entries: SkillsSyncDriftEntry[];
 }
 
@@ -3386,6 +3389,18 @@ function findForeignAliasForResource(
   return null;
 }
 
+/** Why a command left a linked skill directory alone: what it found, what it skipped, the repair. */
+function describeForeignAlias(
+  baseDir: string,
+  alias: { relativeDir: string; target: string },
+  outcome: string
+): string {
+  return (
+    `output directory ${alias.relativeDir} resolves outside ${baseDir} (→ ${alias.target}); ` +
+    `${outcome}. Replace the link with a real directory and re-run.`
+  );
+}
+
 // ─── Section 7b: Client-run inputs ─────────────────────────────────────────
 
 /** What `export`, `sync`, `diff` and `pull` load before they walk their client targets. */
@@ -3495,10 +3510,11 @@ async function exportCommand(
 
       const alias = findForeignAliasForResource(baseDir, outputFiles);
       if (alias) {
-        const reason =
-          `output directory ${alias.relativeDir} resolves outside ${baseDir} (→ ${alias.target}); ` +
-          "not written — it would overwrite another client's export through the link. " +
-          'Replace the link with a real directory and re-run.';
+        const reason = describeForeignAlias(
+          baseDir,
+          alias,
+          "not written — it would overwrite another client's export through the link"
+        );
         output.warn(`  ${ir.id}: ${reason}`);
         report.failures.push({ id: ir.id, reason });
         continue;
@@ -3874,10 +3890,11 @@ async function syncCommand(
 
       const alias = findForeignAliasForResource(baseDir, outputFiles);
       if (alias) {
-        const reason =
-          `output directory ${alias.relativeDir} resolves outside ${baseDir} (→ ${alias.target}); ` +
-          "not written — it would overwrite another client's export through the link. " +
-          'Replace the link with a real directory and re-run.';
+        const reason = describeForeignAlias(
+          baseDir,
+          alias,
+          "not written — it would overwrite another client's export through the link"
+        );
         output.warn(`  ${ir.id}: ${reason}`);
         report.failures.push({ id: ir.id, reason });
         continue;
@@ -4065,15 +4082,12 @@ async function diffCommand(
     }> = [];
     // Per-resource patch collection for --output: { resourceId → { filename → rawPatch } }
     const patchesByResource = new Map<string, Map<string, string>>();
+    // Resources whose output could not be read as this client's own; each is also in `failures`.
+    const uncompared: string[] = [];
 
     for (const ir of scopedResources) {
       const key = manifestKey(ir);
       const entry = manifestEntries.get(key);
-      if (!entry && !againstWouldBeExport) {
-        output.log(`  [NEW] ${ir.id} — not in manifest`);
-        driftEntries.push({ type: 'new', id: ir.id, files: [] });
-        continue;
-      }
 
       // Source drift: canonical YAML changed. Only the manifest carries the snapshot this
       // compares against; without one, a source change shows up as output drift instead.
@@ -4123,6 +4137,27 @@ async function diffCommand(
         output,
         report
       );
+
+      // A skill directory linked out of this client's base holds another location's files, so
+      // there is no export of this client's to compare. Asked before "not in manifest": `export`
+      // refuses the same directory, so no row is ever saved for it.
+      const alias = adapted === null ? null : findForeignAliasForResource(baseDir, adapted);
+      if (alias) {
+        const reason = describeForeignAlias(
+          baseDir,
+          alias,
+          "not compared — the files behind the link are not this client's export"
+        );
+        output.warn(`  ${ir.id}: ${reason}`);
+        report.failures.push({ id: ir.id, reason });
+        uncompared.push(ir.id);
+        continue;
+      }
+      if (!entry && !againstWouldBeExport) {
+        output.log(`  [NEW] ${ir.id} — not in manifest`);
+        driftEntries.push({ type: 'new', id: ir.id, files: [] });
+        continue;
+      }
       if (adapted === null) continue;
       let outputFiles = adapted;
       outputFiles = attachManagedMarkerToSkillFiles(outputFiles, clientId, scope, resourceKey);
@@ -4205,7 +4240,7 @@ async function diffCommand(
 
     // Summary
     if (driftEntries.length === 0) {
-      output.log(`  no drift detected`);
+      output.log(`  no drift detected${uncompared.length > 0 ? ' in what was compared' : ''}`);
     } else {
       output.log('');
       output.log(`  ${driftEntries.length} drift(s):`);
@@ -4220,6 +4255,9 @@ async function diffCommand(
       if (byType.source.length > 0) output.log(`    source   ${byType.source.join(', ')}`);
       if (byType.output.length > 0) output.log(`    output   ${byType.output.join(', ')}`);
       if (byType.orphan.length > 0) output.log(`    orphan   ${byType.orphan.join(', ')}`);
+    }
+    if (uncompared.length > 0) {
+      output.log(`  ${uncompared.length} not compared: ${uncompared.join(', ')}`);
     }
 
     // Write per-resource patch files + drift report when --output is provided
@@ -4393,6 +4431,19 @@ async function pullCommand(
       const skillFile = outputFiles.find((f) => f.relativePath.endsWith('/SKILL.md'));
       if (!skillFile) {
         throw new Error(`skills-sync invariant: the ${ir.id} adapter output has no SKILL.md`);
+      }
+
+      // Read through a link, another client's render would be merged into the canonical source.
+      const alias = findForeignAliasForResource(baseDir, [skillFile]);
+      if (alias) {
+        const reason = describeForeignAlias(
+          baseDir,
+          alias,
+          "not pulled — the files behind the link are not this client's export"
+        );
+        output.warn(`  ${ir.id}: ${reason}`);
+        report.failures.push({ id: ir.id, reason });
+        continue;
       }
 
       const fullPath = path.join(baseDir, skillFile.relativePath);

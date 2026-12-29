@@ -152,6 +152,92 @@ describe('sync and diff commands end to end (F11)', () => {
     await access(path.join(outputDir, 'plain', 'SKILL.md'));
   });
 
+  /**
+   * The read half of the guard above. `diff` follows a linked skill directory just as a write
+   * would, so it compared another client's render against this client's and called the difference
+   * a local edit, then suggested a repair that `export` refuses.
+   */
+  describe('diff with a skill directory that is a symlink out of the base dir', () => {
+    const foreignText = '---\nmanaged-client: other\n---\nFOREIGN RENDER\n';
+
+    async function linkAway(id: string): Promise<void> {
+      const foreignDir = path.join(tmpDir, 'other-client', id);
+      await mkdir(foreignDir, { recursive: true });
+      await writeFile(path.join(foreignDir, 'SKILL.md'), foreignText);
+      await rm(path.join(outputDir, id), { recursive: true, force: true });
+      await symlink(foreignDir, path.join(outputDir, id), 'dir');
+    }
+
+    /** `plain` is edited in place: the control that this diff still finds a real local edit. */
+    async function editPlain(): Promise<void> {
+      const file = path.join(outputDir, 'plain', 'SKILL.md');
+      await writeFile(file, (await readFile(file, 'utf-8')) + '\nHand-typed paragraph.\n');
+    }
+
+    function expectLinkReported(result: Awaited<ReturnType<typeof run>>): void {
+      const { report, out } = result;
+      expect(report.drift?.[0]?.entries).toEqual([
+        { type: 'output', id: 'plain', files: ['plain/SKILL.md'] },
+      ]);
+      expect(report.failures).toEqual([
+        { id: 'aliased', reason: expect.stringContaining('resolves outside') },
+      ]);
+      expect(report.failures[0]?.reason).toContain('not compared');
+      expect(report.failures[0]?.reason).toContain('Replace the link with a real directory');
+      expect(out.warns).toContain(`  aliased: ${report.failures[0]?.reason}`);
+      expect(out.logs.join('\n')).not.toContain('FOREIGN RENDER');
+    }
+
+    it('says the directory is a link and was not compared, when no manifest is saved', async () => {
+      await writePrompt('aliased');
+      await writePrompt('plain');
+      await run({ command: 'sync' });
+      await linkAway('aliased');
+      await editPlain();
+
+      expectLinkReported(await run({ command: 'diff' }));
+    });
+
+    it.each([
+      ['has a manifest row', false],
+      ['was refused by the export, so it has no manifest row', true],
+    ])('says the same when the linked skill %s', async (_label, linkedBeforeExport) => {
+      await writePrompt('aliased');
+      await writePrompt('plain');
+      const dbManager = manifestDatabase() as never;
+      if (linkedBeforeExport) await linkAway('aliased');
+      await run({ command: 'sync', dbManager });
+      if (!linkedBeforeExport) await linkAway('aliased');
+      await editPlain();
+
+      expectLinkReported(await run({ command: 'diff', dbManager }));
+    });
+
+    it('carries the same finding in --json, and counts no drift for the link', async () => {
+      await writePrompt('aliased');
+      await linkAway('aliased');
+
+      const { out } = await run({ command: 'diff', json: true });
+
+      const report = JSON.parse(out.logs.join('\n')) as {
+        drift?: Array<{ entries: unknown[] }>;
+        failures: Array<{ id: string; reason: string }>;
+      };
+      expect(report.drift?.[0]?.entries).toEqual([]);
+      expect(report.failures.map((f) => f.id)).toEqual(['aliased']);
+    });
+
+    it('does not print a clean result without saying a skill went uncompared', async () => {
+      await writePrompt('aliased');
+      await linkAway('aliased');
+
+      const { out } = await run({ command: 'diff' });
+
+      expect(out.logs.join('\n')).toContain('no drift detected in what was compared');
+      expect(out.logs.join('\n')).toContain('1 not compared: aliased');
+    });
+  });
+
   it('sync writes skills and reports what it wrote', async () => {
     await writePrompt('kept_prompt');
 
