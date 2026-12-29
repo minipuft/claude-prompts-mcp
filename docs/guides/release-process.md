@@ -1,35 +1,32 @@
 # Release Process
 
-Ship releases to npm and update the `dist` branch automatically; downstream projects pick the release up through their npm dependency.
+Release Please prepares a versioned release. After npm publishes the verified package, two
+independent workflows distribute the plugins and register the server in the official MCP Registry.
 
-## Why This Matters
+## Review CI/CD before changing it
 
-| Problem                                  | Solution                     | Result                   |
-| ---------------------------------------- | ---------------------------- | ------------------------ |
-| Manual version bumps across 4 files      | release-please automation    | Merge PR → versions sync |
-| Downstream projects need latest runtime  | npm dependency + sync job    | Auto-PRs, auto-merged    |
-| Non-conventional commits break changelog | commitlint + commit-msg hook | Enforced at commit time  |
+Run the bundled `>>ci_cd` prompt for a read-only audit of the current repository. Narrow the question with `target` or ask for help implementing a local change.
 
----
+```text
+>>ci_cd target:"Why did a documentation push run all the tests?"
+>>ci_cd mode:"implement" target:"Separate browser tests from ordinary unit tests"
+```
+
+The prompt guides the agent through triggers, runner costs, required results and the boundary between validation and delivery. It does not start a workflow or authorize publishing a release.
 
 ## Quick Reference
 
+From the repository root, check the version, exercise the Registry checks offline and
+verify the package in a temporary consumer.
+
 ```bash
-# Check current version
-cd server && npm run validate:versions
-
-# Run full validation (includes README charter check)
-cd server && npm run validate:all
-
-# Build and verify the npm tarball from a temporary consumer
-cd server && npm run build:prod && npm run verify:package-artifact
-
-# Trigger a release
-gh workflow run release-please.yml
-
-# Force-update dist branch
-gh workflow run extension-publish.yml -f version=1.3.3
+npm --prefix server run validate:versions
+node --test server/scripts/verify-registry-publication.test.mjs
+npm --prefix server run build:prod
+npm --prefix server run verify:package-artifact
 ```
+
+For a failed publication, see [Manual Operations](#manual-operations).
 
 ---
 
@@ -71,110 +68,59 @@ The `dist` branch is **force-pushed** after each release for the desktop extensi
 
 ### Downstream Consumers
 
-Every downstream project consumes the engine as an **npm dependency** — none of them is a generated
-or rendered copy of this repository. They own their own source, their own client adapters, and their
-own release toolchain; what they share is the published package.
+The `sync-downstream` job in [Publish Extensions](../../.github/workflows/extension-publish.yml)
+runs after `publish-dist`. It opens PRs for changes and requests auto-merge subject to each
+repository's checks. The matrix selects the update path.
 
-| Project                                                          | Distribution                                       | Update Mechanism                          |
-| ---------------------------------------------------------------- | -------------------------------------------------- | ----------------------------------------- |
-| [gemini-prompts](https://github.com/minipuft/gemini-prompts)     | Gemini CLI extension (npm pkg unpublished)         | sync job → validated PR, auto-merge       |
-| [opencode-prompts](https://github.com/minipuft/opencode-prompts) | npm package + OpenCode plugin                      | sync job → validated PR, auto-merge       |
-| [codex-prompts](https://github.com/minipuft/codex-prompts)       | Codex CLI plugin, installed from its `dist` branch | sync job → its `publish-dist` republishes |
-| [minipuft-plugins](https://github.com/minipuft/minipuft-plugins) | Marketplace index only, no plugin content          | sync job → validated PR, auto-merge       |
+| Repository                                                                                                                        | Update                                                                                                                                                            |
+| --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [gemini-prompts](https://github.com/minipuft/gemini-prompts) and [opencode-prompts](https://github.com/minipuft/opencode-prompts) | Update the engine dependency and lock. Each adapter keeps its own version.                                                                                        |
+| [codex-prompts](https://github.com/minipuft/codex-prompts)                                                                        | Update the same dependency and lock. After merge, its own `publish-dist` workflow rebuilds the branch installed by the marketplace.                               |
+| [minipuft-plugins](https://github.com/minipuft/minipuft-plugins)                                                                  | Update the `claude-prompts` marketplace entry's version and license. Leave the tooling lock alone. The `codex-prompts` entry tracks `dist` with no version field. |
 
-```json
-// package.json (gemini-prompts, opencode-prompts, codex-prompts)
-{ "dependencies": { "claude-prompts": "^3.0.0" } }
-```
+For the three npm consumers, the existing dependency stays in `dependencies` or `devDependencies`
+with the range `^MAJOR.0.0`. A missing declaration fails the job.
+[Lock synchronization](../../server/scripts/synchronize-downstream-lock.js) waits for
+`claude-prompts@<release>` on npm, resolves that exact version in a temporary directory,
+then restores the range and checks the lock again. The job requires `npm ci` to install
+the selected version before opening a PR. A newer compatible version also fails this check.
 
-The `sync-downstream` job in `extension-publish.yml` is the **only** writer of a downstream
-`claude-prompts` version. It opens a PR in each repository above on every upstream release and
-auto-merges it once the repository's checks pass; **no workflow pushes directly to a downstream
-default branch**. Nothing else moves the version: the shared Renovate preset in
-`minipuft/repository-standards` lists `claude-prompts` in `ignoreDeps` so that a second writer
-cannot race the sync, and no member runs Dependabot. A member whose sync fails therefore stays on
-its old version until a release is synced again, and the weekly drift audit below is what reports
-it. That is how 5.1.0 and 5.1.1 reached no member (the first sync waited about 100 seconds for
-a publication npm took 2 to 6 minutes to serve, and the marketplace was sent through a lock sync
-it has no lock entry for).
-
-The job checks out each downstream and edits the one thing it owns:
-
-| Member kind                                                                | Edit                                            | Lockfile                                                                                                                     |
-| -------------------------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| declares `claude-prompts` in `dependencies` or `devDependencies` (3 repos) | the dependency **range** (`^MAJOR.0.0`)         | regenerated through `server/scripts/synchronize-downstream-lock.js`, then `npm ci` must install exactly the released version |
-| does not declare it (minipuft-plugins)                                     | the marketplace entry's `version` and `license` | untouched, even when the repository has one for its own tooling                                                              |
-
-The branch is chosen by what `package.json` **declares**, never by whether a lockfile exists:
-minipuft-plugins gained a lockfile for commitlint and husky and still has no `claude-prompts`
-entry in it. Editing `package.json` without the lock desynchronizes the two, which once left
-opencode-prompts with `^2.0.0` against a `1.7.0` lock and blocked its publish workflow for months.
-
-The lock sync first waits until `npm view claude-prompts@<version>` lists the release (15 minutes,
-polling every 15 seconds), because a fresh publication takes minutes to become installable; then it
-refreshes the lock, retrying a few times for the gap between a listing and an installable
-resolution. If either bound runs out, the job fails instead of opening a PR whose lock points at
-another version, and a failed run is re-run once npm lists the release.
-
-What _was_ removed is the separate `downstream-sync.yml` workflow and its `repository_dispatch`
-trigger — a dead chain that had never run. The job described above lives inside
-`extension-publish.yml` and is unrelated to it.
-
-Drift is watched centrally rather than per-repo: `minipuft/repository-standards` runs a weekly
-`Fleet Drift Audit` over the repositories listed in its `fleet.json`, comparing each one's resolved
-`node_modules/claude-prompts` version against this repository's published version.
+The weekly Fleet Drift Audit in `minipuft/repository-standards` compares resolved versions
+across its fleet. For local Codex work, [development mode](codex-development.md) uses a
+checkout independently of the published plugin.
 
 ---
 
 ## Workflow Chain
 
-```
-Push to main
-     │
-     ▼
-┌────────────────────────────────────┐
-│  release-please.yml                │
-│  Creates Release PR, bumps:        │
-│  • server/package.json             │
-│  • manifest.json                   │
-│  • .claude-plugin/plugin.json      │
-│  Changelog: conventional commits   │
-│  → Keep a Changelog sections       │
-│  Merges manual [Unreleased] notes  │
-│  Retires finished plans → archive  │
-└────────────────────────────────────┘
-     │ (merge PR)
-     ▼
-┌────────────────────────────────────┐
-│  GitHub Release                    │
-│  Tag: v{version}                   │
-└────────────────────────────────────┘
-     │
-     ├──────────────────────┐
-     ▼                      ▼
-┌──────────────────┐  ┌──────────────────┐
-│  npm-publish.yml │  │ extension-publish│
-│  • pack + verify │  │ • Desktop ext    │
-│  • publish tgz   │  │ • cpm + checksum │
-│  • Provenance    │  │ • maps + dist    │
-└──────────────────┘  └──────────────────┘
-     │
-     ▼
-┌────────────────────────────────────┐
-│  Downstream (sync-downstream job)  │
-│  • marketplace: validated merge    │
-│  • gemini-prompts: auto-merge PR   │
-│  • opencode-prompts: auto-merge PR │
-│  • codex-prompts: auto-merge PR    │
-└────────────────────────────────────┘
-     │
-     ▼
-┌────────────────────────────────────┐
-│  Fleet Drift Audit (weekly)        │
-│  repository-standards/fleet.json   │
-│  • fails the job on drift          │
-└────────────────────────────────────┘
-```
+Automatic distribution requires a successful npm publication run from a release in the same repository.
+It checks out that run’s commit. Manual recovery uses the selected ref and checks its version.
+
+1. [Release Please](../../.github/workflows/release-please.yml) updates the release PR on
+   pushes to `main`, including changelog entries and [plan retirement](#plan-retirement).
+   Merging the release PR creates the GitHub Release and `vX.Y.Z` tag.
+2. [Publish to npm](../../.github/workflows/npm-publish.yml) checks out that tag, verifies
+   its version against `server/package.json` and publishes the tested tarball with provenance.
+3. After npm succeeds, **Publish Extensions** and **Publish to MCP Registry** independently
+   check out the npm run's `head_sha`. Check both results for that commit. Success in one
+   says nothing about the other.
+
+### Official MCP Registry
+
+[Publish to MCP Registry](../../.github/workflows/registry-publish.yml) registers
+[server.json](../../server.json). Its [publication checks](../../server/scripts/verify-registry-publication.mjs)
+compare the server name, npm `mcpName`, package identity and stable release version.
+
+- **`precheck`** reads the exact version and `latest` separately. If either already shows the
+  target, skip publication and proceed to verification. Otherwise wait up to 60 intervals of
+  15 seconds for npm's exact and `latest` records to agree, then check the Registry again.
+- **`publish`** runs only for a missing release, using GitHub OIDC. The publisher retries
+  only a Registry validation response reporting npm 404 for this package and version as its
+  sole error. It rechecks npm and the Registry before each attempt, up to 16 attempts
+  30 seconds apart. Generic 404s, authentication errors and mismatched identities fail.
+- **`verify`** independently checks both Registry records, up to eight times 30 seconds apart.
+  Both must be active and match the release, with `isLatest` set on `latest`. A newer version
+  stops recovery of a stale release.
 
 ---
 
@@ -251,60 +197,49 @@ npm --prefix server run plans:retire            # apply the same operation as th
 
 ## Configuration
 
-| File                                      | Purpose                            |
-| ----------------------------------------- | ---------------------------------- |
-| `release-please-config.json`              | Version bump settings, extra-files |
-| `.release-please-manifest.json`           | Current version state              |
-| `.github/workflows/release-please.yml`    | Release PR automation              |
-| `.github/workflows/npm-publish.yml`       | npm + downstream dispatch          |
-| `.github/workflows/extension-publish.yml` | dist branch + desktop extension    |
-| `plan-retirement.config.json`             | Required local citation corpus     |
+| File                                      | Purpose                                              |
+| ----------------------------------------- | ---------------------------------------------------- |
+| `release-please-config.json`              | Version bump settings, extra-files                   |
+| `.release-please-manifest.json`           | Current version state                                |
+| `.github/workflows/release-please.yml`    | Release PR automation                                |
+| `.github/workflows/npm-publish.yml`       | Publish the verified npm package                     |
+| `.github/workflows/extension-publish.yml` | Release assets, `dist` and downstream PRs            |
+| `.github/workflows/registry-publish.yml`  | Publish and verify the official MCP Registry listing |
+| `plan-retirement.config.json`             | Required local citation corpus                       |
 
 ---
 
 ## Secrets
 
-| Secret                 | Source     | Purpose                                  |
-| ---------------------- | ---------- | ---------------------------------------- |
-| `RELEASE_PLEASE_TOKEN` | GitHub PAT | Create releases that trigger workflows   |
-| `NPM_TOKEN`            | npmjs.com  | Publish to registry (or OIDC provenance) |
-
-### Setup
-
-```bash
-# GitHub PAT (fine-grained, repo: claude-prompts)
-# Permissions: Contents, Pull requests, Actions (read/write)
-gh secret set RELEASE_PLEASE_TOKEN
-
-# npm automation token (if not using OIDC trusted publishing)
-gh secret set NPM_TOKEN
-```
+`RELEASE_PLEASE_TOKEN` lets Release Please create a release that triggers the npm workflow
+and gives the downstream sync job access to the consumer repositories. npm trusted publishing
+uses GitHub OIDC for `minipuft/claude-prompts-mcp`, workflow `npm-publish.yml`, environment
+`npm`. The MCP Registry uses its own GitHub OIDC login.
 
 ---
 
 ## Manual Operations
 
-### Trigger Release
+**Dispatch only with explicit authorization for the affected workflow and release.**
+Check the original run, release tag and commit first. Confirm the tag contains the intended
+workflow and matches `server/package.json`. Use the existing tag for the current published
+release. An older tag can contain older recovery logic.
+
+For a Registry failure, inspect the exact and `latest` listings first. If they already agree
+with the release, no publication is needed. Otherwise, with `tag` set to the approved `vX.Y.Z`
+tag, recover only the Registry. The workflow reads the version from that ref.
 
 ```bash
-gh workflow run release-please.yml
-# → Opens/updates release PR
+gh workflow run registry-publish.yml -r "${tag:?Set the approved release tag}"
 ```
 
-### Create Release Without Automation
+For an extension or consumer sync failure, prefer retrying the failed jobs in the original run.
+A full manual extension run **force-pushes `dist` and runs downstream sync**. It saves release
+assets as workflow artifacts instead of attaching them to the GitHub Release. If authorized
+for those effects, derive the required version input from the same tag.
 
 ```bash
-git tag v1.3.3
-git push origin v1.3.3
-gh release create v1.3.3 --title "v1.3.3" --notes "See CHANGELOG.md"
-# → Triggers npm-publish and extension-publish
-```
-
-### Force-Update dist Branch
-
-```bash
-gh workflow run extension-publish.yml -f version=1.3.3
-# → Rebuilds and force-pushes dist
+gh workflow run extension-publish.yml -r "${tag:?Set the approved release tag}" -f version="${tag#v}"
 ```
 
 ---
@@ -329,10 +264,10 @@ gh workflow run extension-publish.yml -f version=1.3.3
 
 ### dist branch stale or invalid
 
-1. Verify `extension-publish.yml` succeeded
-2. Check `dist` branch has `server/dist/index.js`
-3. Re-run: `gh workflow run extension-publish.yml -f version=X.Y.Z`
-4. If dist contains `.github/` or `docs/`, validation failed—check workflow logs
+1. Check `plugin-dist` and `publish-dist` in the extension run for the release commit.
+2. Confirm `dist` contains `server/dist/index.js` and excludes `.github/` and `docs/`.
+3. For a stale adapter, inspect its sync PR, installed engine version and downstream build.
+   See [Manual Operations](#manual-operations) for targeted recovery.
 
 ### Version mismatch
 
@@ -340,11 +275,8 @@ gh workflow run extension-publish.yml -f version=1.3.3
 cd server && npm run validate:versions
 ```
 
-Files that must match:
-
-- `server/package.json`
-- `manifest.json`
-- `.claude-plugin/plugin.json`
+Check the reported manifests, including `server.json` and its npm package entry, against
+`server/package.json` and the release tag. Resolve the mismatch before publishing.
 
 ### Release artifact mismatch
 

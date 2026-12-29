@@ -21,8 +21,8 @@ prompt_engine(command:"research topic:'AI safety' --> summary")
 # Check server status
 system_control(action:"status")
 
-# Create a gate (use tools for mutations)
-resource_manager(resource_type:"gate", action:"create", id:"my-gate", guidance:"...")
+# Inspect a shipped gate
+resource_manager(resource_type:"gate", action:"inspect", id:"code-quality")
 
 # Switch framework
 resource_manager(resource_type:"framework", action:"switch", id:"cageerf")
@@ -1288,30 +1288,37 @@ To drop every edge and keep the authored step order instead, send `unset:["edges
 
 ### Gates
 
+To create the [use-units reminder](./gate-configuration.md#root-fields), send these
+`resource_manager` arguments. Choose either the tool or the file to create the gate.
+
+```json
+{
+  "resource_type": "gate",
+  "action": "create",
+  "id": "use-units",
+  "name": "Use units",
+  "type": "guidance",
+  "description": "Keep measurements clear.",
+  "guidance": "Give each measurement a unit.",
+  "enforcement_mode": "informational"
+}
+```
+
+Gate creation requires `id`, `name`, `description` and `guidance`. Omitting `type` on create
+writes `validation`. The tool saves `guidance` in `guidance.md` and sets `guidanceFile` in
+`gate.yaml`. To use this opt-in gate, include `use-units` in a prompt's `gateConfiguration.include`.
+
 ```bash
-# List all gates (prefer resources for discovery)
+# Inspect the saved definition
+resource_manager(resource_type:"gate", action:"inspect", id:"use-units")
+
+# Read the gate catalog and guidance when MCP resources are enabled
 ReadMcpResourceTool uri="resource://gate/"
+ReadMcpResourceTool uri="resource://gate/use-units"
+ReadMcpResourceTool uri="resource://gate/use-units/guidance"
 
-# Inspect gate (prefer resources — includes inline guidance)
-ReadMcpResourceTool uri="resource://gate/source-verification"
-
-# Guidance only (resources-exclusive)
-ReadMcpResourceTool uri="resource://gate/source-verification/guidance"
-
-# Create a gate (tools required)
-resource_manager(
-  resource_type:"gate",
-  action:"create",
-  id:"source-verification",
-  name:"Source Verification",
-  type:"validation",
-  description:"Ensures all claims are properly sourced",
-  guidance:"All factual claims must cite sources; sources must be authoritative. No unsourced statistics.",
-  pass_criteria:[{type:"inline_guidance"}]
-)
-
-# Update a gate
-resource_manager(resource_type:"gate", action:"update", id:"source-verification", guidance:"Updated guidance...")
+# Warn and continue if a review fails
+resource_manager(resource_type:"gate", action:"update", id:"use-units", enforcement_mode:"advisory")
 
 # Delete a gate
 resource_manager(resource_type:"gate", action:"delete", id:"old-gate", confirm:true)
@@ -1476,18 +1483,23 @@ re-send them with `edges:` on an `update`.
 
 **Gate Parameters:**
 
-| Parameter                | Purpose                                                                                   |
-| ------------------------ | ----------------------------------------------------------------------------------------- |
-| `type`                   | `validation` (pass/fail) or `guidance` (advisory)                                         |
-| `gate_type`              | `framework` \| `category` \| `custom`. Default `custom`                                   |
-| `severity`               | `critical` \| `high` \| `medium` \| `low`. Default `medium`                               |
-| `enforcement_mode`       | `blocking` \| `advisory` \| `informational`: what a FAIL does. Absent: holds              |
-| `block_response_on_fail` | `true` withholds the step output on a FAIL and returns the gate review instead            |
-| `evaluation`             | `{mode, model?, strict?}`: who reviews the gate, `self` or `judge`                        |
-| `calibration_suite_id`   | Nonempty opaque public suite association; preserved verbatim, no path/private-case lookup |
-| `guidance`               | Gate criteria content                                                                     |
-| `pass_criteria`          | Array of success conditions                                                               |
-| `activation`             | When gate activates (categories, frameworks)                                              |
+| Parameter                | Purpose                                                                                              |
+| ------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `type`                   | Gate purpose. `validation` (default on create) or `guidance`.                                        |
+| `gate_type`              | Classification. `custom` (default), `category` or `framework`.                                       |
+| `activation`             | Select by artifact, category, framework or explicit request.                                         |
+| `guidance`               | Reviewer instructions, required on create.                                                           |
+| `subject`                | Reminder topic in kebab-case for `gates.harnessCovers`.                                              |
+| `severity`               | Priority. `critical`, `high`, `medium` (default) or `low`.                                           |
+| `pass_criteria`          | Array of criteria. Each entry has its own `type`.                                                    |
+| `enforcement_mode`       | Writes `enforcementMode`. `informational` teaches, `advisory` warns and continues, `blocking` holds. |
+| `block_response_on_fail` | Writes `blockResponseOnFail`. Set `true` to withhold step output on failure.                         |
+| `retry_config`           | Retry settings (`max_attempts`, `improvement_hints`, `preserve_context`).                            |
+| `evaluation`             | Reviewer settings `{mode, model?, strict?}` for `self` or `judge`.                                   |
+| `calibration_suite_id`   | Opaque suite identifier. No path or private-case lookup.                                             |
+
+See [enforcement modes](../guides/gates.md#enforcement-modes) for omitted modes and
+[single prompts](../guides/gates.md#single-prompts-and-pending-reviews) for when review runs.
 
 `pass_criteria` supports `inline_guidance` (declarative client assessment),
 `framework_compliance`, `shell_verify` (command exit-status verification under operator allowlists),
@@ -1499,9 +1511,8 @@ is a valid declaration, but runtime artifact capture is unavailable; it does not
 Any other criterion type or field is refused. See
 [Gate Definitions](../guides/gates.md) for execution controls and examples.
 
-Omitting `severity`, `enforcement_mode` or `block_response_on_fail` on an update leaves the gate's
-current value alone; it does not reset to the default. `block_response_on_fail: false` is a value,
-not an omission — it clears the key on a gate that declared it.
+On update, omitted `gate_type`, `severity`, `enforcement_mode` and `block_response_on_fail`
+retain their values. Setting `block_response_on_fail: false` clears the saved flag.
 
 `evaluation` writes the `gate.yaml` block of the same name, the one
 [judge mode](../guides/judge-mode.md) reads: `mode` is `self` or `judge` (required), `model` is
@@ -1512,16 +1523,6 @@ gate to self-review, but it is not the same as removing the block: a gate that d
 follows `gates.evaluation.defaultMode`, and no parameter removes the block. A key
 the block does not declare is refused by path with the nearest declared key
 (`'evaluation.stirct' is not a declared key — did you mean 'strict'?`).
-
-Every gate parameter is named for the `gate.yaml` key it writes. `type` and `gate_type` are two
-different keys and each has its own parameter: `type` is the validation/guidance behaviour,
-`gate_type` is the classification the loader filters framework gates on. A validation/guidance
-value sent under `gate_type` is refused by the schema — send it under `type`.
-
-Omitting `gate_type` on an update leaves the gate's current value alone, the same way `severity`
-and `enforcement_mode` do. An update supplying only `gate_type` writes that key to `gate.yaml`: the
-set of keys a write is narrowed by is derived from the writer's own key partition, so every
-settable gate key is in it.
 
 **Category Parameters:**
 

@@ -29,15 +29,35 @@ jobs:
     # with a confusing namespace error in someone else's Actions tab.
     if: >-
       github.repository == 'minipuft/claude-prompts-mcp'
-      && ((github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+      && ((github.event_name == 'workflow_run'
+        && github.event.workflow_run.event == 'release'
+        && github.event.workflow_run.head_repository.full_name == github.repository
+        && github.event.workflow_run.conclusion == 'success')
       || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: ".node-version"
+
+      - name: Test publication checks
+        run: |
+          node --test server/scripts/verify-registry-publication.test.mjs
+          node server/scripts/validate-versions.js
+
+      - name: Check exact Registry version and wait for npm
+        id: precheck
+        env:
+          HEAD_BRANCH: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || github.ref_name }}
+        run: node server/scripts/verify-registry-publication.mjs precheck
 
       - name: Install mcp-publisher (pinned)
+        if: steps.precheck.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -47,58 +67,15 @@ jobs:
             --pattern 'mcp-publisher_linux_amd64.tar.gz'
           tar xzf mcp-publisher_linux_amd64.tar.gz mcp-publisher
           sudo install -m 0755 mcp-publisher /usr/local/bin/mcp-publisher
-          mcp-publisher --version
-
-      - name: Skip if the registry already serves this version
-        id: precheck
-        run: |
-          set -euo pipefail
-          expected=$(jq -r .version server.json)
-          name=$(jq -r .name server.json)
-          got=$(curl -fsS "https://registry.modelcontextprotocol.io/v0/servers?search=${name}" \
-            | jq -r --arg n "$name" '[.servers[]?.server | select(.name == $n)][0].version // empty') || got=""
-          if [ "$got" = "$expected" ]; then
-            echo "Registry already serves ${name}@${expected} — nothing to publish."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
+          /usr/local/bin/mcp-publisher --version
 
       - name: Authenticate via OIDC
-        if: steps.precheck.outputs.skip != 'true'
-        run: mcp-publisher login github-oidc
+        if: steps.precheck.outputs.publish == 'true'
+        run: /usr/local/bin/mcp-publisher login github-oidc
 
       - name: Publish server.json
-        if: steps.precheck.outputs.skip != 'true'
-        run: mcp-publisher publish
+        if: steps.precheck.outputs.publish == 'true'
+        run: node server/scripts/verify-registry-publication.mjs publish
 
-      - name: Verify the listing serves this version
-        if: steps.precheck.outputs.skip != 'true'
-        run: |
-          set -euo pipefail
-          expected=$(jq -r .version server.json)
-          name=$(jq -r .name server.json)
-          # Select the entry the registry FLAGS as latest, not the first one the search happens
-          # to return. The search endpoint serves every published version of a server, and
-          # ordering is not a contract — measured 2026-08-15, `[0]` was 3.2.1 while 4.0.0 was
-          # already live, so all five attempts read the old version and the step failed a
-          # release that had in fact published. `publishedAt` on the 4.0.0 record equalled the
-          # publish step's own success timestamp to the millisecond, so there was never any
-          # propagation lag to wait out: widening the window would have failed identically,
-          # just later. `isLatest` is also the stronger claim — it distinguishes "this version
-          # exists somewhere in the list" from "this version is what clients now resolve".
-          for attempt in 1 2 3 4 5 6 7 8; do
-            got=$(curl -fsS "https://registry.modelcontextprotocol.io/v0/servers?search=${name}" \
-              | jq -r --arg n "$name" '[.servers[]?
-                  | select(.server.name == $n)
-                  | select(._meta["io.modelcontextprotocol.registry/official"].isLatest == true)
-                  | .server.version][0] // empty') || got=""
-            if [ "$got" = "$expected" ]; then
-              echo "Registry serves ${name}@${got} as latest"
-              exit 0
-            fi
-            echo "attempt ${attempt}/8: registry serves '${got:-nothing}' as latest, want ${expected}"
-            sleep 30
-          done
-          echo "ERROR: registry never served ${name}@${expected} as latest"
-          exit 1
+      - name: Verify exact and latest listings
+        run: node server/scripts/verify-registry-publication.mjs verify

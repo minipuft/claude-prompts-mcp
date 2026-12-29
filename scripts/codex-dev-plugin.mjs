@@ -214,23 +214,13 @@ os.environ["MCP_WORKSPACE"] = str(_dev_runtime.parent if _dev_runtime.name == "s
   );
 }
 
-function devHooks(source, entries) {
+function devHooks(source) {
   const manifest = JSON.parse(source);
   for (const [event, groups] of Object.entries(manifest.hooks)) {
     manifest.hooks[event] = groups.filter((group) => {
-      group.hooks = group.hooks.filter((hook) => {
-        if (!hook.command?.endsWith("/" + RETIRED_TRACKER)) return true;
-        // Running sessions can retain an old command after Codex replaces the
-        // same-version cache. Leave an inert target only for those wrappers.
-        if (event === "PostToolUse")
-          entries.set(
-            RETIRED_TRACKER,
-            Buffer.from(
-              "# Retired event retained by an existing Codex session.\n",
-            ),
-          );
-        return false;
-      });
+      group.hooks = group.hooks.filter(
+        (hook) => !hook.command?.endsWith("/" + RETIRED_TRACKER),
+      );
       return group.hooks.length > 0;
     });
   }
@@ -262,7 +252,7 @@ async function linkAdapters(entries, pin) {
   );
   entries.set(
     hooks,
-    Buffer.from(devHooks(await readFile(entries.get(hooks), "utf8"), entries)),
+    Buffer.from(devHooks(await readFile(entries.get(hooks), "utf8"))),
   );
   entries.set(
     "bin/codex-dev-link.mjs",

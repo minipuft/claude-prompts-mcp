@@ -10,7 +10,8 @@
  * at another version is worse than no PR.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
@@ -58,18 +59,12 @@ function installedLockVersion(workspace, packageName) {
   return version;
 }
 
-function refreshLock(workspace, packageName) {
-  // `npm update <pkg>`, not `npm install`: install honors a lockfile that already
-  // satisfies the declared range and never re-resolves, so a lock pinned at an
-  // older in-range version stays there forever — every retry was an idempotent
-  // no-op and the loop misread its own stall as registry propagation lag
-  // (observed v3.2.1, 2026-08-07: six attempts, "resolved 3.1.1" each time).
-  // update re-resolves the named package to the highest version the range admits.
+function installLock(workspace, ...specs) {
   const result = spawnSync(
     'npm',
     [
-      'update',
-      packageName,
+      'install',
+      ...specs,
       '--package-lock-only',
       '--ignore-scripts',
       '--no-audit',
@@ -80,6 +75,39 @@ function refreshLock(workspace, packageName) {
   );
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`npm lock refresh exited ${result.status}`);
+}
+
+function checkConsumer({ workspace, packageName, expectedVersion }) {
+  const manifest = JSON.parse(readFileSync(resolve(workspace, 'package.json'), 'utf8'));
+  const sections = ['dependencies', 'devDependencies'].filter((key) =>
+    Object.hasOwn(manifest[key] ?? {}, packageName)
+  );
+  if (sections.length !== 1) throw new Error(`expected one direct dependency on ${packageName}`);
+  const current = installedLockVersion(workspace, packageName);
+  if (current.localeCompare(expectedVersion, 'en', { numeric: true }) > 0) {
+    throw new Error(`refusing to downgrade ${packageName} from ${current} to ${expectedVersion}`);
+  }
+}
+
+// An update takes the newest matching patch, even during recovery of an older release.
+// Resolve the exact spec in isolation, then have npm reconcile the original dependency
+// range with that lock. Only copy back a lock that survived both resolutions.
+function refreshLock({ workspace, packageName, expectedVersion }) {
+  const stage = mkdtempSync(resolve(tmpdir(), 'downstream-lock-'));
+  const manifest = resolve(workspace, 'package.json');
+  const lock = resolve(workspace, 'package-lock.json');
+  try {
+    copyFileSync(lock, resolve(stage, 'package-lock.json'));
+    copyFileSync(manifest, resolve(stage, 'package.json'));
+    installLock(stage, `${packageName}@${expectedVersion}`);
+    copyFileSync(manifest, resolve(stage, 'package.json'));
+    installLock(stage);
+    const version = installedLockVersion(stage, packageName);
+    if (version === expectedVersion) copyFileSync(resolve(stage, 'package-lock.json'), lock);
+    return version;
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
 }
 
 /** The version the registry lists for `packageName@version`, or '' while it lists nothing. */
@@ -262,8 +290,7 @@ async function runSelfTest() {
 async function main() {
   if (process.argv.includes('--self-test')) return runSelfTest();
   const options = parseArguments(process.argv.slice(2));
-  const lockPath = resolve(options.workspace, 'package-lock.json');
-  if (!existsSync(lockPath)) throw new Error(`package lock is missing: ${lockPath}`);
+  checkConsumer(options);
   const { waitedMs, completed } = await synchronizeAfterPublication({
     awaitOptions: {
       packageName: options.packageName,
@@ -276,8 +303,7 @@ async function main() {
     ...options,
     runAttempt: (attempt) => {
       console.log(`Lock synchronization attempt ${attempt}/${options.attempts}`);
-      refreshLock(options.workspace, options.packageName);
-      return installedLockVersion(options.workspace, options.packageName);
+      return refreshLock(options);
     },
     wait: (delay) => new Promise((resolveWait) => setTimeout(resolveWait, delay)),
   });

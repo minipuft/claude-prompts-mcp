@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`>>ci_cd` reviews CI and delivery workflows.** Ask why a push ran expensive tests, or use `mode:"implement"` to guide a local change. The default audit leaves files and settings unchanged.
+
 - **`resource_manager` can act on the folder you name.** `location` on create, update, delete, copy and prompt validate takes `project` (the project's `.claude-prompts/`, created if missing), `profile`, or the absolute path of a folder listed in `paths.resources`, for prompts, gates, frameworks and categories. The package's own folder is refused by name, always for a delete, and for a write unless it is already the default write folder.
 - **`inspect` shows where a resource lives and what a write would do.** It returns `locations` (each folder the type loads from, whether it holds the id and which is the default) and `write_forecast` (what a write naming no location would do).
 - **`copy` places a resource in another folder.** `resource_manager(action:"copy", id, location)` copies a prompt, gate, framework or category, with `from_location` to pick the source, and `preview` with `preview_action:"copy"` shows the result without writing.
@@ -27,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **The `strategic_implement` planner owns its outcome, edits included.** It delegates a row only for a named reason, makes a mechanical change directly, and points at `/claude-code` for spawn caps and dispatch surfaces.
+- **Full CI waits for review on code drafts.** Mark a draft ready to run its deferred checks. After merging, `main` can reuse a recent successful PR run when the checked tree, base and required jobs match. Direct pushes and missing evidence still get validation.
+
 - **BREAKING: an `update` that would copy a resource into another folder is refused until you name the folder.** An update naming no `location` used to copy a resource served elsewhere into the default write folder; now nothing is written and the reply lists the locations to send back, for example `location:"profile"`.
 - **BREAKING: a prompt `inspect` no longer returns `edit_copies_on_write`.** Read `write_forecast` instead: `requiresLocation` is true when an update naming no location would copy and so be refused.
 - **`tech_recommendation` names the field before it searches, for any kind of work.** Each run first lists the field(s) the subject belongs to and, for each, its standards, maintained libraries, research, practitioner communities, tools already installed and the words practitioners search with; a new optional `field` argument seeds that list. The baseline now probes installed dependencies and code that hand-writes a published standard, and asks for a measurable target. A subject with separable parts gets one verdict per part, and example code follows the project's language instead of TypeScript. The fixed source table (web-design blogs, game-dev talks, shader sites) is gone.

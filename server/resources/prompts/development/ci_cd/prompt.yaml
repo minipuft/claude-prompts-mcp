@@ -1,0 +1,22 @@
+id: ci_cd
+name: CI/CD Audit and Implementation Guide
+description: Audit CI/CD or guide changes to GitHub Actions, test selection,
+  runner costs, caching, recurring failures and release workflows. Defaults to a
+  read-only review.
+category: development
+userMessageTemplateFile: user-message.md
+arguments:
+  - name: target
+    type: string
+    description: Question, workflow, run or change to examine. Defaults to this repository.
+    required: false
+  - name: mode
+    type: string
+    description: audit (read only, default) or implement (guide a requested local change).
+    required: false
+    validation:
+      pattern: ^(|audit|implement)$
+gateConfiguration:
+  framework_gates: false
+  exclude:
+    - creed-fidelity

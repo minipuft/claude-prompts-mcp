@@ -1,19 +1,39 @@
 # Gates Guide
 
-Gates provide review guidance or evaluate criteria. What they enforce depends on the execution
-shape and the gate's declared enforcement mode.
+A gate can give guidance, run a check or require evidence. Start with
+[a reusable gate](../reference/gate-configuration.md#root-fields). Use `activation` to choose
+when it applies, `pass_criteria` to specify what to evaluate and `enforcementMode` to decide
+what happens on failure.
 
 ## Enforcement Modes
 
-Every gate in a `gate.yaml` declares one or more `pass_criteria` entries; the `type:` field selects the enforcement mode. Five modes exist, and they differ in **what the runtime actually does** when the gate fires — not all are equally enforced. A gate is a `check` when at least one criterion is `shell_verify` or `script_tool`; a semantic-only gate is an `evaluation`, and gates without either component are `reminder` gates. Mixed gates retain both requirements with the `check` tier (see [Gate Configuration Reference § Tiers](../reference/gate-configuration.md#tiers)).
+Set `enforcementMode` in `gate.yaml` or `enforcement_mode` in
+[`resource_manager`](../reference/mcp-tools.md#gates). When a review grades an answer, the
+three modes handle a `FAIL` differently.
 
-| `type:`                | What runs at execution time                                                                                                                                                                                                                                                                                             | Enforcement strength                | Use for                                                                                          |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `inline_guidance`      | Renders a checklist into the chain response for agent self-assessment. No runtime check.                                                                                                                                                                                                                                | Display only                        | Conventions, style hints, self-evaluation prompts                                                |
-| `framework_compliance` | Nothing. No criteria runner handles this type. Stage 19 does inspect the response against the active framework's `phases.yaml` (section headers, `min_length`, `forbidden_terms`) — but it triggers on `phases.yaml` guards, not on this value.                                                                         | Declarative only                    | Documenting intent. To actually enforce sections, define guards in the framework's `phases.yaml` |
-| `shell_verify`         | Spawns the configured shell command and checks its exit code (0 = pass). Optional response injection pipes the agent response to stdin.                                                                                                                                                                                 | Hard ground-truth enforcement       | Tests, linting, builds, response-content verification                                            |
-| `script_tool`          | Resolves `script_tool_id` against the registered script tools and runs THAT tool with JSON stdin, expecting `{ passed, reason?, details? }` back. Runs beside `shell_verify` during gate review; a gate may declare both. Fails closed when it cannot run, and a criterion with no `script_tool_id` is refused at load. | Hard structured enforcement         | Checks needing typed arguments and an explained verdict, not just an exit code                   |
-| `semantic_evaluation`  | Validates a structured report against frozen criteria, server-issued binding, captured target, and required evidence.                                                                                                                                                                                                   | Semantic report contract acceptance | Boolean, category, or anchored-score requirements; model correctness remains unknown.            |
+| Mode            | What happens                                              |
+| --------------- | --------------------------------------------------------- |
+| `informational` | Show guidance. Continue without a failure warning.        |
+| `advisory`      | Warn and continue. No separate acknowledgement is needed. |
+| `blocking`      | Hold the step for correction or a review action.          |
+
+A step still needs an answer. If the verdict identifies failed gates, the strictest of those
+gates decides. An overall-only failure uses the step's strictest mode. During gate selection,
+an omitted mode counts as `blocking` for a chain step and `advisory` for a single prompt.
+Set the mode explicitly when the distinction matters.
+
+### Criterion types
+
+Each optional `pass_criteria` entry has its own `type`. The five choices determine what evidence
+a review can use. The [tier](../reference/gate-configuration.md#tiers) summarizes those requirements.
+
+| Criterion              | What the review uses                                                                                      |
+| ---------------------- | --------------------------------------------------------------------------------------------------------- |
+| `inline_guidance`      | A checklist for self-assessment. The server runs no check.                                                |
+| `framework_compliance` | A declaration only. [Phase guards](./phase-guards.md) in `phases.yaml` control section checks separately. |
+| `shell_verify`         | The exit code of `shell_command`. Zero passes. The command can read the response on stdin.                |
+| `script_tool`          | A registered tool's JSON result `{passed, reason?, details?}`. A tool that cannot run fails the check.    |
+| `semantic_evaluation`  | A structured report with evidence for the captured output.                                                |
 
 Semantic criteria use the strict public definition contract described in
 [Semantic evaluation](../reference/gate-configuration.md#semantic-evaluation). Submit a structured
@@ -23,40 +43,21 @@ configuration remains distinct from client-reported identity; report acceptance 
 or human approval. Artifact targets may be authored as opaque references, but their runtime
 capture is unavailable; no path lookup or invented binding is performed.
 
-> [!IMPORTANT]
-> **Single prompts do not run criteria.** Stage 20 renders synthetic gate-review steps and
-> requires chain steps to do it, so a gated single prompt runs no `pass_criteria` at all — not
-> `shell_verify`, not `script_tool`. Its initial gate guidance is advisory, even if a gate
-> declares `enforcement_mode: blocking`: no gate review holds that initial response. Declare
-> ground-truth criteria on gates you attach to chains.
->
-> **A criterion that cannot be enforced is refused at load.** `shell_verify` without a
-> `shell_command`, and `script_tool` without a `script_tool_id`, fail gate loading with a message
-> naming the missing field, so a gate never declares a check it cannot perform.
->
-> Stage 20 (`20-gate-review-stage.ts`) is the one consumer of `pass_criteria`. It runs
-> `script_tool` beside `shell_verify` through the same coverage decision, which reads only gate id
-> and pass/fail and is therefore mechanism-agnostic: every criteria type has exactly one owner,
-> and the pipeline stages are it.
-
-> [!NOTE]
-> `inline_guidance` has no runtime enforcement path: it renders guidance text and relies on the agent's self-reported verdict, and its name says so. See [Phase Guards Guide](./phase-guards.md) for `framework_compliance` and the schema header in `server/src/engine/gates/core/gate-schema.ts` for the canonical taxonomy.
+The loader refuses `shell_verify` without `shell_command` and `script_tool` without
+`script_tool_id`. A gate can use both checks.
 
 ### Single prompts and pending reviews
 
-A single prompt's first response does not require `gate_verdict`. Returning its output through
-`chain_id` and `user_response` can complete the run without one. Gate guidance alone is not a
-durable review hold.
+A single prompt starts with guidance, even with `enforcementMode: blocking`. Its first response
+does not require `gate_verdict`. Sending `chain_id` and `user_response` alone can complete the run.
 
-A submitted `FAIL` can open a real review of that single prompt. A blocking gate then keeps the
-run on its node until the review is resolved. The response requests a verdict or, after retry
-exhaustion, a review action from that pending review's own gate list. An advisory failure can
-advance with a warning when the answer has been captured.
+Submitting a verdict with the answer can trigger a review and run checks against that answer.
+Check the recorded results. For example, a missing shell allowlist records a refusal before
+the command runs. A blocking `FAIL` holds the node for another verdict or, after retries run
+out, a review action. An advisory `FAIL` can advance with a warning.
 
-Opening a review does not add single-prompt criteria execution. The review classifies loaded
-gates as checks or reminders, but a check classification does not establish a recorded result.
-Use an explicitly blocking gate on a [chain step](../concepts/chains-lifecycle.md#gate-reviews)
-when acceptance must hold the step from its first render.
+For mandatory review from the first response, attach a blocking gate to a
+[chain step](../concepts/chains-lifecycle.md#gate-reviews).
 
 ### Declared Headers — A Guard Cannot Block on What the Prompt Never Said
 
@@ -308,23 +309,9 @@ The end-to-end shape is: **agent response → injected stdin → script verifica
 
 ## Canonical Gates
 
-Pre-defined gates stored in `resources/gates/` for reusable quality patterns.
-
-<details>
-<summary><strong>Available Gates</strong></summary>
-
-| Gate ID              | Severity | Purpose                            |
-| -------------------- | -------- | ---------------------------------- |
-| `code-quality`       | medium   | Error handling, naming, edge cases |
-| `security-awareness` | medium   | No secrets, input validation       |
-| `test-coverage`      | medium   | Tests included                     |
-| `content-structure`  | low      | Headers, lists, examples           |
-| `api-documentation`  | medium   | Endpoints, params, examples        |
-| `pr-security`        | critical | No eval, parameterized queries     |
-| `pr-performance`     | medium   | Memoization, no console.log        |
-| `plan-quality`       | high     | Files, risks, assumptions          |
-
-</details>
+Browse the [generated gate index](../../server/resources/gates/_index.md) for shipped IDs,
+tiers, severity and activation rules. The index describes each definition. The review records
+what actually ran.
 
 ### Usage
 
@@ -602,20 +589,17 @@ runs return a non-applied refusal. Start a fresh run with the chain command or `
 
 ## Verdicts and reminders
 
-When a chain criterion runs, the engine records its result and the review template includes
-that evidence. A deferred single-prompt review can name a check-tier gate without executing it;
-its response says that no criterion results are recorded. A `PASS` verdict that contradicts an
-actual recorded failure is refused by gate id:
+The review template includes recorded check results. A gate's tier alone does not prove that
+a check ran. The server refuses a `PASS` that contradicts a recorded failure and names the gate.
 
 ```
 Gate verdict refused: <gate-id[, gate-id...]> recorded a failing check (<summary[; summary...]>).
 Fix the cause and resubmit; the check re-runs on the next review.
 ```
 
-The structured verdict's `per_gate` field carries one entry per check-tier gate under review —
-never one for a reminder, since a reminder has no recorded result to enter. Reminder-tier gates
-are instead attested once for the whole review, through the `reminders` field. Submit this
-complete object as `gate_verdict` for a reminder-only review:
+Use `per_gate` for indexed checks and [semantic reports](../reference/mcp-tools.md#bound-semantic-report-acceptance).
+Attest reminders once for the whole review through `reminders`. For a reminder-only review
+advertising these two IDs, send this `gate_verdict` object.
 
 ```json
 {
@@ -704,15 +688,18 @@ See [Judge Mode Guide](./judge-mode.md) for configuration and usage.
 
 ## Choosing an Enforcement Mode
 
-A decision table for picking the right `pass_criteria.type` for the check you actually want:
+Use [`informational`](#enforcement-modes) to teach a convention, `advisory` when a finding
+should be visible but work can proceed, and `blocking` when the answer needs correction first.
+Choose the evidence separately.
 
-| If you want to...                                                          | Use                                                      | Why                                                                                                                                                                                                                                                                                                                              |
-| -------------------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Display a self-assessment checklist to the agent                           | `inline_guidance`                                        | No runtime check exists; the checklist is rendered into context and the agent self-reports its verdict. Accept that a fabricated `PASS` slips through.                                                                                                                                                                           |
-| Enforce required framework sections (e.g., CAGEERF Context/Analysis/Goals) | Guards in the framework's `phases.yaml`                  | Stage 19 inspects section headers + length + forbidden terms deterministically, and only blocks on a header the render actually [declared](./phase-guards.md#declared-sections). Zero LLM cost; clear "Improvements Needed" feedback on failure. Setting `pass_criteria.type: framework_compliance` does **not** switch this on. |
-| Verify the agent's claims against the filesystem or other ground truth     | `shell_verify` with `shell_stdin_source: agent_response` | Pipes the response into a script that can run `statSync`, `rg`, `wc -l`, etc. Exit code is ground truth — the agent cannot fake it. See `path-verification` worked example above.                                                                                                                                                |
-| Run tests, lint, or build against the codebase (no response inspection)    | `shell_verify` (no `shell_stdin_source`)                 | Plain exit-code check. The response is irrelevant; the command operates on files on disk.                                                                                                                                                                                                                                        |
-| Invoke a registered script tool with typed JSON input                      | `script_tool`                                            | When the check needs structured arguments and you want a typed `{passed, reason}` back — the script explains WHY, which lands in the review feedback. `shell_verify` remains the simpler default when an exit code says enough. `script_tool_id` names a **registered tool**, never a command.                                   |
+| Goal                                | Use                                                                  |
+| ----------------------------------- | -------------------------------------------------------------------- |
+| Display a self-assessment checklist | `inline_guidance`                                                    |
+| Require framework sections          | [Phase guards](./phase-guards.md#declared-sections) in `phases.yaml` |
+| Check claims in the answer          | `shell_verify` with `shell_stdin_source: agent_response`             |
+| Run tests against files on disk     | `shell_verify` without `shell_stdin_source`                          |
+| Get a structured result and reason  | `script_tool` with a registered `script_tool_id`                     |
+| Require evidence for a judgment     | `semantic_evaluation`                                                |
 
 ### Anti-patterns
 

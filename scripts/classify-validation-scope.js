@@ -56,7 +56,7 @@ function classifyValidationScope(paths) {
       continue;
     }
 
-    if (path.startsWith("hooks/")) {
+    if (/^hooks\/.+\.py$/u.test(path)) {
       includesHooks = true;
       continue;
     }
@@ -80,11 +80,51 @@ function classifyValidationScope(paths) {
   };
 }
 
+// Read `git diff --raw -z --no-renames`. Both ends of moves matter. A
+// symlink, executable or unrecognized record cannot earn the docs exemption.
+function classifyGitDiff(raw, draft) {
+  const fields = raw.split("\0");
+  const paths = [];
+  if (fields.pop() === "") {
+    for (let i = 0; i < fields.length; i += 2) {
+      const path = fields[i + 1];
+      if (
+        !/^:(000000|100644|100755) (000000|100644|100755) [0-9a-f]+ [0-9a-f]+ [AMD]$/u.test(
+          fields[i],
+        ) ||
+        (fields[i].includes("100755") && !/^hooks\/.+\.py$/u.test(path)) ||
+        !path ||
+        path.trim() !== path ||
+        /[\r\n]/u.test(path)
+      ) {
+        paths.length = 0;
+        break;
+      }
+      paths.push(path);
+    }
+  }
+  const selected =
+    raw.length > 0 && paths.length === 0
+      ? {
+          scope: "full",
+          reason:
+            "The diff contains an executable, a type change or an unrecognized record.",
+        }
+      : classifyValidationScope(paths);
+  return draft && selected.scope === "full"
+    ? {
+        scope: "deferred",
+        reason: "Mark this draft ready for review to run full CI.",
+      }
+    : selected;
+}
+
 function runSelfTests() {
   const cases = [
     { paths: ["README.md"], expected: "docs" },
     { paths: ["plans/release.md", "docs/guides/setup.md"], expected: "docs" },
     { paths: ["hooks/validate.py"], expected: "hooks" },
+    { paths: ["hooks/validate.cjs"], expected: "full" },
     { paths: ["hooks/validate.py", "docs/hooks.md"], expected: "hooks" },
     { paths: ["server/src/index.ts"], expected: "full" },
     { paths: ["server/README.md", "server/package.json"], expected: "full" },
@@ -138,8 +178,11 @@ function main() {
     return;
   }
 
-  const paths = normalizePaths(fs.readFileSync(0, "utf8"));
-  const result = classifyValidationScope(paths);
+  const input = fs.readFileSync(0, "utf8");
+  const paths = args.includes("--raw") ? undefined : normalizePaths(input);
+  const result = paths
+    ? classifyValidationScope(paths)
+    : classifyGitDiff(input, process.env.PR_DRAFT === "true");
   const outputIndex = args.indexOf("--github-output");
 
   if (outputIndex !== -1) {
@@ -163,6 +206,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  classifyGitDiff,
   classifyValidationScope,
   isDocumentationPath,
   normalizePaths,

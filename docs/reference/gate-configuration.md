@@ -1,38 +1,58 @@
 # Gate Configuration Reference
 
-Full schema for defining reusable quality gates in `resources/gates/{id}/gate.yaml`.
-
-> **Scope**: this page documents **standalone `gate.yaml` files** — reusable gates the registry
-> activates by category or framework. It is not the schema for a prompt's own
-> `gateConfiguration.inline_gate_definitions` block, which is narrower and documented in
-> [Prompt YAML Schema § Inline Gate Definitions](prompt-yaml-schema.md#inline-gate-definitions).
-> The two are related but not interchangeable: an inline definition is scoped to one prompt and
-> registered per execution, and it accepts fewer fields.
-
-## Why This Matters
-
-| Problem             | Solution            | Result                                    |
-| ------------------- | ------------------- | ----------------------------------------- |
-| **Ad-Hoc Review**   | Standardized Config | Same quality bar across the team          |
-| **Silent Failures** | Severity Levels     | Block critical issues, warn on minor ones |
-| **Repetition**      | Auto-Activation     | Gates apply automatically by category     |
-
----
+Define reusable gates in `resources/gates/{id}/gate.yaml`. A prompt's own
+[inline gate definitions](prompt-yaml-schema.md#inline-gate-definitions) accept fewer fields
+and apply only to that prompt.
 
 ## Root Fields
 
-| Field             | Type     | Required | Description                                                                      |
-| ----------------- | -------- | -------- | -------------------------------------------------------------------------------- |
-| `id`              | `string` | **Yes**  | Unique ID (e.g., `code-quality`).                                                |
-| `name`            | `string` | **Yes**  | Human-readable name.                                                             |
-| `type`            | `string` | No       | `validation` (checks) or `guidance` (hints).                                     |
-| `description`     | `string` | No       | Tooltip description.                                                             |
-| `subject`         | `string` | No       | Kebab-case tag naming what this gate reminds about. See [§ `subject`](#subject). |
-| `guidanceFile`    | `string` | No       | Path to markdown file with instructions.                                         |
-| `severity`        | `string` | No       | `critical`, `high`, `medium`, `low`. Default: `medium`.                          |
-| `enforcementMode` | `string` | No       | `blocking` (must pass, the default), `advisory` (warn, then advance).            |
+Save this reminder as `resources/gates/use-units/gate.yaml`.
 
----
+```yaml
+id: use-units
+name: Use units
+type: guidance
+description: Keep measurements clear.
+guidance: Give each measurement a unit.
+enforcementMode: informational
+```
+
+With no `activation` rule, the gate is opt-in. Include it in
+[the prompt's gate configuration](prompt-yaml-schema.md#gate-configuration) in `prompt.yaml`.
+
+```yaml
+gateConfiguration:
+  include: [use-units]
+```
+
+For the equivalent gate creation call, see [MCP gates](mcp-tools.md#gates).
+
+| Required field | Value                                            |
+| -------------- | ------------------------------------------------ |
+| `id`           | Unique gate ID matching the directory name.      |
+| `name`         | Display name.                                    |
+| `type`         | Gate purpose, either `guidance` or `validation`. |
+| `description`  | A short explanation of what the gate asks for.   |
+
+| Optional field         | What it controls                                                                                                                     |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `activation`           | [When the gate applies](#activation-rules).                                                                                          |
+| `gate_type`            | Classification for selection. `custom` (default), `category` or `framework`.                                                         |
+| `guidance`             | Instructions shown to the reviewer.                                                                                                  |
+| `guidanceFile`         | Markdown file relative to the gate directory. Takes precedence over inline `guidance`.                                               |
+| `subject`              | [Reminder topic](#subject) in kebab-case.                                                                                            |
+| `severity`             | Priority. `critical`, `high`, `medium` (default) or `low`.                                                                           |
+| `pass_criteria`        | [Criteria](#pass-criteria--retries) for the review.                                                                                  |
+| `evaluation`           | [Review settings](../guides/judge-mode.md) for `self` or `judge`.                                                                    |
+| `enforcementMode`      | [Failure behavior](../guides/gates.md#enforcement-modes). `informational` teaches, `advisory` warns and continues, `blocking` holds. |
+| `blockResponseOnFail`  | Set `true` to withhold the step output on failure.                                                                                   |
+| `retry_config`         | Retry settings for the gate.                                                                                                         |
+| `examples`             | [Example files and expected outcomes](../guides/gates.md#gate-examples) for `validate`.                                              |
+| `calibration_suite_id` | Nonempty identifier for a calibration suite. The server does no file lookup.                                                         |
+
+Omitting `enforcementMode` leaves the mode undeclared. Gate selection treats it as `blocking`
+on chain steps and `advisory` on single prompts. A [single prompt](../guides/gates.md#single-prompts-and-pending-reviews)
+can complete without a verdict even when a gate declares `blocking`.
 
 ## Tiers
 
@@ -158,16 +178,16 @@ naming the gate that needs either an activation rule or an explicit reference.
 
 ## Pass Criteria & Retries
 
-Define how strict the gate is. Each `pass_criteria` entry's `type` selects one of five
-enforcement modes — this is also what [Tiers](#tiers) reads to decide `check`, `evaluation`, or `reminder`.
+Each entry in `pass_criteria` selects a [criterion type](../guides/gates.md#criterion-types).
+These determine the [tier](#tiers). Set `enforcementMode` separately to control failure behavior.
 
-| `type`                 | Enforcement                                                                                                                                          | When to use                                                                          |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `inline_guidance`      | None — rendered as an agent-facing checklist.                                                                                                        | Soft criteria the agent self-assesses (style, completeness reminders).               |
-| `framework_compliance` | None — auto-passed by `GateValidator`. `PhaseGuardVerificationStage` enforces framework phase guards from `phases.yaml` independently of this value. | Declaring intent only.                                                               |
-| `shell_verify`         | Hard — runs `shell_command` as argv, exit 0 = pass.                                                                                                  | Ground-truth checks: tests passing, files existing, content claims matching reality. |
-| `script_tool`          | Hard — resolves `script_tool_id` to a registered tool and runs it with JSON stdin, parsing `{passed, reason?}` back.                                 | Checks needing typed arguments and an explained verdict.                             |
-| `semantic_evaluation`  | Structured report contract acceptance against frozen server binding and captured evidence.                                                           | Boolean, category, or anchored-score requirements.                                   |
+| Criterion `type`       | Evidence or instruction                                                |
+| ---------------------- | ---------------------------------------------------------------------- |
+| `inline_guidance`      | A checklist for self-assessment.                                       |
+| `framework_compliance` | Declaration only. Framework section checks come from `phases.yaml`.    |
+| `shell_verify`         | `shell_command` as an argument array. Exit code zero passes.           |
+| `script_tool`          | A registered `script_tool_id` returning `{passed, reason?, details?}`. |
+| `semantic_evaluation`  | A structured report against captured evidence and a review binding.    |
 
 ### Semantic evaluation
 
@@ -184,35 +204,24 @@ not resolve a filesystem path. Unknown target kinds and malformed domains remain
 Report acceptance checks the declared contract and evidence; it does not establish model
 accuracy, human approval, or execution by an external reviewer.
 
-`llm_self_check` never had a runner and is not a valid `type`. Declaring it is rejected at schema
-validation with an error naming the replacement: use `inline_guidance` (reminder) or
-`shell_verify` / `script_tool` (check).
+### Retry settings
 
 ```yaml
-pass_criteria:
-  - type: inline_guidance
-
 retry_config:
-  max_attempts: 2
-  improvement_hints: true
+  max_attempts: 3
 ```
 
-| Field               | Description                                        |
-| ------------------- | -------------------------------------------------- |
-| `max_attempts`      | How many times Claude retries before failing.      |
-| `improvement_hints` | Feed validation errors back into the retry prompt. |
+| Field               | Description                           |
+| ------------------- | ------------------------------------- |
+| `max_attempts`      | Positive integer for the retry limit. |
+| `improvement_hints` | Request improvement hints on retry.   |
+| `preserve_context`  | Keep context across retries.          |
 
 ### Reminders and checks
 
-A `pass_criteria` entry is either a reminder or a check, and it carries no pattern or length
-fields. A sentence the agent assesses itself against belongs in `guidance` / `guidanceFile`; a
-check that is evaluated is a `shell_verify` or `script_tool` criterion. An entry that carries a
-field outside its type's contract is refused at load, naming the field and the fix.
-
-| If you want this...                                           | Do this instead                                                                                                                                                    |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A reminder sentence ("must mention X", "avoid Y", "≥N chars") | Put the sentence in `guidance` / `guidanceFile` — the agent self-assesses against it.                                                                              |
-| A real, evaluated check                                       | Use `shell_verify` (exit-code ground truth) or `script_tool` (structured verdict), optionally against the agent's response (`shell_stdin_source: agent_response`). |
+Put a self-assessment prompt in `guidance` or `guidanceFile`. For an automated length or
+pattern check, use `shell_verify` with `shell_stdin_source: agent_response` or a registered
+`script_tool`. The loader refuses fields outside a criterion's contract.
 
 ---
 
