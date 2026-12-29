@@ -13,7 +13,7 @@ module wins and this file is stale.
 
 Not 11, and not 13. `tenants` was deleted at v19 (F10); `chain_run_registry` was deleted at v22
 (P3 Tier 4), replaced by the two per-row tables below; `objects` and `version_entries` were added
-at v29. The schema is at v36. SQLite auto-creates `sqlite_sequence` for
+at v29. The schema is at v37. SQLite auto-creates `sqlite_sequence` for
 any table declaring `AUTOINCREMENT`; it is never declared in `applySchema()` and is excluded via
 `SQLITE_INTERNAL_TABLES`. A startup assert written against a raw `sqlite_master` count throws on
 every boot.
@@ -185,6 +185,10 @@ version before the change is logged, so the row says whether a version was writt
 `refused` and the loader's reason. Both columns are NULL on rows that carry no version decision:
 `mcp-tool` writes, which record their own version, and the startup baseline. `resource_changes` is
 `derived`, so the bump drops its rows; no durable row was discarded.
+
+At v37 `skills_sync_manifests` lost `version` and `version_date`. Export and sync read version
+history to fill them and nothing read them back. The table is `durable`, so the v37 step in
+`durable-migrations.ts` declares both as dropped; every other column of every row is carried.
 
 ## Live Run Ownership and Fresh-Process Handoff
 

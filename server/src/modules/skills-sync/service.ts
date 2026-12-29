@@ -67,7 +67,6 @@ import type { GateActivationContext, GateActivationRules } from '#engine/gates/t
 import type { ArtifactKind } from '#engine/gates/utils/artifact-kinds.js';
 import type { DatabasePort, ToolIndexEntry } from '#shared/types/persistence.js';
 
-import { loadHistory } from '#cli-shared/version-history.js';
 import { workspaceFromEnv } from '#cli-shared/workspace-env.js';
 import { SemanticCriterionSchema, GateDefinitionSchema } from '#engine/gates/core/gate-schema.js';
 import {
@@ -488,8 +487,6 @@ interface SyncManifestEntry {
   outputHash: string;
   outputFiles: string[];
   exportedAt: string;
-  version?: number; // Version number from version_history table
-  versionDate?: string; // When that version was created
   sourceSnapshot?: Record<string, string>; // Raw source files at export time, for drift diffing
 }
 
@@ -3237,8 +3234,6 @@ interface ManifestRow {
   output_hash: string;
   output_files: string;
   exported_at: string;
-  version: number | null;
-  version_date: string | null;
   config_hash: string;
   source_snapshot: string | null;
 }
@@ -3264,8 +3259,6 @@ function loadManifestEntries(
       outputHash: row.output_hash,
       outputFiles: JSON.parse(row.output_files) as string[],
       exportedAt: row.exported_at,
-      version: row.version ?? undefined,
-      versionDate: row.version_date ?? undefined,
       sourceSnapshot: row.source_snapshot
         ? (JSON.parse(row.source_snapshot) as Record<string, string>)
         : undefined,
@@ -3315,8 +3308,8 @@ async function saveManifestBatch(
       dbManager.run(
         `INSERT INTO skills_sync_manifests
          (client, scope, resource_key, resource_id, resource_type, source_hash, output_hash,
-          output_files, exported_at, version, version_date, config_hash, source_snapshot)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          output_files, exported_at, config_hash, source_snapshot)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           clientId,
           scope,
@@ -3327,8 +3320,6 @@ async function saveManifestBatch(
           entry.outputHash,
           JSON.stringify(entry.outputFiles),
           entry.exportedAt,
-          entry.version ?? null,
-          entry.versionDate ?? null,
           configHash,
           entry.sourceSnapshot ? JSON.stringify(entry.sourceSnapshot) : null,
         ]
@@ -3572,19 +3563,6 @@ async function exportCommand(
         );
       }
 
-      // Load version history for the resource
-      const firstSourcePath = primarySourcePath(ir);
-      // The path only locates state.db; the rows are the IR's own type and id. Read from the
-      // path, a gate under any directory named `prompts` was looked up as a prompt. A style has no
-      // history to load: nothing writes a style row (`StoredResourceType`).
-      const history =
-        ir.resourceType === 'style'
-          ? null
-          : loadHistory(path.dirname(firstSourcePath), {
-              resourceType: ir.resourceType,
-              resourceId: ir.id,
-            });
-
       manifestEntries.set(resourceKey, {
         resourceId: ir.id,
         resourceType: ir.resourceType,
@@ -3593,10 +3571,6 @@ async function exportCommand(
         outputFiles: outputFiles.map((f) => f.relativePath),
         exportedAt: new Date().toISOString(),
         sourceSnapshot: ir.sourceContents,
-        ...(history && {
-          version: history.current_version,
-          versionDate: history.versions[0]?.date,
-        }),
       });
     }
 
@@ -3952,18 +3926,6 @@ async function syncCommand(
         );
       }
 
-      const firstSourcePath = primarySourcePath(ir);
-      // The path only locates state.db; the rows are the IR's own type and id. Read from the
-      // path, a gate under any directory named `prompts` was looked up as a prompt. A style has no
-      // history to load: nothing writes a style row (`StoredResourceType`).
-      const history =
-        ir.resourceType === 'style'
-          ? null
-          : loadHistory(path.dirname(firstSourcePath), {
-              resourceType: ir.resourceType,
-              resourceId: ir.id,
-            });
-
       manifestEntries.set(resourceKey, {
         resourceId: ir.id,
         resourceType: ir.resourceType,
@@ -3972,10 +3934,6 @@ async function syncCommand(
         outputFiles: outputFiles.map((file) => file.relativePath),
         exportedAt: new Date().toISOString(),
         sourceSnapshot: ir.sourceContents,
-        ...(history && {
-          version: history.current_version,
-          versionDate: history.versions[0]?.date,
-        }),
       });
     }
 

@@ -38,7 +38,16 @@ export interface DurableMigration {
 /** Oldest schema version a migration path exists from; an older database is refused, not upgraded. */
 export const MIGRATION_FLOOR = 35;
 
-export const DURABLE_MIGRATIONS: readonly DurableMigration[] = [];
+export const DURABLE_MIGRATIONS: readonly DurableMigration[] = [
+  {
+    toVersion: 37,
+    tables: ['skills_sync_manifests'],
+    droppedColumns: { skills_sync_manifests: ['version', 'version_date'] },
+    summary: 'skills_sync_manifests drops the version stamp nothing read',
+    // The restore leaves a declared dropped column behind, so the rows need no rewrite.
+    migrate: (snapshot) => snapshot,
+  },
+];
 
 export type MigrationPlan =
   | { kind: 'steps'; steps: readonly DurableMigration[] }
