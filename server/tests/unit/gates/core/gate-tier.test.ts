@@ -29,6 +29,7 @@ import {
 } from '../../../../src/modules/skills-sync/service.js';
 
 import { SqliteEngine } from '../../../../src/infra/database/index.js';
+import { isolateResourceLocations } from '../../../helpers/resource-locations.js';
 import type { Logger } from '../../../../src/infra/logging/index.js';
 import type { PendingGateTier } from '../../../../src/shared/types/chain-execution.js';
 
@@ -227,6 +228,9 @@ async function outputFiles(
 }
 
 describe('actual static gate projection artifacts', () => {
+  // The export reads a resource index from whatever `state.db` the location variables name.
+  isolateResourceLocations();
+
   test('plain JS generator import leaves catalog untouched and renders four authored kinds with TS parity', async () => {
     const generator = pathToFileURL(
       path.resolve(__dirname, '../../../../scripts/generate-gate-index.js')

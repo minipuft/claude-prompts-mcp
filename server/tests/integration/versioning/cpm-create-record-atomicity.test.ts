@@ -21,6 +21,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { recordResourceWrite } from '../../../src/cli-shared/version-history.js';
 import { SqliteEngine } from '../../../src/infra/database/index.js';
 import { resourceFileSet } from '../../../src/shared/utils/resource-file-set.js';
+import { isolateResourceLocations } from '../../helpers/resource-locations.js';
 import { testScratchPath } from '../../helpers/scratch-path.js';
 
 const mockLogger = {
@@ -76,6 +77,9 @@ const record = async (
   );
 
 describe('a cpm create records one row, or nothing at all', () => {
+  // No location variable set, so the CLI finds `state.db` by walking up from the gate folder.
+  isolateResourceLocations();
+
   beforeEach(async () => {
     await fs.rm(testDir, { recursive: true, force: true });
     await fs.mkdir(path.join(testDir, 'runtime-state'), { recursive: true });
