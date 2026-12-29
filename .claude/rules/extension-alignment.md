@@ -37,16 +37,20 @@ When hook behavior changes:
 When the MCP launch surface changes, keep `manifest.json`, `.claude-plugin/plugin.json`, and
 `mcp.json` aligned; downstream repositories own their host-native config files.
 
-## Dated Capability Evidence
+## Verify each adapter
 
-Codex divergences were last measured on 2026-08-21 with Codex CLI 0.148.0: subagent task payloads
-were unavailable for portable enforcement, and plugin `.mcp.json` variables were not interpolated.
-Re-verify these claims after a Codex upgrade rather than treating the version snapshot as policy.
-OpenCode remains a behavioral port with a different hook event surface.
+Probe the affected event on the target host before relying on payload fields, launch variable
+expansion or blocking behavior. Record the tested version and result with the check.
+
+For each first-party adapter, demonstrate the shared read contract independently of any orchestrator.
+Verify how host identity maps to the exact run and scope, how the adapter reads server-owned state
+(read-only local access or a server lookup) and how it falls back when that path is unavailable.
+Test a confirmed hold and a matching chain ID in another scope. Missing, ambiguous or mismatched
+state cannot justify a hold, even when rendered text asks for review. Leave recovery to the server.
 
 Session-start hooks must finish within five seconds, take a cheap path before heavy work, and fail
 silently when they are advisory. A host that treats hook-launch failure as blocking needs a shipped
 adapter before the hook is registered.
 
-Client capability matrix: `docs/reference/client-capabilities.md`. Skills and rule propagation:
-`docs/guides/skills-sync.md`.
+Check `docs/reference/client-capabilities.md` for host support, `docs/guides/identity-scope.md` for
+scope resolution and `docs/guides/skills-sync.md` for skills and rule propagation.

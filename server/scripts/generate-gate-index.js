@@ -182,7 +182,7 @@ export function renderIndex(gates) {
     '',
     `${gates.length} gates across ${Object.keys(grouped).length} groups.`,
     '',
-    'For the full enforcement-mode taxonomy (`inline_guidance` / `framework_compliance` / `shell_verify` / `script_tool` / `semantic_evaluation`) and how each `pass_criteria.type` actually behaves at runtime, see [docs/guides/gates.md](../../../docs/guides/gates.md#enforcement-modes).',
+    'In `gate.yaml`, each [criterion type](../../../docs/guides/gates.md#criterion-types) in `pass_criteria` determines what a review evaluates. The [enforcement mode](../../../docs/guides/gates.md#enforcement-modes) (`enforcementMode`) determines what happens on failure.',
     '',
     '**Tier** records authored requirements: `check` for tool criteria, `evaluation` for semantic-only criteria, otherwise `reminder`. Tools take tier precedence in mixed gates; **Components** retains both requirements. This static index proves no execution, report acceptance or model quality.',
     '',
