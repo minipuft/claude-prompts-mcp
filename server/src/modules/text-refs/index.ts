@@ -8,7 +8,7 @@
 
 import type { Logger } from '#shared/types/index.js';
 
-import { NAMED_OUTPUT_NAMESPACE } from '#shared/utils/constants.js';
+import { NAMED_OUTPUT_NAMESPACE, UNANSWERED_STEPS } from '#shared/utils/constants.js';
 
 type StoredStepResult = {
   content: string;
@@ -156,7 +156,7 @@ export class TextReferenceStore {
       .filter((stored) => stored.metadata?.['isPlaceholder'] === true)
       .map((stored) => stored.ordinal);
     if (placeholders.length > 0) {
-      variables['placeholder_step_numbers'] = placeholders;
+      Object.assign(variables, { [UNANSWERED_STEPS]: placeholders });
     }
 
     // Named outputs land in their own namespace object, never spread flat.

@@ -80,6 +80,57 @@ describe('Streamable HTTP: the brief for a handed-off step', () => {
     expect(brief).toContain('BRAVO-TWO synthesis answer.');
   }, 180000);
 
+  test('each name the server publishes the previous answer under places it once', async () => {
+    const call = await connect();
+    const author = (id: string, template: string, more: Record<string, unknown> = {}) =>
+      call(
+        {
+          resource_type: 'prompt',
+          action: 'create',
+          id,
+          category: 'general',
+          name: id,
+          description: `e2e ${id}`,
+          user_message_template: template,
+          gate_configuration: { framework_gates: false, exclude: ['content-structure'] },
+          ...more,
+        },
+        'resource_manager'
+      );
+    await author('hn_say', 'Say it.');
+    const names = {
+      hn_by_index: '{{step_results[2]}}',
+      hn_by_number: '{{step3_result}}',
+      hn_last: '{{previous_step_result}}',
+    };
+    for (const [id, template] of Object.entries(names)) await author(id, `Use: ${template}`);
+
+    for (const id of Object.keys(names)) {
+      // Both earlier steps answer the same words, so only the place tells them apart.
+      const chainId = chainIdOf(await call({ command: `>>hn_say --> hn_say ==> ${id}` }));
+      await call({ chain_id: chainId, user_response: 'approved ECHO.' });
+      const brief = briefOf(await call({ chain_id: chainId, user_response: 'approved ECHO.' }));
+      expect([id, copies(brief, 'approved ECHO.')]).toEqual([id, 2]);
+      expect(brief).not.toContain('#### Step 2');
+    }
+
+    await author('hn_older', 'Use: {{step_results[1]}}');
+    // An argument by any name must not pose as the server's list of unanswered steps.
+    await author('hn_run', 'chain', {
+      arguments: [{ name: 'placeholder_step_numbers', type: 'string', required: false }],
+      chain_steps: [
+        { promptId: 'hn_say', stepName: 'One' },
+        { promptId: 'hn_say', stepName: 'Two' },
+        { promptId: 'hn_older', stepName: 'Three', subagentModel: 'standard' },
+      ],
+    });
+    const command = ">>hn_run placeholder_step_numbers:'2'";
+    const chainId = chainIdOf(await call({ command }));
+    await call({ chain_id: chainId, user_response: 'approved ECHO.' });
+    const brief = briefOf(await call({ chain_id: chainId, user_response: 'approved ECHO.' }));
+    expect(brief).toContain('#### Step 2');
+  }, 180000);
+
   test('a quoted answer appears once; a detached step leaves no placeholder behind', async () => {
     const call = await connect();
     const author = (id: string, template: string, more: Record<string, unknown> = {}) =>

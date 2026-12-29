@@ -2,9 +2,9 @@
 /**
  * The brief is the delegation contract: everything a spawned executor needs, rendered as text in
  * the SAME response as the delegated step (R-1, delegation plan implementation notes §Rulings).
- * Text is the only channel by design — the executor has no `mcp__` tools, so the chain resume
- * token never leaves the parent; these builders produce worker-facing sections the operator
- * embeds between {@link BRIEF_START} / {@link BRIEF_END}.
+ * Text is the only channel by design — the executor has no `mcp__` tools, and no builder here
+ * adds the chain resume token (a step's own template still can); these builders produce
+ * worker-facing sections the operator embeds between {@link BRIEF_START} / {@link BRIEF_END}.
  *
  * Pure functions over plain data: `delegation/` is a rendering module and takes no pipeline
  * imports.
@@ -58,10 +58,6 @@ export interface BriefHistoryEntry {
   readonly output: string;
 }
 
-/** The keys a step's render context publishes earlier steps' results under. */
-const PRIOR_RESULT_KEYS =
-  /^(previous_step_(output|result|results)|step_results|step\d+_result|outputs)$/;
-
 /** Stands for the previous answer in the probe render. Two lines, so indent or cut breaks it. */
 const PLACEMENT_MARKER = '\u27e6previous-step\u27e7\n\u27e6answer\u27e7';
 
@@ -74,31 +70,67 @@ export interface TemplateRender {
   readonly inputMapping?: Readonly<Record<string, string>> | undefined;
 }
 
-function markValue(value: unknown, output: string): unknown {
-  if (value === output) return PLACEMENT_MARKER;
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
+/** The step a brief follows, as far as finding its answer in a render context is concerned. */
+export interface PreviousStep {
+  readonly stepNumber: number;
+  readonly outputMapping?: Readonly<Record<string, string>> | undefined;
+}
+
+/**
+ * Where a render context publishes the answer of the previous step, and of no other step.
+ * `step{N}_result` is one above the step it holds (`TextReferenceStore.buildChainVariables`).
+ * A place missing here costs a repeated answer, never a lost one.
+ */
+function previousAnswerPaths({ stepNumber, outputMapping }: PreviousStep): readonly string[] {
+  return [
+    'previous_step_output',
+    'previous_step_result',
+    `step_results.${stepNumber}`,
+    `previous_step_results.${stepNumber}`,
+    `step${stepNumber + 1}_result`,
+    ...Object.keys(outputMapping ?? {}).map((name) => `outputs.${name}`),
+  ];
+}
+
+/** `value`, found at `path`, with `output` swapped for the marker wherever `paths` reach it. */
+function markPreviousAnswer(
+  value: unknown,
+  path: string,
+  paths: readonly string[],
+  output: string
+): unknown {
+  if (paths.includes(path)) return value === output ? PLACEMENT_MARKER : value;
+  const holdsOne = paths.some((known) => known.startsWith(`${path}.`));
+  if (!holdsOne || value === null || typeof value !== 'object') return value;
   return Object.fromEntries(
-    Object.entries(value).map(([key, entry]) => [key, markValue(entry, output)])
+    Object.entries(value).map(([key, entry]) => [
+      key,
+      markPreviousAnswer(entry, `${path}.${key}`, paths, output),
+    ])
   );
 }
 
 /**
- * Whether the step's own template put `output` into its rendered text. Rendered a second time
- * with a marker where the result keys hold `output`: it is placed only when putting the answer
- * back over the marker gives the real render exactly. The same words arriving from an argument,
- * from the author's text or from an earlier answer are therefore not mistaken for it. Any doubt
- * (a reshaped answer, a `{{ref:}}` or `{{script:}}` template, which is not run twice) reads as
- * not placed, and the worker gets the whole answer in the history section.
+ * Whether the step's own template put the previous step's answer, `output`, into its rendered
+ * text. Rendered a second time with a marker wherever the context publishes that step's answer:
+ * it is placed only when putting the answer back over the marker gives the real render exactly.
+ * The marker goes by place, not by text, so the same words from an argument, from the author or
+ * from an earlier step's answer are not taken for it. Any doubt (a reshaped answer, a `{{ref:}}`
+ * or `{{script:}}` template, which is not run twice) reads as not placed, and the worker gets the
+ * whole answer in the history section.
  */
-export function templatePlacedOutput(render: TemplateRender, output: string): boolean {
+export function templatePlacedOutput(
+  render: TemplateRender,
+  output: string,
+  previous: PreviousStep
+): boolean {
   if (/\{\{\s*(ref|script):/.test(render.source)) return false;
-  const aliases = Object.entries(render.inputMapping ?? {})
-    .filter(([, sourceKey]) => PRIOR_RESULT_KEYS.test(sourceKey))
-    .map(([alias]) => alias);
+  const paths = previousAnswerPaths(previous);
   const context = Object.fromEntries(
     Object.entries(render.context).map(([key, value]) => [
       key,
-      PRIOR_RESULT_KEYS.test(key) || aliases.includes(key) ? markValue(value, output) : value,
+      // An `inputMapping` name holds what its source holds, so it is read at the source's place.
+      markPreviousAnswer(value, render.inputMapping?.[key] ?? key, paths, output),
     ])
   );
   let probe: string;

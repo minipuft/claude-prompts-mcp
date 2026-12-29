@@ -2,6 +2,7 @@ import { describe, test, expect, jest } from '@jest/globals';
 
 import { BRIEF_END, BRIEF_START } from '../../../../src/engine/execution/delegation/brief.js';
 import { ChainOperatorExecutor } from '../../../../src/engine/execution/operators/chain-operator-executor.js';
+import { UNANSWERED_STEPS } from '../../../../src/shared/utils/constants.js';
 
 import type { Logger } from '../../../../src/infra/logging/index.js';
 import type { ConvertedPrompt } from '../../../../src/engine/execution/types.js';
@@ -147,8 +148,9 @@ describe('ChainOperatorExecutor delegation rendering (R-1)', () => {
       'the previous answer',
       {},
       false,
-      { step1_result: 'the previous answer' },
-      { inputMapping: { research: 'step1_result' } }
+      // The server publishes step 1's answer as `step2_result` (`buildChainVariables`).
+      { step2_result: 'the previous answer' },
+      { inputMapping: { research: 'step2_result' } }
     );
     expect(copies(brief, 'the previous answer')).toBe(1);
     expect(brief).not.toContain('#### Step 1');
@@ -167,6 +169,28 @@ describe('ChainOperatorExecutor delegation rendering (R-1)', () => {
     expect(earlier).toContain('#### Step 2: step2');
   });
 
+  test('an earlier step that gave the same answer does not count as the previous one', async () => {
+    const brief = await briefAfter('Choose from: {{step_results[1]}}', ['approved', 'approved']);
+    expect(brief).toContain('#### Step 2: step2');
+  });
+
+  test('a cut answer is carried whole, though the marker itself survives the cut', async () => {
+    const answer = 'long '.repeat(240).trim();
+    const brief = await briefAfter('Plan from: {{previous_step_output | truncate(500)}}', answer);
+    expect(brief).toContain(answer);
+  });
+
+  test('an answer placed under its outputMapping name is not repeated', async () => {
+    const brief = await briefAfter(
+      'Plan from: {{outputs.findings}}',
+      'the previous answer',
+      { outputMapping: { findings: 'output' } },
+      false,
+      { outputs: { findings: 'the previous answer' } }
+    );
+    expect(copies(brief, 'the previous answer')).toBe(1);
+  });
+
   test('a template that reshapes the answer gets the whole of it too', async () => {
     const brief = await briefAfter(
       'Plan from: {{previous_step_output | upper}}',
@@ -181,7 +205,7 @@ describe('ChainOperatorExecutor delegation rendering (R-1)', () => {
       ['first', 'Step 2/3 for chain "chain-x#1" marked complete.'],
       {},
       false,
-      { placeholder_step_numbers: [2] }
+      { [UNANSWERED_STEPS]: [2] }
     );
     expect(brief).toContain('#### Step 1: step1');
     expect(brief).not.toContain('chain-x#1');

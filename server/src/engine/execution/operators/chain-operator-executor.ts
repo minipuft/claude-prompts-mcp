@@ -38,7 +38,11 @@ import type { VisibilityDecision } from '../pipeline/decisions/visibility/index.
 import type { ConvertedPrompt } from '../types.js';
 
 import { Logger } from '#infra/logging/index.js';
-import { DEFAULT_FRAMEWORK_ID, NAMED_OUTPUT_NAMESPACE } from '#shared/utils/constants.js';
+import {
+  DEFAULT_FRAMEWORK_ID,
+  NAMED_OUTPUT_NAMESPACE,
+  UNANSWERED_STEPS,
+} from '#shared/utils/constants.js';
 import { PromptError } from '#shared/utils/index.js';
 import { processTemplate, processTemplateWithRefs } from '#shared/utils/jsonUtils.js';
 
@@ -882,7 +886,7 @@ export class ChainOperatorExecutor {
     withheld: ReadonlySet<VisibilityItem>;
     render: TemplateRender | undefined;
   }): BriefHistoryEntry[] {
-    const unanswered = (chainContext['placeholder_step_numbers'] ?? []) as readonly number[];
+    const unanswered = (Reflect.get(chainContext, UNANSWERED_STEPS) ?? []) as readonly number[];
     const entries: BriefHistoryEntry[] = [];
     for (let i = 0; i < currentStepIndex; i++) {
       const prior = stepPrompts[i];
@@ -894,7 +898,9 @@ export class ChainOperatorExecutor {
       }
       const output = this.getStoredStepResult(chainContext, prior.stepNumber);
       if (output === undefined || output.length === 0) continue;
-      if (isPrevious && render !== undefined && templatePlacedOutput(render, output)) continue;
+      if (isPrevious && render !== undefined && templatePlacedOutput(render, output, prior)) {
+        continue;
+      }
       const work =
         prior.delegated === true ? withoutHandoffEnvelope(output, handoffNodeToken(prior)) : output;
       if (work.length === 0) continue;
