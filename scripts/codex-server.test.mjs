@@ -819,7 +819,7 @@ test("a failed checkout migration restores the v1 managed snapshot, cached engin
   }
 });
 
-test("only a wrapper with an old PostToolUse registration leaves an inert file for existing sessions", async (t) => {
+test("neither an old nor a current wrapper installs a retired event or placeholder", async (t) => {
   const f = await fixture(t);
   const source = join(f.directory, "wrapper/hooks/hooks.json");
   const target = "hooks/ralph-context-tracker.py";
@@ -840,13 +840,13 @@ test("only a wrapper with an old PostToolUse registration leaves an inert file f
     await readFile(join(cache, "hooks/hooks.json"), "utf8"),
     /ralph-context-tracker/,
   );
-  assert.match(await readFile(join(cache, target), "utf8"), /^# [^\n]+\n$/);
-  const run = spawnSync("python3", [join(cache, target)], {
-    encoding: "utf8",
-    env: { HOME: f.directory, PATH: process.env.PATH },
-  });
-  assert.equal(run.status, 0, run.stderr);
-  assert.equal(run.stdout + run.stderr, "");
+  await assert.rejects(stat(join(cache, target)), { code: "ENOENT" });
+  await assert.rejects(
+    stat(
+      join(f.directory, "codex/dev-marketplace/plugins/codex-prompts", target),
+    ),
+    { code: "ENOENT" },
+  );
   await writeFile(source, '{"hooks":{}}');
   const modern = f.run("dev");
   assert.equal(modern.status, 0, modern.stderr);

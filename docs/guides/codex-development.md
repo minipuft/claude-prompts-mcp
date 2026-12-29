@@ -91,10 +91,9 @@ imports this checkout's `server/dist/index.js` with `--client=codex`.
 The Python adapters import shared code directly from `hooks/lib/` and
 `hooks/` in the same checkout. The dev plugin has no packaged engine fallback.
 
-Some older wrappers register `ralph-context-tracker.py` after tool calls.
-The dev plugin drops that registration and leaves a comment-only file so
-existing sessions can finish without a missing-file error. Staging a wrapper
-that has removed the registration also removes the file.
+When an older wrapper still registers `ralph-context-tracker.py`, the dev
+installer omits both the event and the script. Reconnect any session that
+still calls the retired path so it reads the current hook manifest.
 
 Both the staged plugin and the installed copy must pass MCP initialization,
 server version, tool discovery, shared-hook resolution and symbolic routing checks.
