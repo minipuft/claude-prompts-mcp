@@ -320,9 +320,9 @@ export interface PipelineInternalState {
      * This call's grade of the answer it captured, taken once (R170). Writer:
      * `PhaseGuardVerificationStage.gradeAnswer` — called by StepResponseCaptureStage before it
      * decides the advance, else by stage 19 itself. Readers: stage 16 (a `holdsNodeId` keeps the
-     * run on the answered step), stage 18 (renders nothing for a held step: its review is the
-     * reply) and stage 19 (opens the structural review from it, never grading again). Per call,
-     * never on a stage instance: HTTP builds a fresh pipeline per request.
+     * run on the answered step), stage 17 (a passing shell check respects that hold), stage 18
+     * (renders nothing for a held step) and stage 19 (opens the structural review from the grade).
+     * Per call, never on a stage instance: HTTP builds a fresh pipeline per request.
      */
     answerGrade?: AnswerGrade;
     /**

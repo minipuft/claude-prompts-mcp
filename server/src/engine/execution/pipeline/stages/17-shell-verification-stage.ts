@@ -427,6 +427,7 @@ export class ShellVerificationStage extends BasePipelineStage {
    * Release the hold on a step once its check passes or is skipped (R29): advance past it through
    * the one advance owner, which announces its `step_complete` on this call. A step an open review
    * holds — its own, or an earlier node's (R14, `reviewHolding`, P6.53) — is left to that review.
+   * A structural hold already decided by capture also counts before stage 19 opens its review.
    */
   private async releaseHeldStep(
     context: PromptRequestContext,
@@ -435,6 +436,10 @@ export class ShellVerificationStage extends BasePipelineStage {
   ): Promise<'released' | 'left-to-review' | 'none'> {
     const sessionId = runSessionId(context);
     if (nodeId === undefined || sessionId === undefined) return 'none';
+    const grade = context.state.gates.answerGrade;
+    if (grade?.kind === 'evaluated' && grade.holdsNodeId === nodeId) {
+      return 'left-to-review';
+    }
     const session = this.chainSessionService.getSession(sessionId, context.getScopeOptions());
     if (session !== undefined && reviewHolding(session, nodeId) !== undefined) {
       return 'left-to-review';

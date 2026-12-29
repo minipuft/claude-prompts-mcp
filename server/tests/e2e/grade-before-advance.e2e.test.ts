@@ -41,6 +41,8 @@ const SECTIONLESS = 'plain sectionless answer';
 const STRUCTURAL = 'Structural Review Required';
 /** The line the phase guard's grader logs once per evaluation (R170). */
 const GRADED = '[PhaseGuardVerification] Graded the answer';
+const SHELL_PASS = ':: verify — PASSED';
+const CHAIN_COMPLETE = 'Chain complete (2/2)';
 /**
  * A hook's `pending_gate` on every read path for a run on step 2 with no review open (the PASS on
  * step 1 closed its review), measured 2026-10-04 (P6.20).
@@ -157,10 +159,13 @@ const readRunStatus = (runtimeRoot: string, chainId: string): string =>
     return row.run_status;
   });
 
+type CallTool = (
+  name: string,
+  args: Record<string, unknown>
+) => Promise<{ isError: boolean; text: string }>;
+
 /** The fixture every twin shares: three gated steps g1..g3 and three ungated steps u1..u3. */
-const authorFixtures = async (
-  tool: (name: string, args: Record<string, unknown>) => Promise<{ isError: boolean; text: string }>
-): Promise<void> => {
+const authorFixtures = async (tool: CallTool): Promise<void> => {
   const author = async (args: Record<string, unknown>): Promise<void> => {
     const result = await tool('resource_manager', args);
     if (result.isError) throw new Error(result.text);
@@ -189,6 +194,78 @@ const authorFixtures = async (
     });
   }
 };
+
+const reactAnswer = (action: string): string =>
+  [
+    '## Reasoning',
+    'The greeting needs to handle leading spaces, missing names and capitalisation. The existing tests give examples of the expected results.',
+    '## Action',
+    action,
+    '## Observation',
+    'The greeting changes only the first letter of a supplied name and uses a generic greeting when the name is empty.',
+  ].join('\n\n');
+
+/** The recorded retry sends an expanded ReACT section and a verdict for its structural review. */
+async function verifyStructuralRetry(tool: CallTool, runtimeRoot: string): Promise<void> {
+  const first = await tool('prompt_engine', {
+    command: ['^ReACT >>g1 :: verify:"true"', '>>g2'].join(ARROW),
+  });
+  expect(first.isError).toBe(false);
+  expect(first.text).toContain('BODY-g1');
+  expect(first.text).not.toContain(SHELL_PASS);
+  const chainId = /chain_id[=:] ?"(chain-[A-Za-z0-9_#-]+)"/.exec(first.text)?.[1];
+  if (chainId === undefined) throw new Error(`no chain id in: ${first.text}`);
+
+  const rejected = await tool('prompt_engine', {
+    chain_id: chainId,
+    user_response: reactAnswer('Updated the greeting.'),
+    gate_verdict: PASS,
+  });
+  expect(rejected.isError).toBe(false);
+  expect(rejected.text).toContain(SHELL_PASS);
+  expect(rejected.text).toContain('Section "## Action" is too short');
+  expect(rejected.text).toContain(STRUCTURAL);
+  expect(rejected.text).toContain('BODY-g1');
+  expect(rejected.text).not.toContain('BODY-g2');
+  const held = readRun(runtimeRoot, chainId);
+
+  const retry = await tool('prompt_engine', {
+    chain_id: chainId,
+    user_response: reactAnswer(
+      'Updated the greeting to trim input, capitalise the first letter of a name, and choose a generic greeting when no name is given.'
+    ),
+    gate_verdict: {
+      ...PASS,
+      per_gate: [{ index: 1, passed: true, rationale: '__phase_guard__: Action expanded' }],
+    },
+  });
+  expect(retry.isError).toBe(false);
+  expect({
+    held,
+    afterRetry: readRun(runtimeRoot, chainId),
+    retryShowsReviewStep: retry.text.includes('BODY-g2'),
+    retryReportsComplete: retry.text.includes(CHAIN_COMPLETE),
+  }).toEqual({
+    held: { current: 'n1', reviews: { n1: ['__phase_guard__'] } },
+    afterRetry: { current: 'n2', reviews: {} },
+    retryShowsReviewStep: true,
+    retryReportsComplete: false,
+  });
+  expect(retry.text).not.toContain(SHELL_PASS);
+  expect(readRunStatus(runtimeRoot, chainId)).toBe('working');
+
+  const final = await tool('prompt_engine', {
+    chain_id: chainId,
+    user_response: reactAnswer(
+      'Reviewed the changed greeting and confirmed that normal names, whitespace and missing names each follow the corresponding rule.'
+    ),
+    gate_verdict: PASS,
+  });
+  expect(final.isError).toBe(false);
+  expect(final.text).toContain(SHELL_PASS);
+  expect(final.text).toContain(CHAIN_COMPLETE);
+  expect(readRunStatus(runtimeRoot, chainId)).toBe('completed');
+}
 
 describe('Streamable HTTP: an answer is graded before the run advances (P6.274, R170)', () => {
   const cleanup: Array<() => void | Promise<void>> = [];
@@ -289,7 +366,12 @@ describe('Streamable HTTP: an answer is graded before the run advances (P6.274, 
     const port = await getAvailablePort();
     const baseUrl = `http://127.0.0.1:${port}`;
     const proc = startServerWithHttp(port, {
-      env: { HOME: roots.home, MCP_WORKSPACE: workspace, MCP_RUNTIME_ROOT: runtimeRoot },
+      env: {
+        HOME: roots.home,
+        MCP_WORKSPACE: workspace,
+        MCP_RUNTIME_ROOT: runtimeRoot,
+        MCP_SHELL_VERIFY_ALLOWLIST: 'true',
+      },
     });
     cleanup.push(() => killServer(proc));
     await waitForHealth(baseUrl, { timeout: 45000, interval: 200 });
@@ -331,6 +413,10 @@ describe('Streamable HTTP: an answer is graded before the run advances (P6.274, 
     expect(run(chainId)).toEqual({ current: 'n3', reviews: {} });
     // Step 3 is shown, not answered.
     expect(nodes(chainId)).toEqual({ n1: [1, 1], n2: [1, 1], n3: [0, 0] });
+  });
+
+  test('a passing shell check leaves a structural retry on its own step', async () => {
+    await verifyStructuralRetry(tool, runtimeRoot);
   });
 
   test('(c) control: a PASS on a conforming answer advances as before', async () => {
@@ -462,6 +548,7 @@ describe('STDIO: an answer is graded before the run advances (P6.303, R170 trans
         HOME: roots.home,
         MCP_WORKSPACE: workspace,
         MCP_RUNTIME_ROOT: runtimeRoot,
+        MCP_SHELL_VERIFY_ALLOWLIST: 'true',
       }),
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -520,6 +607,10 @@ describe('STDIO: an answer is graded before the run advances (P6.303, R170 trans
     expect(retry.text).not.toContain('BODY-g2');
     expect(retry.text).not.toContain(STRUCTURAL);
     expect(run(chainId)).toEqual({ current: 'n3', reviews: {} });
+  });
+
+  test('over STDIO a passing shell check leaves a structural retry on its own step', async () => {
+    await verifyStructuralRetry(tool, runtimeRoot);
   });
 
   test("(d) over STDIO the held step's review is what a hook reads, on both paths (P6.20)", async () => {
