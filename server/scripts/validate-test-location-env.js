@@ -37,6 +37,9 @@
  *     the literal is built (`resourceLocationEnv` is the helper's spelling of it).
  *   - reads (`process.env['MCP_WORKSPACE']`), including `expect(...)` on them.
  *   - the helper itself and its own unit test, which seed variables directly on purpose.
+ *   - the profile guard's integration test, whose writes are the text of planted suites it hands
+ *     to a second jest run. A planted suite cannot import the helper, and one of them has to set
+ *     its own folder to show the guard lets that through.
  *
  * BLIND SPOTS, stated as of 2026-11-13 (each flips when the spelling appears in `tests/`):
  *   - a `server/tests/` spawn with no `env` option inherits the shell and is not matched (the
@@ -81,6 +84,7 @@ const LOCATION_VARIABLES = [
 const EXEMPT = new Set([
   'tests/helpers/resource-locations.ts',
   'tests/unit/helpers/resource-locations.test.ts',
+  'tests/integration/scripts/profile-guard.integration.test.ts',
 ]);
 
 const NAMES = LOCATION_VARIABLES.join('|');
