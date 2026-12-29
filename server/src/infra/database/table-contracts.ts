@@ -226,6 +226,23 @@ export const TABLE_CONTRACTS: readonly TableContract[] = [
     retentionRationale:
       'One row per exported resource per (client, scope); the owner rewrites the set on each export.',
     readers: ['src/mcp/tools/skills-sync.ts'],
+    acceptedPhantomColumns: [
+      {
+        subject: 'version',
+        reason:
+          'Export and sync filled this stamp from version history and nothing read it back, so ' +
+          'they stopped. The column stays because dropping it bumps SCHEMA_VERSION, and a bump ' +
+          'rebuilds every non-durable table for every server sharing the file.',
+        closedBy:
+          'The next SCHEMA_VERSION bump: remove `version` and `version_date` from the DDL and ' +
+          "declare both in that bump's `droppedColumns`.",
+      },
+      {
+        subject: 'version_date',
+        reason: 'Same stamp as `version` above, and the same reason it stays.',
+        closedBy: 'The next SCHEMA_VERSION bump, together with `version`.',
+      },
+    ],
   },
   {
     table: 'version_history',
