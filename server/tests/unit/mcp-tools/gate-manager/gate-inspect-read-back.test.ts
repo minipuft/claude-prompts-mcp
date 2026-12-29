@@ -11,7 +11,7 @@
  * defaulted it" distinction left to read off a parsed object. These tests drive
  * `GateDiscoveryProcessor.handleInspect`, the real render path, not a copy of its logic.
  */
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, jest } from '@jest/globals';
 
 import {
   GateDefinitionSchema,
@@ -312,6 +312,30 @@ describe('list names the tier the criteria require', () => {
     } as unknown as GateResourceContext);
   }
 
+  it('shows the same command permission on list and inspect, without running the command', async () => {
+    const source = { ...baseDefinition, pass_criteria: [shell] };
+    const list = buildListProcessor([source]);
+    const inspect = buildProcessor(new Map([['test-gate', source]]));
+    const env = jest.replaceProperty(process, 'env', { MCP_SHELL_VERIFY_ALLOWLIST: '' });
+    try {
+      for (const [allowed, label] of [
+        ['', 'blocked'],
+        ['true', 'allowed'],
+      ] as const) {
+        process.env['MCP_SHELL_VERIFY_ALLOWLIST'] = allowed;
+        const a = await list.handleList({ action: 'list' } as GateManagerInput);
+        const b = await inspect.handleInspect({ action: 'inspect', id: 'test-gate' });
+        for (const result of [a, b]) {
+          expect((result.content[0] as { text: string }).text).toContain(
+            'shell allowlist: ' + label
+          );
+        }
+      }
+    } finally {
+      env.restore();
+    }
+  });
+
   it('lists each gate under the tier its criteria require, not its authored type', async () => {
     const processor = buildListProcessor([
       { ...baseDefinition, id: 'sem-gate', name: 'Sem', pass_criteria: [semantic] },
@@ -321,7 +345,9 @@ describe('list names the tier the criteria require', () => {
     const result = await processor.handleList({ action: 'list' } as GateManagerInput);
     const lines = (result.content[0] as { text: string }).text.split('\n');
     expect(lines).toContain('  sem-gate: Sem [evaluation]');
-    expect(lines).toContain('  mixed-gate: Mixed [check + evaluation]');
+    expect(lines.some((line) => line.startsWith('  mixed-gate: Mixed [check + evaluation]'))).toBe(
+      true
+    );
     expect(lines).toContain('  guide-gate: Guide [reminder]');
     expect(lines.some((line) => line.includes('✓') || line.includes('📖'))).toBe(false);
   });

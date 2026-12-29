@@ -87,7 +87,8 @@ class ChainState(TypedDict, total=False):
     current_step: int
     total_steps: int
     pending_gate: str | None
-    gate_criteria: list[str]
+    gate_criteria: list[str]  # Empty on current replies, retained for existing hook consumers.
+    capture_required: bool
     last_prompt_id: str
     # Shell verification (Ralph mode)
     pending_shell_verify: str | None
@@ -337,8 +338,7 @@ def parse_prompt_engine_response(response: str | dict) -> ChainState | None:
 
     The response typically contains markers like:
     - "Step X of Y"
-    - "## Inline Gates" section
-    - Gate criteria in the rendered prompt
+    - Review instructions, distinct from inline guidance and answer capture
     """
     if isinstance(response, dict):
         # Handle structured response
@@ -409,16 +409,16 @@ def parse_prompt_engine_response(response: str | dict) -> ChainState | None:
             # Store attempt count in shell_verify_attempts for now (reusing field)
             state["shell_verify_attempts"] = int(attempt_match.group(1))
 
-    # Fallback: Detect legacy inline gates section
-    elif "## Inline Gates" in content:
-        # Extract gate names from legacy format
-        gate_names = re.findall(r"###\s*([A-Za-z][A-Za-z0-9 _-]+)\n", content)
-        if gate_names:
-            state["pending_gate"] = gate_names[0].strip()
-
-        # Extract gate criteria
-        criteria = re.findall(r"[-•]\s*(.+?)(?:\n|$)", content)
-        state["gate_criteria"] = [c.strip() for c in criteria[:5] if c.strip()]
+        # The same review header precedes both phases. On text-only hosts a
+        # capture request defers judgment to the server. Inline headings carry no state.
+        instructions, _, resume = content.rpartition("Resume:")
+        if (
+            "Capture the node output with user_response alone, without a verdict." in instructions
+            and 'user_response="<complete node output>"' in resume
+            and "gate_verdict=" not in resume
+        ):
+            state["capture_required"] = True
+            state["pending_gate"] = None
 
     # Detect a HARD-PAUSED blocking-unknown interrupt (plan row 3.1). The server holds the run on
     # the reserved `__unknown_interrupt__` review and issues NO step, and its response carries no
@@ -443,7 +443,12 @@ def parse_prompt_engine_response(response: str | dict) -> ChainState | None:
         state["shell_verify_attempts"] = int(attempt_match.group(1))
 
     # Only return state if we found chain/gate/verify info
-    if state["current_step"] > 0 or state["pending_gate"] or state["pending_shell_verify"]:
+    if (
+        state["current_step"] > 0
+        or state["pending_gate"]
+        or state["pending_shell_verify"]
+        or state.get("capture_required")
+    ):
         return state
 
     return None
@@ -483,6 +488,8 @@ def format_chain_reminder(state: ChainState, mode: str = "full") -> str:
             line2 = f"→ Shell verify: `{verify_cmd}` will validate"
         elif gate == UNKNOWN_INTERRUPT_LABEL:
             line2 = f"→ {_interrupt_exits(state)}"
+        elif state.get("capture_required"):
+            line2 = "→ Send user_response alone before reviewing the captured answer"
         elif gate:
             line2 = f"→ {GATE_VERDICT_GUIDANCE}"
         elif step > 0 and step < total:
@@ -502,6 +509,8 @@ def format_chain_reminder(state: ChainState, mode: str = "full") -> str:
 
     if gate == UNKNOWN_INTERRUPT_LABEL:
         lines.append(f"[Interrupt] {gate} - Resolve with: {_interrupt_exits(state)}")
+    elif state.get("capture_required"):
+        lines.append("[Capture] Send user_response alone before reviewing the captured answer")
     elif gate:
         lines.append(f"[Gate] {gate} - Submit: {GATE_VERDICT_GUIDANCE}")
 
@@ -521,4 +530,6 @@ def format_gate_directive(state: ChainState) -> str:
     gate = state.get("pending_gate")
     if gate == UNKNOWN_INTERRUPT_LABEL:
         return f'<INTERRUPT>chain_id="{chain_id}"\n{format_chain_reminder(state)}</INTERRUPT>'
+    if state.get("capture_required"):
+        return f'<CALL-TOOL>prompt_engine | chain_id="{chain_id}" | Send user_response alone before review</CALL-TOOL>'
     return f'<GATE-REVIEW>chain_id="{chain_id}" gates="{gate}" → Submit gate_verdict</GATE-REVIEW>'

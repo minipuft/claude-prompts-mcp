@@ -26,6 +26,7 @@ from pathlib import Path
 # Add hooks lib to path
 sys.path.insert(0, str(Path(__file__).parent / "lib"))
 
+from db_reader import read_run_projection
 from session_state import (
     UNKNOWN_INTERRUPT_LABEL,
     ChainState,
@@ -138,6 +139,21 @@ def main():
         output = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": paused}
         print(json.dumps({"hookSpecificOutput": output}))
         sys.exit(0)
+
+    # An old cached review may belong to a different chain or precede
+    # semantic capture. Only the exact server run can deny this step output.
+    if state and state.get("chain_id") and state["chain_id"] != chain_id:
+        state = None
+    if (
+        state
+        and state.get("chain_id")
+        and state.get("pending_gate") != UNKNOWN_INTERRUPT_LABEL
+        and tool_input.get("user_response")
+        and not tool_input.get("gate_verdict")
+    ):
+        identity = exact_run_identity(state.get("run_identity"))
+        projected = read_run_projection(identity) if identity and identity["chain_id"] == chain_id else None
+        state["pending_gate"] = projected.get("pending_gate") if projected else None
 
     # Check 2 admits pause/resume/abort through the generated verb set; handoff is custody, not a verb.
     if chain_id and tool_input.get("handoff") is not True:

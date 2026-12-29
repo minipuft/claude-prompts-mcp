@@ -17,7 +17,11 @@ import {
   SHELL_STDIN_SOURCE_AGENT_RESPONSE,
   SHELL_VERIFY_MAX_RESPONSE_BYTES,
 } from '../constants.js';
-import { formatCommandForDisplay } from '../shell/shell-command-allowlist.js';
+import {
+  formatCommandForDisplay,
+  isCommandAllowed,
+  loadShellVerifyAllowlist,
+} from '../shell/shell-command-allowlist.js';
 
 import type { StateStoreOptions } from '#shared/types/persistence.js';
 import type { GateDefinitionProvider } from '../core/gate-loader.js';
@@ -82,6 +86,31 @@ function resolveGateShippedScripts(command: string[], gateDir: string | undefine
     if (!isPathInside(gateDir, candidate) || !existsSync(candidate)) return argument;
     return candidate;
   });
+}
+
+/** Discovery checks only the command allowlist. Execution also checks scope, cwd and environment. */
+export function permissionHint(
+  gate: {
+    id?: string;
+    sourceRoot?: string;
+    pass_criteria?: readonly { type?: string; shell_command?: readonly string[] }[];
+  },
+  prefix = ' · '
+): string {
+  const commands = gate.pass_criteria?.filter((c) => c.type === 'shell_verify');
+  if (commands === undefined || commands.length === 0) return '';
+  const allowlist = loadShellVerifyAllowlist();
+  const directory =
+    gate.id === undefined
+      ? undefined
+      : gateDirectoryOf({ id: gate.id, sourceRoot: gate.sourceRoot });
+  const permitted = commands.every(
+    ({ shell_command: argv }) =>
+      argv !== undefined &&
+      argv.length > 0 &&
+      isCommandAllowed(resolveGateShippedScripts([...argv], directory), allowlist).allowed
+  );
+  return `${prefix}shell allowlist: ${permitted ? 'allowed' : 'blocked'}`;
 }
 
 /** Build a ShellVerifyGate from a criterion, applying preset and response injection. */
@@ -181,7 +210,10 @@ export async function runGateShellVerifications(
  * `sourceRoot` (a temporary, in-memory gate). The one derivation the shipped-script resolution
  * and the example runner both read.
  */
-export function gateDirectoryOf(gate: LightweightGateDefinition): string | undefined {
+export function gateDirectoryOf(gate: {
+  id: string;
+  sourceRoot?: string | undefined;
+}): string | undefined {
   return gate.sourceRoot !== undefined ? path.join(gate.sourceRoot, gate.id) : undefined;
 }
 
@@ -209,7 +241,7 @@ export async function runGateShellVerification(
       { type: 'semantic_evaluation' }
     > => c.type === 'shell_verify'
   );
-  if (!shellCriteria || shellCriteria.length === 0) {
+  if (shellCriteria === undefined || shellCriteria.length === 0) {
     return results;
   }
 

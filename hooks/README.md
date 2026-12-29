@@ -66,7 +66,15 @@ routed to `prompt_engine` like a known prompt, never reported as unknown; the li
 
 ### `post-prompt-engine.py` (PostToolUse)
 
-Triggers after `prompt_engine` calls. Tracks chain state and pending gates.
+Tracks chain progress after `prompt_engine` calls. Inline guidance and section titles do not open reviews.
+When a semantic gate is waiting for the answer, submit `user_response` alone. After capture, use
+the returned binding and evidence to submit `gate_verdict.per_gate[].evaluation`. A bare PASS
+cannot satisfy that review. A retry can require a new capture.
+
+For step answers the shared hooks consult the live projection for the exact tracked run and scope.
+When that projection cannot confirm a review, the server decides how to handle the answer.
+A text-only host can use the final capture instruction as guidance. The server still decides
+whether to accept the answer, hold a review or advance.
 
 Blocking-unknown holds use the server's resolution exits in both hook directives, including
 recovered holds with no issued step. Ordinary reviews retain their gate-verdict directive.
@@ -114,7 +122,7 @@ Blocks `prompt_engine` calls that violate gate discipline:
 | Check             | Trigger                                                                                        | Denial Message                                                                                                                            |
 | ----------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | Invalid verdict   | Non-object `gate_verdict`, invalid overall or missing rationale                                | "gate_verdict requires an object with overall PASS or FAIL and a non-empty rationale."                                                    |
-| Pending gate      | `chain_id` carrying NO resolution parameter while a gate is open                               | "Gate review required: ... submit gate_verdict. If the gate cannot be satisfied, these parameters also resolve it: {exits}."              |
+| Pending gate      | `chain_id` carrying NO resolution parameter while a verdict is due                             | "Gate review required: ... submit gate_verdict. If the gate cannot be satisfied, these parameters also resolve it: {exits}."              |
 | Paused on unknown | `chain_id` carrying NO resolution parameter while the run is hard-paused on a blocking unknown | "Chain paused: blocking unknown interrupt. The run issued no step and no gate_verdict clears this hold. Resolve it with one of: {verbs}." |
 | Paused for talk   | Any workflow call on a run this conversation holds paused (owned pause, exact identity)        | The pause directive above: discuss, then resume or abort explicitly.                                                                      |
 

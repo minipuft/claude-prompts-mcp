@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   cp,
   lstat,
@@ -9,6 +11,7 @@ import {
   rm,
   stat,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -21,7 +24,7 @@ import {
   verifyDevPlugin,
 } from "./codex-dev-plugin.mjs";
 
-const upstreamRoot = resolve(import.meta.dirname, "../../claude-prompts-mcp");
+const upstreamRoot = resolve(import.meta.dirname, "..");
 const wrapperRoot = resolve(import.meta.dirname, "../../codex-prompts");
 const enginePrefix = "node_modules/claude-prompts";
 const excluded = new Set([
@@ -40,9 +43,14 @@ async function fixture(t, { copyUpstream = false } = {}) {
   t.after(() => rm(root, { recursive: true, force: true }));
   let source = upstreamRoot;
   if (copyUpstream) {
-    source = join(root, "upstream");
+    source = join(root, "developer's checkout");
     await mkdir(join(source, "server"), { recursive: true });
     for (const path of [
+      "src",
+      "scripts/lib/dist-freshness.js",
+      "esbuild.config.mjs",
+      "tsconfig.json",
+      "package-lock.json",
       "dist",
       "resources",
       "config.json",
@@ -54,6 +62,7 @@ async function fixture(t, { copyUpstream = false } = {}) {
         join(source, "server", path),
         {
           recursive: true,
+          preserveTimestamps: true,
           filter: (path) => !excluded.has(path.split("/").at(-1)),
         },
       );
@@ -66,8 +75,9 @@ async function fixture(t, { copyUpstream = false } = {}) {
   const options = {
     upstreamRoot: source,
     wrapperRoot,
-    destination: join(root, "plugin"),
+    destination: join(root, "dev-marketplace/plugins/codex-prompts"),
   };
+  await mkdir(resolve(options.destination, ".."), { recursive: true });
   return {
     root,
     options,
@@ -77,7 +87,7 @@ async function fixture(t, { copyUpstream = false } = {}) {
   };
 }
 
-test("current real adapters plus current bundled engine/hooks initialize and route symbolic prompts without changing inputs", async (t) => {
+test("current real adapters plus checkout engine/hooks initialize and route symbolic prompts without changing inputs", async (t) => {
   const f = await fixture(t);
   const before = (await f.status()).source;
   const result = await f.stage();
@@ -105,38 +115,31 @@ test("current real adapters plus current bundled engine/hooks initialize and rou
   assert.equal(status.sourceDrift, false);
   assert.equal(status.stagedDrift, false);
   assert.deepEqual(status.errors, []);
-  const lib = join(f.options.destination, enginePrefix, "hooks/lib");
-  assert.equal((await lstat(lib)).isSymbolicLink(), false);
-  await assert.rejects(lstat(join(f.options.destination, "hooks/lib")), {
-    code: "ENOENT",
-  });
-  for (const path of [
-    "dist/index.js.map",
-    "dist/cpm.js",
-    "config.json",
-    "config.schema.json",
-    "package.json",
-  ]) {
-    assert.equal(
-      (await stat(join(f.options.destination, enginePrefix, path))).isFile(),
-      true,
-      path,
-    );
+  assert.equal(result.provenance.mode, "checkout");
+  assert.equal(result.verification.upstreamHooks, join(upstreamRoot, "hooks"));
+  const bundle = await readFile(join(upstreamRoot, "server/dist/index.js"));
+  assert.equal(
+    result.provenance.bundleHash,
+    createHash("sha256").update(bundle).digest("hex"),
+  );
+  for (const path of [enginePrefix, "hooks/lib", "bin/resource-config.mjs"]) {
+    await assert.rejects(lstat(join(f.options.destination, path)), {
+      code: "ENOENT",
+    });
   }
+  const hooks = await readFile(
+    join(f.options.destination, "hooks/hooks.json"),
+    "utf8",
+  );
+  assert.doesNotMatch(hooks, /ralph-context-tracker/);
+  assert.match(hooks, /post-prompt-engine/);
+  assert.match(hooks, /gate-enforce/);
   assert.deepEqual(
     JSON.parse(
       await readFile(join(f.options.destination, "package.json"), "utf8"),
     ),
     JSON.parse(await readFile(join(wrapperRoot, "package.json"), "utf8")),
     "wrapper identity/dependency range unchanged",
-  );
-  assert.equal(
-    await readFile(
-      join(f.options.destination, "bin/resource-config.mjs"),
-      "utf8",
-    ),
-    await readFile(join(wrapperRoot, "bin/resource-config.mjs"), "utf8"),
-    "canonical resource resolver preserved",
   );
 });
 
@@ -154,6 +157,29 @@ test("fresh working tree shared-hook content is picked up, excluded state never 
     await mkdir(join(f.options.upstreamRoot, path, ".."), { recursive: true });
     await writeFile(join(f.options.upstreamRoot, path), "must never ship");
   }
+  const run = spawnSync(
+    "python3",
+    [
+      "-c",
+      'import sys,inspect; sys.path.insert(0,"hooks"); import _codex_bootstrap,workspace; print(inspect.getsource(workspace),end="")',
+    ],
+    {
+      cwd: f.options.destination,
+      env: {
+        HOME: f.root,
+        PATH: process.env.PATH,
+        MCP_RUNTIME_ROOT: join(f.root, "runtime/server"),
+        PYTHONDONTWRITEBYTECODE: "1",
+      },
+      encoding: "utf8",
+    },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(
+    run.stdout,
+    changed,
+    "the previous stage reads the changed hook immediately",
+  );
   const stale = await f.status();
   assert.equal(stale.sourceDrift, true);
   assert.equal(stale.stagedDrift, false);
@@ -162,12 +188,10 @@ test("fresh working tree shared-hook content is picked up, excluded state never 
     refreshed.provenance.sharedHooksHash,
     initial.provenance.sharedHooksHash,
   );
+  assert.equal(refreshed.provenance.bundleHash, initial.provenance.bundleHash);
   assert.equal(
-    await readFile(
-      join(f.options.destination, enginePrefix, "hooks/lib/workspace.py"),
-      "utf8",
-    ),
-    changed,
+    refreshed.provenance.resourcesHash,
+    initial.provenance.resourcesHash,
   );
   for (const path of [
     "hooks/__pycache__",
@@ -193,7 +217,7 @@ test("staged and installed tampering are detected by file hashes, including unex
   await cp(f.options.destination, installed, { recursive: true });
   assert.equal((await f.status(installed)).installedDrift, false);
   await writeFile(
-    join(installed, enginePrefix, "dist/index.js"),
+    join(installed, "bin/start-mcp.mjs"),
     "stale installed engine",
   );
   assert.equal((await f.status(installed)).installedDrift, true);
@@ -303,4 +327,144 @@ test("rollback with no prior source removes managed destination; later unexpecte
     await readFile(join(second.destination, "hooks/prompt-suggest.py"), "utf8"),
     "# concurrent operator change\n",
   );
+});
+
+test("verified checkout serves live resources and refuses backdated inputs or a replaced or missing bundle on the next launch", async (t) => {
+  const f = await fixture(t, { copyUpstream: true });
+  const { upstreamRoot: source, destination } = f.options;
+  const server = join(source, "server");
+  const bundle = join(server, "dist/index.js");
+  // Exercise the real bundled server during verification and capture the actual
+  // module path, client and selected resource on the subsequent direct launch.
+  const probe = `
+if (process.env.DEV_LAUNCH_PROBE) {
+  console.log(JSON.stringify({
+    path:import.meta.filename,
+    args:process.argv.slice(2),
+    retired:process.env.MCP_RESOURCES_PATH,
+    policy:process.env.MCP_SHELL_VERIFY_ALLOWLIST || undefined,
+    value:(await import("node:fs")).readFileSync(process.env.MCP_WORKSPACE+"/resources/dev-proof.txt","utf8")
+  }));
+  process.exit(0);
+}
+`;
+  const original = await readFile(bundle, "utf8");
+  const offset = original.indexOf("\n") + 1;
+  await writeFile(
+    bundle,
+    original.slice(0, offset) + probe + original.slice(offset),
+  );
+  const initial = await f.stage();
+  const installed = join(f.root, "installed");
+  await cp(destination, installed, { recursive: true });
+  const launch = () =>
+    spawnSync(
+      process.execPath,
+      ["bin/start-mcp.mjs", "--transport=stdio", "--client=codex"],
+      {
+        cwd: installed,
+        encoding: "utf8",
+        timeout: 10000,
+        env: {
+          HOME: f.root,
+          PATH: process.env.PATH,
+          MCP_WORKSPACE: f.root,
+          MCP_RUNTIME_ROOT: join(f.root, "server"),
+          MCP_RESOURCES_PATH: "stale",
+          DEV_LAUNCH_PROBE: "1",
+        },
+      },
+    );
+  await writeFile(
+    join(server, "resources/dev-proof.txt"),
+    "edited after staging",
+  );
+  const live = launch();
+  assert.equal(live.status, 0, live.stderr);
+  assert.deepEqual(JSON.parse(live.stdout), {
+    path: bundle,
+    args: ["--transport=stdio", "--client=codex"],
+    value: "edited after staging",
+  });
+  const config = join(f.root, ".config", "codex-prompts");
+  const pointer = join(config, "dev-workspace");
+  const profile = join(f.root, "private prompts");
+  await mkdir(config, { recursive: true });
+  await mkdir(join(profile, "resources"), { recursive: true });
+  await writeFile(join(profile, "resources/dev-proof.txt"), "private");
+  await writeFile(pointer, profile + "\n");
+  const approvals = join(config, "dev-verify");
+  await writeFile(approvals, "node *");
+  assert.match(launch().stderr, /absolute executable/);
+  await writeFile(approvals, "/tools/check-proof\\nnpm test");
+  assert.match(launch().stderr, /absolute executable/);
+  await writeFile(approvals, "/tools/check-proof\nnode /tools/check.js\n");
+  const privateLaunch = launch();
+  assert.equal(
+    JSON.parse(privateLaunch.stdout).policy,
+    "/tools/check-proof\nnode /tools/check.js",
+  );
+  assert.equal(privateLaunch.status, 0, privateLaunch.stderr);
+  assert.equal(JSON.parse(privateLaunch.stdout).path, bundle);
+  assert.equal(JSON.parse(privateLaunch.stdout).value, "private");
+  for (const invalid of ["", "relative", profile + "\nother"]) {
+    await writeFile(pointer, invalid);
+    assert.match(launch().stderr, /Expected one absolute profile/);
+  }
+  for (const invalid of [join(profile, "missing"), bundle]) {
+    await writeFile(pointer, invalid);
+    assert.match(launch().stderr, /Missing profile directory/);
+  }
+  await rm(pointer);
+  assert.equal(JSON.parse(launch().stdout).value, "edited after staging");
+  const updated = await f.status(installed);
+  assert.notEqual(
+    updated.source.resourcesHash,
+    initial.provenance.resourcesHash,
+  );
+  assert.equal(
+    updated.source.buildInputsHash,
+    initial.provenance.buildInputsHash,
+  );
+  assert.equal(updated.installedDrift, false);
+  const expected = `node '${f.root}/developer'\\''s checkout/scripts/codex-server.mjs' dev --wrapper '${wrapperRoot}' --config '${f.root}/config.toml'`;
+  const refuses = (reason) => {
+    const run = launch();
+    assert.equal(run.status, 1, run.stderr);
+    assert.match(run.stderr, reason);
+    assert.ok(run.stderr.includes(expected), run.stderr);
+    assert.equal(run.stdout, "");
+  };
+  for (const name of [
+    "src/index.ts",
+    "esbuild.config.mjs",
+    "package-lock.json",
+    "tsconfig.json",
+    "package.json",
+  ]) {
+    const path = join(server, name);
+    const bytes = await readFile(path, "utf8");
+    await writeFile(path, bytes + " ");
+    await utimes(path, 1, 1);
+    refuses(/build inputs changed/);
+    if (name === "src/index.ts")
+      await assert.rejects(f.stage(), /Stale server build for src\/index.ts/);
+    await writeFile(path, bytes);
+    await utimes(path, 1, 1);
+  }
+  await writeFile(bundle, original);
+  refuses(/server bundle changed/);
+  await rm(bundle);
+  refuses(/Stale or unavailable/);
+});
+
+test("an engine reporting another version cannot replace the managed stage", async (t) => {
+  const f = await fixture(t, { copyUpstream: true });
+  const server = join(f.options.upstreamRoot, "server");
+  const path = join(server, "package.json");
+  const pkg = JSON.parse(await readFile(path, "utf8"));
+  await writeFile(path, JSON.stringify({ ...pkg, version: "99.0.0" }));
+  await utimes(path, 1, 1);
+  await assert.rejects(f.stage(), /MCP server version does not match/);
+  await assert.rejects(lstat(f.options.destination), { code: "ENOENT" });
 });

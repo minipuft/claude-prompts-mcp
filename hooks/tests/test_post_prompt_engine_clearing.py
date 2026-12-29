@@ -544,3 +544,49 @@ class TestPauseIdentityAndGuidance:
         assert 'gate_action:"abort"' in unconfirmed and "not confirmed live" in unconfirmed
         retained = lib.format_pause_directive({**paused, "pause_custody": "retained"})
         assert retained.endswith(lib.PAUSE_RECOVERY_GUIDANCE) and 'gate_action:"resume"' not in retained
+
+
+@pytest.mark.parametrize("title", ["One-Line Summary", "Original Request Intent", "Reminders"])
+def test_inline_guidance_does_not_block_the_answer(workspace, title):
+    content = (
+        f"### {title}\n## Inline Gates\n### Reminders\n### Quality\n"
+        'Chain: chain-demo#1\n→ Progress 1/2\nNext: chain_id="chain-demo#1", user_response="<your step output>"'
+    )
+    post = _run_hook(_payload(content), workspace)
+    assert post.returncode == 0 and "GATE-REVIEW" not in post.stdout
+    assert _load_row(workspace, "sess-clear")["pending_gate"] is None
+    pre = _run_hook(
+        _payload("", {"chain_id": "chain-demo#1", "user_response": "answer"}),
+        workspace,
+        HOOK.parent / "gate-enforce.py",
+    )
+    assert (pre.returncode, pre.stdout) == (0, "")
+
+
+def test_capture_before_report_on_text_only_host(workspace):
+    content = (
+        "**Gate Review Required** (attempt 1/2)\nCapture the node output with user_response alone, "
+        "without a verdict. Then submit the report against the server-issued captured binding.\n"
+        'Resume:\n\n```\nchain_id="chain-demo#1"\nuser_response="<complete node output>"\n```\n'
+        'Chain: chain-demo#1\n→ Progress 1/2\nNext: chain_id="chain-demo#1", user_response="<complete node output>"'
+    )
+    post = _run_hook(_payload(content), workspace)
+    assert post.returncode == 0 and "Submit gate_verdict" not in post.stdout
+    pre = _run_hook(
+        _payload("", {"chain_id": "chain-demo#1", "user_response": "answer"}),
+        workspace,
+        HOOK.parent / "gate-enforce.py",
+    )
+    assert (pre.returncode, pre.stdout) == (0, "")
+
+
+def test_quoted_capture_in_reviewed_answer_cannot_hide_current_verdict(workspace):
+    response = (
+        "**Gate Review Required** (attempt 1/2)\n"
+        "Capture the node output with user_response alone, without a verdict.\n"
+        'Resume:\nuser_response="<complete node output>"\n'
+        'Resume:\nchain_id="chain-demo#1"\ngate_verdict={}\nProgress 1/2'
+    )
+    post = _run_hook(_payload(response), workspace)
+    assert "Submit gate_verdict" in post.stdout
+    assert _load_row(workspace, "sess-clear")["pending_gate"] == "review"

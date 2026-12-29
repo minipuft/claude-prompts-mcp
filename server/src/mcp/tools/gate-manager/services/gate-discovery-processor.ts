@@ -17,6 +17,7 @@ import type { GateManagerInput } from '../core/types.js';
 
 import { projectPublicGateCriteria } from '#engine/gates/core/gate-definition-converter.js';
 import { formatGateTierLabel } from '#engine/gates/core/gate-tier.js';
+import { permissionHint } from '#engine/gates/services/gate-shell-verify-runner.js';
 
 export class GateDiscoveryProcessor {
   constructor(private readonly ctx: GateResourceContext) {}
@@ -71,18 +72,18 @@ export class GateDiscoveryProcessor {
     const gateList = gates
       // The tier comes from what the criteria require (same derivation as inspect). The authored
       // `type` chose an icon that claimed a check runs for a semantic-only gate declared `validation`.
-      .map(
-        (gate) => `  ${gate.gateId}: ${gate.name} [${formatGateTierLabel(gate.getDefinition())}]`
-      )
+      .map((gate) => {
+        const definition = gate.getDefinition();
+        return `  ${gate.gateId}: ${gate.name} [${formatGateTierLabel(definition)}]${permissionHint(definition)}`;
+      })
       .join('\n');
 
     return this.success(
       `📋 Gates (${gates.length} total)\n\n` +
         `${gateList}\n\n` +
-        `📊 Registry Stats:\n` +
-        `  - Total gates: ${stats.totalGates}\n` +
-        `  - Enabled: ${stats.enabledGates}\n` +
-        `  - Disabled: ${stats.totalGates - stats.enabledGates}` +
+        `Total gates: ${stats.totalGates} · ` +
+        `Enabled: ${stats.enabledGates} · ` +
+        `Disabled: ${stats.totalGates - stats.enabledGates}` +
         formatQuarantineSection(this.quarantineFindings(), 'gate')
     );
   }
@@ -90,12 +91,12 @@ export class GateDiscoveryProcessor {
   async handleInspect(args: GateManagerInput): Promise<ToolResponse> {
     const { id } = args;
 
-    if (!id) {
+    if (id == null || id === '') {
       return this.error('Gate ID is required for inspect action');
     }
 
     const gate = this.ctx.gateManager.get(id);
-    if (!gate) {
+    if (gate == null) {
       // `Gate '<id>' not found` is true of the registry and false of the disk. A gate file the
       // loader refused is exactly the one an operator needs to reach, and this was the surface
       // that denied it existed — the same shape P4.9 removed for prompts.
@@ -160,7 +161,7 @@ export class GateDiscoveryProcessor {
         `  - ID: ${gate.gateId}\n` +
         // The tier is derived from what the criteria require. The authored `type` stays
         // visible under its own name, but a semantic-only gate declared `validation` runs no check.
-        `  - Tier: ${formatGateTierLabel(definition)}\n` +
+        `  - Tier: ${formatGateTierLabel(definition)}${permissionHint(definition, '\n  - ')}\n` +
         `  - Declared Type: ${gate.type}\n` +
         `  - Description: ${gate.description}` +
         `${severityLine}${enforcementModeLine}${gateTypeLine}${blockResponseLine}${evaluationLine}${calibrationSuiteLine}${criteriaBlock}` +

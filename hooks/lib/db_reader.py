@@ -412,6 +412,51 @@ def _load_from_execution_view(
     return _select_row(rows, identity, convert)
 
 
+def _review_fields(review: object) -> dict:
+    """A semantic review needs its output captured before it can accept a verdict."""
+    if not isinstance(review, dict):
+        return {}
+    ids = review.get("gateIds", [])
+    if not isinstance(ids, list) or not all(isinstance(key, str) for key in ids):
+        return {}
+    fields = {
+        "pending_gate": label_gate_ids(ids) if ids else None,
+        "shell_verify_attempts": review.get("attemptCount", 0),
+    }
+    context = review.get("semanticContext")
+    if not isinstance(context, dict) or "target" in context or review.get("phase") == "exhausted":
+        return fields
+    definitions = context.get("definitions")
+    aliases = context.get("definitionAliases", {})
+    if not isinstance(definitions, dict) or not isinstance(aliases, dict):
+        return fields
+    for key in ids:
+        original = aliases.get(key, key)
+        snapshot = definitions.get(original) if isinstance(original, str) else None
+        definition = snapshot.get("definition") if isinstance(snapshot, dict) else None
+        criteria = definition.get("pass_criteria") if isinstance(definition, dict) else None
+        if isinstance(criteria, list) and any(
+            isinstance(c, dict) and c.get("type") == "semantic_evaluation" for c in criteria
+        ):
+            return {**fields, "pending_gate": None, "capture_required": True}
+    return fields
+
+
+def read_run_projection(identity: RunIdentity) -> dict | None:
+    """Refresh only a bound live run. No conversation cache or chain-name fallback."""
+    conn = _connect_readonly()
+    if conn is None:
+        return None
+    try:
+        chain = identity["chain_id"]
+        result = _load_from_execution_view(conn, chain, identity) or _load_from_session_table(conn, chain, identity)
+        return result if result and result.get("pause_custody") != "retained" else None
+    except (sqlite3.Error, ValueError, KeyError, TypeError):
+        return None
+    finally:
+        conn.close()
+
+
 def _view_row_to_hook_state(row: sqlite3.Row) -> dict | None:
     """Convert a v_execution_status row to the hook ChainState shape."""
     current = row["current_step"] or 0
@@ -434,11 +479,7 @@ def _view_row_to_hook_state(row: sqlite3.Row) -> dict | None:
         "shell_verify_attempts": 0,
     }
 
-    if isinstance(current_step_review, dict):
-        gate_ids = current_step_review.get("gateIds", [])
-        if gate_ids:
-            result["pending_gate"] = label_gate_ids(gate_ids)
-        result["shell_verify_attempts"] = current_step_review.get("attemptCount", 0)
+    result.update(_review_fields(current_step_review))
 
     if isinstance(pending_shell_verification, dict):
         cmd_info = pending_shell_verification.get("shellVerify", {})
@@ -541,12 +582,7 @@ def _session_to_hook_state(session: dict) -> dict | None:
         "shell_verify_attempts": 0,
     }
 
-    gate_review = session.get("currentStepReview")
-    if gate_review and isinstance(gate_review, dict):
-        gate_ids = gate_review.get("gateIds", [])
-        if gate_ids:
-            result["pending_gate"] = label_gate_ids(gate_ids)
-        result["shell_verify_attempts"] = gate_review.get("attemptCount", 0)
+    result.update(_review_fields(session.get("currentStepReview")))
 
     shell_verify = session.get("pendingShellVerification")
     if shell_verify and isinstance(shell_verify, dict):
