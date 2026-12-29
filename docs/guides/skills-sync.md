@@ -308,19 +308,37 @@ the managed marker whose resource is no longer registered is an `orphan`. Source
 finding this mode cannot make — only the manifest holds the snapshot of what the source said at
 export time. The report prints under the same header either way, and says which comparison it ran.
 
-**Symlinked skill directories are refused, not written through.** `export` and `sync` compare each
-resource's output directory against the client's base directory after resolving links. A directory
-that resolves elsewhere — `~/.codex/skills/dev-workflow -> ~/.claude/skills/dev-workflow` is the
-measured case — is skipped and reported as a failure naming the real target, because writing would
-replace another client's render with this client's. Each client gets its own directory; if two
-clients should share one, register the resource for only one of them.
+**Nothing is written through a link that leaves the client's skills directory.** `export` and
+`sync` resolve every link on each output path, whether it is the skill folder, a folder inside it or
+a single file such as `SKILL.md`. When a link leads outside the client's skills directory, the whole
+skill is skipped and reported as a failure naming the link and its target. A stale `gates/{id}/`
+folder behind such a link is not removed, and `sync` does not stamp a marker onto a linked
+`SKILL.md`. The measured case is `~/.codex/skills/dev-workflow -> ~/.claude/skills/dev-workflow`:
+writing there replaces one client's render with another's. The refusal applies whoever's export is
+behind the link, including this client's own export moved to a dotfiles folder. Each client needs
+its own real directory; if two clients should share one, register the resource for only one of them.
 
-**`diff` and `pull` leave a linked directory alone too.** The files behind the link are another
-location's, so comparing them would report that client's render as a local edit, and pulling them
-would merge it into your source YAML. Both report the resource in `failures` with the real target
-and the same repair. `diff` still reports source drift for it from the manifest, lists no output
-drift for it, and ends the client's report with the count and names of the skills it did not
-compare.
+**`diff` and `pull` ask whose export is behind the link.** When `SKILL.md` is reached through such a
+link, they read the managed marker in the file found there.
+
+- **It names this client, this scope and this resource.** The file is this client's export, so
+  `diff` compares it and `pull` pulls it, as they do for a real folder.
+- **It names another export, or there is no marker or no file.** The files behind the link are left
+  unread: comparing them would report another export's text as your edit, and pulling them would
+  merge it into your source files.
+
+Files behind any other such link, such as a linked `gates/` folder beside a real `SKILL.md`, are
+also left unread by `diff`. The rest of the skill is still compared, and `pull`, which reads only
+`SKILL.md`, still pulls it. Whatever is left unread is listed under `failures` with the link, its
+target, the marker found and the repair. `diff` ends the client's report with the skills it did not
+fully compare, and `--output` lists them under `notCompared` in `manifest.json` and under
+`## Not compared` in `drift-report.md`.
+
+**A refused skill loses its manifest row.** The next unfiltered `export` or `sync` saves no row for
+it, so `diff` can no longer report source drift for it: only the manifest holds what the source said
+at export time. `diff` then compares the files it can read with what an export would write now, so a
+source change and a local edit both show as output drift. For source drift again, replace the link
+with a real directory or file and export.
 
 ### Consuming exports from automation
 

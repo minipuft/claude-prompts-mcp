@@ -158,9 +158,11 @@ describe('Pull Command Integration', () => {
     const foreignDir = path.join(tmpDir, 'other-client', 'linked');
     await mkdir(foreignDir, { recursive: true });
     const exported = await readFile(linkedSkill, 'utf-8');
+    const theirs = exported.replace('managed-client: claude-code', 'managed-client: codex');
+    expect(theirs).not.toBe(exported);
     await writeFile(
       path.join(foreignDir, 'SKILL.md'),
-      exported.replace('Original wording.', 'Another client wording.')
+      theirs.replace('Original wording.', 'Another client wording.')
     );
     await rm(path.join(outputDir, 'linked'), { recursive: true });
     await symlink(foreignDir, path.join(outputDir, 'linked'), 'dir');

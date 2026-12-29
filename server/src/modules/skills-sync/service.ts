@@ -13,7 +13,7 @@
  *
  * Usage: tsx scripts/skills-sync.ts export|sync|diff|patch [options]
  */
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,6 +43,12 @@ import {
   previewRegistrationMutations,
   type RegistrationMutation,
 } from './config/registration-store.js';
+import {
+  describeUnreadSkill,
+  describeWriteRefusal,
+  findOutsideLink,
+  inspectLinkedSkill,
+} from './output-links.js';
 import {
   buildSyncPrunePlan,
   collectManifestManagedSkillDirs,
@@ -2883,7 +2889,21 @@ async function pruneStaleGates(
       .map((f) => f.relativePath.slice(gatesPrefix.length, -'/gate.yaml'.length))
   );
   const skillDir = resolveContainedPath(baseDir, subDir);
-  for (const staleId of await staleGateDirectories(skillDir, currentGateIds)) {
+  const staleIds = await staleGateDirectories(skillDir, currentGateIds);
+  if (staleIds.length === 0) return;
+  // A linked `gates/` holds another location's files: removing there is a write through the link.
+  const link = findOutsideLink(baseDir, [`${subDir}/gates`]);
+  if (link) {
+    const reason = describeWriteRefusal(
+      baseDir,
+      link,
+      `stale gates not removed: ${staleIds.join(', ')}`
+    );
+    output.warn(`  ${resourceId}: ${reason}`);
+    report.failures.push({ id: resourceId, reason });
+    return;
+  }
+  for (const staleId of staleIds) {
     await rm(path.join(skillDir, 'gates', staleId), { recursive: true, force: true });
     report.pruned++;
     output.log(
@@ -3334,64 +3354,6 @@ function hashOutputFiles(files: OutputFile[]): string {
   return computeContentHash(files.map((f) => f.content));
 }
 
-/**
- * Detect a resource whose output directory is an alias into somewhere OUTSIDE the client's base
- * directory — a per-skill symlink such as `~/.codex/skills/dev-workflow -> ~/.claude/skills/dev-workflow`.
- *
- * The per-client collision guard in the export/sync loops keys on the BASE directory's realpath,
- * so two clients with distinct bases pass it even when one skill directory under them is the same
- * inode. Measured 2026-08-27: the codex pass wrote its render through exactly that link and
- * replaced the claude-code render (hooks stripped, `managed-client: codex`) seconds after the
- * claude-code pass had written it and saved its manifest; `diff` then reported the claude-code
- * export as locally modified — correctly — against a file the exporter itself had clobbered.
- *
- * Returns the offending output subdirectory and where it really resolves, or `null` when every
- * output path stays inside the base. Only EXISTING ancestors are resolved: a directory `mkdir`
- * is about to create cannot alias anything. A missing base directory is likewise not an alias.
- */
-function findForeignAliasForResource(
-  baseDir: string,
-  files: readonly OutputFile[]
-): { relativeDir: string; target: string } | null {
-  let baseReal: string;
-  try {
-    baseReal = realpathSync(baseDir);
-  } catch {
-    return null;
-  }
-  const checked = new Set<string>();
-  for (const file of files) {
-    let dir = path.dirname(path.join(baseDir, file.relativePath));
-    while (dir !== baseDir && dir.startsWith(baseDir) && !existsSync(dir)) {
-      dir = path.dirname(dir);
-    }
-    if (dir === baseDir || checked.has(dir)) continue;
-    checked.add(dir);
-    let real: string;
-    try {
-      real = realpathSync(dir);
-    } catch {
-      continue;
-    }
-    if (real !== baseReal && !real.startsWith(baseReal + path.sep)) {
-      return { relativeDir: path.relative(baseDir, dir), target: real };
-    }
-  }
-  return null;
-}
-
-/** Why a command left a linked skill directory alone: what it found, what it skipped, the repair. */
-function describeForeignAlias(
-  baseDir: string,
-  alias: { relativeDir: string; target: string },
-  outcome: string
-): string {
-  return (
-    `output directory ${alias.relativeDir} resolves outside ${baseDir} (→ ${alias.target}); ` +
-    `${outcome}. Replace the link with a real directory and re-run.`
-  );
-}
-
 // ─── Section 7b: Client-run inputs ─────────────────────────────────────────
 
 /** What `export`, `sync`, `diff` and `pull` load before they walk their client targets. */
@@ -3499,13 +3461,12 @@ async function exportCommand(
       outputFiles = attachManagedMarkerToSkillFiles(outputFiles, clientId, scope, resourceKey);
       const outputHash = hashOutputFiles(outputFiles);
 
-      const alias = findForeignAliasForResource(baseDir, outputFiles);
-      if (alias) {
-        const reason = describeForeignAlias(
-          baseDir,
-          alias,
-          "not written — it would overwrite another client's export through the link"
-        );
+      const link = findOutsideLink(
+        baseDir,
+        outputFiles.map((file) => file.relativePath)
+      );
+      if (link) {
+        const reason = describeWriteRefusal(baseDir, link, 'not written');
         output.warn(`  ${ir.id}: ${reason}`);
         report.failures.push({ id: ir.id, reason });
         continue;
@@ -3647,6 +3608,8 @@ async function findAdoptableSkillDirs(baseDir: string): Promise<string[]> {
   const entries = await readdir(baseDir, { withFileTypes: true });
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
+    // Adopting writes the marker into SKILL.md, which must not go through a link out of the base.
+    if (findOutsideLink(baseDir, [`${entry.name}/SKILL.md`])) continue;
     const skillContent = await readOptionalFile(path.join(baseDir, entry.name, 'SKILL.md'));
     if (!skillContent) continue;
     if (isAdoptableSkillMarkdown(skillContent)) {
@@ -3862,13 +3825,12 @@ async function syncCommand(
       outputFiles = attachManagedMarkerToSkillFiles(outputFiles, clientId, scope, resourceKey);
       const outputHash = hashOutputFiles(outputFiles);
 
-      const alias = findForeignAliasForResource(baseDir, outputFiles);
-      if (alias) {
-        const reason = describeForeignAlias(
-          baseDir,
-          alias,
-          "not written — it would overwrite another client's export through the link"
-        );
+      const link = findOutsideLink(
+        baseDir,
+        outputFiles.map((file) => file.relativePath)
+      );
+      if (link) {
+        const reason = describeWriteRefusal(baseDir, link, 'not written');
         output.warn(`  ${ir.id}: ${reason}`);
         report.failures.push({ id: ir.id, reason });
         continue;
@@ -3996,6 +3958,19 @@ function formatPatchForDisplay(rawPatch: string, indent = '    '): string {
 
 // ─── Section 9: Diff Command ────────────────────────────────────────────────
 
+/** One skill `diff` did not read in full: the files left out and why. */
+interface UncomparedSkill {
+  id: string;
+  files: string[];
+  reason: string;
+}
+
+/** The drift report's account of what was not compared, so a short report cannot read as clean. */
+function notComparedSection(uncompared: readonly UncomparedSkill[]): string[] {
+  if (uncompared.length === 0) return [];
+  return ['## Not compared', '', ...uncompared.map((s) => `- ${s.id}: ${s.reason}`), ''];
+}
+
 async function diffCommand(
   opts: SkillsSyncOptions,
   output: SkillsSyncOutput,
@@ -4040,8 +4015,8 @@ async function diffCommand(
     }> = [];
     // Per-resource patch collection for --output: { resourceId → { filename → rawPatch } }
     const patchesByResource = new Map<string, Map<string, string>>();
-    // Resources whose output could not be read as this client's own; each is also in `failures`.
-    const uncompared: string[] = [];
+    // Skills with files left unread behind a link; each is also in `failures`.
+    const uncompared: UncomparedSkill[] = [];
 
     for (const ir of scopedResources) {
       const key = manifestKey(ir);
@@ -4096,22 +4071,26 @@ async function diffCommand(
         report
       );
 
-      // A skill directory linked out of this client's base holds another location's files, so
-      // there is no export of this client's to compare. Asked before "not in manifest": `export`
-      // refuses the same directory, so no row is ever saved for it.
-      const alias = adapted === null ? null : findForeignAliasForResource(baseDir, adapted);
-      if (alias) {
-        const reason = describeForeignAlias(
-          baseDir,
-          alias,
-          "not compared — the files behind the link are not this client's export"
-        );
+      // Asked before "not in manifest": `export` refuses a linked skill, so it saves no row.
+      const linked =
+        adapted === null
+          ? null
+          : await inspectLinkedSkill(
+              baseDir,
+              adapted.map((file) => file.relativePath),
+              { clientId, scope, resourceKey }
+            );
+      const unread = new Set(linked?.unread);
+      if (adapted !== null && linked !== null && unread.size > 0) {
+        const reason = describeUnreadSkill(baseDir, linked, adapted.length, 'not compared');
         output.warn(`  ${ir.id}: ${reason}`);
         report.failures.push({ id: ir.id, reason });
-        uncompared.push(ir.id);
-        continue;
+        uncompared.push({ id: ir.id, files: linked.unread, reason });
+        if (unread.size === adapted.length) continue;
       }
-      if (!entry && !againstWouldBeExport) {
+      // With no row to be had, what is on disk is compared with what an export would write now.
+      const rowRefused = !entry && !againstWouldBeExport && linked?.exportRefused === true;
+      if (!entry && !againstWouldBeExport && !rowRefused) {
         output.log(`  [NEW] ${ir.id} — not in manifest`);
         driftEntries.push({ type: 'new', id: ir.id, files: [] });
         continue;
@@ -4132,6 +4111,7 @@ async function diffCommand(
       const outputPatches: string[] = [];
       const changedOutputFiles: string[] = [];
       for (const file of outputFiles) {
+        if (unread.has(file.relativePath)) continue;
         // Contained against the OUTPUT dir, not the resources root: this writer's destination is
         // the client's skills directory. `relativePath` is built from resource ids, so a
         // traversing id would place a skill file outside the directory the operator pointed the
@@ -4142,7 +4122,7 @@ async function diffCommand(
           // A file the export would write that is absent: drift only when the comparison is
           // against the would-be export. Against a manifest it is not — the manifest names the
           // files the last export actually produced, and this set may legitimately be wider.
-          if (againstWouldBeExport) changedOutputFiles.push(file.relativePath);
+          if (againstWouldBeExport || rowRefused) changedOutputFiles.push(file.relativePath);
           continue;
         }
         if (existing !== file.content) {
@@ -4161,7 +4141,11 @@ async function diffCommand(
         }
       }
       if (changedOutputFiles.length > 0) {
-        output.log(`  [OUTPUT DRIFT] ${ir.id} — exported files modified locally`);
+        output.log(
+          rowRefused
+            ? `  [OUTPUT DRIFT] ${ir.id} — files differ from what an export would write now (a linked skill has no manifest row)`
+            : `  [OUTPUT DRIFT] ${ir.id} — exported files modified locally`
+        );
         for (const patch of outputPatches) {
           output.log(formatPatchForDisplay(patch));
         }
@@ -4215,11 +4199,11 @@ async function diffCommand(
       if (byType.orphan.length > 0) output.log(`    orphan   ${byType.orphan.join(', ')}`);
     }
     if (uncompared.length > 0) {
-      output.log(`  ${uncompared.length} not compared: ${uncompared.join(', ')}`);
+      output.log(`  ${uncompared.length} not compared: ${uncompared.map((s) => s.id).join(', ')}`);
     }
 
     // Write per-resource patch files + drift report when --output is provided
-    if (patchOutputDir && patchesByResource.size > 0) {
+    if (patchOutputDir && (patchesByResource.size > 0 || uncompared.length > 0)) {
       const clientDir = path.join(patchOutputDir, `${clientId}.${scope}`);
       await mkdir(clientDir, { recursive: true });
 
@@ -4264,6 +4248,7 @@ async function diffCommand(
           reportLines.push('');
         }
       }
+      reportLines.push(...notComparedSection(uncompared));
       await writeFile(path.join(clientDir, 'drift-report.md'), reportLines.join('\n'));
 
       // Write manifest.json for machine consumption
@@ -4279,6 +4264,7 @@ async function diffCommand(
             : [];
           return { type: e.type, id: e.id, files: e.files, patches: matchingPatches };
         }),
+        notCompared: uncompared,
       };
       await writeFile(
         path.join(clientDir, 'manifest.json'),
@@ -4391,14 +4377,14 @@ async function pullCommand(
         throw new Error(`skills-sync invariant: the ${ir.id} adapter output has no SKILL.md`);
       }
 
-      // Read through a link, another client's render would be merged into the canonical source.
-      const alias = findForeignAliasForResource(baseDir, [skillFile]);
-      if (alias) {
-        const reason = describeForeignAlias(
-          baseDir,
-          alias,
-          "not pulled — the files behind the link are not this client's export"
-        );
+      // Read through a link, another export's text would be merged into the canonical source.
+      const linked = await inspectLinkedSkill(baseDir, [skillFile.relativePath], {
+        clientId,
+        scope,
+        resourceKey: manifestKey(ir),
+      });
+      if (linked.unread.length > 0) {
+        const reason = describeUnreadSkill(baseDir, linked, 1, 'not pulled');
         output.warn(`  ${ir.id}: ${reason}`);
         report.failures.push({ id: ir.id, reason });
         continue;
