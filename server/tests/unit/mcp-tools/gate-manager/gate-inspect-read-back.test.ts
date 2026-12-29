@@ -316,7 +316,7 @@ describe('list names the tier the criteria require', () => {
     const source = { ...baseDefinition, pass_criteria: [shell] };
     const list = buildListProcessor([source]);
     const inspect = buildProcessor(new Map([['test-gate', source]]));
-    const env = jest.replaceProperty(process, 'env', { ...process.env });
+    const env = jest.replaceProperty(process, 'env', { MCP_SHELL_VERIFY_ALLOWLIST: '' });
     try {
       for (const [allowed, label] of [
         ['', 'blocked'],
