@@ -537,7 +537,7 @@ describe('ResponseAssembler – chain-path CTA methods', () => {
 
       // The object form is the only shape gate_verdict accepts; a reply that taught any other
       // would cost the caller an attempt on the call where getting it wrong matters.
-      expect(result).toContain('"overall": "PASS"');
+      expect(result).toContain('gate_verdict={\n  "overall": "PASS|FAIL"');
       expect(result).toContain('"rationale"');
       expect(result).not.toContain('GATE_REVIEW');
       expect(result).not.toContain('legacy');

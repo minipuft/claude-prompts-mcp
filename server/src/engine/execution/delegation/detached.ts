@@ -478,7 +478,7 @@ export function describeDetachedResumeRoute(node: Pick<DetachedNodeFacts, 'token
 /**
  * The gate review a detached node's late result opened (row 4.8): which node, which attempt, the
  * verdict template, and the exact call that answers it. The template is the one the current-step
- * review renders (`buildStructuredVerdictTemplate`), handed in so this module stays pure. A
+ * review renders (`buildVerdictForm`), handed in so this module stays pure. A
  * semantic review hands in its whole rendered resume instead, which then is the reply's only
  * resume call.
  */
@@ -488,7 +488,7 @@ export function describeDetachedReview(
     readonly chainId: string;
     readonly attempt: number;
     readonly maxAttempts: number;
-    readonly verdictTemplate: string;
+    readonly verdictForm: { readonly template: string; readonly reminderGuide: string };
     /**
      * A semantic review's instructions and resume call, rendered with
      * {@link describeDetachedResumeRoute}. When present it replaces the verdict fence below.
@@ -527,12 +527,13 @@ export function describeDetachedReview(
     '',
     '```',
     `chain_id="${review.chainId}"`,
-    `gate_verdict=${review.verdictTemplate}`,
+    `gate_verdict=${review.verdictForm.template}`,
     `user_response="${HANDOFF_RESULT_HEADING}\nnode: ${node.token}"`,
     '```',
     '',
     'Shell and script checks of these gates run against that recorded result when the verdict ' +
       'arrives. Set `"overall": "FAIL"` to ask the worker for a replacement result.',
+    ...(review.verdictForm.reminderGuide === '' ? [] : ['', review.verdictForm.reminderGuide, '']),
     abortInstruction,
   ].join('\n');
 }
