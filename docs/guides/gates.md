@@ -333,11 +333,11 @@ When `MCP_WORKSPACE` points to a directory outside the package root, the server 
 User gates support both flat and grouped layouts:
 
 ```
-${MCP_WORKSPACE}/gates/          # Workspace gates directory
-├── my-custom-gate/              # Flat: directly under gates/
+${MCP_WORKSPACE}/resources/gates/  # Workspace gates directory
+├── my-custom-gate/                # Flat: directly under gates/
 │   ├── gate.yaml
 │   └── guidance.md
-└── workflow/                    # Grouped: category → gate
+└── workflow/                      # Grouped: category → gate
     ├── pre-flight-completion/
     │   ├── gate.yaml
     │   └── guidance.md
@@ -345,8 +345,6 @@ ${MCP_WORKSPACE}/gates/          # Workspace gates directory
         ├── gate.yaml
         └── guidance.md
 ```
-
-The server also checks `${MCP_WORKSPACE}/resources/gates/` as an alternative convention.
 
 ### Conflict Resolution
 
@@ -357,7 +355,7 @@ When a user gate has the same ID as a shipped gate, **your gate wins**. Give it 
 When using the Claude Code plugin with `MCP_WORKSPACE=~/.claude/`:
 
 ```
-~/.claude/gates/
+~/.claude/resources/gates/
 └── workflow/
     ├── pre-flight-completion/
     │   ├── gate.yaml
