@@ -4,9 +4,11 @@ import { randomUUID } from 'node:crypto';
 
 import { resolveEnforcementMode } from './enforcement-mode.js';
 import { physicalReviewDefinitionIndex } from './frozen-review-definitions.js';
+import { requiredToolReviewGateIds } from './ground-truth-coverage.js';
 import {
   bindSemanticReviewTarget,
   createSemanticReviewContext,
+  hasSemanticReviewRequirements,
   renewSemanticReviewAttempt,
 } from './semantic-review-context.js';
 import { DEFAULT_RETRY_LIMIT } from '../../../../gates/constants.js';
@@ -279,11 +281,25 @@ export class GateEnforcementAuthority {
     return { ...review, semanticContext: bindSemanticReviewTarget(authority, actualResponse) };
   }
 
-  /** Retry wiring calls this once: fresh server attempt, same rubric, no prior target. */
-  renewReviewAttempt(review: GateReview): GateReview {
+  /** A retry may recheck captured tool output. Semantic reports always need a fresh target. */
+  renewReviewAttempt(review: GateReview, reuseToolAnswer = false): GateReview {
     const authority = review.semanticContext;
     if (authority === undefined) return review;
-    return { ...review, semanticContext: renewSemanticReviewAttempt(authority, randomUUID()) };
+    const renewed = renewSemanticReviewAttempt(authority, randomUUID());
+    const savedToolAnswer =
+      reuseToolAnswer &&
+      review.kind === 'gate' &&
+      requiredToolReviewGateIds(review).length > 0 &&
+      !hasSemanticReviewRequirements(authority)
+        ? authority.target?.content
+        : undefined;
+    return {
+      ...review,
+      semanticContext:
+        savedToolAnswer === undefined
+          ? renewed
+          : bindSemanticReviewTarget(renewed, savedToolAnswer),
+    };
   }
 
   /**

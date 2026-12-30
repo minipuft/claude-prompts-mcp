@@ -83,7 +83,11 @@ function createRenderResult(content = 'Generated output') {
 function createStageWithGates(
   gates: Record<string, LightweightGateDefinition>,
   configEvaluation?: { defaultMode?: 'self' | 'judge'; strict?: boolean },
-  overrides?: { chainSessionStore?: any; loader?: GateDefinitionProvider }
+  overrides?: {
+    chainSessionStore?: any;
+    loader?: GateDefinitionProvider;
+    capturedAnswer?: string;
+  }
 ) {
   const loader = overrides?.loader ?? createMockLoader(gates);
   const chainOperatorExecutor = {
@@ -94,6 +98,8 @@ function createStageWithGates(
     (() => {
       const review = {
         nodeId: 'n1',
+        kind: 'gate',
+        phase: 'awaiting-verdict',
         combinedPrompt: 'Review prompt',
         gateIds: Object.keys(gates),
         prompts: [],
@@ -139,7 +145,13 @@ function createStageWithGates(
     }
   );
 
-  const context = new PromptRequestContext({ command: '>>chain' });
+  const context = new PromptRequestContext({
+    command: '>>chain',
+    ...(overrides?.capturedAnswer !== undefined ? { user_response: overrides.capturedAnswer } : {}),
+  });
+  if (overrides?.capturedAnswer !== undefined) {
+    context.state.session.capturedStep = { nodeId: 'n1', ordinal: 2 };
+  }
   context.parsedCommand = {
     steps: [{ stepNumber: 1, promptId: 'analyze', args: {} }],
   } as any;
@@ -258,27 +270,27 @@ describe('Judge Gate Pipeline Wiring', () => {
   });
 });
 
-describe('Shell Verify Auto-Pass', () => {
-  test('auto-clears gate review when all shell_verify criteria pass', async () => {
+describe('Shell verification results in gate reviews', () => {
+  test('records passing shell_verify criteria for the pending verdict', async () => {
     const shellGate: LightweightGateDefinition = {
       ...baseGate,
       id: 'test-suite',
       pass_criteria: [{ type: 'shell_verify', shell_command: ['echo', 'ok'] }],
     };
 
-    const { stage, context, chainOperatorExecutor, chainSessionStore } = createStageWithGates({
-      'test-suite': shellGate,
-    });
+    const { stage, context, chainOperatorExecutor, chainSessionStore } = createStageWithGates(
+      { 'test-suite': shellGate },
+      undefined,
+      { capturedAnswer: 'the reviewed output' }
+    );
     await stage.execute(context);
 
-    const metadata = context.executionResults?.metadata as any;
-    expect(metadata.gateReview.autoCleared).toBe(true);
-    expect(metadata.gateReview.verifiedBy).toBe('shell_verify');
-    expect(metadata.gateReview.gateIds).toEqual(['test-suite']);
-    // renderStep should NOT be called — no LLM review needed
-    expect(chainOperatorExecutor.renderStep).not.toHaveBeenCalled();
-    // Pending review should be cleared from session
-    expect(chainSessionStore.clearReview).toHaveBeenCalledWith('session-1', 'n1');
+    expect(context.executionResults?.content).toContain('PASSED');
+    expect(chainOperatorExecutor.renderStep).toHaveBeenCalledTimes(1);
+    expect(chainSessionStore.clearReview).not.toHaveBeenCalled();
+    expect(context.sessionContext?.pendingReview?.checkResults).toMatchObject([
+      { gateId: 'test-suite', passed: true },
+    ]);
   });
 
   test('falls through to normal review when gate has no shell_verify criteria', async () => {
@@ -307,9 +319,11 @@ describe('Shell Verify Auto-Pass', () => {
       pass_criteria: [{ type: 'shell_verify', shell_command: ['exit', '1'] }],
     };
 
-    const { stage, context, chainOperatorExecutor } = createStageWithGates({
-      'failing-test': failingGate,
-    });
+    const { stage, context, chainOperatorExecutor } = createStageWithGates(
+      { 'failing-test': failingGate },
+      undefined,
+      { capturedAnswer: 'the reviewed output' }
+    );
     await stage.execute(context);
 
     const metadata = context.executionResults?.metadata as any;
@@ -333,10 +347,11 @@ describe('Shell Verify Auto-Pass', () => {
       pass_criteria: [{ type: 'inline_guidance' }],
     };
 
-    const { stage, context, chainOperatorExecutor } = createStageWithGates({
-      'test-suite': shellGate,
-      'code-review': nonShellGate,
-    });
+    const { stage, context, chainOperatorExecutor } = createStageWithGates(
+      { 'test-suite': shellGate, 'code-review': nonShellGate },
+      undefined,
+      { capturedAnswer: 'the reviewed output' }
+    );
     await stage.execute(context);
 
     const metadata = context.executionResults?.metadata as any;
@@ -354,9 +369,11 @@ describe('Shell Verify Auto-Pass', () => {
       pass_criteria: [{ type: 'inline_guidance' }],
     };
 
-    const { stage, context, chainOperatorExecutor } = createStageWithGates({
-      'test-suite': nonShellGate,
-    });
+    const { stage, context, chainOperatorExecutor } = createStageWithGates(
+      { 'test-suite': nonShellGate },
+      undefined,
+      { capturedAnswer: 'the reviewed output' }
+    );
 
     // Simulate ShellVerificationStage having verified this gate via inline :: verify
     context.state.gates.shellVerifyPassedForGates = ['test-suite'];

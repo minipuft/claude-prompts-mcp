@@ -183,9 +183,7 @@ describe('Export Command Integration', () => {
       expect(await readFile(path.join(foreignDir, 'SKILL.md'), 'utf-8')).toBe(sentinel);
       // The refusal is reported, not silent, and names where the link really goes.
       expect(report.failures.map((f) => f.id)).toContain('aliased');
-      expect(out.warns.some((w) => w.includes('aliased') && w.includes('resolves outside'))).toBe(
-        true
-      );
+      expect(out.warns.some((w) => w.includes('aliased') && w.includes('is a link'))).toBe(true);
       // The rest of the client's export proceeds normally.
       expect(await exists(path.join(outputDir, 'plain', 'SKILL.md'))).toBe(true);
     });

@@ -169,7 +169,7 @@ class TestHitPathReachesTheThread:
             (">>demo_prompt", 'prompt_engine | command:">>demo_prompt"'),
             (
                 '>>demo_prompt content:"x" :: "be concise"',
-                'prompt_engine | command:">>demo_prompt content:"x" :: "be concise"" | gates:["be concise"]',
+                'prompt_engine | command:">>demo_prompt content:"x" :: "be concise""',
             ),
             (
                 '>>demo_chain content:"x"',
@@ -177,16 +177,30 @@ class TestHitPathReachesTheThread:
             ),
         ],
     )
-    def test_directive_names_the_command_and_no_argument_channel(
+    def test_directive_names_the_command_without_copying_inline_parameters(
         self, stub_cache, monkeypatch, capsys, message, param_line
     ):
-        """Inline `key:"value"` pairs travel in `command`, which the server parses; the
-        directive repeats none of them in `options` or `inputs`."""
+        """The server parses inline arguments and gates from the original command."""
         code, out = run_hook(monkeypatch, capsys, message)
         directive = context_of(out).split("<CALL-TOOL>", 1)[1]
         assert directive.splitlines()[1] == param_line
         assert "options:" not in directive
         assert "inputs:" not in directive
+
+    @pytest.mark.parametrize("entrypoint", ["cli", "sdk-ts"])
+    @pytest.mark.parametrize(
+        "message",
+        [
+            ">>step_one --> step_two :: survey-facts",
+            '>>step_one :: "local criterion" ==> step_two :: verify:"npm test"',
+            ">>demo_chain :: survey-facts",
+        ],
+    )
+    def test_inline_gates_stay_in_their_command_segments(self, stub_cache, monkeypatch, capsys, message, entrypoint):
+        code, out = run_hook(monkeypatch, capsys, message, entrypoint)
+        assert code == 0
+        directive = context_of(out).split("<CALL-TOOL>", 1)[1]
+        assert directive.splitlines()[1] == f'prompt_engine | command:"{message}"'
 
     def test_system_message_channel_is_unchanged(self, stub_cache, monkeypatch, capsys):
         """The fix ADDS a channel; it must not remove the CLI's."""

@@ -3,11 +3,13 @@ import {
   afterForm,
   buildVerdictForm,
 } from '../../execution/pipeline/decisions/gates/describe-review-for-render.js';
+import { missingReviewCheckEvidence } from '../../execution/pipeline/decisions/gates/ground-truth-coverage.js';
 import { projectFrozenReview } from '../../execution/pipeline/decisions/gates/semantic-review-context.js';
 
 import type { GateReview } from '#shared/types/chain-execution.js';
 import type { ChainSession } from '#shared/types/chain-session.js';
 import type { GateAction } from '../../execution/pipeline/decisions/gates/gate-enforcement-types.js';
+import type { ReviewRefusal } from '../../execution/pipeline/decisions/gates/review-lifecycle.js';
 import type { resolveReviewTarget } from '../../execution/pipeline/decisions/gates/review-target.js';
 
 import { attemptInHand, formatAttempt } from '#shared/utils/attempt-number.js';
@@ -20,18 +22,24 @@ import { ordinalOf } from '#shared/utils/node-order.js';
  *   that runs a gate's `shell_verify` / `script_tool` criteria writes `checkResults`, and a model
  *   PASS over a recorded exit code is an unnoticed contradiction. `gate_action: skip` is the
  *   operator's override, behind exhaustion; a FAIL is the submitter agreeing with the check.
+ * - `missing-check` — a verdict sent alone requires a recorded result for every tool check.
  * - `phase` — the review is not waiting for this kind of call: an exhausted review answers only
  *   review-owned `gate_action` (`retry`/`skip`). Run-level abort bypasses review handling.
  */
-export function describeRefusal(reason: 'phase' | 'failing-check', review: GateReview): string {
+export function describeRefusal(reason: ReviewRefusal, review: GateReview): string {
+  if (reason === 'missing-check') {
+    const missing = missingReviewCheckEvidence(review).join(', ');
+    return `❌ Gate verdict refused: missing check results for ${missing}. Resubmit the step's answer for verification before sending PASS.`;
+  }
   if (reason === 'failing-check') {
     const failed = (review.checkResults ?? []).filter((result) => !result.passed);
     const gateIds = [...new Set(failed.map((result) => result.gateId))].join(', ');
     const summaries = failed.map((result) => result.summary).join('; ');
-    return (
-      `❌ Gate verdict refused: ${gateIds} recorded a failing check (${summaries}). ` +
-      'Fix the cause and resubmit; the check re-runs on the next review.'
-    );
+    const recovery =
+      review.kind === 'detached'
+        ? 'Submit FAIL to request a replacement worker result.'
+        : "Fix the cause, then resubmit the step's answer.";
+    return `❌ Gate verdict refused: ${gateIds} recorded a failing check (${summaries}). ${recovery}`;
   }
   const waitingFor: Record<GateReview['phase'], string> = {
     'awaiting-verdict': 'a gate_verdict',

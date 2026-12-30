@@ -3,7 +3,8 @@
 import { projectBypassSummaries } from '../../gates/services/gate-verdict-summary.js';
 import { handoffNodeToken, resolveHandoffEvidenceReason } from '../delegation/handoff-contract.js';
 import { planNodeDrivenRender } from '../operators/node-step-projection.js';
-import { readSemanticReviewCriteria } from '../pipeline/decisions/gates/semantic-review-context.js';
+import { requiredToolReviewGateIds } from '../pipeline/decisions/gates/ground-truth-coverage.js';
+import { hasSemanticReviewRequirements } from '../pipeline/decisions/gates/semantic-review-context.js';
 import { buildPipelineHookContext } from '../pipeline/hook-context.js';
 
 import type { Logger } from '#infra/logging/index.js';
@@ -169,13 +170,15 @@ export class StepCaptureService {
       return undefined;
     }
 
+    // A review at its retry limit still takes a step's first answer, which `skip` needs; it
+    // never takes a replacement.
+    const exhausted = session.reviews?.[target.nodeId]?.phase === 'exhausted';
     const existingState = this.chainSessionStore.getStepState(sessionId, target.nodeId);
-    const issued = this.chainSessionStore.getReview(sessionId, target.nodeId)?.semanticContext;
-    const renewedCapture =
-      captureResponse !== undefined &&
-      issued?.nodeId === target.nodeId &&
-      issued.target === undefined;
-    if (existingState?.state === 'completed' && !existingState.isPlaceholder && !renewedCapture) {
+    if (
+      existingState?.state === 'completed' &&
+      !existingState.isPlaceholder &&
+      (exhausted || !this.canReplaceCompletedResponse(context, sessionId, target.nodeId, input))
+    ) {
       return undefined;
     }
 
@@ -222,6 +225,38 @@ export class StepCaptureService {
       }
       throw error;
     }
+  }
+
+  private canReplaceCompletedResponse(
+    context: PromptRequestContext,
+    sessionId: string,
+    nodeId: string,
+    input: StepCaptureInput
+  ): boolean {
+    if (input.userResponse === undefined || input.userResponse.length === 0) return false;
+    // Text sent with a gate_action is a note on the action, never a replacement answer.
+    if (context.mcpRequest.gate_action !== undefined) return false;
+    if (input.passClearedThisCall) return true;
+    const review = this.chainSessionStore.getReview(sessionId, nodeId);
+    const issued = review?.semanticContext;
+    return (
+      (issued?.nodeId === nodeId && issued.target === undefined) ||
+      this.acceptsCheckRetry(context, review)
+    );
+  }
+
+  /** An answer-only replacement addresses an active review with tool checks. */
+  private acceptsCheckRetry(
+    context: PromptRequestContext,
+    review: GateReview | undefined
+  ): boolean {
+    return (
+      review?.kind === 'gate' &&
+      review.phase === 'awaiting-verdict' &&
+      context.getGateVerdict() === undefined &&
+      context.mcpRequest.gate_action === undefined &&
+      requiredToolReviewGateIds(review).length > 0
+    );
   }
 
   /**
@@ -277,7 +312,8 @@ export class StepCaptureService {
     reply: string
   ): Promise<void> {
     refusePausedCapture(session);
-    const review = this.reviewForCapture(context, sessionId, target.nodeId, reply);
+    const originalReview = this.chainSessionStore.getReview(sessionId, target.nodeId);
+    const review = this.reviewForCapture(context, originalReview, reply, false);
     const recorded = await this.chainSessionStore.updateSessionState(
       sessionId,
       target.nodeId,
@@ -328,7 +364,18 @@ export class StepCaptureService {
     responseContent: string,
     outputMapping?: Record<string, string>
   ): Promise<void> {
-    const review = this.reviewForCapture(context, sessionId, target.nodeId, responseContent);
+    const originalReview = this.chainSessionStore.getReview(sessionId, target.nodeId);
+    const review = this.reviewForCapture(
+      context,
+      originalReview,
+      responseContent,
+      this.acceptsCheckRetry(context, originalReview)
+    );
+    if (review !== undefined && review !== originalReview) {
+      // Invalidate evidence before writing a replacement, even if inline verification stops
+      // the request before the review's checks can run again.
+      await this.chainSessionStore.setReview(sessionId, review);
+    }
     this.logger.debug(
       `Capturing real response for step ${target.ordinal} (${target.nodeId}) in chain ${chainId}: ${responseContent.substring(0, 50)}...`
     );
@@ -365,29 +412,31 @@ export class StepCaptureService {
     this.logger.debug(`Step ${target.ordinal} (${target.nodeId}) completed with real response`);
   }
 
-  /** Refuse retargeting before any output mutation; only renewal may replace a semantic target. */
+  /** Supersede the old evidence before changing the output it describes. */
   private reviewForCapture(
     context: PromptRequestContext,
-    sessionId: string,
-    nodeId: string,
-    response: string
+    review: GateReview | undefined,
+    response: string,
+    replaceToolAnswer: boolean
   ): GateReview | undefined {
-    const review = this.chainSessionStore.getReview(sessionId, nodeId);
-    const issued = review?.semanticContext;
-    if (issued === undefined) return review;
-    if (context.gateEnforcement === undefined) {
+    if (review === undefined) return undefined;
+    const issued = review.semanticContext;
+    const authority = context.gateEnforcement;
+    if (issued !== undefined && authority === undefined) {
       throw new Error('Captured review output requires the server review authority');
     }
-    if (
-      issued.target !== undefined &&
-      issued.target.content !== response.trim() &&
-      Object.values(issued.definitions).some(
-        (definition) => readSemanticReviewCriteria(definition).length > 0
-      )
-    ) {
-      throw new Error('A fresh semantic review attempt is required before replacing its target');
+    const changesTarget = issued?.target !== undefined && issued.target.content !== response.trim();
+    if (!replaceToolAnswer) {
+      if (changesTarget && hasSemanticReviewRequirements(issued)) {
+        throw new Error('A fresh semantic review attempt is required before replacing its target');
+      }
+      return review;
     }
-    return review;
+    const { checkResults: _priorResults, ...pending } = review;
+    if (changesTarget && authority !== undefined) {
+      return authority.renewReviewAttempt(pending);
+    }
+    return review.checkResults === undefined ? review : pending;
   }
 
   /** Only persisted capture content enters the existing binding authority. */

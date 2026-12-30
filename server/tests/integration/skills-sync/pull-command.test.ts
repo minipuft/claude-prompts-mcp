@@ -9,7 +9,7 @@
  * Uses real filesystem (temp dirs) with MCP_SERVER_ROOT override.
  */
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -140,6 +140,56 @@ describe('Pull Command Integration', () => {
     );
     return path.join(outputDir, promptId, 'SKILL.md');
   }
+
+  it('does not pull through a skill directory linked out of the client skills dir', async () => {
+    const write = (id: string) =>
+      writePromptResource(serverRoot, 'test', id, {
+        name: id,
+        description: `${id} description`,
+        userMessage: 'Original wording.',
+      });
+    const linkedDir = await write('linked');
+    const plainDir = await write('plain');
+    await writeSyncConfig(serverRoot, outputDir);
+    const linkedSkill = await exportAndGetSkillPath('linked');
+    const plainSkill = path.join(outputDir, 'plain', 'SKILL.md');
+
+    // Another client's render, reachable from this client's skills dir only through a link.
+    const foreignDir = path.join(tmpDir, 'other-client', 'linked');
+    await mkdir(foreignDir, { recursive: true });
+    const exported = await readFile(linkedSkill, 'utf-8');
+    const theirs = exported.replace('managed-client: claude-code', 'managed-client: codex');
+    expect(theirs).not.toBe(exported);
+    await writeFile(
+      path.join(foreignDir, 'SKILL.md'),
+      theirs.replace('Original wording.', 'Another client wording.')
+    );
+    await rm(path.join(outputDir, 'linked'), { recursive: true });
+    await symlink(foreignDir, path.join(outputDir, 'linked'), 'dir');
+    // Control: an edit in a real directory beside it is still pulled.
+    await writeFile(
+      plainSkill,
+      (await readFile(plainSkill, 'utf-8')).replace('Original wording.', 'Edited wording.')
+    );
+
+    const out = silentOutput();
+    const report = await runSkillsSyncCommand(
+      { command: 'pull', client: 'claude-code', scope: 'user' } as SkillsSyncOptions,
+      out,
+      resolveSkillsSyncPaths()
+    );
+
+    expect(await readFile(path.join(plainDir, 'user-message.md'), 'utf-8')).toContain(
+      'Edited wording.'
+    );
+    expect(await readFile(path.join(linkedDir, 'user-message.md'), 'utf-8')).toBe(
+      'Original wording.'
+    );
+    expect(report.failures).toEqual([
+      { id: 'linked', reason: expect.stringContaining('not pulled') },
+    ]);
+    expect(out.warns.some((w) => w.includes('linked') && w.includes('is a link'))).toBe(true);
+  });
 
   it('preserves Nunjucks conditionals in unedited sections', async () => {
     // Canonical system-message.md contains Nunjucks conditionals

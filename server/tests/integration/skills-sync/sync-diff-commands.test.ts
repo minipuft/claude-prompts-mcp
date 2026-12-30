@@ -27,12 +27,13 @@ import {
   type SkillsSyncOptions,
   type SkillsSyncOutput,
 } from '../../../src/modules/skills-sync/service.js';
-import { saveVersion } from '../../helpers/version-history-writer.js';
+import { loadHistory } from '../../../src/cli-shared/version-history.js';
+import { SqliteEngine } from '../../../src/infra/database/sqlite-engine.js';
 import { resolveSkillsSyncPaths } from '../../../src/runtime/skills-sync-paths.js';
 import { withResourceLocations } from '../../helpers/resource-locations.js';
 
 import type { ResourceLocationScope } from '../../helpers/resource-locations.js';
-import { seedStateDbSchema } from '../../helpers/test-database.js';
+import { createMockLogger, seedStateDbSchema } from '../../helpers/test-database.js';
 
 function silentOutput(): SkillsSyncOutput & { logs: string[]; warns: string[] } {
   const logs: string[] = [];
@@ -146,10 +147,143 @@ describe('sync and diff commands end to end (F11)', () => {
 
     expect(await readFile(path.join(foreignDir, 'SKILL.md'), 'utf-8')).toBe(sentinel);
     expect(report.failures.map((f) => f.id)).toContain('aliased');
-    expect(out.warns.some((w) => w.includes('aliased') && w.includes('resolves outside'))).toBe(
-      true
-    );
+    expect(out.warns.some((w) => w.includes('aliased') && w.includes('is a link'))).toBe(true);
     await access(path.join(outputDir, 'plain', 'SKILL.md'));
+  });
+
+  /**
+   * The read half of the guard above. `diff` follows a linked skill directory just as a write
+   * would, so it compared another client's render against this client's and called the difference
+   * a local edit, then suggested a repair that `export` refuses.
+   */
+  describe('diff with a skill directory that is a symlink out of the base dir', () => {
+    const foreignText = '---\nmanaged-client: other\n---\nFOREIGN RENDER\n';
+
+    async function linkAway(id: string): Promise<void> {
+      const foreignDir = path.join(tmpDir, 'other-client', id);
+      await mkdir(foreignDir, { recursive: true });
+      await writeFile(path.join(foreignDir, 'SKILL.md'), foreignText);
+      await rm(path.join(outputDir, id), { recursive: true, force: true });
+      await symlink(foreignDir, path.join(outputDir, id), 'dir');
+    }
+
+    /** `plain` is edited in place: the control that this diff still finds a real local edit. */
+    async function editPlain(): Promise<void> {
+      const file = path.join(outputDir, 'plain', 'SKILL.md');
+      await writeFile(file, (await readFile(file, 'utf-8')) + '\nHand-typed paragraph.\n');
+    }
+
+    function expectLinkReported(result: Awaited<ReturnType<typeof run>>): void {
+      const { report, out } = result;
+      expect(report.drift?.[0]?.entries).toEqual([
+        { type: 'output', id: 'plain', files: ['plain/SKILL.md'] },
+      ]);
+      expect(report.failures).toEqual([
+        { id: 'aliased', reason: expect.stringContaining('is a link') },
+      ]);
+      expect(report.failures[0]?.reason).toContain('not compared');
+      expect(report.failures[0]?.reason).toContain('Replace the link with a real directory');
+      expect(out.warns).toContain(`  aliased: ${report.failures[0]?.reason}`);
+      expect(out.logs.join('\n')).not.toContain('FOREIGN RENDER');
+    }
+
+    it('says the directory is a link and was not compared, when no manifest is saved', async () => {
+      await writePrompt('aliased');
+      await writePrompt('plain');
+      await run({ command: 'sync' });
+      await linkAway('aliased');
+      await editPlain();
+
+      expectLinkReported(await run({ command: 'diff' }));
+    });
+
+    it.each([
+      ['has a manifest row', false],
+      ['was refused by the export, so it has no manifest row', true],
+    ])('says the same when the linked skill %s', async (_label, linkedBeforeExport) => {
+      await writePrompt('aliased');
+      await writePrompt('plain');
+      const dbManager = manifestDatabase() as never;
+      if (linkedBeforeExport) await linkAway('aliased');
+      await run({ command: 'sync', dbManager });
+      if (!linkedBeforeExport) await linkAway('aliased');
+      await editPlain();
+
+      expectLinkReported(await run({ command: 'diff', dbManager }));
+    });
+
+    it('carries the same finding in --json, and counts no drift for the link', async () => {
+      await writePrompt('aliased');
+      await linkAway('aliased');
+
+      const { out } = await run({ command: 'diff', json: true });
+
+      const report = JSON.parse(out.logs.join('\n')) as {
+        drift?: Array<{ entries: unknown[] }>;
+        failures: Array<{ id: string; reason: string }>;
+      };
+      expect(report.drift?.[0]?.entries).toEqual([]);
+      expect(report.failures.map((f) => f.id)).toEqual(['aliased']);
+    });
+
+    it('does not print a clean result without saying a skill went uncompared', async () => {
+      await writePrompt('aliased');
+      await linkAway('aliased');
+
+      const { out } = await run({ command: 'diff' });
+
+      expect(out.logs.join('\n')).toContain('no drift detected in what was compared');
+      expect(out.logs.join('\n')).toContain('1 not compared: aliased');
+    });
+  });
+
+  /**
+   * `export` and `sync` write files and a manifest; neither was asked for version history. A
+   * shared state.db holding one id's history under two other scopes made both throw partway,
+   * after some files were written and before the manifest was saved.
+   */
+  describe('a resource with version history under other scopes', () => {
+    afterEach(async () => {
+      await SqliteEngine.shutdownInstance();
+    });
+
+    it.each(['export', 'sync'])('%s completes, writing files and manifest', async (command) => {
+      await writePrompt('scoped_prompt');
+      await writePrompt('plain');
+      const dbManager = await SqliteEngine.getInstance(createMockLogger(), {
+        dbPath: path.join(serverRoot, 'runtime-state', 'state.db'),
+      });
+      await dbManager.initialize();
+      for (const tenant of ['alpha', 'beta']) {
+        dbManager.run(
+          `INSERT INTO version_history
+             (tenant_id, resource_type, resource_id, version, snapshot, created_at)
+           VALUES (?, 'prompt', 'scoped_prompt', 1, '{}', '2026-01-01T00:00:00.000Z')`,
+          [tenant]
+        );
+      }
+      // Control: this fixture does reach the refusal a command that asks for history gets.
+      const promptDir = path.join(serverRoot, 'resources', 'prompts', 'general', 'scoped_prompt');
+      expect(() =>
+        loadHistory(promptDir, { resourceType: 'prompt', resourceId: 'scoped_prompt' })
+      ).toThrow(/under 2 other scopes/);
+
+      const { report } = await run({ command, dbManager });
+
+      expect(report.failures).toEqual([]);
+      await access(skillMdPath('scoped_prompt'));
+      await access(skillMdPath('plain'));
+      expect(
+        dbManager.query<{ resource_key: string }>(
+          'SELECT resource_key FROM skills_sync_manifests ORDER BY resource_key'
+        )
+      ).toEqual([
+        { resource_key: 'prompt:general/plain' },
+        { resource_key: 'prompt:general/scoped_prompt' },
+      ]);
+    });
+
+    const skillMdPath = (dirName: string) => path.join(outputDir, dirName, 'SKILL.md');
   });
 
   it('sync writes skills and reports what it wrote', async () => {
@@ -701,8 +835,6 @@ describe('sync and diff commands end to end (F11)', () => {
       'output_hash',
       'output_files',
       'exported_at',
-      'version',
-      'version_date',
       'config_hash',
       'source_snapshot',
     ];
@@ -735,39 +867,6 @@ describe('sync and diff commands end to end (F11)', () => {
       transaction: async (fn: () => unknown) => await fn(),
     };
   }
-
-  it("records each resource's own history version, even under a directory named prompts", async () => {
-    // Twins that differ in ONE identifier, the resource type: the gate `twin` and a prompt `twin`
-    // with more history. The server root sits under a directory named `prompts`, so a lookup that
-    // derives the resource from the gate's path reads it as a prompt and records 3, not 2.
-    serverRoot = path.join(tmpDir, 'prompts', 'server');
-    locations.set({ serverRoot });
-    await mkdir(serverRoot, { recursive: true });
-    await writeFile(
-      path.join(serverRoot, 'skills-sync.yaml'),
-      yaml.dump({
-        registrations: { 'claude-code': 'all' },
-        overrides: { 'claude-code': { outputDir: { user: outputDir, project: outputDir } } },
-      })
-    );
-    await writeGate('twin', 'Twin');
-    await writePrompt('solo');
-    await seedStateDbSchema(serverRoot);
-    const gateDir = path.join(serverRoot, 'resources', 'gates', 'twin');
-    for (let v = 1; v <= 2; v += 1) saveVersion(gateDir, 'gate', 'twin', { v });
-    for (let v = 1; v <= 3; v += 1) saveVersion(gateDir, 'prompt', 'twin', { v });
-    saveVersion(gateDir, 'prompt', 'solo', { v: 1 });
-
-    const dbManager = manifestDatabase();
-    await run({ command: 'sync', dbManager: dbManager as never });
-
-    const versions = Object.fromEntries(
-      dbManager
-        .query('SELECT * FROM skills_sync_manifests', ['claude-code', 'user'])
-        .map((row) => [row['resource_key'], row['version']])
-    );
-    expect(versions).toEqual({ 'gate:twin': 2, 'prompt:general/solo': 1 });
-  });
 
   describe('a filtered run keeps the manifest rows of the skills it did not touch', () => {
     const rowsByKey = (db: ReturnType<typeof manifestDatabase>) =>
@@ -1076,35 +1175,6 @@ describe('sync and diff commands end to end (F11)', () => {
       expect(entriesOf(report)).toEqual([]);
       expect(await readdir(patchDir)).toEqual([]);
     });
-  });
-
-  describe('manifest version dates', () => {
-    it('records the history date for a versioned resource and null for an unversioned one', async () => {
-      await writePrompt('versioned_prompt');
-      await writePrompt('unversioned_prompt');
-      await seedStateDbSchema(serverRoot);
-      saveVersion(promptDirOf('versioned_prompt'), 'prompt', 'versioned_prompt', { v: 1 });
-      const db = manifestDatabase();
-
-      await run({ command: 'sync', dbManager: db as never });
-
-      const rows = Object.fromEntries(
-        db
-          .query('SELECT * FROM skills_sync_manifests', ['claude-code', 'user'])
-          .map((row) => [row['resource_id'], row])
-      );
-      expect(rows['versioned_prompt']?.['version']).toBe(1);
-      const stamped = rows['versioned_prompt']?.['version_date'];
-      expect(typeof stamped).toBe('string');
-      expect(Number.isNaN(Date.parse(stamped as string))).toBe(false);
-      // Control: a resource with no history row records neither.
-      expect(rows['unversioned_prompt']?.['version']).toBeNull();
-      expect(rows['unversioned_prompt']?.['version_date']).toBeNull();
-    });
-
-    function promptDirOf(id: string): string {
-      return path.join(serverRoot, 'resources', 'prompts', 'general', id);
-    }
   });
 
   /**

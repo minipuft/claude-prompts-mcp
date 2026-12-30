@@ -446,8 +446,12 @@ import {
  * `renderedAt` / `respondedAt` substate timestamps. `StepSubstate.responseAt` was also renamed to
  * `respondedAt`, which changes the `substate_json` shape in `execution_records`. Rows written by
  * v15 would decode to a lifecycle value outside `StepLifecycle`, so they must not survive.
+ *
+ * v37: `skills_sync_manifests` lost `version` and `version_date`. Export and sync read version
+ * history to fill them and nothing read them back. The table is `durable`, so the drop is declared
+ * by the v37 step in `durable-migrations.ts`.
  */
-const SCHEMA_VERSION = 36;
+const SCHEMA_VERSION = 37;
 
 /**
  * Tables whose rows exist nowhere else and therefore survive a SCHEMA_VERSION bump.
@@ -1249,8 +1253,6 @@ export class SqliteEngine implements DatabasePort {
         output_hash TEXT NOT NULL,
         output_files TEXT NOT NULL,
         exported_at TEXT NOT NULL,
-        version INTEGER,
-        version_date TEXT,
         config_hash TEXT NOT NULL,
         source_snapshot TEXT,
         PRIMARY KEY (client, scope, resource_key)

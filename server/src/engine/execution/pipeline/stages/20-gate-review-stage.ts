@@ -6,6 +6,7 @@ import {
   composeJudgeReviewPrompt,
 } from '../../../gates/core/review-utils.js';
 import { runGateReviewEvidence } from '../../../gates/services/gate-review-evidence.js';
+import { resolveReviewCheckAnswer } from '../../../gates/services/gate-review-grading.js';
 import { recordedStep } from '../../capture/step-capture-service.js';
 import { planNodeDrivenRender } from '../../operators/node-step-projection.js';
 import { describeFrozenJudgeReview } from '../decisions/gates/describe-review-for-render.js';
@@ -34,6 +35,7 @@ import type { GatesConfig } from '#shared/types/core-config.js';
 import type { ChainSessionService } from '#shared/types/index.js';
 import type { GateDefinitionProvider } from '../../../gates/core/gate-loader.js';
 import type { JudgeReviewMetadata } from '../../../gates/core/review-utils.js';
+import type { GateReviewEvidence } from '../../../gates/services/gate-review-evidence.js';
 import type { ScriptToolRuntimeProvider } from '../../../gates/services/script-tool-criterion-runner.js';
 import type { ShellVerifyExecutor } from '../../../gates/shell/shell-verify-executor.js';
 import type { PromptRequestContext } from '../../context/index.js';
@@ -41,12 +43,6 @@ import type { ChainOperatorExecutor } from '../../operators/chain-operator-execu
 import type { ChainStepRenderResult } from '../../operators/types.js';
 
 type GatesConfigProvider = () => GatesConfig | undefined;
-
-/** Legacy tool I/O treats an empty canonical response as absent; the request carrier is untouched. */
-function toolResponseBody(context: PromptRequestContext): string | undefined {
-  const response = context.mcpRequest.user_response;
-  return response === '' ? undefined : response;
-}
 
 /** Optional collaborators for {@link GateReviewStage}. */
 export interface GateReviewCollaborators {
@@ -73,27 +69,14 @@ export interface GateReviewCollaborators {
 }
 
 /**
- * Name the mechanism(s) that cleared a review.
- *
- * Recorded in gate-review metadata, so a reader can tell an exit-code clearance from a
- * structured-verdict one without re-deriving it from the gate definitions.
- */
-function verifiedByLabel(ranShell: boolean, ranScriptTool: boolean): string {
-  if (ranShell && ranScriptTool) return 'shell_verify+script_tool';
-  return ranScriptTool ? 'script_tool' : 'shell_verify';
-}
-
-/**
  * Pipeline Stage 20: Gate Review Rendering
  *
  * Renders synthetic gate review steps when a session has a pending review.
  * When gates declare ground-truth criteria — `shell_verify` (exit codes) or `script_tool`
- * (a registered tool returning a structured verdict) — runs them and enriches the review
- * feedback with real output instead of generic "review your work".
+ * (a registered tool returning a structured verdict) — checks the reviewed step's captured
+ * answer and enriches the review feedback with the results.
  *
- * This stage is the ONLY live consumer of `pass_criteria`. A criteria type it does not
- * handle is not merely unenforced, it is silently unenforced, which is why the two
- * runners are called unconditionally and report an unrunnable check as failed.
+ * The verdict processor runs the same checks when a verdict arrives with its answer.
  */
 export class GateReviewStage extends BasePipelineStage {
   readonly name = 'GateReview';
@@ -272,6 +255,40 @@ export class GateReviewStage extends BasePipelineStage {
     return typeof rendered === 'string' && rendered.trim().length > 0 ? rendered : '';
   }
 
+  private async verifyReviewAnswer(
+    context: PromptRequestContext,
+    review: GateReview,
+    provider: GateDefinitionProvider,
+    definitions: ReturnType<typeof physicalReviewDefinitionIndex>,
+    inlineHeld: boolean
+  ): Promise<GateReviewEvidence> {
+    const captured = context.state.session.capturedStep;
+    const response = context.mcpRequest.user_response?.trim();
+    const answer = resolveReviewCheckAnswer(
+      review,
+      captured === undefined || context.state.gates.verdictDetection?.nodeId === captured.nodeId
+        ? undefined
+        : { nodeId: captured.nodeId, content: response },
+      !inlineHeld &&
+        context.getRequestedChainId() !== undefined &&
+        context.mcpRequest.command === undefined &&
+        response === undefined &&
+        context.getGateVerdict() === undefined &&
+        context.mcpRequest.gate_action === undefined
+    );
+    if (answer === undefined) {
+      return { shellResults: [], scriptResults: [], section: '', checkResults: [] };
+    }
+    return runGateReviewEvidence(
+      selectToolReviewGateIds(review),
+      provider,
+      answer,
+      this.collaborators,
+      context.getScopeOptions(),
+      definitions
+    );
+  }
+
   async execute(context: PromptRequestContext): Promise<void> {
     this.logEntry(context);
 
@@ -324,73 +341,35 @@ export class GateReviewStage extends BasePipelineStage {
       let shellSection = '';
       const gateDefinitionProvider = this.gateDefinitionProvider;
       if (gateDefinitionProvider && pendingReview.gateIds.length > 0) {
-        const evidence = await runGateReviewEvidence(
-          selectToolReviewGateIds(pendingReview),
+        const evidence = await this.verifyReviewAnswer(
+          context,
+          pendingReview,
           gateDefinitionProvider,
-          toolResponseBody(context),
-          this.collaborators,
-          context.getScopeOptions(),
-          physicalDefinitions
+          physicalDefinitions,
+          run?.pendingShellVerification?.nodeId === pendingReview.nodeId
         );
-        const { shellResults, scriptResults } = evidence;
+        const { checkResults } = evidence;
         shellSection = evidence.section;
 
-        // The pure coverage owner decides whether tool results can clear this review.
-        // Frozen requirements retain semantic obligations when the live catalog changes.
-        // The stage runs commands, supplies server facts, persists the result and returns.
-        //
-        // Tool outcomes remain mechanism-agnostic; include refusals whose checks did not run.
-        // Frozen definitions separately tell the owner whether semantic reports remain due.
         const coverage = resolveGroundTruthCoverage({
           requiredGateIds: pendingReview.gateIds,
           reviewDefinitions: physicalDefinitions,
           structuralPending: hasStructuralFinding(pendingReview),
-          results: evidence.checkResults,
+          results: checkResults,
           priorVerifiedGateIds: context.state.gates.shellVerifyPassedForGates ?? [],
         });
 
-        if (coverage.satisfied) {
-          await this.chainSessionStore.clearReview(sessionId, pendingReview.nodeId);
-
-          context.executionResults = {
-            content: shellSection,
-            metadata: {
-              gateReview: {
-                gateIds: pendingReview.gateIds,
-                attemptCount: pendingReview.attemptCount,
-                maxAttempts: pendingReview.maxAttempts,
-                autoCleared: true,
-                verifiedBy: verifiedByLabel(shellResults.length > 0, scriptResults.length > 0),
-              },
-            },
-            generatedAt: Date.now(),
-          };
-
-          // Same gap on the early-exit path: this call still consumed the run's first step
-          // without stage 18 ever rendering it, so the row is owed here too.
-          this.ledgerFirstRenderedStep(context, context.sessionContext);
-
-          context.diagnostics.info(this.name, 'Gate review auto-cleared by shell verification', {
-            sessionId,
-            verifiedGates: coverage.verifiedGateIds,
-          });
-          this.logExit({ autoCleared: true, verifiedGates: coverage.verifiedGateIds });
-          return;
-        }
-
-        context.diagnostics.info(this.name, 'Gate review not cleared by shell verification', {
+        context.diagnostics.info(this.name, 'Gate review check coverage', {
           sessionId,
+          satisfied: coverage.satisfied,
           reason: coverage.reason,
         });
 
-        // Coverage did NOT clear the review, so the model gets a verdict to submit — and from
-        // here on the engine's own results are the only thing that can outrank it. Recorded on
-        // the review rather than left in this call's context: the verdict arrives on a LATER
-        // request, where this context no longer exists (ruling B4).
+        // A split verdict reads these results on its next call, including when every tool passed.
         reviewForRender = await this.recordReviewEvidence(
           sessionId,
           pendingReview,
-          evidence.checkResults,
+          checkResults,
           gateDefinitionProvider
         );
         context.sessionContext = { ...context.sessionContext, pendingReview: reviewForRender };
