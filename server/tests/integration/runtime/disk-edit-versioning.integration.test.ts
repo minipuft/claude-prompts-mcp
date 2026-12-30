@@ -702,5 +702,4 @@ describe('a disk edit records a version, or its refusal, before the reload', () 
   // `ResourceType`, which `resource_manager` routes on (a public MCP contract change), plus
   // `FileBackedResourceType`'s enumerator and byte-restore tables, a style snapshot contract with a
   // restore writer that no server surface has, and `cpm`'s `HistoryResourceType`.
-  it.skip('row 2.5: a style file edited on disk records a version — refused, styles carry no history', () => {});
 });
