@@ -461,12 +461,9 @@ def parse_prompt_engine_response(response: str | dict) -> ChainState | None:
 
 
 def format_exhausted_exits(gate: str | None) -> str:
-    """The instruction for a hold that is out of attempts; a verdict is refused there."""
+    """The instruction for a hold that is out of attempts."""
     held = f": {gate}" if gate else ""
-    return (
-        f"Out of attempts{held}. The server takes no gate_verdict here. "
-        'Submit gate_action "retry", "skip" or "abort", as the reply offers.'
-    )
+    return f'Out of attempts{held}. Submit gate_action "retry", "skip" or "abort", as the reply offers.'
 
 
 def format_chain_reminder(state: ChainState, mode: str = "full") -> str:

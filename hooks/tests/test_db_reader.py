@@ -842,6 +842,11 @@ class TestSpentHoldProjection:
         assert db_reader.load_active_chain_state("chain-demo").get("retries_exhausted") is spent
 
 
+@pytest.mark.parametrize(("attempts", "spent"), [(2, True), (0, False)])
+def test_a_check_is_spent_when_it_has_used_its_attempts(attempts, spent):
+    assert db_reader._is_spent({"attemptCount": attempts, "maxAttempts": 2}) is spent
+
+
 class TestLoaderReturnedShape:
     """PIN (P6.20, R193, as of 2026-10-04 · flips when the hook module API is meant to change).
 

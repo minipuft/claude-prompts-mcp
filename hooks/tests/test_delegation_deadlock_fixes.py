@@ -225,6 +225,29 @@ class TestSpentHoldAsksForGateAction:
         assert "Submit gate_verdict" not in directive
         assert 'gate_action "retry"' in directive
 
+    @pytest.mark.parametrize("mode", ["inline", "full"])
+    def test_the_reminder_names_the_exits_in_both_forms(self, mode):
+        state = {"chain_id": "chain-demo#1", "current_step": 1, "total_steps": 2, "retries_exhausted": True}
+        reminder = format_chain_reminder({**state, "pending_gate": "code-review"}, mode=mode)
+
+        assert "Out of attempts" in reminder and 'gate_action "retry"' in reminder
+        assert "gate_verdict" not in reminder
+
+    def test_the_live_runs_spent_mark_is_copied_after_a_reply(self, patch_workspace, monkeypatch, capsys):
+        import session_state
+
+        monkeypatch.setattr(post_prompt_engine, "_step_identity", lambda *_: {"chain_id": "chain-demo#1"})
+        monkeypatch.setattr(
+            post_prompt_engine,
+            "read_run_projection",
+            lambda _: {"pending_gate": "code-review", "retries_exhausted": True},
+        )
+        content = "Chain: chain-demo#1\n\n**Gates**: code-review\n\n**Review Required**\n\nProgress 1/2\n"
+
+        run_post_prompt_engine(monkeypatch, capsys, session_id="live", content=content)
+
+        assert session_state.load_session_state("live")["retries_exhausted"] is True
+
     def test_control_an_open_review_still_asks_for_a_verdict(self, patch_workspace, monkeypatch, capsys):
         content = "**Review Required**\n\n**Gates**: code-review\n\nProgress 1/2\n"
 

@@ -161,7 +161,7 @@ class TestPendingGateResolution:
         _, out = run_hook(monkeypatch, capsys, {"chain_id": "chain-demo#1"})
         reason = out["hookSpecificOutput"]["permissionDecisionReason"]
         assert reason.startswith("Out of attempts: code-review.")
-        assert "no gate_verdict" in reason and 'gate_action "retry", "skip" or "abort"' in reason
+        assert "Submit gate_verdict" not in reason and 'gate_action "retry", "skip" or "abort"' in reason
 
 
 class TestRetiredStringVerdict:
@@ -260,6 +260,14 @@ def test_an_answer_is_refused_only_when_the_live_run_is_out_of_attempts(monkeypa
     monkeypatch.setattr(hook_mod, "read_run_projection", lambda _: projected)
     _, result = run_hook(monkeypatch, capsys, CALL)
     assert (result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny") is deny
+
+
+def test_a_bare_call_after_a_retry_is_not_told_it_is_out_of_attempts(monkeypatch, capsys):
+    tracked = {"chain_id": CALL["chain_id"], "run_identity": IDENTITY, "retries_exhausted": True}
+    monkeypatch.setattr(hook_mod, "load_session_state", lambda _: dict(tracked))
+    monkeypatch.setattr(hook_mod, "read_run_projection", lambda _: {"pending_gate": None})
+    _, result = run_hook(monkeypatch, capsys, {"chain_id": CALL["chain_id"]})
+    assert result == {}
 
 
 @pytest.mark.parametrize("tracked_chain", ["chain-other#1", "chain-demo#1"])

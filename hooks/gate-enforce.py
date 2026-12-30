@@ -60,17 +60,16 @@ def paused_instruction(state: ChainState | None, chain_id: str) -> str | None:
     return format_pause_directive(state)
 
 
-def spent_on_the_server(state: ChainState, chain_id: str) -> bool:
-    """Whether the live run itself shows the hold out of attempts, so no answer would be checked.
+def live_hold(state: ChainState, chain_id: str) -> dict | None:
+    """The run's own current hold, or None when it cannot be read.
 
-    A cached reply is not enough to refuse an answer: it can be older than a retry, or name a
+    A cached reply is not enough to speak of spent attempts: it can be older than a retry, or name a
     detached step's review while the run waits on another step's answer.
     """
     identity = exact_run_identity(state.get("run_identity"))
     if identity is None or identity["chain_id"] != chain_id:
-        return False
-    projected = read_run_projection(identity)
-    return bool(projected and projected.get("retries_exhausted"))
+        return None
+    return read_run_projection(identity)
 
 
 def parse_hook_input() -> dict:
@@ -175,8 +174,10 @@ def main():
             # A blocking-unknown hold issued no step, so there is nothing an answer could answer.
             answered = isinstance(answer, str) and bool(answer.strip()) and gate != UNKNOWN_INTERRUPT_LABEL
             exhausted = bool(state and state.get("retries_exhausted"))
-            if answered and exhausted and state:
-                answered = not spent_on_the_server(state, chain_id)
+            live = live_hold(state, chain_id) if exhausted and state else None
+            if live is not None and gate != UNKNOWN_INTERRUPT_LABEL:
+                gate, exhausted = live.get("pending_gate"), bool(live.get("retries_exhausted"))
+                answered = answered and not exhausted
             if state and (gate or exhausted) and not answered:
                 if gate == UNKNOWN_INTERRUPT_LABEL:
                     # A blocking-unknown interrupt is NOT a gate review: the run issued no step

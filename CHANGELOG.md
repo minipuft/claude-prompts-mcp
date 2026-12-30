@@ -70,7 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **The plugin no longer refuses a corrected answer the server asks for.** After a failed check the reply says to resend the answer on its own, and the Claude Code hook answered "submit gate_verdict". The hook now refuses a call on an open review only when it carries neither an answer nor a decision, or when the run is out of attempts, where no answer is checked.
-- **At a retry limit the plugin asks for `gate_action`, not for a verdict the server refuses.**
+- **At a retry limit the plugin asks for `gate_action` instead of a verdict**, in its reply hint, its refusal, its reminders and its stop message.
 - **A handed-off last step blocks action tools as its reply says.** The delegation hook armed only when a later step remained.
 - **The summary of a typed `>>` line lists every gate.** It showed the first two, named a `:: verify:"…"` check `verify`, and listed that command as an argument.
 - **A chain step names the gates it will be graded on.** A gate you pass in the `gates` list, or one a step's prompt includes, was missing from the prompt for later steps and only appeared in the review after the answer was written. Now each step names it before you answer and asks for the verdict in the same call; a gate judged by quoted evidence asks for the answer alone first. A subject listed under `gates.harnessCovers` still leaves its gate text out of the prompt.

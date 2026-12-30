@@ -360,6 +360,12 @@ class TestConversationPauseDirective:
         for cta in MANDATORY_CTAS:
             assert cta not in out and cta not in recovered
 
+    def test_recovery_after_compaction_asks_no_verdict_of_a_spent_run(self, monkeypatch, capsys):
+        state = {"chain_id": "chain-demo#1", "current_step": 1, "total_steps": 3}
+        state |= {"pending_gate": "code-quality", "retries_exhausted": True}
+        _, recovered = run_stdout_hook(compact_mod, monkeypatch, capsys, state)
+        assert 'gate_action "retry"' in recovered and "gate_verdict" not in recovered
+
     def test_gate_enforce_paused_deny_is_the_shared_directive(self, monkeypatch, capsys):
         monkeypatch.setattr(hook_mod, "load_session_state", lambda _sid: dict(OWNED))
         _, out = run_hook(monkeypatch, capsys, {"chain_id": "chain-demo#1", "user_response": "x"})

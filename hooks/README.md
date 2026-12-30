@@ -80,7 +80,8 @@ A text-only host can use the final capture instruction as guidance. The server s
 whether to accept the answer, hold a review or advance.
 
 A review or shell check that is out of attempts is shown as waiting for `gate_action` `retry`,
-`skip` or `abort`, never for a verdict, which the server refuses there. A handed-off step arms the
+`skip` or `abort`, not for a verdict. A spent check whose step review is still open takes a verdict
+at the server, and the hooks point to `gate_action` there too. A handed-off step arms the
 delegation block wherever it sits in the chain, the last step included.
 
 Blocking-unknown holds use the server's resolution exits in both hook directives, including
@@ -130,7 +131,7 @@ Blocks `prompt_engine` calls that violate gate discipline:
 | ----------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | Invalid verdict   | Non-object `gate_verdict`, invalid overall or missing rationale                                 | "gate_verdict requires an object with overall PASS or FAIL and a non-empty rationale."                                                    |
 | Pending gate      | `chain_id` with NO answer in `user_response` and NO resolution parameter while a verdict is due | "Gate review required: ... submit gate_verdict. If the gate cannot be satisfied, these parameters also resolve it: {exits}."              |
-| Out of attempts   | The same bare call on a review or shell check that has used its attempts                        | "Out of attempts: {gates}. The server takes no gate_verdict here. Submit gate_action ..."                                                 |
+| Out of attempts   | The same bare call on a review or shell check that has used its attempts                        | "Out of attempts: {gates}. Submit gate_action ..."                                                                                        |
 | Paused on unknown | `chain_id` carrying NO resolution parameter while the run is hard-paused on a blocking unknown  | "Chain paused: blocking unknown interrupt. The run issued no step and no gate_verdict clears this hold. Resolve it with one of: {verbs}." |
 | Paused for talk   | Any workflow call on a run this conversation holds paused (owned pause, exact identity)         | The pause directive above: discuss, then resume or abort explicitly.                                                                      |
 

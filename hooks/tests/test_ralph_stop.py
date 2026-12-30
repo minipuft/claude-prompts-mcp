@@ -373,6 +373,12 @@ class TestStopWaitsOnEveryVisibleRun:
         assert "is held" in output["reason"]
         assert 'chain_id="chain-demo#1"' in output["reason"]
 
+    def test_a_spent_run_is_stopped_with_gate_action_not_a_verdict(self):
+        _, output = self._stop(self._state(1, 3, pending_gate="code-review", retries_exhausted=True))
+
+        assert output is not None and "Out of attempts: code-review." in output["reason"]
+        assert "gate_verdict" not in output["reason"]
+
     def test_control_a_mid_chain_run_blocks_with_steps_remaining(self):
         code, output = self._stop(self._state(1, 3))
 
