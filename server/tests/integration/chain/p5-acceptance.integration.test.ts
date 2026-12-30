@@ -178,12 +178,8 @@ const prompt = (id: string, name: string, template: string): ConvertedPrompt => 
 
 /**
  * Every step past the first reaches for BOTH withheld items, so one render discriminates between
- * them. The history slot is bracketed and reaches for EVERY `stepN_result` key rather than one:
- * the naming is positional and `buildChainVariables` publishes step N's content under
- * `step${ordinal + 1}_result` while `step_results` is keyed by the ordinal itself, so a template
- * naming a single key would be asserting against that off-by-one rather than against the
- * withholding (DEV-T5-5). `History: []` is then an exact statement: no history key carried
- * anything.
+ * them. The history slot is bracketed and reaches for every `stepN_result` key rather than one,
+ * so `History: []` is an exact statement: no history key carried anything.
  */
 const HISTORY_SLOT = 'History: [{{step1_result}}{{step2_result}}{{step3_result}}]';
 

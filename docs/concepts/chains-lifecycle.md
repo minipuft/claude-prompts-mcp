@@ -224,11 +224,9 @@ Gates may target a step by `target_step_id` in addition to `target_step_number` 
 [MCP Tools Reference](../reference/mcp-tools.md#chain-step-targeting).
 
 > [!NOTE]
-> **`step{N}_result` template variables are 1-indexed by ordinal, not by step number.** A step's
-> result renders as `step{ordinal+1}_result` — the first step's output is `step2_result`, not
-> `step1_result`. `{{step1_result}}` never resolves for a real chain. The numbering comes from
-> `buildChainVariables`, and it is easy to assume otherwise. Prefer `{{step_results}}` (the full map)
-> or `steps.{StepName}.result` in `inputMapping` — both are unaffected.
+> `{{step1_result}}` is the first step's answer, `{{step2_result}}` the second's. A step with no
+> answer yet reads as a `[CONTEXT PENDING]` line. `inputMapping` sources are listed in the
+> [chain schema](../reference/chain-schema.md#input-mapping).
 
 ---
 
@@ -700,9 +698,8 @@ node: step-review
 in the brief the delegated step renders for itself.
 
 The worker carries no `mcp__` tools by design, and the chain resume token is meant to stay with
-the parent. The brief's own sections do not add it, but a step's template can: by naming
-`{{chain_id}}`, or by quoting a detached step that has not reported, whose stand-in text names the
-chain. Chain state flows brief → worker (per visibility), and the worker's result and proposed review
+the parent. The brief's own sections do not add it, but a step's template can, by naming
+`{{chain_id}}`. Chain state flows brief → worker (per visibility), and the worker's result and proposed review
 flow worker → parent → `user_response`, which the parent submits. Delegation is advisory — the
 server renders the brief and handoff instructions but cannot verify that a client actually
 spawned a sub-agent to run it.

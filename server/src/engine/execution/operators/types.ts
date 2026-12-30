@@ -34,6 +34,8 @@ export interface ChainStepPrompt {
   metadata?: Record<string, unknown>; // For storing step-specific data like gate instructions
   executionPlan?: ExecutionPlan;
   frameworkContext?: FrameworkExecutionContext;
+  /** The authored `stepName`, which a later step's `steps.<name>.result` reads this one by. */
+  readonly variableName?: string | undefined;
   /** Map step results to semantic names (e.g., { "research": "step1_result" }) */
   inputMapping?: Record<string, string>;
   /** Name this step's output for downstream steps */
