@@ -89,6 +89,8 @@ class ChainState(TypedDict, total=False):
     pending_gate: str | None
     gate_criteria: list[str]  # Empty on current replies, retained for existing hook consumers.
     capture_required: bool
+    # A review or shell check out of attempts: the server takes a gate_action, never a verdict.
+    retries_exhausted: bool
     last_prompt_id: str
     # Shell verification (Ralph mode)
     pending_shell_verify: str | None
@@ -432,6 +434,9 @@ def parse_prompt_engine_response(response: str | dict) -> ChainState | None:
                 line.lstrip("- ").strip() for line in verbs_match.group(1).splitlines() if line.strip()
             ]
 
+    if re.search(_PATTERNS["retriesExhausted"], content):
+        state["retries_exhausted"] = True
+
     # Detect shell verification: "Shell verification: npm test"
     verify_match = re.search(r"Shell verification:\s*(.+?)(?:\n|$)", content)
     if verify_match:
@@ -448,10 +453,20 @@ def parse_prompt_engine_response(response: str | dict) -> ChainState | None:
         or state["pending_gate"]
         or state["pending_shell_verify"]
         or state.get("capture_required")
+        or state.get("retries_exhausted")
     ):
         return state
 
     return None
+
+
+def format_exhausted_exits(gate: str | None) -> str:
+    """The instruction for a hold that is out of attempts; a verdict is refused there."""
+    held = f": {gate}" if gate else ""
+    return (
+        f"Out of attempts{held}. The server takes no gate_verdict here. "
+        'Submit gate_action "retry", "skip" or "abort", as the reply offers.'
+    )
 
 
 def format_chain_reminder(state: ChainState, mode: str = "full") -> str:
@@ -488,6 +503,8 @@ def format_chain_reminder(state: ChainState, mode: str = "full") -> str:
             line2 = f"→ Shell verify: `{verify_cmd}` will validate"
         elif gate == UNKNOWN_INTERRUPT_LABEL:
             line2 = f"→ {_interrupt_exits(state)}"
+        elif state.get("retries_exhausted"):
+            line2 = f"→ {format_exhausted_exits(None)}"
         elif state.get("capture_required"):
             line2 = "→ Send user_response alone before reviewing the captured answer"
         elif gate:
@@ -509,6 +526,8 @@ def format_chain_reminder(state: ChainState, mode: str = "full") -> str:
 
     if gate == UNKNOWN_INTERRUPT_LABEL:
         lines.append(f"[Interrupt] {gate} - Resolve with: {_interrupt_exits(state)}")
+    elif state.get("retries_exhausted"):
+        lines.append(f"[Gate] {format_exhausted_exits(gate)}")
     elif state.get("capture_required"):
         lines.append("[Capture] Send user_response alone before reviewing the captured answer")
     elif gate:
@@ -530,6 +549,8 @@ def format_gate_directive(state: ChainState) -> str:
     gate = state.get("pending_gate")
     if gate == UNKNOWN_INTERRUPT_LABEL:
         return f'<INTERRUPT>chain_id="{chain_id}"\n{format_chain_reminder(state)}</INTERRUPT>'
+    if state.get("retries_exhausted"):
+        return f'<GATE-REVIEW>chain_id="{chain_id}" → {format_exhausted_exits(gate)}</GATE-REVIEW>'
     if state.get("capture_required"):
         return f'<CALL-TOOL>prompt_engine | chain_id="{chain_id}" | Send user_response alone before review</CALL-TOOL>'
     return f'<GATE-REVIEW>chain_id="{chain_id}" gates="{gate}" → Submit gate_verdict</GATE-REVIEW>'

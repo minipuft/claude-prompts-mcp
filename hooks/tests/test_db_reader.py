@@ -831,6 +831,17 @@ class TestRecoverableChainLoaderFallback:
         assert db_reader.load_recoverable_chain_state(self.SESSION) is None
 
 
+class TestSpentHoldProjection:
+    """A hold out of attempts takes no verdict; the recovery hooks read that from the projection."""
+
+    @pytest.mark.parametrize(("phase", "spent"), [("exhausted", True), ("open", None)])
+    def test_an_exhausted_review_is_marked(self, state_db, phase, spent):
+        review = {"gateIds": ["code-quality"], "attemptCount": 2, "phase": phase}
+        _insert_session(state_db, str(LIVE_PID), _chain_session_state(current=2, total=3, current_step_review=review))
+
+        assert db_reader.load_active_chain_state("chain-demo").get("retries_exhausted") is spent
+
+
 class TestLoaderReturnedShape:
     """PIN (P6.20, R193, as of 2026-10-04 · flips when the hook module API is meant to change).
 

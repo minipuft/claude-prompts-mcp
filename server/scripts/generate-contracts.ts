@@ -315,6 +315,11 @@ async function generateResolutionVerbs(
     gateHeader: '\\*\\*(?:Structural \\+ Gate |Structural |Gate )?Review Required\\*\\*',
     gatesList: '\\*\\*Gates\\*\\*:\\s*(.+?)(?:\n|$)',
     structuredVerdict: '"overall"\\s*:\\s*"(PASS|FAIL)"',
+    // A review or shell check out of attempts takes a `gate_action` only: the three headings
+    // that say so (`describe-review-for-render.ts`, `response-assembler.ts`,
+    // `shell-verify-message-formatter.ts`).
+    retriesExhausted:
+      '(?:^|\\n)(?:## (?:⚠️ )?(?:Retry Limit Reached|Shell Verification FAILED - Maximum Attempts Reached)|\\*\\*Review Retry Limit Reached\\*\\*)',
     // A HARD-PAUSED blocking-unknown interrupt (`response-assembler.ts::buildInterruptSection`,
     // paused header). Matches only the paused variant: the SOFT interrupt issues the step, so a
     // consumer treating it as a hold would block a resume the server accepts.

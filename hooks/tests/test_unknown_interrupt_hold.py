@@ -182,7 +182,7 @@ class TestInterruptHoldMatrix:
         code, out = self.run_paused(
             monkeypatch,
             capsys,
-            {"chain_id": "chain-demo#1", "user_response": "x"},
+            {"chain_id": "chain-demo#1"},
             state={"pending_gate": "code-review"},
         )
         reason = out["hookSpecificOutput"]["permissionDecisionReason"]

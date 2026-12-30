@@ -118,6 +118,15 @@ class TestDefect1DelegationArming:
         assert state.get("pending_delegation") is True
         assert state.get("delegation_agent_type") == "Explore"
 
+    def test_a_handed_off_last_step_arms(self, patch_workspace, monkeypatch, capsys):
+        """The reply tells the session its action tools are blocked; on the last step too."""
+        session_id = "defect1-last"
+        content = 'Progress 2/2\n\n→ Parameters:\n  • subagent_type: "general-purpose"\nHandoff via Task tool\n'
+
+        run_post_prompt_engine(monkeypatch, capsys, session_id=session_id, content=content)
+
+        assert load_session_state(session_id)["pending_delegation"] is True
+
     @pytest.mark.parametrize(("pin", "mode"), [("true", "detached"), ("false", "blocking")])
     def test_delegation_cta_records_the_mode_the_server_pinned(self, patch_workspace, monkeypatch, capsys, pin, mode):
         """Tier 4: the server pins a detached step's spawn to the background and a blocking
@@ -196,6 +205,32 @@ class TestDefect2GateSentinel:
 
 
 # ── Defect 3: clear-and-allow recognizes this client's tool name ───────────
+
+
+class TestSpentHoldAsksForGateAction:
+    @pytest.mark.parametrize(
+        "heading",
+        [
+            "## ⚠️ Retry Limit Reached",
+            "## Shell Verification FAILED - Maximum Attempts Reached",
+            "**Review Retry Limit Reached**",
+        ],
+    )
+    def test_each_spent_heading_replaces_the_verdict_instruction(self, patch_workspace, monkeypatch, capsys, heading):
+        content = f"{heading}\n\n**Gates**: code-review\n\n**Review Required**\n\nProgress 1/2\n"
+
+        _, out = run_post_prompt_engine(monkeypatch, capsys, session_id="spent", content=content)
+
+        directive = out["hookSpecificOutput"]["additionalContext"]
+        assert "Submit gate_verdict" not in directive
+        assert 'gate_action "retry"' in directive
+
+    def test_control_an_open_review_still_asks_for_a_verdict(self, patch_workspace, monkeypatch, capsys):
+        content = "**Review Required**\n\n**Gates**: code-review\n\nProgress 1/2\n"
+
+        _, out = run_post_prompt_engine(monkeypatch, capsys, session_id="open", content=content)
+
+        assert "Submit gate_verdict" in out["hookSpecificOutput"]["additionalContext"]
 
 
 class TestDefect3ClearCondition:
