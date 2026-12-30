@@ -8,6 +8,7 @@
  */
 
 import { handoffNodeToken } from './handoff-contract.js';
+import { failedCheckNotice } from '../pipeline/decisions/gates/step-standing.js';
 
 import type { OpenReviewFacts, StepStanding } from '../pipeline/decisions/gates/step-standing.js';
 
@@ -33,7 +34,7 @@ export function hasSavedAnswer(
 export interface ResolvedHandoff {
   /** The step still has to be handed to a worker. */
   readonly workerOwed: boolean;
-  /** The sentence that stands where the handoff was; empty when there is none. */
+  /** What is owed on the saved answer, said before the step is shown; empty when nothing is. */
   readonly notice: string;
 }
 
@@ -49,7 +50,10 @@ export function resolveHandoff(
   standing: StepStanding,
   review: OpenReviewFacts | undefined
 ): ResolvedHandoff {
-  if (step?.delegated !== true) return { workerOwed: false, notice: '' };
+  if (step === undefined) return { workerOwed: false, notice: '' };
+  if (step.delegated !== true) {
+    return { workerOwed: false, notice: failedCheckNotice(step.stepNumber, standing) };
+  }
   if (standing === 'answer-due') return { workerOwed: review?.attempted !== true, notice: '' };
   if (review?.exhausted === true) return { workerOwed: false, notice: '' };
   return { workerOwed: false, notice: savedResultNotice(step, standing, review?.oneAtATime) };

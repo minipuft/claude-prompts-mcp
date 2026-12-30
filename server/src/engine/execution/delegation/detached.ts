@@ -29,9 +29,11 @@ import type {
   GateReviewPhase,
   StepMetadata,
 } from '#shared/types/chain-execution.js';
+import type { ChainSession } from '#shared/types/chain-session.js';
 import type { HandoffEvidenceMode } from './handoff-contract.js';
 
 import { unreportedDetachedNodeIds } from '#shared/types/chain-execution.js';
+import { isRunHeldOpen } from '#shared/types/chain-session.js';
 import { formatAttempt } from '#shared/utils/attempt-number.js';
 import { ordinalOf } from '#shared/utils/node-order.js';
 
@@ -130,6 +132,27 @@ export function collectRunHolds(session: {
     .map(([nodeId, { kind, phase }]) => ({ stepNumber: stepOf(nodeId), kind, phase }));
   const verifying = session.pendingShellVerification?.nodeId;
   return { reviews, ...(verifying !== undefined ? { shellStep: stepOf(verifying) } : {}) };
+}
+
+/** Where a detached step's result leaves its run, for the reply that says so. PURE. */
+export function collectRunPosition(
+  steps: Parameters<typeof collectDetachedNodeFacts>[0],
+  session: ChainSession,
+  runCompleted: boolean
+): {
+  readonly chainId: string;
+  readonly runCompleted: boolean;
+  readonly held: boolean;
+  readonly detachedNodes: DetachedNodeFacts[];
+  readonly holds: RunHolds;
+} {
+  return {
+    chainId: session.chainId,
+    runCompleted,
+    held: isRunHeldOpen(session),
+    detachedNodes: collectDetachedNodeFacts(steps, session),
+    holds: collectRunHolds(session),
+  };
 }
 
 /** The node a resume stands on, as the router needs it; `null` when the run is past its end. */

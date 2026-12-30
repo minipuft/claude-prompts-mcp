@@ -8,7 +8,7 @@ import {
   renderPausedRefusal,
 } from './conversation-control-response.js';
 import { buildHandoffFooterLines } from './handoff-footer-lines.js';
-import { heldStepLines, renderReviewForm, standingOf } from './held-step-call.js';
+import { heldRunLines, heldStepLines, renderReviewForm, standingOf } from './held-step-call.js';
 import { stepCheckLine, verdictRequestLines } from './step-grading-lines.js';
 import {
   declaresFrameworkSections,
@@ -57,6 +57,7 @@ import type {
 import type { PromptRequestContext } from '../context/index.js';
 import type { DelegationPayload } from '../delegation/types.js';
 import type { GateOperator } from '../parsers/types/operator-types.js';
+import type { StepStanding } from '../pipeline/decisions/gates/step-standing.js';
 import type { ConvertedPrompt, ExecutionModifiers } from '../types.js';
 
 import { attemptInHand, formatAttempt } from '#shared/utils/attempt-number.js';
@@ -465,6 +466,26 @@ export class ResponseAssembler {
     return context.state.session.chainComplete === true;
   }
 
+  /** Where the run is: complete, on its last step awaiting a verdict, or under way. */
+  private progressLines(
+    context: PromptRequestContext,
+    standing: StepStanding | undefined
+  ): string[] {
+    const { currentStep, totalSteps, pendingReview } = context.sessionContext ?? {};
+    if (!currentStep || !totalSteps) return [];
+    const normalizedStep = Math.min(currentStep, totalSteps);
+    const progress = `${normalizedStep}/${totalSteps}`;
+    if (this.isRunLatchedComplete(context)) return [`✓ Chain complete (${progress})`];
+    const reviewTakesVerdict = context.hasPendingReview() && pendingReview?.phase !== 'exhausted';
+    const verdictOwed = standing !== 'answer-due' && !isHeldByCheck(standing);
+    // The one state whose text changes: still the final step, still owing a verdict.
+    // "step N/N" keeps the downstream step-indicator regexes matching (hooks/lib
+    // /session_state.py and the opencode mirror both key on step|progress + N/N).
+    return normalizedStep === totalSteps && reviewTakesVerdict && verdictOwed
+      ? [`→ Final step ${progress} — awaiting gate verdict`]
+      : [`→ Progress ${progress}`];
+  }
+
   /**
    * Builds chain footer with session and progress tracking.
    */
@@ -486,27 +507,8 @@ export class ResponseAssembler {
     // `working`, so a client that obeyed the banner never sent the call that finished it.
     const isComplete = this.isRunLatchedComplete(context);
     lines.push(...correctionReceipt(context, isComplete), ...reviewSkipReceipt(context));
-    let awaitingFinalVerdict = false;
     const standing = standingOf(context);
-
-    if (sessionContext.currentStep && sessionContext.totalSteps) {
-      const normalizedStep = Math.min(sessionContext.currentStep, sessionContext.totalSteps);
-      const progress = `${normalizedStep}/${sessionContext.totalSteps}`;
-      const onFinalStep = normalizedStep === sessionContext.totalSteps;
-      const verdictOwed = standing !== 'answer-due' && !isHeldByCheck(standing);
-      awaitingFinalVerdict =
-        !isComplete && onFinalStep && hasPendingReview && !reviewExhausted && verdictOwed;
-      if (isComplete) {
-        lines.push(`✓ Chain complete (${progress})`);
-      } else if (awaitingFinalVerdict) {
-        // The one state whose text changes: still the final step, still owing a verdict.
-        // "step N/N" keeps the downstream step-indicator regexes matching (hooks/lib
-        // /session_state.py and the opencode mirror both key on step|progress + N/N).
-        lines.push(`→ Final step ${progress} — awaiting gate verdict`);
-      } else {
-        lines.push(`→ Progress ${progress}`);
-      }
-    }
+    lines.push(...this.progressLines(context, standing));
 
     // Handoff footer requires the CURRENT step's brief to be IN this response (S7) — a
     // `nextStepDelegated`-only response carries the one-line advisory, not a handoff, so it
@@ -533,8 +535,7 @@ export class ResponseAssembler {
     } else if (reviewExhausted) {
       lines.push(exhaustedReviewMoves(chainIdentifier));
     } else if (context.executionResults?.metadata?.['heldRun'] === true) {
-      const next = context.executionResults.metadata['heldRunNext'];
-      if (typeof next === 'string') lines.push(next);
+      lines.push(...heldRunLines(context));
     } else if (isComplete) {
       // A finished run offers no next step (R96).
     } else if (standing !== undefined && standing !== 'answer-due') {

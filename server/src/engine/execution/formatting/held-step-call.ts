@@ -50,7 +50,7 @@ export function standingOf(context: PromptRequestContext): StepStanding | undefi
 }
 
 /** The step's verdict is all that is owed: the review form above already asks for it. */
-export function owesOnlyVerdict(standing: StepStanding | undefined): boolean {
+function owesOnlyVerdict(standing: StepStanding | undefined): boolean {
   return standing === 'unjudged' || standing === 'review-open';
 }
 
@@ -77,6 +77,12 @@ export function heldStepLines(
   });
   if (isHeldByCheck(standing)) return [next];
   return [semanticResumePointer(pendingReview, chainId, workerToken) ?? next, ...reminderLines];
+}
+
+/** The `Next:` line of a run held open past its last step, when a worker's result is what it needs. */
+export function heldRunLines(context: PromptRequestContext): string[] {
+  const next = context.executionResults?.metadata?.['heldRunNext'];
+  return typeof next === 'string' ? [next] : [];
 }
 
 /** What a review form says before its fence, for each standing that has a form. */

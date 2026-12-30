@@ -602,6 +602,7 @@ describe('the words a detached review says', () => {
 
   test('an exhausted review keeps its retry and skip trailer separate from whole-run abort', () => {
     const text = describeDetachedReviewOutcome(node, {
+      chainId: 'chain-x#1',
       result: 'exhausted',
       attempt: 2,
       maxAttempts: 2,

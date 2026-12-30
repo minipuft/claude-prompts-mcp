@@ -144,6 +144,7 @@ describe('what a render says about its handoff', () => {
   >([
     ['no step', undefined, 'unjudged', {}, false, false],
     ['a step the client answers', { stepNumber: 2 }, 'unjudged', {}, false, false],
+    ['the same, its check failed', { stepNumber: 2 }, 'check-failed', {}, false, true],
     ['no answer yet', step, 'answer-due', {}, true, false],
     ['no answer, failed review', step, 'answer-due', { attempted: true }, false, false],
     ['a saved answer', step, 'unjudged', {}, false, true],

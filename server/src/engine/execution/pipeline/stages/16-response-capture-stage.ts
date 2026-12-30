@@ -12,6 +12,7 @@ import { UnknownObservationValidationError } from '../../capture/unknown-observa
 import {
   collectDetachedNodeFacts,
   collectRunHolds,
+  collectRunPosition,
   describeDetachedResumeRoute,
   describeDetachedReview,
   describeDetachedReviewOutcome,
@@ -74,7 +75,6 @@ import type { HandoffEvidence, HandoffEvidenceMode } from '../../delegation/hand
 import type { ChainStepPrompt } from '../../operators/types.js';
 import type { ChainInterrupt, ChainMutation } from '../decisions/index.js';
 
-import { isRunHeldOpen } from '#shared/types/chain-session.js';
 import { currentOrdinal, totalOf } from '#shared/utils/node-order.js';
 
 /** What the resume was missing, in the words a client sees. */
@@ -624,11 +624,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
         : semanticReviewResume(review, after.chainId, describeDetachedResumeRoute(node));
     const hints = partitionReviewHints(review?.retryHints ?? []);
     const text = describeLandedReport(node, {
-      chainId: after.chainId,
-      runCompleted,
-      held: isRunHeldOpen(after),
-      detachedNodes: collectDetachedNodeFacts(context.parsedCommand?.steps, after),
-      holds: collectRunHolds(after),
+      ...collectRunPosition(context.parsedCommand?.steps, after, runCompleted),
       replaced: replaces,
       ...(review !== null
         ? {
@@ -695,12 +691,8 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     const after =
       this.chainSessionStore.getSession(sessionId, context.getScopeOptions()) ?? session;
     const text = describeDetachedReviewOutcome(node, {
-      chainId: after.chainId,
       ...result,
-      runCompleted,
-      held: isRunHeldOpen(after),
-      detachedNodes: collectDetachedNodeFacts(context.parsedCommand?.steps, after),
-      holds: collectRunHolds(after),
+      ...collectRunPosition(context.parsedCommand?.steps, after, runCompleted),
     });
     // Only a review still awaiting a verdict has a verdict call to offer. After a FAIL the
     // outcome names the replacement report, and at the retry limit the gate_action.

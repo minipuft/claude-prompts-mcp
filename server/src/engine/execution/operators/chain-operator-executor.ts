@@ -20,10 +20,7 @@ import {
   renderFallbackGateGuidance,
   RETRY_TASK_POINTER,
 } from '../pipeline/decisions/gates/describe-review-for-render.js';
-import {
-  failedCheckNotice,
-  resolveStepStanding,
-} from '../pipeline/decisions/gates/step-standing.js';
+import { resolveStepStanding } from '../pipeline/decisions/gates/step-standing.js';
 import { isFrameworkInjected } from '../pipeline/decisions/injection/index.js';
 import { decideVisibility } from '../pipeline/decisions/visibility/index.js';
 
@@ -270,7 +267,6 @@ export class ChainOperatorExecutor {
 
     const contentParts = [
       handoff.notice,
-      targetStep?.delegated === true ? '' : failedCheckNotice(stepNumber, standing),
       ...(reviewBriefLines ?? [frameworkGuidance, ...systemMessageLines, reviewPrompt]),
       gateGuidance,
       supplementalSections.join('\n\n'),
@@ -586,10 +582,7 @@ export class ChainOperatorExecutor {
     const standing = this.resolveStanding(step, chainContext, input);
     const handoff = resolveHandoff(step, standing, undefined);
     const isCurrentDelegated = handoff.workerOwed;
-    lines.unshift(
-      handoff.notice,
-      step.delegated === true ? '' : failedCheckNotice(stepNumber, standing)
-    );
+    lines.unshift(handoff.notice);
     if (asksVerdict && !isCurrentDelegated) {
       lines.push(stepGateInstructions);
     }
