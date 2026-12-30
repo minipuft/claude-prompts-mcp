@@ -349,13 +349,15 @@ export class GateEnhancementService {
     });
 
     let gateIds = [...context.gates.getAll()];
-    gateIds = this.ensureDefaultFrameworkGate(
-      gateIds,
-      gatesConfig,
-      activeFrameworkId,
-      frameworkGateIds,
-      resolution.acceptsUnrankedGate
-    );
+    if (await this.defaultFrameworkGateSuits(gateCategory, activeFrameworkId)) {
+      gateIds = this.ensureDefaultFrameworkGate(
+        gateIds,
+        gatesConfig,
+        activeFrameworkId,
+        frameworkGateIds,
+        resolution.acceptsUnrankedGate
+      );
+    }
 
     if (gatesConfig !== undefined && !gatesConfig.enableFrameworkGates) {
       const beforeCount = gateIds.length;
@@ -1354,6 +1356,24 @@ export class GateEnhancementService {
     }
 
     return result;
+  }
+
+  /**
+   * Whether the default framework gate's own `activation` accepts a single prompt of this category.
+   * The fallback names a gate nobody asked for, so the gate's rule decides: it keeps itself off
+   * simple prompts. A chain's steps get the fallback whatever their category. An unloadable gate
+   * stays in, so the renderer reports it missing.
+   */
+  private async defaultFrameworkGateSuits(
+    category: string,
+    framework: string | undefined
+  ): Promise<boolean> {
+    const gate = await this.gateLoader?.loadGate(DEFAULT_FRAMEWORK_GATE_ID);
+    if (this.gateLoader === undefined || gate === undefined || gate === null) return true;
+    return this.gateLoader.isGateActive(gate, {
+      ...(category.length > 0 ? { promptCategory: category } : {}),
+      ...(framework !== undefined ? { framework } : {}),
+    });
   }
 
   /**

@@ -8,6 +8,7 @@
 import { loadShellPresets } from '../config/index.js';
 import { SHELL_VERIFY_DEFAULTS } from '../constants.js';
 
+import type { StepReplacement } from '#shared/types/chain-session.js';
 import type { PendingShellVerification, ShellVerifyGate } from './types.js';
 
 /** A named gate of the parsed command, as far as its shell check is concerned. */
@@ -36,6 +37,55 @@ export function shellCheckForNode(
   return [...checks]
     .reverse()
     .find((check) => check.nodeIds === undefined || check.nodeIds.includes(nodeId));
+}
+
+/**
+ * The run's checks after one `replace` remainder. The author typed the check and the client replaced
+ * the step, so the check is not the client's to lose: the checks of the removed steps move onto the
+ * new steps, in order and counted from the end, so the last one still holds the end of the run. A
+ * step holds one check. With fewer new steps than checks, the earliest have no step left and are
+ * `dropped`.
+ */
+function moveOntoReplacement(
+  checks: readonly StepShellCheck[],
+  { removed, added }: StepReplacement
+): { readonly checks: readonly StepShellCheck[]; readonly dropped: readonly StepShellCheck[] } {
+  const owed = [...new Set(removed.map((nodeId) => shellCheckForNode(checks, nodeId)))].filter(
+    (check): check is StepShellCheck => check?.nodeIds !== undefined
+  );
+  const firstHeir = added.length - owed.length;
+  const heirOf = (check: StepShellCheck): string | undefined => {
+    const place = owed.indexOf(check);
+    return place === -1 ? undefined : added[firstHeir + place];
+  };
+  return {
+    checks: checks.map((check) => {
+      if (check.nodeIds === undefined) return check;
+      const heir = heirOf(check);
+      const kept = check.nodeIds.filter((nodeId) => !removed.includes(nodeId));
+      return { ...check, nodeIds: heir === undefined ? kept : [...kept, heir] };
+    }),
+    dropped: owed.filter((check) => heirOf(check) === undefined),
+  };
+}
+
+/** The checks as typed, moved through every replacement the run has taken. */
+export function shellChecksInForce(
+  typed: readonly StepShellCheck[],
+  replacements: readonly StepReplacement[] = []
+): readonly StepShellCheck[] {
+  return replacements.reduce((checks, each) => moveOntoReplacement(checks, each).checks, typed);
+}
+
+/** The checks the run's latest replacement left without a step. */
+export function shellChecksJustDropped(
+  typed: readonly StepShellCheck[],
+  replacements: readonly StepReplacement[] = []
+): readonly StepShellCheck[] {
+  const latest = replacements.at(-1);
+  return latest === undefined
+    ? []
+    : moveOntoReplacement(shellChecksInForce(typed, replacements.slice(0, -1)), latest).dropped;
 }
 
 /** `check` with a fresh attempt budget: what the author typed, else its preset, else the default. */

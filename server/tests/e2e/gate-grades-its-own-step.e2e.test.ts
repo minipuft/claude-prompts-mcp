@@ -13,6 +13,8 @@
  *   its verdict.
  * - A step with reminder gates asked for `reminders` in its text and printed a `Next:` line without
  *   the field or the ids it takes.
+ * - A `remainder` that replaced a checked step was still checked there. The first cut of the
+ *   per-step check lost it, so the run completed with its check never run (reader, 2026-12-30).
  * - A spent review listed every gate it held as failed, the ones the verdict passed among them.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from '@jest/globals';
@@ -54,6 +56,12 @@ function openWorkspace(harnessCovers: readonly string[] = []) {
         'arguments: [{name: files, type: string, description: files, required: false}]\n' +
         `gateConfiguration: { framework_gates: false, include: [${include.join(', ')}], exclude: [content-structure] }\n${extra}`
     );
+  for (const category of ['general', 'development']) {
+    put(
+      `resources/prompts/${category}/simple_${category}/prompt.yaml`,
+      `id: simple_${category}\nname: simple\ndescription: fixture\ncategory: ${category}\nuserMessageTemplate: SIMPLE\narguments: []\n`
+    );
+  }
   prompt('plain_a');
   prompt('plain_b');
   prompt('on_files', [], 'artifacts: { fromArgument: files }\n');
@@ -105,7 +113,7 @@ function openWorkspace(harnessCovers: readonly string[] = []) {
     await exited;
     roots.cleanup();
   };
-  return { start, close, stepOne: checks[0]!, stepTwo: checks[1]! };
+  return { read, start, close, stepOne: checks[0]!, stepTwo: checks[1]! };
 }
 
 const filesRun = (first?: string, second?: string) => ({
@@ -162,6 +170,21 @@ describe('a step is graded on its own gates', () => {
     expect(first).toContain('### Code Quality Standards');
   }, 90000);
 
+  // The framework gate's own `prompt_categories` keep it off simple prompts.
+  test.each([
+    { prompt: 'minimal_prompt', shown: false },
+    { prompt: 'simple_general', shown: false },
+    { prompt: 'simple_development', shown: true },
+  ])(
+    '>>$prompt shows the default framework gate: $shown',
+    async ({ prompt, shown }) => {
+      const reply = await workspace.read('prompt_engine', { command: `>>${prompt}` });
+      expect(reply).toContain('## Task Context');
+      expect(reply.includes('### Framework Compliance')).toBe(shown);
+    },
+    90000
+  );
+
   test('a check typed on step one runs on step one only, and step one says so', async () => {
     const { first, answer } = await workspace.start({
       command: `>>plain_a :: verify:"${workspace.stepOne.command}" --> plain_b`,
@@ -204,6 +227,43 @@ describe('a step is graded on its own gates', () => {
     expect(failed).toContain(`**Command:** \`${workspace.stepTwo.command}\``);
     workspace.stepTwo.pass();
     expect(await answer({ user_response: 'TWO' })).toContain('Chain complete');
+  }, 90000);
+
+  const replaceRest = async (answer: Call, ids: readonly string[]) => {
+    await answer({
+      user_response: 'ONE',
+      observations: [{ type: 'unknown_discovered', id: 'u1', statement: 'rest?', blocking: true }],
+    });
+    return answer({
+      user_response: 'investigated',
+      remainder: { mode: 'replace', nodes: ids.map((id) => ({ id, promptId: 'plain_a' })) },
+    });
+  };
+
+  test('the check of a replaced step moves to the last new step and still holds the run', async () => {
+    const { answer } = await workspace.start({
+      command: `>>plain_a --> plain_b :: verify:"${workspace.stepTwo.command}"`,
+    });
+    const third = await replaceRest(answer, ['new-one', 'new-two']);
+    expect(third).toContain('Progress 3/4');
+    expect(third).not.toMatch(/^Check/m);
+
+    const last = await answer({ user_response: 'NEW ONE' });
+    expect(last).toContain('Progress 4/4');
+    expect(last).toContain(`Check: \`${workspace.stepTwo.command}\``);
+    expect(await answer({ user_response: 'NEW TWO' })).toContain('Shell Verification FAILED');
+    workspace.stepTwo.pass();
+    expect(await answer({ user_response: 'NEW TWO' })).toContain('Chain complete');
+  }, 90000);
+
+  test('a replacement with fewer steps than checks keeps the last and names the one it dropped', async () => {
+    const { answer } = await workspace.start({
+      command: `>>plain_a --> plain_b :: verify:"${workspace.stepOne.command}" --> plain_b :: verify:"${workspace.stepTwo.command}"`,
+    });
+    const third = await replaceRest(answer, ['only']);
+    expect(third).toContain(`Check: \`${workspace.stepTwo.command}\``);
+    expect(third).toContain(`Check dropped: \`${workspace.stepOne.command}\``);
+    expect(await answer({ user_response: 'ONLY' })).toContain('Shell Verification FAILED');
   }, 90000);
 
   test('a skipped check stays skipped while a review still holds its step', async () => {

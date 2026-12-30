@@ -33,6 +33,7 @@ import {
   isUnknownInterruptPending,
   UNKNOWN_INTERRUPT_GATE_ID,
 } from '../decisions/index.js';
+import { shellChecksJustDropped, typedShellChecks } from '../../../gates/shell/index.js';
 import { BasePipelineStage } from '../stage.js';
 
 import type { Logger } from '#infra/logging/index.js';
@@ -1128,7 +1129,14 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     if (session === undefined) {
       return { kind: 'refused', message: 'remainder refused: the run is no longer active.' };
     }
-    return await processor.apply(sessionId, session, submission);
+    const application = await processor.apply(sessionId, session, submission);
+    if (application.kind === 'applied' && application.mode === 'replace') {
+      context.state.gates.droppedShellChecks = shellChecksJustDropped(
+        typedShellChecks(context.parsedCommand?.namedInlineGates),
+        session.replacedSteps
+      ).map((check) => String(check.shellVerify.command));
+    }
+    return application;
   }
 
   /**

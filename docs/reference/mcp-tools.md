@@ -2292,6 +2292,9 @@ counted per declaration like the insertion cap: a remainder accepted before the 
 resolved does not count once it is re-opened, even while that remainder is still ahead of the run
 (each remainder node records the step it was accepted on). And a per-run ceiling.
 
+A `replace` that removes a step with a `:: verify:` check moves the check to the new steps; see
+[A Check Belongs to Its Step](../guides/ralph-loops.md#a-check-belongs-to-its-step).
+
 An accepted remainder updates progress to count the full plan immediately. An append without
 an answer keeps the current investigation and previously captured work.
 

@@ -32,6 +32,7 @@ import {
   shellCheckBudget,
   shellCheckForNode,
   shellCheckGoal,
+  shellChecksInForce,
   typedShellChecks,
 } from '../../../gates/shell/index.js';
 import { reviewHolding } from '../../capture/step-capture-service.js';
@@ -39,7 +40,7 @@ import { BasePipelineStage } from '../stage.js';
 
 import type { Logger } from '#infra/logging/index.js';
 import type { PendingShellVerificationSnapshot } from '#shared/types/chain-execution.js';
-import type { ChainSessionService } from '#shared/types/chain-session.js';
+import type { ChainSession, ChainSessionService } from '#shared/types/chain-session.js';
 import type {
   DeferredAdvance,
   GateVerdictProcessor,
@@ -538,10 +539,11 @@ export class ShellVerificationStage extends BasePipelineStage {
     nodeId: string,
     saved: PendingShellVerification | undefined
   ): PendingShellVerification | undefined {
-    const checks = typedShellChecks(context.parsedCommand?.namedInlineGates);
-    if (checks.length === 0) {
+    const typed = typedShellChecks(context.parsedCommand?.namedInlineGates);
+    if (typed.length === 0) {
       return saved === undefined ? undefined : { ...saved, attemptCount: 0, previousResults: [] };
     }
+    const checks = shellChecksInForce(typed, this.currentRun(context)?.replacedSteps);
     const check = shellCheckForNode(checks, nodeId);
     return check === undefined
       ? undefined
@@ -576,11 +578,14 @@ export class ShellVerificationStage extends BasePipelineStage {
 
   /** The step the run stands on: null once it walked past its last, undefined with no run. */
   private standingNodeId(context: PromptRequestContext): string | null | undefined {
+    return this.currentRun(context)?.state.currentNodeId;
+  }
+
+  private currentRun(context: PromptRequestContext): ChainSession | undefined {
     const sessionId = runSessionId(context);
     return sessionId === undefined
       ? undefined
-      : this.chainSessionService.getSession(sessionId, context.getScopeOptions())?.state
-          .currentNodeId;
+      : this.chainSessionService.getSession(sessionId, context.getScopeOptions());
   }
 
   /**

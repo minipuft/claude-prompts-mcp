@@ -542,6 +542,11 @@ export class ResponseAssembler {
     }
 
     if (!isComplete && !reviewExhausted) lines.push(...this.buildStepCheckLine(context));
+    for (const command of context.state.gates.droppedShellChecks ?? []) {
+      lines.push(
+        `Check dropped: \`${command}\` was typed on a step you replaced, and the new steps leave no step for it. It will not run.`
+      );
+    }
 
     return lines.join('\n');
   }

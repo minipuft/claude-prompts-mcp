@@ -385,7 +385,9 @@ git restore . && git clean -fd
 >>step1 :: verify:"npm run lint" --> >>step2 :: verify:"npm test"
 ```
 
-On a prompt that is itself a chain, `>>my-chain :: verify:"npm test"` checks every step of that prompt, each with its own attempts. A step added while the chain runs has no check.
+On a prompt that is itself a chain, `>>my-chain :: verify:"npm test"` checks every step of that prompt, each with its own attempts.
+
+A step you append while the chain runs has no check. When a `remainder` replaces a checked step, the check moves to the new steps: one check goes to the last of them, and several keep their order, counted back from the last. A step holds one check, so if there are fewer new steps than checks, the earliest checks are dropped and the reply names each on a `Check dropped:` line.
 
 `gate_action: "skip"` skips the check for that step only. It does not run again there, even if a gate review still holds the step and you send a corrected answer.
 

@@ -355,6 +355,8 @@ export interface PipelineInternalState {
       timeoutMs?: number;
       preset?: 'fast' | 'full' | 'extended';
     };
+    /** Commands typed on steps this call replaced, for which the replacement left no step. */
+    droppedShellChecks?: string[];
     /**
      * Results from shell verification command executions.
      * Accumulated across multiple attempts for diagnostic display.

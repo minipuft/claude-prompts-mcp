@@ -56,6 +56,8 @@ export {
   armShellCheck,
   shellCheckBudget,
   shellCheckForNode,
+  shellChecksInForce,
+  shellChecksJustDropped,
   shellCheckGoal,
   typedShellChecks,
 } from './step-shell-check.js';
