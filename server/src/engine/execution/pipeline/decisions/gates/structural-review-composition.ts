@@ -183,7 +183,10 @@ export function withoutStructuralFinding(review: GateReview): GateReview {
       ? [...review.gateIds]
       : review.gateIds.filter((gateId) => gateId !== PHASE_GUARD_GATE_ID),
     structuralGateIds: review.structuralGateIds?.filter((gateId) => gateId !== PHASE_GUARD_GATE_ID),
-    combinedPrompt: withoutStructuralFeedback(review.combinedPrompt, passSummary !== undefined),
+    combinedPrompt:
+      review.kind === 'detached'
+        ? ''
+        : withoutStructuralFeedback(review.combinedPrompt, passSummary !== undefined),
     retryHints: [...partitionReviewHints(review.retryHints ?? []).semantic],
     metadata,
   };

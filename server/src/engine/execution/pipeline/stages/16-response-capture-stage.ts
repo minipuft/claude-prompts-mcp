@@ -1,5 +1,10 @@
 // @lifecycle canonical - Captures model responses and lifecycle decisions.
 import { addressedReview } from '../../../gates/services/gate-verdict-processor.js';
+import {
+  gradeCapturedAnswer,
+  gradeStructuralCorrection,
+  exhaustedShellCorrectionRefusal,
+} from '../../capture/step-correction.js';
 import { recordedStep } from '../../capture/step-capture-service.js';
 import { UnknownObservationValidationError } from '../../capture/unknown-observation-processor.js';
 import {
@@ -25,7 +30,7 @@ import {
 } from '../decisions/gates/describe-review-for-render.js';
 import { gradedNodeLeftStanding } from '../decisions/gates/graded-node-left-standing.js';
 import { partitionReviewHints } from '../decisions/gates/review-hints.js';
-import { hasStructuralFinding } from '../decisions/gates/structural-review-composition.js';
+
 import {
   decideInterrupt,
   decideMutation,
@@ -45,7 +50,6 @@ import type {
   UnknownObservation,
 } from '#shared/types/chain-session.js';
 import type { ChainSessionService, ToolResponse } from '#shared/types/index.js';
-import type { AnswerGrade } from '../../../frameworks/phase-guards/index.js';
 import type { GateEnhancementService } from '../../../gates/services/gate-enhancement-service.js';
 import type {
   DeferredAdvance,
@@ -57,7 +61,8 @@ import type {
   RemainderApplication,
   RemainderProcessor,
 } from '../../capture/remainder-processor.js';
-import type { StepCaptureService, StepTarget } from '../../capture/step-capture-service.js';
+import type { StepCaptureService } from '../../capture/step-capture-service.js';
+import type { CorrectionGrading } from '../../capture/step-correction.js';
 import type { UnknownObservationProcessor } from '../../capture/unknown-observation-processor.js';
 import type { PromptRequestContext, SessionContext } from '../../context/index.js';
 import type { DetachedNodeFacts } from '../../delegation/detached.js';
@@ -187,10 +192,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
         context: PromptRequestContext,
         position: { readonly currentStep: number; readonly currentNodeId: string }
       ) => void;
-      readonly gradeAnswer?: (context: PromptRequestContext) => AnswerGrade;
-      readonly gradeCorrection?: (context: PromptRequestContext, target: StepTarget) => AnswerGrade;
-      readonly settleCorrectionGrade?: (context: PromptRequestContext) => Promise<void>;
-    } = {}
+    } & CorrectionGrading = {}
   ) {
     super(logger);
   }
@@ -285,9 +287,13 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       return;
     }
 
-    if (this.refuseExhaustedShellCorrection(context, session, currentNodeIdAtStart)) return;
     const reviewSession = await this.joinSentGates(context, session);
-    const correction = this.gradeStructuralCorrection(context, reviewSession, currentStepAtStart);
+    const correction = gradeStructuralCorrection(
+      context,
+      reviewSession,
+      currentStepAtStart,
+      this.collaborators.gradeCorrection
+    );
 
     // Answer the review this call's verdict addresses — one path, one recorded attempt (P4.116).
     const verdictResult = await this.verdictProcessor.processReviewVerdict(
@@ -296,9 +302,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       sessionContext,
       context.mcpRequest.user_response?.trim(),
       this.resolveVerdictTrailer(context, currentNodeIdAtStart, currentStepAtStart),
-      correction?.holdsNodeId === undefined
-        ? undefined
-        : { nodeId: correction.holdsNodeId, feedback: correction.result.retryFeedback }
+      correction?.failure
     );
     if (verdictResult.earlyExit) {
       await this.raiseInterrupt(context, sessionId, false);
@@ -329,7 +333,12 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     // The answer is graded BEFORE the run moves (R170): one that fails its phase guard holds the
     // run on the step it answered, whatever the verdict said — the verdict is recorded, the
     // advance is not taken, and stage 19 opens the structural review from the same grade.
-    const heldNodeId = await this.gradeCapturedAnswer(context, correction);
+    const heldNodeId = await gradeCapturedAnswer(
+      context,
+      this.chainSessionStore,
+      this.collaborators,
+      correction?.grade
+    );
     await this.raiseInterrupt(context, sessionId, false, heldNodeId !== undefined);
     const advance = captured ?? resolvedAdvance;
     if (advance !== undefined && advance.nodeId !== heldNodeId) {
@@ -349,76 +358,6 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     await this.ensurePostAdvanceReview(context, unmovedNodeId);
 
     this.logExit({ captured: true, ...(heldNodeId !== undefined ? { heldNodeId } : {}) });
-  }
-
-  private refuseExhaustedShellCorrection(
-    context: PromptRequestContext,
-    session: ChainSession,
-    nodeId: string | null
-  ): boolean {
-    const check = session.pendingShellVerification;
-    const answer = context.mcpRequest.user_response?.trim() ?? '';
-    if (
-      nodeId === null ||
-      check?.nodeId !== nodeId ||
-      check.attemptCount < check.maxAttempts ||
-      context.mcpRequest.gate_action !== undefined ||
-      context.getGateVerdict() === undefined ||
-      answer.length === 0
-    ) {
-      return false;
-    }
-    context.setResponse(
-      this.buildErrorResponse(
-        'The shell check is out of attempts. Use gate_action "retry" or "skip" before submitting another answer with a verdict. Nothing was recorded.'
-      )
-    );
-    return true;
-  }
-
-  /** Evaluate a changed answer before a verdict can close its existing structural review. */
-  private gradeStructuralCorrection(
-    context: PromptRequestContext,
-    session: ChainSession,
-    ordinal: number
-  ): Extract<AnswerGrade, { kind: 'evaluated' }> | undefined {
-    const nodeId = session.state.currentNodeId;
-    const response = context.mcpRequest.user_response?.trim() ?? '';
-    const review = nodeId === null ? undefined : session.reviews?.[nodeId];
-    const saved = context.state.session.chainContext?.['step_results'] as
-      Record<number, string> | undefined;
-    if (
-      nodeId === null ||
-      response.length === 0 ||
-      (response === saved?.[ordinal] && context.getGateVerdict() === undefined) ||
-      review?.phase !== 'awaiting-verdict' ||
-      !hasStructuralFinding(review) ||
-      context.mcpRequest.gate_action !== undefined
-    ) {
-      return undefined;
-    }
-    const grade = this.collaborators.gradeCorrection?.(context, { nodeId, ordinal });
-    return grade?.kind === 'evaluated' ? grade : undefined;
-  }
-
-  private async gradeCapturedAnswer(
-    context: PromptRequestContext,
-    correction: Extract<AnswerGrade, { kind: 'evaluated' }> | undefined
-  ): Promise<string | undefined> {
-    const captured = context.state.session.capturedStep;
-    if (captured?.replacedResponse !== true) return this.gradeAnswer(context);
-    if (correction !== undefined) context.state.gates.answerGrade = correction;
-    const heldNodeId =
-      correction === undefined ? this.gradeAnswer(context) : correction.holdsNodeId;
-    const sessionId = context.getSessionId();
-    const carried =
-      sessionId === undefined
-        ? undefined
-        : this.chainSessionStore.getPendingShellVerification(sessionId)?.structuralRetry;
-    if (correction !== undefined || carried?.nodeId === captured.nodeId) {
-      await this.collaborators.settleCorrectionGrade?.(context);
-    }
-    return heldNodeId;
   }
 
   /**
@@ -585,6 +524,11 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     currentNodeIdAtStart: string | null,
     currentStepAtStart: number
   ): Promise<boolean> {
+    const refusal = exhaustedShellCorrectionRefusal(context, session);
+    if (refusal !== undefined) {
+      context.setResponse(this.buildErrorResponse(refusal));
+      return false;
+    }
     const sessionId = sessionContext.sessionId;
     const reply = context.mcpRequest.user_response?.trim() ?? '';
     const current = this.resolveResumeStep(context, currentNodeIdAtStart, currentStepAtStart);
@@ -1013,19 +957,6 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       await service.ensurePostAdvanceReview(context, context.sessionContext);
     }
     this.redecideInjection(context);
-  }
-
-  /**
-   * Grade the answer this call captured, through the phase guard's grader the builder wires
-   * (`PhaseGuardVerificationStage.gradeAnswer`, R170). The grade and every rule in it are the
-   * phase guard's; this stage reads only the node it holds.
-   *
-   * @returns the node the run must stay on, or undefined when nothing holds it (no grader wired,
-   *   nothing graded, the answer passed, `warn` mode, or no captured node).
-   */
-  private gradeAnswer(context: PromptRequestContext): string | undefined {
-    const grade = this.collaborators.gradeAnswer?.(context);
-    return grade?.kind === 'evaluated' ? grade.holdsNodeId : undefined;
   }
 
   /**

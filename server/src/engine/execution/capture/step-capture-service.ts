@@ -174,16 +174,9 @@ export class StepCaptureService {
 
     // A review at its retry limit still takes a step's first answer, which `skip` needs; it
     // never takes a replacement.
-    const check = session.pendingShellVerification;
-    const exhausted =
-      session.reviews?.[target.nodeId]?.phase === 'exhausted' ||
-      (check?.nodeId === target.nodeId && check.attemptCount >= check.maxAttempts);
     const existingState = this.chainSessionStore.getStepState(sessionId, target.nodeId);
     const hasSavedAnswer = existingState?.state === 'completed' && !existingState.isPlaceholder;
-    if (
-      hasSavedAnswer &&
-      (exhausted || !this.canReplaceCompletedResponse(context, session, target, input))
-    ) {
+    if (hasSavedAnswer && !this.canReplaceCompletedResponse(context, session, target, input)) {
       return undefined;
     }
 
@@ -241,8 +234,11 @@ export class StepCaptureService {
     if (input.userResponse === undefined || input.userResponse.length === 0) return false;
     // Text sent with a gate_action is a note on the action, never a replacement answer.
     if (context.mcpRequest.gate_action !== undefined) return false;
+    const check = session.pendingShellVerification;
+    if (check?.nodeId === target.nodeId && check.attemptCount >= check.maxAttempts) return false;
     if (input.passClearedThisCall) return true;
     const review = this.chainSessionStore.getReview(session.sessionId, target.nodeId);
+    if (review?.phase === 'exhausted') return false;
     const issued = review?.semanticContext;
     const saved = context.state.session.chainContext?.['step_results'] as
       Record<number, string> | undefined;

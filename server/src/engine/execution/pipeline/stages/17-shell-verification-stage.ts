@@ -30,7 +30,7 @@ import {
   formatLastShellRun,
 } from '../../../gates/shell/index.js';
 import { reviewHolding } from '../../capture/step-capture-service.js';
-import { correctionReceipt } from '../../formatting/response-assembler.js';
+import { correctionReceipt } from '../../formatting/chain-action-receipts.js';
 import { BasePipelineStage } from '../stage.js';
 
 import type { Logger } from '#infra/logging/index.js';

@@ -1,5 +1,10 @@
 // @lifecycle canonical - Assembles response content for pipeline formatting stage.
 import {
+  correctionReceipt,
+  reviewSkipReceipt,
+  savedReviewOffersVerdict,
+} from './chain-action-receipts.js';
+import {
   EXHAUSTED_REVIEW_CHOICE,
   renderConversationControl,
   renderPausedCustody,
@@ -1665,47 +1670,4 @@ export class ResponseAssembler {
 /** Review-scoped next actions and the independent run-level stop action. */
 function exhaustedReviewMoves(chainId: string): string {
   return `Next: chain_id="${chainId}", gate_action="retry" | gate_action="skip"\nStop the whole run at any time: chain_id="${chainId}", gate_action="abort". No node, trailer or report is required.`;
-}
-
-/** The receipt follows the captured replacement, including replies that end at shell verification. */
-export function correctionReceipt(context: PromptRequestContext, isComplete: boolean): string[] {
-  const captured = context.state.session.capturedStep;
-  if (captured?.replacedResponse !== true) return [];
-
-  const lines = [`Saved the corrected answer for step ${captured.ordinal}.`];
-  const grade = context.state.gates.answerGrade;
-  if (
-    context.state.gates.structuralCorrectionSettled === true &&
-    grade?.kind === 'evaluated' &&
-    grade.result.allPassed
-  ) {
-    lines.push('Required sections verified.');
-  }
-  const nextStep = context.sessionContext?.currentStep;
-  if (!isComplete && nextStep !== undefined && nextStep > captured.ordinal) {
-    lines.push(`Answer step ${nextStep} in a separate call.`);
-  }
-  return lines;
-}
-
-function reviewSkipReceipt(context: PromptRequestContext): string[] {
-  const shell = context.state.gates.shellVerificationSkip;
-  if (shell?.step !== undefined) {
-    const skipped = `Skipped the shell check for step ${shell.step}.`;
-    return shell.heldForReview
-      ? [skipped, `Step ${shell.step} is still waiting for its review.`]
-      : [skipped];
-  }
-  return context.state.gates.reviewActionDetection === undefined
-    ? []
-    : ['Skipped the gate review.'];
-}
-
-function savedReviewOffersVerdict(context: PromptRequestContext): boolean {
-  if (context.state.gates.shellVerificationSkip?.heldForReview === true) return true;
-  const captured = context.state.session.capturedStep;
-  return (
-    captured?.replacedResponse === true &&
-    captured.nodeId === context.sessionContext?.pendingReview?.nodeId
-  );
 }

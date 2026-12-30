@@ -172,12 +172,11 @@ export class SessionManagementStage extends BasePipelineStage {
       context.sessionContext = sessionContext;
       context.state.session.lifecycleDecision = decision;
 
-      // A shell failure can hold the step after its structural review was accepted.
-      // Keep that verdict settled while the command still holds the same step.
-      const cleared = existingSession?.pendingShellVerification?.structuralRetry;
-      if (cleared?.nodeId !== sessionContext.currentNodeId) {
-        await this.createPendingGateReviewIfNeeded(context, sessionContext);
-      }
+      await this.createPendingGateReviewIfNeeded(
+        context,
+        sessionContext,
+        existingSession?.pendingShellVerification?.structuralRetry?.nodeId
+      );
 
       this.logExit({
         sessionId: sessionContext.sessionId,
@@ -234,10 +233,15 @@ export class SessionManagementStage extends BasePipelineStage {
    */
   private async createPendingGateReviewIfNeeded(
     context: PromptRequestContext,
-    sessionContext: SessionContext
+    sessionContext: SessionContext,
+    shellHeldAfterStructuralPass?: string
   ): Promise<void> {
-    // Skip if no blocking gates or review already exists
-    if (!context.state.gates.hasBlockingGates || sessionContext.pendingReview) {
+    // Keep the structural verdict settled while the command still holds the same step.
+    if (
+      context.state.gates.hasBlockingGates !== true ||
+      sessionContext.pendingReview !== undefined ||
+      shellHeldAfterStructuralPass === sessionContext.currentNodeId
+    ) {
       return;
     }
     // A run that walked past its last node (held open on a detached node) stands on no step, so
