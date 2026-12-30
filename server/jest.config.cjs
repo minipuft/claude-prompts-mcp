@@ -2,17 +2,20 @@
 module.exports = {
   preset: 'ts-jest/presets/default-esm',
   extensionsToTreatAsEsm: ['.ts'],
-  testEnvironment: 'node',
+  // Node, with each test file pointed at a stand-in profile: a suite can neither reach the folders
+  // the developer's shell names nor resolve one of them unnoticed. See tests/helpers/profile-guard.cjs.
+  testEnvironment: '<rootDir>/tests/helpers/profile-guard.environment.cjs',
   roots: ['<rootDir>/tests'],
   testMatch: [
     '<rootDir>/tests/**/*.test.ts'
   ],
   setupFilesAfterEnv: ['<rootDir>/tests/setup.ts'], // Re-enabled with working ES module support
-  // Fails the run if any suite leaves anything in the working tree. Diff-based, so it only reports
-  // what THIS run added — see tests/helpers/tree-state-guard.cjs for why it is a gate and not a
-  // cleanup hook, and for why it watches the whole tree rather than `server/resources` alone.
-  globalSetup: '<rootDir>/tests/helpers/tree-state-guard.setup.cjs',
-  globalTeardown: '<rootDir>/tests/helpers/tree-state-guard.teardown.cjs',
+  // Two guards that fail the run: a suite that leaves anything in the working tree (diff-based, so
+  // it only reports what THIS run added, over the whole tree rather than `server/resources` alone;
+  // see tests/helpers/tree-state-guard.cjs), and a suite that touched its stand-in profile
+  // (tests/helpers/profile-guard.cjs).
+  globalSetup: '<rootDir>/tests/helpers/run-guards.setup.cjs',
+  globalTeardown: '<rootDir>/tests/helpers/run-guards.teardown.cjs',
   // Only `--shard` runs (CI's e2e legs) reach it; see the file for why the split is by size.
   testSequencer: '<rootDir>/tests/helpers/size-balanced-sequencer.cjs',
   transform: {
