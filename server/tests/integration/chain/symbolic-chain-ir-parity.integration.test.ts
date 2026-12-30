@@ -62,6 +62,7 @@ import { SessionManagementStage } from '../../../src/engine/execution/pipeline/s
 import { StepResponseCaptureStage } from '../../../src/engine/execution/pipeline/stages/16-response-capture-stage.js';
 import { StepExecutionStage } from '../../../src/engine/execution/pipeline/stages/18-execution-stage.js';
 import { GateReviewStage } from '../../../src/engine/execution/pipeline/stages/20-gate-review-stage.js';
+import { recordRunEnds } from '../../../src/engine/execution/capture/run-end-records.js';
 import { ResponseFormattingStage } from '../../../src/engine/execution/pipeline/stages/21-formatting-stage.js';
 import { StepCaptureService } from '../../../src/engine/execution/capture/step-capture-service.js';
 import { UnknownObservationProcessor } from '../../../src/engine/execution/capture/unknown-observation-processor.js';
@@ -227,7 +228,6 @@ const buildPipeline = (options: {
       new ResponseFormatter(logger),
       new ResponseAssembler(),
       logger,
-      recordStore,
       sessionStore
     ),
   };
@@ -311,9 +311,11 @@ describe('row A.2 — a `-->` command compiles through the Workflow IR without c
 
     store = newStore();
     await awaitInit(store);
+    const recordStore = new ExecutionRecordStore(engine, logger);
+    recordRunEnds(store, () => recordStore);
     pipeline = buildPipeline({
       sessionStore: store,
-      recordStore: new ExecutionRecordStore(engine, logger),
+      recordStore,
       logger,
     });
   });

@@ -151,6 +151,8 @@ function compileNode(
     promptId: converted.id,
     convertedPrompt: converted,
     args: { ...(node.args ?? {}) },
+    // The name a later step's `steps.<name>.result` reads this one by.
+    ...(node.stepName !== undefined ? { variableName: node.stepName } : {}),
     ...(node.inputMapping !== undefined ? { inputMapping: { ...node.inputMapping } } : {}),
     ...(node.outputMapping !== undefined ? { outputMapping: { ...node.outputMapping } } : {}),
     ...(node.retries !== undefined ? { retries: node.retries } : {}),

@@ -270,7 +270,6 @@ processingSteps:
     section_header: "## Context"
     guards:
       required: true
-      min_length: 100
       forbidden_terms: ["TODO", "TBD", "placeholder"]
 ```
 

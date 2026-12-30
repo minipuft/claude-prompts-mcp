@@ -186,6 +186,34 @@ export function validateJsonArguments(
 }
 
 /**
+ * `value` as a template sees it: an object, or a list holding one, prints as JSON instead of
+ * `[object Object]`. A copy whose `toString` is hidden from loops, filters and lengths.
+ */
+function readableWhenPrinted(value: unknown): unknown {
+  const isList = Array.isArray(value);
+  if (!isList && !isPlainObject(value)) return value;
+  const copy: object = isList
+    ? value.map(readableWhenPrinted)
+    : Object.fromEntries(
+        Object.entries(value as Record<string, unknown>).map(([key, entry]) => [
+          key,
+          readableWhenPrinted(entry),
+        ])
+      );
+  // A list of plain values keeps printing as `a,b`.
+  if (isList && !value.some((entry) => entry !== null && typeof entry === 'object')) return copy;
+  return Object.defineProperty(copy, 'toString', {
+    value: () => JSON.stringify(value, null, 2),
+  });
+}
+
+function isPlainObject(value: unknown): value is object {
+  if (value === null || typeof value !== 'object') return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+/**
  * Processes a template string by replacing placeholders with values using Nunjucks
  * @param template The template string with placeholders and potential Nunjucks logic
  * @param args The arguments to replace placeholders with
@@ -206,8 +234,7 @@ export function processTemplate(
     ) {
       escapedArgs[key] = escapeJsonForNunjucks(value);
     } else {
-      // Pass non-string values (arrays, objects) directly to Nunjucks
-      escapedArgs[key] = value;
+      escapedArgs[key] = readableWhenPrinted(value);
     }
   }
 

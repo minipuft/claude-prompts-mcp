@@ -153,7 +153,8 @@ const operations: ActionDescriptor[] = [
     category: 'session',
     status: 'working',
     requiredArgs: ['session_id'],
-    description: 'Clear a specific session or chain history.',
+    description:
+      "Remove a run's state by session or chain id; its records stay in execution_history.",
   },
   {
     id: 'session:inspect',

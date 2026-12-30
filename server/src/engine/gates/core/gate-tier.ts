@@ -40,6 +40,25 @@ export function deriveGateTier(definition: GateTierSource): GateTier {
 }
 
 /**
+ * Whether the installation already covers this gate (ruling B2): a reminder whose `subject` is
+ * listed under `gates.harnessCovers`. Such a gate is not applied at all, so it is neither shown nor
+ * graded. A check or an evaluation is never covered, whatever its subject, nor is a reminder with
+ * no subject.
+ */
+export function isCoveredReminder(
+  definition: GateTierSource & { readonly subject?: string | undefined },
+  harnessCovers: readonly string[]
+): boolean {
+  const { subject } = definition;
+  return (
+    subject !== undefined &&
+    subject.length > 0 &&
+    harnessCovers.includes(subject) &&
+    deriveGateTier(definition) === 'reminder'
+  );
+}
+
+/**
  * The tier a person reads for one gate, naming both requirements of a mixed gate: the display
  * tier alone would call a check-plus-evaluation gate a check and hide the rubric it also issues.
  */

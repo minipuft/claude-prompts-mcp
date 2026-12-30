@@ -605,8 +605,11 @@ structural findings are **merged into** that review (R103): its `gateIds` gain
 `__phase_guard__`, the missing-section hints lead its `retryHints`, and everything the gate
 brought (its criteria, its `retry_config` budget, the attempts already spent and its history)
 survives. It stays ONE review with ONE attempt counter, rendered as "Structural + Gate Review
-Required", and one `gate_verdict` answers both. When the graded node has no gate review open, the
-assertions open a `structural` review of their own, on the phase guard's budget.
+Required". While the sections still fail, a verdict counts as a FAIL
+(`adjudicateReviewEvent`) and the reply asks for the corrected answer; a PASS that a failing gate
+check contradicts, or that lacks the written judgment a gate needs, is refused and spends nothing.
+Once the sections pass, one `gate_verdict` answers the review. When the graded node has no gate review open, the assertions
+open a `structural` review of their own, on the phase guard's budget.
 `composeStructuralReview` (`execution/pipeline/decisions/gates/structural-review-composition.ts`)
 decides which: an unknown-interrupt hold, or a review of a different node, is never merged into.
 
@@ -681,11 +684,11 @@ Which state survives across MCP requests decides whether a cross-request feature
 
 #### State Lifetimes
 
-| Lifetime        | Ends when                                                         | Lives in                                                                                                                                  | Read and written through                                  |
-| --------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| Per request     | the response is sent                                              | `PromptRequestContext`                                                                                                                    | `context.state.*`, `context.gates`, `context.diagnostics` |
-| Per chain run   | the run finishes, or the server process that owns it exits        | `chain_runs` + `chain_run_nodes`; `chain_sessions` is a read-only copy rebuilt in the same transaction for the Python hooks               | `ChainSessionStore`                                       |
-| Across restarts | never, for durable tables; a `SCHEMA_VERSION` bump drops the rest | `kv_state` (one row per kind of state and workspace — keys `framework`, `gates`, `arg_history`, `resource_hashes`) and the durable tables | the state stores                                          |
+| Lifetime        | Ends when                                                         | Lives in                                                                                                                    | Read and written through                                  |
+| --------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Per request     | the response is sent                                              | `PromptRequestContext`                                                                                                      | `context.state.*`, `context.gates`, `context.diagnostics` |
+| Per chain run   | the run finishes, or the server process that owns it exits        | `chain_runs` + `chain_run_nodes`; `chain_sessions` is a read-only copy rebuilt in the same transaction for the Python hooks | `ChainSessionStore`                                       |
+| Across restarts | never, for durable tables; a `SCHEMA_VERSION` bump drops the rest | `kv_state` (one row per kind of state and workspace — keys `framework`, `gates`, `resource_hashes`) and the durable tables  | the state stores                                          |
 
 See [`sqlite-persistence.md`](sqlite-persistence.md) §The Map for every table's owner, posture and scope.
 
@@ -832,52 +835,11 @@ reloads in full. A shorter poll would only narrow the window.
 
 ### Context Management
 
-Two context systems serve different purposes:
-
-#### TextReferenceManager
-
-- **Purpose**: Chain step outputs, template references, placeholder resolution
-- **Scope**: Execution sessions
-- **Storage**: In-memory + optional file persistence
-- **Use cases**: Multi-step chains, template interpolation, gate review context
-
-#### ArgumentHistoryTracker
-
-- **Purpose**: Execution arguments and step results for reproducibility
-- **Scope**: Execution sessions
-- **Storage**: SQLite (`kv_state` table, key `arg_history`)
-- **Use cases**: Gate reviews, debugging, step replay
-
-```mermaid
-graph TB
-    subgraph "MCP Client"
-        A[User Request]
-    end
-
-    subgraph "Prompt Engine"
-        B[Request Processing]
-        C[Parallel Context Tracking]
-    end
-
-    subgraph "Context Managers"
-        D[TextReferenceManager]
-        E[ArgumentHistoryTracker]
-    end
-
-    subgraph "Execution"
-        F[Prompt/Template/Chain]
-        G[Gate Review]
-    end
-
-    A --> B --> C
-    C --> D
-    C --> E
-    D --> F
-    E --> F
-    F --> G
-    E --> G
-```
-
+**What a later step is given** comes from the run itself. `ChainSession` keeps the arguments the run
+was started with (`originalArgs`) and each step's answer (`stepAnswers`), both saved on the run's
+`chain_runs` row, so a server that claims the run can quote them. `TextReferenceStore` is the
+in-memory view a render reads (`step_results`, `stepN_result`, `outputs.<name>`), filled from those
+answers, and `resolveStepInputs` decides what one step receives.
 ---
 
 ### Framework Guidance Injection

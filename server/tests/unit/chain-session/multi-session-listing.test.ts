@@ -142,6 +142,7 @@ describe('ChainSessionStore — multi-session listing and chain lookup', () => {
           currentStep: 1,
           totalSteps: 1,
           pendingReview: false,
+          standing: 'active',
           lastActivity: NOW - 1000,
           startTime: sessionOf('s-bp').startTime,
           promptName: 'Converted Name',

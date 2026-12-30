@@ -97,6 +97,7 @@ describe('ChainSessionRouter tenant scoping', () => {
         currentStep: 1,
         totalSteps: 3,
         pendingReview: false,
+        standing: 'active',
         lastActivity: Date.now(),
         startTime: Date.now(),
       },
@@ -111,7 +112,8 @@ describe('ChainSessionRouter tenant scoping', () => {
       continuityScopeId: 'tenant-acme',
     });
     expect(response?.isError).toBe(false);
-    expect(getText(response)).toContain('Active Chain Sessions');
+    expect(getText(response)).toContain('Chain Sessions');
+    expect(getText(response)).toContain('resume with `chain_id=chain-research#1`');
   });
 
   test('scopes validate chain session lookup and chain context to tenant id', async () => {

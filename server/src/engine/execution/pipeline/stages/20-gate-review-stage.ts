@@ -69,6 +69,18 @@ export interface GateReviewCollaborators {
 }
 
 /**
+ * Whether this call has the review's checks run on the answer it already holds: a bare resume, or a
+ * `skip` past a typed check that leaves the step to this review. Without that a verdict sent next
+ * is refused for results nobody recorded. Text beside a `gate_action` is a note, never an answer.
+ */
+function gradesSavedAnswer(context: PromptRequestContext, response: string | undefined): boolean {
+  const { command, gate_action: action } = context.mcpRequest;
+  if (context.getRequestedChainId() === undefined || command !== undefined) return false;
+  if (context.getGateVerdict() !== undefined) return false;
+  return action === undefined ? response === undefined : action === 'skip';
+}
+
+/**
  * Pipeline Stage 20: Gate Review Rendering
  *
  * Renders synthetic gate review steps when a session has a pending review.
@@ -269,12 +281,7 @@ export class GateReviewStage extends BasePipelineStage {
       captured === undefined || context.state.gates.verdictDetection?.nodeId === captured.nodeId
         ? undefined
         : { nodeId: captured.nodeId, content: response },
-      !inlineHeld &&
-        context.getRequestedChainId() !== undefined &&
-        context.mcpRequest.command === undefined &&
-        response === undefined &&
-        context.getGateVerdict() === undefined &&
-        context.mcpRequest.gate_action === undefined
+      !inlineHeld && gradesSavedAnswer(context, response)
     );
     if (answer === undefined) {
       return { shellResults: [], scriptResults: [], section: '', checkResults: [] };
@@ -414,6 +421,7 @@ export class GateReviewStage extends BasePipelineStage {
         review: reviewForRender,
         additionalGateIds: reviewForRender.gateIds,
         scope: context.getScopeOptions(),
+        pendingCheck: run?.pendingShellVerification,
         ...(context.executionPlan?.modifiers !== undefined
           ? { runModifiers: context.executionPlan.modifiers }
           : {}),
@@ -436,6 +444,7 @@ export class GateReviewStage extends BasePipelineStage {
           totalSteps: renderResult.totalSteps,
           promptId: renderResult.promptId,
           promptName: renderResult.promptName,
+          savedResult: renderResult.savedResult,
           gateReview: {
             gateIds: pendingReview.gateIds,
             attemptCount: pendingReview.attemptCount,

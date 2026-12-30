@@ -103,7 +103,7 @@ The MCP server recognizes active sessions. If you reply to a chain step, it auto
 
 Resuming a run that already completed returns an "already complete" notice instead of re-opening
 it. An answer sent to a run that was cancelled is told so, with the number of steps the run had
-moved past, and nothing in the call is saved. A run that failed on its start call answers with a
+moved past and any handed-off step whose worker never reported (not counted), and nothing in the call is saved. A run that failed on its start call answers with a
 refusal that carries the failure. Resuming a run parked on its final step without an explicit `chain_id` does not restart it
 from step 1 — only an explicit `force_restart` does.
 
@@ -224,11 +224,9 @@ Gates may target a step by `target_step_id` in addition to `target_step_number` 
 [MCP Tools Reference](../reference/mcp-tools.md#chain-step-targeting).
 
 > [!NOTE]
-> **`step{N}_result` template variables are 1-indexed by ordinal, not by step number.** A step's
-> result renders as `step{ordinal+1}_result` — the first step's output is `step2_result`, not
-> `step1_result`. `{{step1_result}}` never resolves for a real chain. The numbering comes from
-> `buildChainVariables`, and it is easy to assume otherwise. Prefer `{{step_results}}` (the full map)
-> or `steps.{StepName}.result` in `inputMapping` — both are unaffected.
+> `{{step1_result}}` is the first step's answer, `{{step2_result}}` the second's. A step with no
+> answer yet reads as a `[CONTEXT PENDING]` line. `inputMapping` sources are listed in the
+> [chain schema](../reference/chain-schema.md#input-mapping).
 
 ---
 
@@ -320,14 +318,17 @@ can complete without a verdict. Concretely:
 - When the shell check passes and the answer fails an enforced structural check, the reply shows
   the shell result and asks for a correction on that step. This applies to the first answer and
   to answers sent after a failed shell check. A changed answer sent with PASS to a structural
-  review is checked for the required sections again. Accepting the structural review or skipping
-  it after exhaustion shows the next prompt, which needs its own answer. On the last step, the run
+  review is checked for the required sections again. A PASS never accepts missing sections: the
+  step stays. A correction that passes the check, or `skip` at the retry limit, shows the
+  next prompt, which needs its own answer. On the last step, the run
   can finish and release its armed verification loop.
 - The first step is ledgered in `execution_records` on the chain-start call, so
   `system_control(action: "execution_history")` reports the step as planned and executed from the
   first response onward rather than undercounting by one.
 
-Completed single prompts and chains offer Re-run to start fresh. They do not request Continue,
+Completed single prompts and chains offer Re-run to start fresh. The line carries the arguments
+and the inline gates and checks written in the command, and runs as printed; gates passed in the
+`gates` list are not on it. They do not request Continue,
 another step output, or a gate verdict. A genuine pending review still shows its accepted next
 action, including on a final step that has not completed.
 
@@ -441,7 +442,9 @@ CALLER named in the `gates` parameter: that outranks a prompt author's preferenc
 does outside a chain.
 
 **Gates under mutation**: a gate whose `target_step_id` resolves to a node that later gets
-skipped never fires. A step-targeted gate also enters gate REVIEW only on the step it targets —
+skipped never fires. When a `replace` remainder removes that node, the reply names the gate on a
+`Gate dropped:` line; a gate set on the step itself moves to the new steps instead (see
+[Gates on a Replaced Step](../guides/gates.md#gates-on-a-replaced-step)). A step-targeted gate also enters gate REVIEW only on the step it targets —
 an untargeted gate reviews every step. A mutation-inserted node standing as the current step
 matches no parse-time step, so its review uses the run-wide gates. So an inserted investigation node inherits the run-wide gates, plus
 the gates written on, or supplied by the prompt of, the step its unknown names in `target_step_id`;
@@ -452,7 +455,7 @@ observations, and grading their shape would work against the point of inserting 
 that answers it also replaces the remainder, its unanswered review is re-derived against the run
 that remainder leaves (see [Replacing the remainder](#blocking-unknown-interrupt)), so the node
 inherits what the next call would compute: when the remainder dropped the step its unknown
-targeted, that is the run-wide gates alone, since the remaining steps' own gates stay on them.
+targeted, that is the run-wide gates alone, since that step's gates went to the new steps.
 
 **Audit trail**: a run's terminal `execution_records` row also carries `nodes_inserted` and
 `nodes_skipped` — how many mutations of each kind happened over the life of the run. See
@@ -623,6 +626,8 @@ INSTRUCTIONS that point the parent at the delimited block as the sub-agent's pro
   when an answer shows such a block as an example. The one to return is the one under
   `### Result Contract`, which closes the brief.
 
+- **Required Sections** — the section headers the result is graded on, when the step's framework
+  declares any.
 - **`### Quality Gates`** — the step's own gate text. The heading is load-bearing: Python hooks
   key on it. Omitted when the step declares no gates.
 - **Visibility** — the template content and Chain History both follow the
@@ -654,9 +659,18 @@ INSTRUCTIONS that point the parent at the delimited block as the sub-agent's pro
 The initial gated brief uses the current request's resolved client identity, just as a normal
 delegated brief does. A resolved Codex profile receives native `spawn_agent` guidance on both paths; its
 [model tier hints remain advisory](../reference/chain-schema.md#codex-model-selection).
-Review retries deliberately abbreviate the task to Review Context and feedback. They do not
-emit another EXECUTION BRIEF, repeat the authored worker system instructions, or request a new
-worker dispatch.
+The handoff instructions say how to send the result back. For most gates it travels with your
+`gate_verdict` on one call. A gate judged by quoted evidence refuses the two together, so there the
+instructions ask for the result alone, and the reply to it carries the report to fill in.
+
+Once the worker's result is saved, no reply carries a second EXECUTION BRIEF or handoff instructions.
+A reply that shows the step again opens by saying the result is saved and naming a call the server
+accepts next: the verdict; the whole corrected result, after a failed typed check, missing sections
+or a failed review; or `gate_action: "retry"` or `"skip"`, once that check has no attempts left. It
+says whether the corrected result goes alone or with its verdict. `Next:` asks for the same call; a
+last step waiting only for its verdict has no `Next:` line, and a review at its retry limit lists its
+own moves instead. Review retries also leave out
+the step's authored system message, and abbreviate the task to Review Context and feedback.
 
 #### Worker response format
 
@@ -689,9 +703,8 @@ node: step-review
 in the brief the delegated step renders for itself.
 
 The worker carries no `mcp__` tools by design, and the chain resume token is meant to stay with
-the parent. The brief's own sections do not add it, but a step's template can: by naming
-`{{chain_id}}`, or by quoting a detached step that has not reported, whose stand-in text names the
-chain. Chain state flows brief → worker (per visibility), and the worker's result and proposed review
+the parent. The brief's own sections do not add it, but a step's template can, by naming
+`{{chain_id}}`. Chain state flows brief → worker (per visibility), and the worker's result and proposed review
 flow worker → parent → `user_response`, which the parent submits. Delegation is advisory — the
 server renders the brief and handoff instructions but cannot verify that a client actually
 spawned a sub-agent to run it.
@@ -764,7 +777,7 @@ with its node token in the `HANDOFF RESULT` block. The handoff instructions diff
 
 1. Spawn the worker **in the background** — Claude Code's handoff renders
    `run_in_background: true` for a detached step (and `false` for a blocking one).
-2. Resume **at once** with `chain_id` and no `user_response`. The run moves past the detached step
+2. Resume **at once** with `chain_id` and no `user_response`, as the reply's `Next:` line shows. The run moves past the detached step
    and renders the next one. If the response that carried the brief also asks for a
    `gate_verdict` (a gate review holding the run), send the verdict on that same call: the review
    decides the advance, exactly as it does for any step, and the detached step is still owed its

@@ -100,7 +100,7 @@ describe('Streamable HTTP: the brief for a handed-off step', () => {
     await author('hn_say', 'Say it.');
     const names = {
       hn_by_index: '{{step_results[2]}}',
-      hn_by_number: '{{step3_result}}',
+      hn_by_number: '{{step2_result}}',
       hn_last: '{{previous_step_result}}',
     };
     for (const [id, template] of Object.entries(names)) await author(id, `Use: ${template}`);

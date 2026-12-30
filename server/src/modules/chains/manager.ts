@@ -13,7 +13,7 @@
 import { randomBytes } from 'node:crypto';
 
 import { DirectChainRunRegistry, type ChainRunRegistry } from './run-registry.js';
-import { ArgumentHistoryTracker, TextReferenceStore } from '../text-refs/index.js';
+import { TextReferenceStore } from '../text-refs/index.js';
 
 import type {
   StepLifecycle,
@@ -72,6 +72,7 @@ import {
   isTerminalRunStatus,
   RunOperationRefusedError,
   stampLegacyReview,
+  runStandingOf,
 } from '#shared/types/chain-session.js';
 import { formatChainId, parseRunNumber, stripRunNumber } from '#shared/utils/chain-id-codec.js';
 // Node identity is what the store addresses by; every integer position it emits is derived
@@ -152,9 +153,9 @@ function countRemainderUnknownIds(nodes: readonly ChainNode[]): number {
 /**
  * Turn a caller's remainder specs into run nodes with unique ids and remainder provenance.
  *
- * Ids are reserved against EVERY id the run currently carries — including the tail a
- * `'replace'` is about to remove. Freeing those ids for immediate reuse would let a replacement
- * mint a node with the id of the node it just deleted, and gate targets, execution records and
+ * Ids are reserved against EVERY id the run has ever carried (`reservedNodeIds`) — including the
+ * tail a `'replace'` is about to remove, and the ones an earlier `replace` removed. Freeing those
+ * ids would let a replacement mint a node with the id of a node it deleted, and gate targets, execution records and
  * `executionOrder` entries address nodes by id: the new step would silently inherit the old
  * one's addressing. Reservation is also cumulative across the batch, so two specs asking for the
  * same id get two distinct nodes rather than one collision.
@@ -167,11 +168,11 @@ function countRemainderUnknownIds(nodes: readonly ChainNode[]): number {
  */
 function mintRemainderNodes(
   specs: readonly RemainderNodeSpec[],
-  existing: readonly ChainNode[],
+  reservedIds: readonly string[],
   unknownId: string,
   acceptedAtStep: number
 ): ChainNode[] {
-  const taken = existing.map((node) => node.id);
+  const taken = [...reservedIds];
   return specs.map((spec) => {
     const id = mintInsertionId(spec.id ?? spec.stepName, taken);
     taken.push(id);
@@ -192,6 +193,17 @@ function mintRemainderNodes(
         : {}),
     };
   });
+}
+
+/**
+ * Every node id the run carries or has dropped. A dropped id still names the step the run started
+ * with: its prompt, arguments and gates are looked up by it, so a new step given it would show them.
+ */
+function reservedNodeIds(session: ChainSession): string[] {
+  return [
+    ...session.state.nodes.map((node) => node.id),
+    ...(session.replacedSteps ?? []).flatMap(({ removed }) => removed),
+  ];
 }
 
 /** Callback invoked when a session is cleared (cleanup or explicit). */
@@ -233,15 +245,11 @@ const MAX_RUN_HISTORY = 10;
 /** What a removal released, queued until its persist returns (R93): see `releaseRemovedRuns`. */
 interface RunRelease {
   sessionIds: string[];
-  /** `keep` for an eviction (R116 amended): the claim moved the run, not what this workspace's
-   * runs of the chain received (as of 2026-09-28 · flips when argument history is keyed by run). */
-  argumentHistory: 'clear' | 'keep';
+  /** Of those, the runs the removal ENDED: unfinished, and gone rather than another server's. */
+  ended: Map<string, RunTerminalFact>;
 }
 
-const emptyRunRelease = (argumentHistory: 'clear' | 'keep' = 'clear'): RunRelease => ({
-  sessionIds: [],
-  argumentHistory,
-});
+const emptyRunRelease = (): RunRelease => ({ sessionIds: [], ended: new Map() });
 
 /**
  * Chain Session Store
@@ -252,7 +260,6 @@ const emptyRunRelease = (argumentHistory: 'clear' | 'keep' = 'clear'): RunReleas
 export class ChainSessionStore implements ChainSessionService {
   private logger: Logger;
   private textReferenceStore: TextReferenceStore;
-  private argumentHistoryTracker?: ArgumentHistoryTracker;
   private activeSessions: Map<string, ChainSession> = new Map();
   private chainSessionMapping: Map<string, Set<string>> = new Map(); // chainId -> sessionIds
   private baseChainMapping: Map<string, string[]> = new Map(); // baseChainId -> ordered runIds
@@ -310,21 +317,15 @@ export class ChainSessionStore implements ChainSessionService {
     logger: Logger,
     textReferenceStore: TextReferenceStore,
     options: ChainSessionStoreOptions,
-    dbEngineOrTracker?: DatabasePort | ArgumentHistoryTracker,
+    dbEngine?: DatabasePort,
     sessionStore?: ChainRunRegistry
   ) {
     this.logger = logger;
     this.textReferenceStore = textReferenceStore;
 
-    // Detect 4th arg type: DatabasePort (DI for tests) or ArgumentHistoryTracker
-    if (dbEngineOrTracker instanceof ArgumentHistoryTracker) {
-      this.argumentHistoryTracker = dbEngineOrTracker;
-    } else if (dbEngineOrTracker !== undefined) {
-      this.injectedDbEngine = dbEngineOrTracker;
-    }
-    // Read by `initialize()` below. Production passes the tracker positionally, so the port has
-    // to travel in the options object rather than in the shared fourth slot.
-    this.injectedDbEngine ??= options.databasePort;
+    // Read by `initialize()` below. A test passes the port positionally; production passes it in
+    // the options object.
+    this.injectedDbEngine = dbEngine ?? options.databasePort;
 
     this.defaultSessionTimeoutMs = options.defaultSessionTimeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS;
     this.reviewSessionTimeoutMs =
@@ -452,9 +453,12 @@ export class ChainSessionStore implements ChainSessionService {
   /**
    * Register a callback invoked once a run ENDS: it reached a terminal status (completed, failed,
    * cancelled — {@link announceRunTerminal}) or its session was removed (clear, prune, stale
-   * sweep, eviction after another server's claim — {@link releaseRemovedRuns}, once the removal persisted). A removed run may already have ended, so a callback
-   * must tolerate a second call for the same session. Used to release what lives as long as a
-   * run, such as its temporary gates (R47).
+   * sweep, eviction after another server's claim — {@link releaseRemovedRuns}, once the removal
+   * persisted). The second argument is the fact of the run's end: given on a terminal transition
+   * and on the removal of an unfinished run (`cancelled`), absent when the removed run had already
+   * ended or another server claimed it. A removed run may already have ended, so a callback must
+   * tolerate a second call for the same session. Used to release what lives as long as a run,
+   * such as its temporary gates (R47), and to write the run's own ledger row.
    */
   onRunEnded(callback: RunEndedCallback): void {
     this.runEndedCallbacks.push(callback);
@@ -654,7 +658,7 @@ export class ChainSessionStore implements ChainSessionService {
         result.reason === 'ownership-lost' &&
         this.activeSessions.get(sessionId) === held
       ) {
-        const release = emptyRunRelease('keep');
+        const release = emptyRunRelease();
         this.evictClaimedSessions([sessionId], release);
         await this.releaseRemovedRuns(release);
       }
@@ -943,9 +947,9 @@ export class ChainSessionStore implements ChainSessionService {
     const registry = this.requireRunRegistry();
     const db = this.resolvedDbEngine;
     const sessions = Array.from(this.activeSessions.values());
-    // An evicted session releases what a removed one does except its argument history, once this
-    // persist returns (R116 amended).
-    const evicted = emptyRunRelease('keep');
+    // An evicted session releases what a removed one does, once this persist returns (R116
+    // amended).
+    const evicted = emptyRunRelease();
     if (!db) {
       // No DB engine wired — fall back to non-transactional save (test contexts).
       this.evictClaimedSessions(await registry.save(sessions, this.runScope), evicted);
@@ -1612,13 +1616,15 @@ export class ChainSessionStore implements ChainSessionService {
    * the in-memory copy here is stale by definition, and keeping it would let this process
    * advance a run whose row it can no longer write. What the session held in this process (step
    * results, named outputs, run-scoped gates) is queued on `release`, which the persist drains
-   * only after it commits (R116); its argument history stays (`release.argumentHistory: 'keep'`).
+   * only after it commits (R116); its step answers went with the run's row.
    */
   private evictClaimedSessions(sessionIds: readonly string[], release: RunRelease): void {
     for (const sessionId of sessionIds) {
       const session = this.activeSessions.get(sessionId);
       if (session === undefined) continue;
-      this.removeSessionArtifacts(sessionId, release);
+      // Not `discardSession`: the run has not ended, it is the claiming server's now.
+      release.sessionIds.push(sessionId);
+      this.activeSessions.delete(sessionId);
       this.removeSessionFromRun(sessionId, session.chainId);
       this.logger.info(
         `[Handoff] Session ${sessionId} (${session.chainId}) claimed by another server; evicted`
@@ -1862,6 +1868,37 @@ export class ChainSessionStore implements ChainSessionService {
   }
 
   /**
+   * The fact of a run's end. The request's workspace and organization go on it only when they are
+   * the run's own; a completion or a removal has no request scope to give.
+   */
+  private terminalFact(
+    session: ChainSession,
+    status: RunTerminalFact['status'],
+    completedAt: number,
+    requestScope?: StateStoreOptions
+  ): RunTerminalFact {
+    const matchingScope =
+      session.continuityScopeId !== DEFAULT_IDENTITY_SCOPE_ID &&
+      requestScope !== undefined &&
+      resolveContinuityScopeId(requestScope) === session.continuityScopeId;
+    const scope = buildIdentityScope({
+      continuityScopeId: session.continuityScopeId,
+      ...(matchingScope
+        ? { workspaceId: requestScope.workspaceId, organizationId: requestScope.organizationId }
+        : {}),
+    });
+    const promptId = session.blueprint?.parsedCommand.promptId;
+    return Object.freeze({
+      chainId: session.chainId,
+      status,
+      completedAt,
+      ...(promptId !== undefined ? { promptId } : {}),
+      telemetry: Object.freeze(this.readRunTelemetry(session)),
+      ...(scope !== undefined ? { scope: Object.freeze(scope) } : {}),
+    });
+  }
+
+  /**
    * Announce that a run reached a terminal status, to hook consumers and to the client.
    *
    * Called from the two methods that WRITE `runStatus` — `transitionRunStatus` and
@@ -1884,29 +1921,10 @@ export class ChainSessionStore implements ChainSessionService {
     requestScope?: StateStoreOptions
   ): Promise<void> {
     if (!isTerminalRunStatus(status)) return;
-    const matchingScope =
-      session.continuityScopeId !== DEFAULT_IDENTITY_SCOPE_ID &&
-      requestScope !== undefined &&
-      resolveContinuityScopeId(requestScope) === session.continuityScopeId;
-    const scope = buildIdentityScope({
-      continuityScopeId: session.continuityScopeId,
-      ...(matchingScope
-        ? { workspaceId: requestScope.workspaceId, organizationId: requestScope.organizationId }
-        : {}),
-    });
     this.notifyRunEnded(
       session.sessionId,
-      Object.freeze({
-        chainId: session.chainId,
-        status: status as RunTerminalFact['status'],
-        // Both transition writers stamp this field before the durable persist.
-        completedAt,
-        ...(session.blueprint?.parsedCommand.promptId !== undefined
-          ? { promptId: session.blueprint.parsedCommand.promptId }
-          : {}),
-        telemetry: Object.freeze(this.readRunTelemetry(session)),
-        ...(scope !== undefined ? { scope: Object.freeze(scope) } : {}),
-      })
+      // Both transition writers stamp `completedAt` before the durable persist.
+      this.terminalFact(session, status as RunTerminalFact['status'], completedAt, requestScope)
     );
     if (this.hookRegistry === undefined && this.notificationEmitter === undefined) return;
 
@@ -2018,6 +2036,7 @@ export class ChainSessionStore implements ChainSessionService {
 
     session.state.lastUpdated = Date.now();
     session.lastActivity = Date.now();
+    this.recordStepAnswer(session, nodeId, stepResult, metadataRecord);
 
     await this.persistMutation(snapshot);
 
@@ -2235,7 +2254,7 @@ export class ChainSessionStore implements ChainSessionService {
 
     const nodeId = mintInsertionId(
       spec.unknownId !== undefined ? `inv-${spec.unknownId}` : spec.stepName,
-      nodes.map((node) => node.id)
+      reservedNodeIds(session)
     );
     const inserted: ChainNode = {
       id: nodeId,
@@ -2373,7 +2392,7 @@ export class ChainSessionStore implements ChainSessionService {
     const snapshot = this.snapshotRun(session);
     const existing = session.state.nodes;
     const here = currentOrdinal(existing, session.state.currentNodeId);
-    const minted = mintRemainderNodes(nodes, existing, unknownId, here);
+    const minted = mintRemainderNodes(nodes, reservedNodeIds(session), unknownId, here);
 
     if (mode === 'replace') {
       // `here` is 1-based, so it is already the array index of the first node AFTER the current
@@ -2383,6 +2402,10 @@ export class ChainSessionStore implements ChainSessionService {
       for (const node of removed) {
         stepStates.delete(node.id);
       }
+      session.replacedSteps = [
+        ...(session.replacedSteps ?? []),
+        { removed: removed.map(({ id }) => id), added: minted.map(({ id }) => id) },
+      ];
       this.logger.debug(
         `[ChainRemainder] Replaced ${removed.length} node(s) after ordinal ${here} with ${minted.length} in session ${sessionId} (unknown ${unknownId})`
       );
@@ -2482,29 +2505,45 @@ export class ChainSessionStore implements ChainSessionService {
       metadataPayload,
       ordinal === -1 ? undefined : ordinal
     );
+  }
 
-    if (this.argumentHistoryTracker && !isPlaceholder) {
-      try {
-        await this.argumentHistoryTracker.trackExecution({
-          promptId: session.chainId,
-          sessionId: session.sessionId,
-          originalArgs: session.originalArgs || {},
-          nodeId,
-          ...(ordinal === -1 ? {} : { stepNumber: ordinal }),
-          stepResult,
-          metadata: {
-            executionType: 'chain',
-            chainId: session.chainId,
-            ...metadataPayload,
-          },
-        });
-      } catch (error) {
-        this.logger.error('[ChainSessionStore] Failed to track argument history entry', {
-          chainId: session.chainId,
-          nodeId,
-          error,
-        });
-      }
+  /** Put a step's answer on the run, where the next save writes it with the step's milestone. */
+  private recordStepAnswer(
+    session: ChainSession,
+    nodeId: string,
+    content: string,
+    metadata: Record<string, unknown>
+  ): void {
+    const ordinal = ordinalOf(session.state.nodes, nodeId);
+    const outputMapping = metadata['outputMapping'] as Record<string, string> | undefined;
+    session.stepAnswers = {
+      ...session.stepAnswers,
+      [nodeId]: {
+        content,
+        ordinal: ordinal === -1 ? (session.stepAnswers?.[nodeId]?.ordinal ?? 0) : ordinal,
+        isPlaceholder: Boolean(metadata['isPlaceholder']),
+        ...(outputMapping !== undefined ? { outputMapping } : {}),
+      },
+    };
+  }
+
+  /**
+   * Fill the step store from the answers the run carries. A server that claimed or restarted the
+   * run has stored none of them itself; in position order, so a repeated output name ends on the
+   * later step's answer.
+   */
+  private restoreStepAnswers(session: ChainSession): void {
+    const answers = Object.entries(session.stepAnswers ?? {}).sort(
+      ([, a], [, b]) => a.ordinal - b.ordinal
+    );
+    for (const [nodeId, { content, ordinal, isPlaceholder, outputMapping }] of answers) {
+      this.textReferenceStore.storeChainStepResult(
+        session.sessionId,
+        nodeId,
+        content,
+        { isPlaceholder, ...(outputMapping !== undefined ? { outputMapping } : {}) },
+        ordinal
+      );
     }
   }
 
@@ -2519,44 +2558,18 @@ export class ChainSessionStore implements ChainSessionService {
     }
 
     // Get chain variables from text reference manager (single source of truth)
+    this.restoreStepAnswers(session);
     const chainVariables = this.textReferenceStore.buildChainVariables(
       session.sessionId,
       session.chainId
     );
 
-    // Get original arguments + previous results from ArgumentHistoryTracker (with graceful fallback)
-    // No initializer: all three paths below (tracker success, tracker failure, no tracker)
-    // assign it. `= {}` also pinned the type to `{}`, so the annotation is explicit now.
-    let argumentContext: Record<string, unknown>;
-    let reviewContext:
-      | {
-          originalArgs: Record<string, unknown>;
-          previousResults: Record<number, string>;
-          currentStep?: number;
-          totalSteps?: number;
-        }
-      | undefined;
-    if (this.argumentHistoryTracker) {
-      try {
-        reviewContext = this.argumentHistoryTracker.buildReviewContext(
-          sessionId,
-          currentOrdinal(session.state.nodes, session.state.currentNodeId),
-          totalOf(session.state.nodes)
-        );
-        argumentContext = reviewContext.originalArgs;
-      } catch (error) {
-        // Fallback to session's originalArgs if tracker fails
-        this.logger.debug(
-          `Failed to get arguments from ArgumentHistoryTracker, using session originalArgs: ${
-            error instanceof Error ? error.message : String(error)
-          }`
-        );
-        argumentContext = session.originalArgs;
-      }
-    } else {
-      // Fallback to session's originalArgs if tracker not available
-      argumentContext = session.originalArgs;
-    }
+    const argumentContext = session.originalArgs;
+    const previousResults = Object.fromEntries(
+      Object.values(session.stepAnswers ?? {})
+        .filter((answer) => !answer.isPlaceholder && answer.content !== '')
+        .map((answer) => [answer.ordinal, answer.content])
+    );
 
     // Merge with session-specific context
     const contextData: Record<string, any> = {
@@ -2578,8 +2591,8 @@ export class ChainSessionStore implements ChainSessionService {
       original_args: argumentContext,
     };
 
-    if (reviewContext && Object.keys(reviewContext.previousResults).length > 0) {
-      contextData['previous_step_results'] = { ...reviewContext.previousResults };
+    if (Object.keys(previousResults).length > 0) {
+      contextData['previous_step_results'] = previousResults;
     }
 
     // Omitted entirely while empty so a template can branch on presence, matching
@@ -2931,8 +2944,12 @@ export class ChainSessionStore implements ChainSessionService {
         sessionId: session.sessionId,
         chainId: session.chainId,
         // Summaries are a display projection: ints computed here, never stored.
-        currentStep: currentOrdinal(session.state.nodes, session.state.currentNodeId),
+        currentStep: Math.min(
+          currentOrdinal(session.state.nodes, session.state.currentNodeId),
+          totalOf(session.state.nodes)
+        ),
         totalSteps: totalOf(session.state.nodes),
+        standing: runStandingOf(session),
         pendingReview: Object.keys(session.reviews ?? {}).length > 0,
         lastActivity: session.lastActivity,
         startTime: session.startTime,
@@ -2965,7 +2982,7 @@ export class ChainSessionStore implements ChainSessionService {
     if (isConversationPaused(session)) throw new Error('Abort paused run before clearing it');
     const snapshot = this.snapshotRunMembership();
     const release = emptyRunRelease();
-    this.removeSessionArtifacts(sessionId, release);
+    this.discardSession(sessionId, release);
 
     this.removeSessionFromRun(sessionId, session.chainId);
 
@@ -3106,7 +3123,7 @@ export class ChainSessionStore implements ChainSessionService {
 
     if (sessionIds) {
       for (const sessionId of sessionIds) {
-        this.removeSessionArtifacts(sessionId, release);
+        this.discardSession(sessionId, release);
         removedSessions.push(sessionId);
       }
       this.chainSessionMapping.delete(chainId);
@@ -3134,35 +3151,26 @@ export class ChainSessionStore implements ChainSessionService {
    * the persist returns ({@link releaseRemovedRuns}), because a snapshot restores membership but
    * cannot take back a callback that fired or history that was cleared (R93, P6.190).
    */
-  private removeSessionArtifacts(sessionId: string, release: RunRelease): void {
+  private discardSession(sessionId: string, release: RunRelease): void {
+    const session = this.activeSessions.get(sessionId);
+    if (session !== undefined && !isTerminalRunStatus(session.runStatus)) {
+      release.ended.set(sessionId, this.terminalFact(session, 'cancelled', Date.now()));
+    }
     release.sessionIds.push(sessionId);
     this.activeSessions.delete(sessionId);
   }
 
   /**
    * The side effects of a removal that no snapshot can undo, in the order they always ran:
-   * run-ended callbacks and (unless an eviction keeps it) argument history per session, then
-   * step results per session (keyed by session since R107, so a removal releases exactly the
-   * sessions it removed).
+   * run-ended callbacks per session, then step results per session (keyed by session since R107,
+   * so a removal releases exactly the sessions it removed).
    * Called only after `persistMutation` returns, so a rejected save releases nothing and its
    * retry releases exactly once — or, for a session another server claimed, after the persist
    * that evicted it commits (R116).
    */
   private async releaseRemovedRuns(release: RunRelease): Promise<void> {
     for (const sessionId of release.sessionIds) {
-      this.notifyRunEnded(sessionId);
-      if (this.argumentHistoryTracker && release.argumentHistory === 'clear') {
-        try {
-          await this.argumentHistoryTracker.clearSession(sessionId);
-          this.logger.debug(`Cleared argument history for session ${sessionId}`);
-        } catch (error) {
-          this.logger.warn(
-            `Failed to clear argument history for session ${sessionId}: ${
-              error instanceof Error ? error.message : String(error)
-            }`
-          );
-        }
-      }
+      this.notifyRunEnded(sessionId, release.ended.get(sessionId));
     }
     for (const sessionId of release.sessionIds) {
       this.textReferenceStore.clearChainStepResults(sessionId);
@@ -3502,7 +3510,7 @@ export class ChainSessionStore implements ChainSessionService {
       for (const sessionId of [...sessionIds]) {
         const session = this.activeSessions.get(sessionId);
         if (session && this.matchesScope(session, scopeFilter)) {
-          this.removeSessionArtifacts(sessionId, release);
+          this.discardSession(sessionId, release);
           sessionIds.delete(sessionId);
           removedSessions.push(sessionId);
         }
@@ -3530,10 +3538,9 @@ export type {
 export function createChainSessionStore(
   logger: Logger,
   textReferenceStore: TextReferenceStore,
-  options: ChainSessionStoreOptions = {},
-  argumentHistoryTracker?: ArgumentHistoryTracker
+  options: ChainSessionStoreOptions = {}
 ): ChainSessionStore {
-  return new ChainSessionStore(logger, textReferenceStore, options, argumentHistoryTracker);
+  return new ChainSessionStore(logger, textReferenceStore, options);
 }
 
 /**

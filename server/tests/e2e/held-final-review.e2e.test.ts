@@ -157,9 +157,9 @@ describe('Streamable HTTP: the held-final shape (P6.34)', () => {
     });
   }, 180000);
 
-  test('(b) the final PASS completes the run, announced once; a later call is already complete', async () => {
+  test('(b) the corrected answer with a PASS completes the run, announced once; a later call is already complete', async () => {
     const { call, session } = await heldFinal();
-    const passed = await call({ gate_verdict: PASS });
+    const passed = await call({ user_response: cageerfAnswer('Step 2'), gate_verdict: PASS });
     expect(passed.isError).toBe(false);
     expect(passed.text).toContain('✓ Chain complete (2/2)');
     expect(count(passed, CHAIN_COMPLETE)).toBe(1);
@@ -267,7 +267,7 @@ describe('Streamable HTTP: the held-final shape (P6.34)', () => {
     expect(resumed.text).toContain('Structural Review Required');
     expect(resumed.text).not.toContain(HELD_NOTICE);
 
-    const held = await call({ gate_verdict: PASS });
+    const held = await call({ user_response: cageerfAnswer('last'), gate_verdict: PASS });
     expect(session.run()).toEqual({ status: 'working', currentNodeId: null, reviews: [] });
     expect(held.text).toContain(`${HELD_NOTICE} until its detached node(s) report: a (step 2).`);
     expect(held.text).toContain('node: a');

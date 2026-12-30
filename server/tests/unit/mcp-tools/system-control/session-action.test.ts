@@ -57,6 +57,7 @@ describe('System Control session action scope propagation', () => {
         currentNodeId: 'n1',
         nodes: [{ id: 'n1' }, { id: 'n2' }, { id: 'n3' }],
         pendingReview: false,
+        standing: 'cancelled',
         lastActivity: Date.now(),
         startTime: Date.now(),
         promptId: 'research',
@@ -70,7 +71,8 @@ describe('System Control session action scope propagation', () => {
     );
 
     expect(sessions.listActiveSessions).toHaveBeenCalledWith(undefined, undefined);
-    expect(getText(response)).toContain('Active Sessions');
+    expect(getText(response)).toContain('**Sessions** (0 live, 1 ended)');
+    expect(getText(response)).toContain('🚫 Cancelled');
   });
 
   // P4.131: a run started under one workspace header is not listed, or inspectable, under

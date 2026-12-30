@@ -104,8 +104,9 @@ export class AnalyticsActionHandler extends ActionHandler {
         'No steps recorded for this workspace yet. The execution ledger records chain steps; ' +
         'a single-prompt run writes no row, so it is counted nowhere here.\n\n';
     } else {
-      response += `**Steps Recorded**: ${ledger.records} (most recent page)\n`;
+      response += `**Steps Recorded**: ${ledger.steps} (most recent page)\n`;
       response += `**Completed**: ${ledger.completed}\n`;
+      response += `**Held for a review or check**: ${ledger.held}\n`;
       response += `**Failed**: ${ledger.failed}\n`;
       response += `**Average Step Duration**: ${this.formatExecutionTime(
         ledger.averageDurationMs

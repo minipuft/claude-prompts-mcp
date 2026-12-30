@@ -180,9 +180,9 @@ export class CommandParsingStage extends BasePipelineStage {
    * The resume path: restore the run's stored blueprint instead of parsing anything.
    *
    * P6.126: this call's request gates target the run's declared node ids — the restored parsed
-   * steps' ids, or `n1` for a one-node run — checked as every start source checks them (P6.124),
-   * and refused before any stage touches the run. The start call's own gates, which the blueprint
-   * carries, were checked when that call ran. R58: a run a chain-prompt node expanded is checked
+   * steps' ids, or `n1` for a one-node run, and the ids of steps a `remainder` added — checked as
+   * every start source checks them (P6.124), and refused before any stage touches the run. The
+   * start call's own gates, which the blueprint carries, were checked when that call ran. R58: a run a chain-prompt node expanded is checked
    * against the ids it DECLARED, and its gates retargeted to the node's last step, exactly as its
    * start call's were (`declaredNodes` on the blueprint).
    */
@@ -201,7 +201,8 @@ export class CommandParsingStage extends BasePipelineStage {
     }
     const rejections = this.symbolicCommandBuilder.requestGateTargetRejections(
       restored,
-      requestedGates(context)
+      requestedGates(context),
+      this.blueprintResolver.addedNodeIds(context)
     );
     if (rejections.length > 0) {
       this.rejectWorkflow(context, rejections);

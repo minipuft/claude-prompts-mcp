@@ -196,6 +196,30 @@ describe('ResponseAssembler – chain-path CTA methods', () => {
       expect(result).toContain('Structural + Gate Review Required');
     });
 
+    test('a review whose sections still fail asks for the corrected answer; one that passed does not', () => {
+      const structural = (metadata: Record<string, unknown>) =>
+        assembler.formatChainResponse(
+          createChainContext({
+            currentStep: 1,
+            totalSteps: 2,
+            pendingReview: makePendingReview({
+              gateIds: ['__phase_guard__'],
+              structuralGateIds: ['__phase_guard__'],
+              prompts: [],
+              retryHints: ['Ensure your response includes the required "## Context" section'],
+              metadata,
+            }),
+          }),
+          { isChainFormatting: true } as any
+        );
+
+      const failing = structural({ failedPhases: ['context'] });
+      expect(failing).toContain('user_response="<the whole corrected answer>"');
+      // The section check is the server's, so no form asks the reader to rate it.
+      expect(failing).not.toContain('"rationale": "__phase_guard__');
+      expect(structural({})).not.toContain('<the whole corrected answer>');
+    });
+
     test('gate review suppresses final step message', () => {
       const context = createChainContext({
         currentStep: 3,

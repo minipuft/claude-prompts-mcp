@@ -12,6 +12,7 @@ import {
 } from './execution-metrics.js';
 import { buildRootSpanAttributes } from './execution-telemetry.js';
 import { formatStageOrderViolations, validateStageOrder } from './validate-stage-order.js';
+import { StepRecordSettlement } from '../capture/step-record-settlement.js';
 import { PromptRequestContext } from '../context/index.js';
 
 import type { Logger } from '#infra/logging/index.js';
@@ -78,6 +79,7 @@ export class PromptExecutionPipeline {
   private readonly executionRecordStore: ExecutionRecordStore | undefined;
   private readonly chainSessionStore: ChainSessionService | undefined;
   private readonly temporaryGateRegistry: TemporaryGateRegistry | undefined;
+  private readonly stepRecords: StepRecordSettlement | undefined;
 
   /**
    * @param stages Executed in array order. The caller owns the ordering and its
@@ -104,6 +106,10 @@ export class PromptExecutionPipeline {
     this.executionRecordStore = ports.executionRecordStore;
     this.chainSessionStore = ports.chainSessionStore;
     this.temporaryGateRegistry = ports.temporaryGateRegistry;
+    this.stepRecords =
+      this.executionRecordStore !== undefined && this.chainSessionStore !== undefined
+        ? new StepRecordSettlement(this.executionRecordStore, this.chainSessionStore, this.logger)
+        : undefined;
   }
 
   /**
@@ -249,6 +255,22 @@ export class PromptExecutionPipeline {
   }
 
   /**
+   * Say which steps this call renamed, and which checks and gates it left with no step. Here because a
+   * stage that sets a response early, as a failing check or a refusal does, skips the footer, and the call
+   * after this one no longer knows.
+   */
+  private reportStepNotices(context: PromptRequestContext): void {
+    const notices = context.state.gates.stepNotices ?? [];
+    const response = context.response;
+    const [first, ...rest] = response?.content ?? [];
+    if (notices.length === 0 || response === undefined || first?.type !== 'text') return;
+    context.setResponse({
+      ...response,
+      content: [{ ...first, text: [first.text, ...notices].join('\n') }, ...rest],
+    });
+  }
+
+  /**
    * The ONE point a run adopts the temporary gates its calls register (R47): after the stage
    * loop, whether it completed or threw (P6.111), where the session exists even on the call that
    * created it (stage 13 runs after the stages that register gates), and before
@@ -324,12 +346,16 @@ export class PromptExecutionPipeline {
 
     try {
       let earlyExitStage: string | undefined;
+      let callFailed = true;
       try {
         earlyExitStage = await this.runStages(context, stageMetrics);
+        callFailed = false;
       } finally {
         // Throw or not (P6.111): a throw does not end the run, so a stage failing after stage 13
         // created or resumed it must still hand it this call's gates, or they go as unowned.
         this.adoptCallGatesIntoRun(context);
+        // After every check of this call, and on a throw too: a captured answer keeps its row.
+        this.stepRecords?.settle(context, { failed: callFailed });
       }
       await this.completeFinishedRun(context);
 
@@ -342,6 +368,7 @@ export class PromptExecutionPipeline {
         commandStatus = 'error';
         commandError = this.extractResponseError(context.response);
       }
+      this.reportStepNotices(context);
 
       this.logCompletion(earlyExitStage, pipelineStart, stageMetrics);
       this.finishRootSpan(rootSpan, {

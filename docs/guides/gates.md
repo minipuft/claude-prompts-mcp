@@ -545,7 +545,9 @@ A review with a semantic gate takes two calls, and no string answers it:
    `evaluation`, copying the binding unchanged.
 
 An object whose entry for the semantic gate has no `evaluation` is refused as an error: no attempt is used, the captured output stays, nothing is recorded, and the reply
-ends with the template to resubmit. A verdict sent before the output is captured is refused the
+ends with the template to resubmit. While the step's required sections still fail, a `PASS` is refused
+the same way but the reply asks for the corrected answer instead, and a `FAIL` needs no `evaluation`
+and spends an attempt. A verdict sent before the output is captured is refused the
 same way, with the two-call order.
 
 The examples below answer a review of one check-tier gate.
@@ -693,6 +695,23 @@ In an arrow chain, a gate reference such as `:: code-quality` applies to the ste
 Write the reference after each step you want checked, or pass the registered gate in the
 `prompt_engine` `gates` list to check every step. The Claude Code plugin sends the typed command
 with its gates in place.
+
+### Gates on a Replaced Step
+
+When a `remainder` replaces a step, the gates set on that step (typed after `::`, or declared on it
+by its chain prompt) move to the new steps. The gates of the last gated step go to the last new
+step, those of the one before it to the step before. A step holds any number of gates, so with too
+few new steps the first one takes the rest. A gate the replaced step's own prompt includes leaves
+with that prompt.
+
+A registered gate in the `gates` list, sent as `"my-gate"` or `{"id": "my-gate"}`, reaches every
+step you add, in either mode. A gate written out in that list with its own criteria or guidance and
+aimed at a replaced step, by `target_step_id`, `target_step_number` or `apply_to_steps`, does not
+move, and the reply says so on a `Gate dropped:` line. `apply_to_steps` counts positions in the run, so it still grades a new step that stands at one
+of them.
+
+To aim a gate at a step you added, name its id in `target_step_id` on a later call, or list the gate
+in the step's `inlineGateIds` when you add it.
 
 ## Assertion + Gate Composition
 

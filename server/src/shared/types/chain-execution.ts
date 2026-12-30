@@ -266,6 +266,9 @@ export interface ExecutionRecord {
   status: StepLifecycle;
   substate?: StepSubstate;
   inputRequired?: InputRequiredReason;
+  /** When this row was written, read off its id. A later row of a step was written later. */
+  recordedAt: number;
+  /** A step row: when the step was first shown. A run's own row: when the run ended. */
   startedAt: number;
   completedAt?: number;
   evidence?: EvidencePayload;
@@ -409,6 +412,11 @@ export interface GateReviewHistoryEntry {
   status: 'pending' | 'pass' | 'fail' | 'retry' | string;
   reasoning?: string;
   reviewer?: string;
+  /**
+   * On a FAIL: the gates it left failing. Absent on an entry recorded before the field existed;
+   * empty when the verdict was FAIL over gates it had each passed.
+   */
+  failedGateIds?: readonly string[];
 }
 
 /**

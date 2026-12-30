@@ -24,7 +24,7 @@
         "Shell verification: :: verify:\"cmd\" with :fast/:full/:extended presets, loop:true for autonomous.",
         "REPETITION (* N): Repeats with SAME arguments. For different args per step, use explicit --> chain syntax.",
         "CONTEXT: Each chain step receives previous step's output automatically. Arguments are optional per step.",
-        "APPEND (--> as the FIRST token, with chain_id): '--> >>next_step' extends the RUNNING chain named by chain_id instead of starting a new one. This is the only form that may be sent together with chain_id; 'chain_id' + '>>x' is still rejected. It is the string spelling of remainder:{mode:'append'} and takes the same path — same admissibility (a blocking unknown must be open), same validation, same caps, same recorded provenance. '==>' inside an append fragment delegates the step that FOLLOWS it, exactly as in a full chain. '::' is refused there: a raw gate token is resolved against the gate registry at parse time, which an appended node has already passed, so bind the gate with the 'gates' parameter and its target_step_id instead."
+        "APPEND (--> as the FIRST token, with chain_id): '--> >>next_step' extends the RUNNING chain named by chain_id instead of starting a new one. This is the only form that may be sent together with chain_id; 'chain_id' + '>>x' is still rejected. It is the string spelling of remainder:{mode:'append'} and takes the same path — same admissibility (a blocking unknown must be open), same validation, same caps, same recorded provenance. '==>' inside an append fragment delegates the step that FOLLOWS it, exactly as in a full chain. '::' is refused there: a raw gate token is resolved against the gate registry at parse time, which an appended node has already passed, so bind the gate on a later call with the 'gates' parameter and its target_step_id instead."
       ],
       "examples": [
         "^CAGEERF #analytical >>analyze topic:'metrics' --> >>report :: 'cite sources'",
@@ -106,7 +106,7 @@
     {
       "name": "force_restart",
       "type": "boolean",
-      "description": "Start a new execution instead of resuming one. Cannot be combined with 'chain_id' (that pair is rejected). Redundant with a plain 'command', which already starts a new chain; it matters only when the command text itself carries a chain id. Distinct from gate_action:'abort': force_restart abandons the current run and immediately begins a new one, while abort ends it and starts nothing.",
+      "description": "Start a new execution instead of resuming one. Cannot be combined with 'chain_id' (that pair is rejected). Redundant with a plain 'command', which already starts a new chain; it matters only when the command text itself carries a chain id. Distinct from gate_action:'abort': force_restart begins a new run and leaves the current one as it is, unfinished and still answerable, while abort ends it and starts nothing.",
       "status": "working"
     },
     {
@@ -169,12 +169,12 @@
       "status": "working",
       "notes": [
         "Accepted ONLY while a blocking unknown is open on the run's ledger, or while the reserved '__unknown_interrupt__' review is pending. A remainder on a run with no open blocking unknown is refused by name, never applied.",
-        "Node ids are the same id space as `workflow.nodes[].id`, a gate's `target_step_id` and an observation's `target_step_id`.",
+        "Node ids are the same id space as `workflow.nodes[].id`, a gate's `target_step_id` and an observation's `target_step_id`. An id the run has used before, a removed step's included, is given a suffix (`draft-2`); the reply names it on a `Step renamed:` line.",
         "Caps: `maxNodes` counts nodes already executed PLUS the submitted remainder, so a replacement cannot buy back budget the run has already spent. One accepted remainder per unknown id, and a per-run ceiling in the shape of `budget.maxInsertions`.",
         "On a PAUSED run (budget.pauseOnBlocking) a remainder must be accompanied by `gate_action: 'accept_alternative'` in the same call. On an unpaused run the remainder alone is the acceptance.",
         "ONE MECHANISM, TWO SPELLINGS: `remainder: {mode:'append', nodes:[…]}` and a `chain_id` call whose `command` begins with `-->` are the same append — the string form parses to this structured form. They share validation, caps and recorded provenance and may not diverge. The string form is NARROWER, not different: it derives each node id from the prompt id and carries no edges.",
         "Accepted nodes are recorded on the run with `origin: 'remainder'` and the id of the unknown that motivated them.",
-        "A contributed node has no parse-time step for its authoring data to live on, so it carries {id, promptId, stepName, args, delegated} and nothing else. Declaring any other IR node field — inputMapping, outputMapping, visibility, subagentModel, agentType, framework, retries, inlineGateIds, inlineGateCriteria, await — is REFUSED by name rather than accepted and dropped: the run would never see it. Ask for context isolation with `delegated: true`, and bind a gate with the `gates` parameter and its target_step_id."
+        "A contributed node has no parse-time step for its authoring data to live on, so it carries {id, promptId, stepName, args, delegated, inlineGateIds} and nothing else. Declaring any other IR node field — inputMapping, outputMapping, visibility, subagentModel, agentType, framework, retries, inlineGateCriteria, await — is REFUSED by name rather than accepted and dropped: the run would never see it. Ask for context isolation with `delegated: true`, and bind a gate with `inlineGateIds`, or on a later call with the `gates` parameter and its target_step_id."
       ],
       "examples": [
         "{\"mode\": \"replace\", \"nodes\": [{\"id\": \"confirm-ttl\", \"promptId\": \"investigate_unknown\"}, {\"id\": \"redraft\", \"promptId\": \"write_summary\"}], \"edges\": [{\"from\": \"confirm-ttl\", \"to\": \"redraft\"}]}",

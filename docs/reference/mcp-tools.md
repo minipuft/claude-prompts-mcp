@@ -427,6 +427,9 @@ Notes:
   already left (a structural review opened after the capture moved on). That review closes, and
   the run stays on the step it moved to.
 - While the run stands on a step awaiting review, send `PASS` alone to accept its saved answer.
+  A `PASS` does not accept an answer whose [required sections](../guides/phase-guards.md#phase-guard--gate-composition)
+  are missing or too short: the step stays, and the `PASS` spends an attempt unless it is refused
+  (a gate's shell or script check fails too, or a gate needs a written judgment it did not bring).
   For a reminder or missing-sections review, send the whole corrected `user_response` on its
   own to save it for the next verdict. Where the review accepts a combined call, sending
   `PASS` with changed text submits a correction to that step. The reply names the saved
@@ -728,14 +731,14 @@ prompt_engine(command:">>bugfix :: verify:'npm test' :full loop:true")
 
 **How it works:**
 
-1. The command runs after the step accepts an answer. The call that renders the prompt has no accepted answer to check. On a chain, every step's answer is checked and each step gets its own attempt budget (`max:N` bounds each step); the chain completes only when the last step's check passes.
+1. The command runs after the step accepts an answer. The call that renders the prompt has no accepted answer to check, even when that call carries a `user_response`. On an arrow chain the check belongs to the step it is typed after: that step's reply names it on a `Check:` line, and no other step runs it. Typed on a prompt that is itself a chain, it checks each of that prompt's steps, each with its own attempt budget (`max:N` bounds each step).
 2. A chain step is held while its check is pending: the run stays on that step until the check passes or a `gate_action` moves it.
    A `gate_verdict` sent in the same call as the answer grades the step once: when the check passes, the step advances in that call and the reply shows the result under `Shell Verification Results`; when it fails, the reply shows the failure and the step stays held. A resumed gate review may ask for another verdict.
    While shell attempts remain and any open review accepts corrections, send the whole corrected `user_response` on its own to save it and rerun the command. If the gate review is exhausted, answer it first with `gate_action`. Where the review accepts a combined call, the same answer can carry a verdict. The reply names the step that saved it. A gate needing a written judgment takes the correction on its own and opens a fresh review attempt on the new text without spending an attempt.
    A passing check can still leave a missing-sections review open. Its counter survives a shell failure. A changed answer submitted with a `PASS` spends one review attempt if it still misses the required sections.
 3. If the check fails with attempts remaining and the review accepts a correction, the reply asks for a corrected answer.
 4. If FAIL + max reached → escalation (user chooses `retry`/`skip` via `gate_action`; `abort` stops the whole run at any time). The exhausted reply asks for a `gate_action`. `retry` reopens the check for a corrected answer. `skip` confirms that the shell check was skipped and says when the step still awaits its gate review. A replacement sent with a verdict for that step is refused while the check is exhausted. A verdict for a detached step still goes to that step’s review.
-5. When a step has both an exhausted gate review and a pending check, a `retry` or `skip` action answers the review only. After a review skip, the check still holds the step. If it has attempts left, a corrected answer reruns it. If it is exhausted, send `retry` to reset the shell check or `skip` to bypass it.
+5. When a step has both an exhausted gate review and a pending check, a `retry` or `skip` action answers the review only. After a review skip, the check still holds the step. If it has attempts left, a corrected answer reruns it. If it is exhausted, send `retry` to reset the shell check or `skip` to bypass it. Skipping the review and then the check moves the run on. If you sent a new answer after skipping the review, that answer gets a review of its own.
 6. With `loop:true` → Stop hook blocks completion until tests pass
 
 **Presets:**
@@ -1749,18 +1752,38 @@ system_control(action:"execution_history", operation:"list", limit:10)
 system_control(action:"execution_history", operation:"steps", session_id:"chain-quick_decision#1")
 ```
 
-A step's records are appended, never rewritten: `working` when it renders, `completed` when its
-answer is captured, and one more row when a gate verdict arrives on a call of its own. `list`
-shows that whole series; `steps` resolves it, so a step answered and then failed by its reviewer
-reads as `input_required` with the failing gate, not as `completed`.
+A step's records are appended: `working` when it renders, then one row for each call that answers
+it, grades it or releases it. A row is written when the call takes the answer or verdict, its
+status is settled before the call returns, and no later call changes it. It says what the call left
+behind:
+`input_required` while the run holds the step for a review, a missing section or a shell check,
+and `completed` once nothing does. A held step shown again after it was answered reads
+`input_required` too. A call that fails never marks a step `completed`. A shell check you skip is
+noted on the step it held as a `BYPASS`, as a skipped review is. When a run is cancelled or ended by
+a failed start, or removed before it finished (`clear`, the limit of 10 runs kept per chain, the
+idle cleanup), its unfinished steps read `cancelled` or `failed`.
 
-Distinct from `session`, which reports runs that are **currently live**: chain sessions are
-deleted per server PID at cleanup, so a finished run disappears from `session` but stays in
-`execution_history`.
+`list` shows that whole series; `steps` shows each step's latest row, and marks a run that completed
+or was cancelled with `Run ended`. A chain id can be used again once the run that had it is removed
+or its server has stopped: given one, `steps` shows the newest run that had it and names the session
+ids of the others. `status` and `analytics` count
+each step once, by its latest row, and report held steps apart from completed ones. The held count
+covers the runs the server you ask keeps: a step another server on the same workspace holds is in
+`steps`, not in that count.
+
+Each row in `list` is stamped with the time it was written. The number after a finished step is the
+time from when the step was first shown to when it was done, waiting included: a pause or a stopped
+server between the two is counted. A `failed` row that names no step records a call that failed;
+the run may go on.
+
+Distinct from `session`, which reports the runs whose state this server still **retains**: chain
+sessions are deleted per server PID at cleanup, so a finished run leaves `session` then but stays
+in `execution_history`.
 
 Records that never reached a terminal state are called out in the output. Terminal records are
-emitted on completion, on user abort, and on failure — a run that predates that emission may show
-as `working` permanently.
+emitted on completion, on user abort, on removal of an unfinished run, and on failure — a run that
+predates that emission may show as `working` permanently. A run whose server stopped gets no such
+record, so its unfinished step keeps reading as it last did.
 
 #### Run telemetry line
 
@@ -1837,14 +1860,19 @@ touch the execution ledger, which is append-only — the report says that too.
 
 ### Session Operations
 
+Each listed run carries its status: Active, Awaiting Review, Held (shell check not passed),
+Waiting on a detached step, Paused, Completed, Cancelled or Failed. Ended runs stay listed until
+they are cleared, and are not offered for resume. `inspect` and `clear` take a session id or a
+chain id.
+
 ```bash
-# List active chain sessions
+# List retained chain sessions, live and ended
 system_control(action:"session", operation:"list", show_details:true)
 
 # Inspect a specific session (state, step, pending gates, context variables)
 system_control(action:"session", operation:"inspect", session_id:"chain-research#1")
 
-# Clear a session entirely — removes state and artifacts (irreversible).
+# Clear a session — removes run state and artifacts (irreversible). Its step records stay.
 system_control(action:"session", operation:"clear", session_id:"chain-research#1")
 
 # Stopping a run lives on the other tool — see "Which tool stops a run" below.
@@ -1864,8 +1892,8 @@ someone adds a verb.
 | `abort`         | `prompt_engine(chain_id, gate_action:"abort")`        | Terminal stop. `runStatus` becomes `cancelled`; progression is blocked and the session and artifacts are **retained**. Idempotent on an already-cancelled run; completed, failed, missing or out-of-scope runs return a non-applied refusal.               |
 | `handoff`       | `prompt_engine(chain_id, handoff:true)`               | Mint a single-use token that exports the run to another client (Codex, OpenCode, another Claude Code conversation). The run stays yours until the claim lands; minting again rotates the token. Your copy is retired on the next persist after a claim.    |
 | `claim_token`   | `prompt_engine(claim_token:"hnd_…")`                  | Claim a run minted elsewhere and resume it in the same call — send the token alone. Refused by name when the token is unknown, spent, or rotated, when the run is from another workspace (scope is never rewritten), or when the run carries no blueprint. |
-| `clear`         | `system_control(action:"session", operation:"clear")` | Hard removal. Session state and chain history are deleted. Irreversible.                                                                                                                                                                                   |
-| `force_restart` | `prompt_engine(command, force_restart:true)`          | Abandons the current run and immediately starts a new one — cancel-then-start in a single call. Use `abort` when you want to stop and start nothing.                                                                                                       |
+| `clear`         | `system_control(action:"session", operation:"clear")` | Removes the run's state and artifacts. Irreversible. Its records stay in `execution_history`.                                                                                                                                                              |
+| `force_restart` | `prompt_engine(command, force_restart:true)`          | Starts a new run and leaves the current one as it is: unfinished, listed and still answerable. Use `abort` to stop a run.                                                                                                                                  |
 
 Handoff claims apply the configured request identity policy before using the token. A
 meaningful request continuity mismatch retains the token and owner for a matching claim;
@@ -2174,6 +2202,9 @@ prompt_engine(
 #    (never rendered); the run proceeds past it.
 ```
 
+A `:: verify:` check typed on the skipped step does not run. The reply names it on a
+`Check dropped:` line.
+
 - **Caps**: 1 insertion per unknown id, 3 insertions per run. A capped or non-qualifying
   observation still applies to the ledger — it just mutates nothing in the node list. The per-id
   cap counts steps inserted since the unknown's current discovery: a re-opened unknown's step from
@@ -2293,6 +2324,14 @@ rewriting the tail repeatedly cannot buy back spent budget. One accepted remaind
 counted per declaration like the insertion cap: a remainder accepted before the unknown was
 resolved does not count once it is re-opened, even while that remainder is still ahead of the run
 (each remainder node records the step it was accepted on). And a per-run ceiling.
+
+A `replace` that removes a step with a `:: verify:` check moves the check to the new steps; see
+[A Check Belongs to Its Step](../guides/ralph-loops.md#a-check-belongs-to-its-step). A gate set on a
+removed step moves too; see [Gates on a Replaced Step](../guides/gates.md#gates-on-a-replaced-step).
+
+A new step never takes the id of a removed one: asked for `draft` again, it
+becomes `draft-2`, and the reply says so on a `Step renamed:` line. A later call that still names a
+removed step is told which steps are ahead.
 
 An accepted remainder updates progress to count the full plan immediately. An append without
 an answer keeps the current investigation and previously captured work.

@@ -560,6 +560,31 @@ describe('ChainSessionStore — run-status lifecycle (Tier 2)', () => {
     expect(ended).toEqual(['done', 'stopped', 'live']);
   });
 
+  test('a removal says a run ended only when it was unfinished', async () => {
+    manager = newManager('removal-facts');
+    const facts = new Map<string, string | undefined>();
+    manager.onRunEnded((sessionId, terminal) => facts.set(sessionId, terminal?.status));
+    await manager.createSession('done', 'chain-done', 1);
+    await manager.createSession('live', 'chain-live', 1);
+    await manager.createSession('by-chain', 'chain-named', 1);
+    await manager.createSession('idle', 'chain-idle', 1);
+    await manager.transitionRunStatus('done', 'completed');
+    facts.clear();
+
+    await manager.clearSession('done');
+    await manager.clearSession('live');
+    await manager.clearSessionsForChain('chain-named');
+    (manager as any).activeSessions.get('idle').lastActivity = 0;
+    expect(await manager.cleanupStaleSessions()).toBe(1);
+
+    expect([...facts]).toEqual([
+      ['done', undefined],
+      ['live', 'cancelled'],
+      ['by-chain', 'cancelled'],
+      ['idle', 'cancelled'],
+    ]);
+  });
+
   test('a run that ends failed announces its end (R56: a failed start call releases its gates)', async () => {
     manager = newManager('ended-failed');
     const ended: string[] = [];

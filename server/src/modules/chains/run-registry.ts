@@ -94,12 +94,14 @@ interface ResidualRunState {
   conversationPause?: ChainSession['conversationPause'];
   executionOrder?: string[];
   originalArgs?: Record<string, unknown>;
+  stepAnswers?: ChainSession['stepAnswers'];
   continuityScopeId?: string;
   /** `ChainSession.reviews`, the one review store. */
   reviews?: unknown;
   pendingShellVerification?: unknown;
   /** `ChainSession.gateRemap` (R69). */
   gateRemap?: Record<string, string>;
+  replacedSteps?: ChainSession['replacedSteps'];
   blueprint?: SessionBlueprint;
   lifecycle?: ChainSessionLifecycle;
   unknownsLedger?: UnknownLedgerEntry[];
@@ -684,7 +686,9 @@ function toResidual(session: ChainSession): ResidualRunState {
   }
   if (session.conversationPause !== undefined)
     residual.conversationPause = session.conversationPause;
+  if (session.stepAnswers !== undefined) residual.stepAnswers = session.stepAnswers;
   if (session.gateRemap !== undefined) residual.gateRemap = session.gateRemap;
+  if (session.replacedSteps !== undefined) residual.replacedSteps = session.replacedSteps;
   if (session.blueprint !== undefined) residual.blueprint = session.blueprint;
   if (session.unknownsLedger !== undefined) residual.unknownsLedger = session.unknownsLedger;
   if (session.gatesFiredCount !== undefined) residual.gatesFiredCount = session.gatesFiredCount;
@@ -847,7 +851,9 @@ function applyResidual(session: ChainSession, residual: ResidualRunState): void 
     ['continuityScopeId', 'continuityScopeId'],
     ['conversationPause', 'conversationPause'],
     ['pendingShellVerification', 'pendingShellVerification'],
+    ['stepAnswers', 'stepAnswers'],
     ['gateRemap', 'gateRemap'],
+    ['replacedSteps', 'replacedSteps'],
     ['blueprint', 'blueprint'],
     ['lifecycle', 'lifecycle'],
     ['unknownsLedger', 'unknownsLedger'],

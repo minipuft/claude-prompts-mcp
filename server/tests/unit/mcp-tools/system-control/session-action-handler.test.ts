@@ -95,7 +95,16 @@ describe('SessionActionHandler', () => {
         isError: false,
       }),
       chainSessionStore: {
-        listActiveSessions: () => sessions,
+        // The store derives each run's standing; a finished run is no longer paused.
+        listActiveSessions: () =>
+          sessions.map((s) => ({
+            ...s,
+            standing: terminal.has(s.sessionId)
+              ? 'completed'
+              : paused.has(s.sessionId)
+                ? 'paused'
+                : 'active',
+          })),
         getSessionByChainIdentifier: (chainId: string, options: Record<string, unknown>) => {
           lookups.push({ chainId, options });
           const found = sessions.find((s) => s.chainId === chainId);
