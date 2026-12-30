@@ -5,6 +5,8 @@ import { handoffNodeToken, resolveHandoffEvidenceReason } from '../delegation/ha
 import { planNodeDrivenRender } from '../operators/node-step-projection.js';
 import { requiredToolReviewGateIds } from '../pipeline/decisions/gates/ground-truth-coverage.js';
 import { hasSemanticReviewRequirements } from '../pipeline/decisions/gates/semantic-review-context.js';
+import { hasStructuralFinding } from '../pipeline/decisions/gates/structural-review-composition.js';
+import { isUnknownInterruptPending } from '../pipeline/decisions/mutation/interrupt-policy.js';
 import { buildPipelineHookContext } from '../pipeline/hook-context.js';
 
 import type { Logger } from '#infra/logging/index.js';
@@ -170,14 +172,16 @@ export class StepCaptureService {
       return undefined;
     }
 
-    // A review at its retry limit still takes a step's first answer, which `skip` needs; it
-    // never takes a replacement.
-    const exhausted = session.reviews?.[target.nodeId]?.phase === 'exhausted';
     const existingState = this.chainSessionStore.getStepState(sessionId, target.nodeId);
     const hasSavedAnswer = existingState?.state === 'completed' && !existingState.isPlaceholder;
     if (
-      hasSavedAnswer &&
-      (exhausted || !this.canReplaceCompletedResponse(context, session, target.nodeId, input))
+      this.refusesCorrection(
+        context,
+        session,
+        target,
+        { ...input, userResponse: captureResponse },
+        hasSavedAnswer
+      )
     ) {
       return undefined;
     }
@@ -227,22 +231,87 @@ export class StepCaptureService {
     }
   }
 
+  private refusesCorrection(
+    context: PromptRequestContext,
+    session: ChainSession,
+    target: StepTarget,
+    input: StepCaptureInput,
+    hasSavedAnswer: boolean
+  ): boolean {
+    if (this.keepsAnswerForExhaustedShell(context, session, target, input.userResponse))
+      return true;
+
+    // An exhausted review can keep its first answer for skip and refuses replacements.
+    if (!hasSavedAnswer || this.canReplaceCompletedResponse(context, session, target, input)) {
+      return false;
+    }
+    this.acknowledgeKeptAnswer(context, session, target, input.userResponse);
+    return true;
+  }
+
+  private keepsAnswerForExhaustedShell(
+    context: PromptRequestContext,
+    session: ChainSession,
+    target: StepTarget,
+    submitted: string | undefined
+  ): boolean {
+    const check = session.pendingShellVerification;
+    if (
+      submitted === undefined ||
+      check?.nodeId !== target.nodeId ||
+      check.attemptCount < check.maxAttempts
+    ) {
+      return false;
+    }
+    if (context.mcpRequest.gate_action === undefined) {
+      context.state.session.keptAnswerOrdinal = target.ordinal;
+    }
+    return true;
+  }
+
+  private acknowledgeKeptAnswer(
+    context: PromptRequestContext,
+    session: ChainSession,
+    target: StepTarget,
+    submitted: string | undefined
+  ): void {
+    const saved = context.state.session.chainContext?.['step_results'] as
+      Record<number, string> | undefined;
+    if (
+      submitted !== undefined &&
+      submitted !== saved?.[target.ordinal] &&
+      session.reviews?.[target.nodeId] !== undefined &&
+      context.mcpRequest.gate_action === undefined
+    ) {
+      context.state.session.keptAnswerOrdinal = target.ordinal;
+      // Those checks graded the submitted replacement, while the review kept the saved answer.
+      if (context.state.gates.verdictCheckOutput?.nodeId === target.nodeId) {
+        delete context.state.gates.verdictCheckOutput;
+      }
+    }
+  }
+
   private canReplaceCompletedResponse(
     context: PromptRequestContext,
     session: ChainSession,
-    nodeId: string,
+    target: StepTarget,
     input: StepCaptureInput
   ): boolean {
     if (input.userResponse === undefined || input.userResponse.length === 0) return false;
     // Text sent with a gate_action is a note on the action, never a replacement answer.
     if (context.mcpRequest.gate_action !== undefined) return false;
     if (input.passClearedThisCall) return true;
-    const review = this.chainSessionStore.getReview(session.sessionId, nodeId);
+    const review = this.chainSessionStore.getReview(session.sessionId, target.nodeId);
+    if (review?.phase === 'exhausted') return false;
     const issued = review?.semanticContext;
+    const saved = context.state.session.chainContext?.['step_results'] as
+      Record<number, string> | undefined;
     return (
-      (issued?.nodeId === nodeId && issued.target === undefined) ||
+      (issued?.nodeId === target.nodeId && issued.target === undefined) ||
+      this.acceptsShellRetry(session, target.nodeId) ||
       this.acceptsCheckRetry(context, review) ||
-      this.acceptsShellRetry(session, nodeId)
+      (input.userResponse !== saved?.[target.ordinal] &&
+        this.acceptsReviewCorrection(context, review))
     );
   }
 
@@ -252,7 +321,20 @@ export class StepCaptureService {
     return check?.nodeId === nodeId && check.attemptCount < check.maxAttempts;
   }
 
-  /** An answer-only replacement addresses an active review with tool checks. */
+  /** Reminder and structural reviews can take a correction separately from its verdict. */
+  private acceptsReviewCorrection(
+    context: PromptRequestContext,
+    review: GateReview | undefined
+  ): boolean {
+    if (review === undefined || review.kind === 'detached' || review.phase !== 'awaiting-verdict') {
+      return false;
+    }
+    if (isUnknownInterruptPending(review)) return false;
+    const semantic = review.semanticContext;
+    if (semantic !== undefined && hasSemanticReviewRequirements(semantic)) return false;
+    return hasStructuralFinding(review) || context.getGateVerdict() === undefined;
+  }
+
   private acceptsCheckRetry(
     context: PromptRequestContext,
     review: GateReview | undefined
@@ -261,7 +343,6 @@ export class StepCaptureService {
       review?.kind === 'gate' &&
       review.phase === 'awaiting-verdict' &&
       context.getGateVerdict() === undefined &&
-      context.mcpRequest.gate_action === undefined &&
       requiredToolReviewGateIds(review).length > 0
     );
   }
@@ -378,8 +459,10 @@ export class StepCaptureService {
       originalReview,
       responseContent,
       // A verdict in the same call has already graded this text: its check results stay.
-      this.acceptsCheckRetry(context, originalReview) ||
-        (context.getGateVerdict() === undefined && this.acceptsShellRetry(session, target.nodeId))
+      context.getGateVerdict() === undefined &&
+        (this.acceptsReviewCorrection(context, originalReview) ||
+          this.acceptsCheckRetry(context, originalReview) ||
+          this.acceptsShellRetry(session, target.nodeId))
     );
     if (review !== undefined && review !== originalReview) {
       // Invalidate evidence before writing a replacement, even if inline verification stops

@@ -608,6 +608,8 @@ export interface PendingShellVerificationSnapshot {
    * (as of 2026-09-23 · flips when no pre-`nodeId` snapshot can be loaded).
    */
   nodeId?: string;
+  /** A cleared structural review's budget follows the answer until this check releases it. */
+  structuralRetry?: Pick<GateReview, 'nodeId' | 'attemptCount' | 'maxAttempts' | 'history'>;
   /**
    * An advance past `nodeId` that a verdict or a review's `gate_action` decided while this check
    * held the step, and why (P6.54). The hold moved nothing, so the reason is kept here for the
