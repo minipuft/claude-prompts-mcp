@@ -25,6 +25,7 @@ const record = (overrides: Partial<ExecutionRecord> = {}): ExecutionRecord =>
     nodeId: 'n1',
     stepNumber: 1,
     status: 'completed',
+    recordedAt: 0,
     startedAt: 0,
     gateVerdicts: [],
     ...overrides,
@@ -155,6 +156,7 @@ describe('execution_history list', () => {
             promptId: 'p1',
             startedAt: 1000,
             completedAt: 1250,
+            recordedAt: 3000,
             status: 'failed',
             errorMessage: 'boom',
           }),
@@ -168,7 +170,8 @@ describe('execution_history list', () => {
     expect(out).toContain('### ❌ sess-a `chain-a`');
     expect(out).toContain('### ✅ sess-b');
     expect(out).not.toContain('### ✅ sess-b `');
-    expect(out).toContain('`failed` step 2 · p1 · 1970-01-01T00:00:01.000Z · 250ms · ⚠️ boom');
+    // The time is when the row was written; the duration is shown to done.
+    expect(out).toContain('`failed` step 2 · p1 · 1970-01-01T00:00:03.000Z · 250ms · ⚠️ boom');
     expect(out).toContain('`completed` chain · 1970-01-01T00:00:00.000Z');
   });
 

@@ -1759,26 +1759,31 @@ behind:
 `input_required` while the run holds the step for a review, a missing section or a shell check,
 and `completed` once nothing does. A held step shown again after it was answered reads
 `input_required` too. A call that fails never marks a step `completed`. A shell check you skip is
-noted on the step it held as a `BYPASS`, as a skipped review is. When a run is cancelled, cleared
-before it finished, or ended by a failed start, its unfinished steps read `cancelled` or `failed`.
-A step's rows start when the step was first shown, so a completed step's duration is the time from
-shown to done.
+noted on the step it held as a `BYPASS`, as a skipped review is. When a run is cancelled or ended by
+a failed start, or removed before it finished (`clear`, the limit of 10 runs kept per chain, the
+idle cleanup), its unfinished steps read `cancelled` or `failed`.
 
 `list` shows that whole series; `steps` shows each step's latest row, and marks a run that completed
-or was cancelled with `Run ended`. A chain id is used again after `clear`: given one, `steps` shows
-the newest run that had it and names the session ids of the others. `status` and `analytics` count
+or was cancelled with `Run ended`. A chain id can be used again once the run that had it is removed
+or its server has stopped: given one, `steps` shows the newest run that had it and names the session
+ids of the others. `status` and `analytics` count
 each step once, by its latest row, and report held steps apart from completed ones. The held count
 covers the runs the server you ask keeps: a step another server on the same workspace holds is in
 `steps`, not in that count.
+
+Each row in `list` is stamped with the time it was written. The number after a finished step is the
+time from when the step was first shown to when it was done, waiting included: a pause or a stopped
+server between the two is counted. A `failed` row that names no step records a call that failed;
+the run may go on.
 
 Distinct from `session`, which reports the runs whose state this server still **retains**: chain
 sessions are deleted per server PID at cleanup, so a finished run leaves `session` then but stays
 in `execution_history`.
 
 Records that never reached a terminal state are called out in the output. Terminal records are
-emitted on completion, on user abort, on `clear` of an unfinished run, and on failure — a run that
-predates that emission may show as `working` permanently. A run dropped by the idle cleanup gets no
-such record, so its unfinished step keeps reading as it last did.
+emitted on completion, on user abort, on removal of an unfinished run, and on failure — a run that
+predates that emission may show as `working` permanently. A run whose server stopped gets no such
+record, so its unfinished step keeps reading as it last did.
 
 #### Run telemetry line
 
@@ -1888,7 +1893,7 @@ someone adds a verb.
 | `handoff`       | `prompt_engine(chain_id, handoff:true)`               | Mint a single-use token that exports the run to another client (Codex, OpenCode, another Claude Code conversation). The run stays yours until the claim lands; minting again rotates the token. Your copy is retired on the next persist after a claim.    |
 | `claim_token`   | `prompt_engine(claim_token:"hnd_…")`                  | Claim a run minted elsewhere and resume it in the same call — send the token alone. Refused by name when the token is unknown, spent, or rotated, when the run is from another workspace (scope is never rewritten), or when the run carries no blueprint. |
 | `clear`         | `system_control(action:"session", operation:"clear")` | Removes the run's state and artifacts. Irreversible. Its records stay in `execution_history`.                                                                                                                                                              |
-| `force_restart` | `prompt_engine(command, force_restart:true)`          | Abandons the current run and immediately starts a new one — cancel-then-start in a single call. Use `abort` when you want to stop and start nothing.                                                                                                       |
+| `force_restart` | `prompt_engine(command, force_restart:true)`          | Starts a new run and leaves the current one as it is: unfinished, listed and still answerable. Use `abort` to stop a run.                                                                                                                                  |
 
 Handoff claims apply the configured request identity policy before using the token. A
 meaningful request continuity mismatch retains the token and owner for a matching claim;

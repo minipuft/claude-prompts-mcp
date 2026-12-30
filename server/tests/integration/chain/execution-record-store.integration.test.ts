@@ -12,6 +12,7 @@ import { RunEndRecorder } from '../../../src/engine/execution/capture/run-end-re
 import { ExecutionRecordStore } from '../../../src/modules/chains/execution-record-store.js';
 import { createMockLogger } from '../../helpers/test-database.js';
 
+import type { RunTerminalFact } from '../../../src/shared/types/chain-session.js';
 import type { DatabasePort } from '../../../src/shared/types/persistence.js';
 
 /**
@@ -94,6 +95,9 @@ const createInMemoryDb = (): { db: DatabaseSync; port: DatabasePort } => {
 
   return { db, port };
 };
+
+/** For a run end whose counters the case does not read. */
+const noTelemetry = {} as RunTerminalFact['telemetry'];
 
 describe('ExecutionRecordStore (integration)', () => {
   let db: DatabaseSync;
@@ -239,7 +243,12 @@ describe('ExecutionRecordStore (integration)', () => {
         status: 'working',
       });
 
-      new RunEndRecorder(store).record('s', { chainId: 'c#1', status, completedAt: Date.now() });
+      new RunEndRecorder(store).record('s', {
+        chainId: 'c#1',
+        status,
+        completedAt: Date.now(),
+        telemetry: noTelemetry,
+      });
 
       // A failed run's own row is the pipeline's, with the error; the recorder writes the step's.
       expect(store.queryBySession('s').map((row) => row.status)).toEqual(rows);
@@ -334,6 +343,38 @@ describe('ExecutionRecordStore (integration)', () => {
     ).not.toThrow();
 
     expect(warnLogger.warn).toHaveBeenCalled();
+  });
+
+  test("a failed run's open steps end as failed, in the run's workspace", () => {
+    const scope = { continuityScopeId: 'ws', workspaceId: 'ws', organizationId: 'org' };
+    store.append({
+      sessionId: 'sess-failed',
+      chainId: 'chain-x#1',
+      nodeId: 'n1',
+      stepNumber: 1,
+      status: 'working',
+      startedAt: 10,
+      scope,
+    });
+
+    // As the store tells it: a continuity scope, and no request's workspace.
+    new RunEndRecorder(store).record('sess-failed', {
+      chainId: 'chain-x#1',
+      status: 'failed',
+      completedAt: 20,
+      telemetry: noTelemetry,
+      scope: { continuityScopeId: 'ws' },
+    });
+
+    const rows = store.queryBySession('sess-failed', scope);
+    expect(rows.map((row) => row.status)).toEqual(['working', 'failed']);
+    expect(rows[1]).toMatchObject({
+      nodeId: 'n1',
+      startedAt: 10,
+      completedAt: 20,
+      workspaceId: 'ws',
+      organizationId: 'org',
+    });
   });
 
   describe('queryRecent', () => {

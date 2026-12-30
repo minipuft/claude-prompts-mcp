@@ -706,6 +706,8 @@ describe('Tenant Isolation', () => {
      * undo them. They now run only once the persist returns.
      */
     describe('P6.190: a clear whose save fails releases nothing', () => {
+      // Every run these cases remove is unfinished, so its removal is its end.
+      const unfinishedRunEnd = expect.objectContaining({ status: 'cancelled' });
       const constraint = () =>
         Object.assign(new Error('P190 planted: UNIQUE constraint failed'), {
           code: 'ERR_SQLITE_ERROR',
@@ -753,7 +755,7 @@ describe('Tenant Isolation', () => {
         await expect(store.clearSession('p190-a')).resolves.toBe(true);
         expect(store.getSession('p190-a')).toBeUndefined();
         expect(textReferenceManagerStub.clearChainStepResults.mock.calls).toEqual([['p190-a']]);
-        expect(runEnded.mock.calls).toEqual([['p190-a']]);
+        expect(runEnded.mock.calls).toEqual([['p190-a', unfinishedRunEnd]]);
         expect(sessionCleared).toHaveBeenCalledTimes(1);
       });
 
@@ -773,7 +775,7 @@ describe('Tenant Isolation', () => {
 
         await store.clearSessionsForChain('chain-p190c');
         expect(store.getSession('p190-c')).toBeUndefined();
-        expect(runEnded.mock.calls).toEqual([['p190-c']]);
+        expect(runEnded.mock.calls).toEqual([['p190-c', unfinishedRunEnd]]);
       });
 
       test('(a) a rejected create does not release the run its prune dropped', async () => {
@@ -799,7 +801,7 @@ describe('Tenant Isolation', () => {
         await store.createSession('p190-d11', 'chain-p190d#11', 1);
         expect(store.getSession('p190-d1')).toBeUndefined();
         expect(textReferenceManagerStub.clearChainStepResults.mock.calls).toEqual([['p190-d1']]);
-        expect(runEnded.mock.calls).toEqual([['p190-d1']]);
+        expect(runEnded.mock.calls).toEqual([['p190-d1', unfinishedRunEnd]]);
       });
 
       test('(a) a rejected step capture records no result', async () => {
@@ -827,7 +829,7 @@ describe('Tenant Isolation', () => {
         await expect(store.clearSession('p190-b')).resolves.toBe(true);
         expect(store.getSession('p190-b')).toBeUndefined();
         expect(textReferenceManagerStub.clearChainStepResults.mock.calls).toEqual([['p190-b']]);
-        expect(runEnded.mock.calls).toEqual([['p190-b']]);
+        expect(runEnded.mock.calls).toEqual([['p190-b', unfinishedRunEnd]]);
         expect(sessionCleared).toHaveBeenCalledTimes(1);
       });
     });

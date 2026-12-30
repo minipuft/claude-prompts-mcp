@@ -25,7 +25,7 @@ import type { HandoffEvidenceReason } from '#shared/types/handoff-evidence.js';
 import type { Logger } from '#shared/types/index.js';
 import type { DatabasePort, StateStoreOptions } from '#shared/types/persistence.js';
 
-import { nextExecutionId } from '#shared/utils/execution-record-id.js';
+import { mintedAt, nextExecutionId } from '#shared/utils/execution-record-id.js';
 import { resolveContinuityScopeId } from '#shared/utils/request-identity-scope.js';
 
 interface ExecutionRecordRow {
@@ -313,6 +313,7 @@ export class ExecutionRecordStore {
       evidence: parseJson<EvidencePayload>(row.evidence_json),
       gateVerdicts: parseJsonArray<GateVerdictSummary>(row.gate_verdicts_json),
       errorMessage: row.error_message ?? undefined,
+      recordedAt: mintedAt(row.execution_id),
       startedAt: row.started_at,
       completedAt: row.completed_at ?? undefined,
       organizationId: row.organization_id ?? undefined,
