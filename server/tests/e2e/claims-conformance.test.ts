@@ -559,7 +559,7 @@ describe('claims conformance', () => {
 
     // Isolate every write. The helper defaults MCP_WORKSPACE to PROJECT_ROOT, which pointed this
     // suite at the developer's live state.db — measured 2026-08-09, a verify:claims run modified
-    // <repo>/runtime-state/state.db. Executing prompts appends execution_records and arg_history
+    // <repo>/runtime-state/state.db. Executing prompts appends execution_records and run rows
     // there. Resources stay pointed at the bundled tree, which is what makes this server the
     // READ-ONLY one; anything that mutates resources belongs to the isolated describe below.
     runtimeRoot = await fs.mkdtemp(path.join(tmpdir(), 'claims-conformance-'));

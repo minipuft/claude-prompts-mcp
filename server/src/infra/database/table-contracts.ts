@@ -156,25 +156,17 @@ export const TABLE_CONTRACTS: readonly TableContract[] = [
     scope: 'workspace',
     retention: 'unbounded-justified',
     retentionRationale:
-      'One row per (scope, key) discriminator, so growth is bounded by workspace count. ' +
-      "The key='arg_history' payload is itself capped at 50 entries per chain by its writer.",
+      'One row per (scope, key) discriminator, so growth is bounded by workspace count.',
     readers: [
       'src/engine/frameworks/framework-state-store.ts',
       'src/engine/gates/gate-state-store.ts',
       'src/infra/observability/tracking/resource-change-tracker.ts',
-      'src/modules/text-refs/argument-history-tracker.ts',
     ],
     finding:
-      'One open violation. F9 (argument-history-tracker.ts writing raw SQL with a hardcoded ' +
-      "'default' scope) was closed by Tier 4.2 — it now receives a SqliteStateStore through the " +
-      'StateStore interface, built by the composition root because neither modules/ nor mcp/ may ' +
-      'import infra/. Still open: ' +
-      "mixed posture — key='resource_hashes' is a cache, but key='framework', 'gates' and " +
-      "'arg_history' are user state that today does not survive a SCHEMA_VERSION bump. The table " +
-      'carries one posture while its discriminators need two. Not closed by any current tier — ' +
-      'raised during Tier 1 and recorded in the deviation log for a scoping decision.',
-    // Foreign-writer exception removed by Tier 4.2: the tracker no longer writes SQL at all.
-    // It is still a reader above, but reads go through the injected store.
+      "One open violation: mixed posture — key='resource_hashes' is a cache, but " +
+      "key='framework' and 'gates' are user state that today does not survive a SCHEMA_VERSION " +
+      'bump. The table carries one posture while its discriminators need two. Not closed by any ' +
+      'current tier — raised during Tier 1 and recorded in the deviation log for a scoping decision.',
     acceptedPhantomColumns: [
       {
         subject: 'key',

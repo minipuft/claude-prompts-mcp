@@ -372,15 +372,12 @@ export class McpToolRouter {
    */
   setDatabasePort(
     db: import('#shared/types/persistence.js').DatabasePort,
-    argHistoryStore?: import('#shared/types/persistence.js').StateStore<
-      import('#modules/text-refs/types.js').PersistedArgumentHistory
-    >,
     // Version history is scoped from here rather than inside each handler: all three handlers
     // share one VersionHistoryService shape, and the launch workspace is known only at the
     // composition root that calls this.
     scope?: import('#shared/types/persistence.js').StateStoreOptions
   ): void {
-    this.promptExecutor.setDatabasePort(db, argHistoryStore);
+    this.promptExecutor.setDatabasePort(db);
     this.promptResourceHandler.setDatabasePort(db, scope);
     this.gateManagerTool.setDatabasePort(db, scope);
     this.categoryManagerTool.setDatabasePort(db, scope);

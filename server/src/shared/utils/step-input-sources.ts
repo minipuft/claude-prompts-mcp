@@ -168,7 +168,7 @@ export function findUnreadableStepInputs(
       stepName: step.stepName ?? `step_${index + 1}`,
     }))
   );
-  const runArguments = new Set([...argumentNames, 'input']);
+  const runArguments = new Set(argumentNames);
 
   steps.forEach((step, index) => {
     const own = step.promptId === undefined ? [] : (stepArgumentNames?.(step.promptId) ?? []);
