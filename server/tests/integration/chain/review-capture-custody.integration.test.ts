@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { StepCaptureService } from '../../../src/engine/execution/capture/step-capture-service.js';
+import { StepRecordSettlement } from '../../../src/engine/execution/capture/step-record-settlement.js';
 import { UnknownObservationProcessor } from '../../../src/engine/execution/capture/unknown-observation-processor.js';
 import { PromptRequestContext } from '../../../src/engine/execution/context/prompt-request-context.js';
 import { GateEnforcementAuthority } from '../../../src/engine/execution/pipeline/decisions/gates/gate-enforcement-authority.js';
@@ -203,13 +204,30 @@ function reviewContext(f: ReviewFixture, userResponse?: string, verdict?: GateVe
   return context;
 }
 
+/** A stage as the pipeline runs it: the call, then the step rows the call queued are written. */
+function asPipelineRuns(f: ReviewFixture, stage: StepResponseCaptureStage) {
+  const settlement = new StepRecordSettlement(f.records, f.store, f.logger);
+  return {
+    execute: async (context: PromptRequestContext): Promise<void> => {
+      try {
+        await stage.execute(context);
+      } finally {
+        settlement.settle(context);
+      }
+    },
+  };
+}
+
 function reviewStage(f: ReviewFixture) {
-  return new StepResponseCaptureStage(
-    new GateVerdictProcessor(f.store, f.logger),
-    new StepCaptureService(f.store, f.logger, f.records),
-    f.store,
-    new UnknownObservationProcessor(f.store, f.logger),
-    f.logger
+  return asPipelineRuns(
+    f,
+    new StepResponseCaptureStage(
+      new GateVerdictProcessor(f.store, f.logger),
+      new StepCaptureService(f.store, f.logger, f.records),
+      f.store,
+      new UnknownObservationProcessor(f.store, f.logger),
+      f.logger
+    )
   );
 }
 
@@ -853,13 +871,16 @@ describe('issued review capture and cold custody (real SQLite)', () => {
           return graded;
         }
       );
-      const stage = new StepResponseCaptureStage(
-        new GateVerdictProcessor(f.store, f.logger),
-        new StepCaptureService(f.store, f.logger, f.records),
-        f.store,
-        new UnknownObservationProcessor(f.store, f.logger),
-        f.logger,
-        { gradeLateReport: grader }
+      const stage = asPipelineRuns(
+        f,
+        new StepResponseCaptureStage(
+          new GateVerdictProcessor(f.store, f.logger),
+          new StepCaptureService(f.store, f.logger, f.records),
+          f.store,
+          new UnknownObservationProcessor(f.store, f.logger),
+          f.logger,
+          { gradeLateReport: grader }
+        )
       );
       await stage.execute(detachedContext(f, replacement));
       expect(grader).toHaveBeenCalledTimes(1);

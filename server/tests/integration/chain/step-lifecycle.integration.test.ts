@@ -664,12 +664,12 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
    * advertises — `user_response` and `gate_verdict` in one call, which is what
    * `driveToFinalStep` does.
    */
-  const completedVerdicts = (sessionId: string): string[] =>
+  const capturedVerdicts = (sessionId: string): string[] =>
     (
       db
         .prepare(
           `SELECT gate_verdicts_json FROM execution_records
-           WHERE session_id = ? AND status = 'completed' ORDER BY execution_id ASC`
+           WHERE session_id = ? AND status != 'working' ORDER BY execution_id ASC`
         )
         .all(sessionId) as Array<{ gate_verdicts_json: string }>
     ).map((row) => row.gate_verdicts_json);
@@ -892,7 +892,7 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
     const chainId = onlySession().chainId;
     await pipeline.execute({ chain_id: chainId, user_response: 'step 1 output' } as any);
 
-    expect(completedVerdicts(onlySession().sessionId)).toEqual(['[]']);
+    expect(capturedVerdicts(onlySession().sessionId)).toEqual(['[]']);
   });
 
   test('step 1 is ledgered on the chain-start call', async () => {

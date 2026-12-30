@@ -524,14 +524,14 @@ describe('delegation handoff evidence at resume (Tier 2 row 2.7)', () => {
       state: { currentNodeId: string };
     };
 
-  /** The capture-time rows this feature writes: per-step `completed` rows, oldest first. */
+  /** The rows written for captured steps, oldest first: `completed`, or held for a review. */
   const capturedRows = (
     sessionId: string
   ): Array<{ step_number: number | null; handoff_evidence: string | null }> =>
     db
       .prepare(
         `SELECT step_number, handoff_evidence FROM execution_records
-         WHERE session_id = ? AND status = 'completed' AND step_number IS NOT NULL
+         WHERE session_id = ? AND status != 'working' AND step_number IS NOT NULL
          ORDER BY execution_id ASC`
       )
       .all(sessionId) as Array<{ step_number: number | null; handoff_evidence: string | null }>;
@@ -1009,14 +1009,14 @@ describe('delegation handoff evidence at resume (Tier 2 row 2.7)', () => {
     test("P6.36 (a): a verdict alone on step 1's review records step 1, never the delegated node", async () => {
       const { pipeline, chainId, sessionId } = await resumeStep1With('step 1 output');
       expect(openReviews()).toEqual([['n1', 'awaiting-verdict', 0]]);
-      expect(recordRows(sessionId)).toEqual([[1, 'n1', 'completed']]);
+      expect(recordRows(sessionId)).toEqual([[1, 'n1', 'input_required']]);
 
       await pipeline.execute({ chain_id: chainId, gate_verdict: passVerdict } as any);
 
       // R27: the verdict row names the node whose review it answered (step 1), and the
       // delegated step 2 — which never produced anything — gets no row at all.
       expect(recordRows(sessionId)).toEqual([
-        [1, 'n1', 'completed'],
+        [1, 'n1', 'input_required'],
         [1, 'n1', 'completed'],
       ]);
       expect(onlySession().state.currentNodeId).toBe(DELEGATED_NODE_ID);
@@ -1037,7 +1037,7 @@ describe('delegation handoff evidence at resume (Tier 2 row 2.7)', () => {
       await pipeline.execute({ chain_id: chainId, gate_verdict: passVerdict } as any);
 
       expect(recordRows(sessionId)).toEqual([
-        [1, 'n1', 'completed'],
+        [1, 'n1', 'input_required'],
         [1, 'n1', 'completed'],
       ]);
       expect(onlySession().state.currentNodeId).toBe(DELEGATED_NODE_ID);
