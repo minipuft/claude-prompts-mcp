@@ -98,11 +98,6 @@ export function shellCheckOfSkipped(
   return check?.nodeIds === undefined ? undefined : check;
 }
 
-/** What the reply says of a check that will not run, so none is lost without a word. */
-export function droppedCheckNotice(check: StepShellCheck, because: string): string {
-  return `Check dropped: \`${String(check.shellVerify.command)}\` ${because}`;
-}
-
 /** `check` with a fresh attempt budget: what the author typed, else its preset, else the default. */
 export function armShellCheck(
   check: StepShellCheck,

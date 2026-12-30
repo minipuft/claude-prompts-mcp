@@ -20,9 +20,9 @@ import type {
 } from '#modules/workflow-ir/types.js';
 import type { ArgumentContext, ArgumentParser, RequestArgumentLayers } from './argument-parser.js';
 import type { ShellVerifyGate } from '../../gates/shell/types.js';
+import type { NamedInlineGate } from '../context/context-types.js';
 import type { ParsedCommand } from '../context/index.js';
 import type { ConvertedPrompt } from '../types.js';
-import type { NamedInlineGate } from '../context/context-types.js';
 import type { SymbolicCommandParseResult } from './types/operator-types.js';
 import type { WorkflowCommandResult, WorkflowIrPort } from './workflow-command-builder.js';
 

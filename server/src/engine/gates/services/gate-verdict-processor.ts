@@ -10,10 +10,10 @@ import {
 import { adjudicateReviewEvent, applyStructuralFailure } from './gate-verdict-adjudication.js';
 import {
   failedReviewGateIds,
-  gatesLeftFailing,
   projectGateVerdictSummaries,
   projectVerdictDetection,
   projectReviewActionDetection,
+  withGatesLeftFailing,
 } from './gate-verdict-summary.js';
 import {
   projectCurrentResponseTarget,
@@ -874,9 +874,7 @@ export class GateVerdictProcessor {
       entry,
       advanceReview(
         adjudicated.review,
-        event.type === 'verdict' && event.verdict.verdict === 'FAIL'
-          ? { ...event, failedGateIds: gatesLeftFailing(review, reported, failedGateIds) }
-          : event,
+        withGatesLeftFailing(event, review, reported, failedGateIds),
         enforcement
       )
     );

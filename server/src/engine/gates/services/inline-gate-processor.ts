@@ -1,8 +1,8 @@
 // @lifecycle canonical - Processes inline gate criteria from :: operator syntax.
-import { namedGateBindingKey } from '../../execution/parsers/symbolic-operator-parser.js';
-import { formatCriteriaAsGuidance } from '../../execution/pipeline/criteria-guidance.js';
 import { criteriaRefusalDetail, inlineCriteriaProblem } from './inline-criteria-refusal.js';
 import { gateInputContainsInlineContent } from './request-gate-refusal.js';
+import { namedGateBindingKey } from '../../execution/parsers/symbolic-operator-parser.js';
+import { formatCriteriaAsGuidance } from '../../execution/pipeline/criteria-guidance.js';
 import {
   armShellCheck,
   shellCheckBudget,

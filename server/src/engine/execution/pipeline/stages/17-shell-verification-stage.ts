@@ -111,12 +111,10 @@ export class ShellVerificationStage extends BasePipelineStage {
       pending = this.restoreFromSession(context);
     }
 
-    if (pending === undefined || !this.hasAnswerToGrade(context)) {
-      const standing = await this.armStandingStep(context, pending);
-      if (standing !== 'unchanged') {
-        this.logExit({ skipped: `Check ${standing} for the step the run reached` });
-        return;
-      }
+    const standing = await this.armStandingStep(context, pending);
+    if (standing !== 'unchanged') {
+      this.logExit({ skipped: `Check ${standing} for the step the run reached` });
+      return;
     }
 
     if (pending === undefined) {
@@ -570,11 +568,13 @@ export class ShellVerificationStage extends BasePipelineStage {
    * review's verdict, or the answer to a step with no check. A check left from the step before is
    * cleared, so no step is graded by a command it was not told of. An answered step with no check
    * saved had its check skipped, because a pass that leaves the step to a review saves it again.
+   * A call that brings an answer for the saved check to grade keeps that check.
    */
   private async armStandingStep(
     context: PromptRequestContext,
     pending: PendingShellVerification | undefined
   ): Promise<'armed' | 'cleared' | 'unchanged'> {
+    if (pending !== undefined && this.hasAnswerToGrade(context)) return 'unchanged';
     const standsOn = this.standingNodeId(context);
     if (typeof standsOn !== 'string') return 'unchanged';
     if (pending === undefined && this.isAnswered(context, standsOn)) return 'unchanged';

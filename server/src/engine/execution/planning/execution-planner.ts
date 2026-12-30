@@ -208,11 +208,10 @@ export class ExecutionPlanner {
     const chainPlan = await this.createPlan(chainPlanOptions);
 
     const stepPlans: ExecutionPlan[] = [];
-    for (const step of steps) {
-      if (!step?.convertedPrompt) {
-        throw new Error(
-          `Chain step ${step?.promptId ?? 'unknown'} missing converted prompt for planning`
-        );
+    // Read off `options`: the array check above narrows `steps` to `any[]`.
+    for (const step of options.steps) {
+      if (step.convertedPrompt === undefined) {
+        throw new Error(`Chain step ${step.promptId} missing converted prompt for planning`);
       }
 
       const stepPlanOptions: ExecutionPlannerOptions = {

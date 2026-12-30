@@ -51,15 +51,14 @@ export {
 } from './verify-active-state-store.js';
 
 // Which step a typed check grades, and the pending state it is armed with
-export type { StepShellCheck } from './step-shell-check.js';
 export {
   armShellCheck,
-  droppedCheckNotice,
   shellCheckBudget,
   shellCheckForNode,
-  shellCheckOfSkipped,
   shellChecksInForce,
-  shellChecksJustDropped,
   shellCheckGoal,
   typedShellChecks,
 } from './step-shell-check.js';
+
+// What a reply says of a typed check the run will no longer run
+export { replacedCheckNotices, skippedCheckNotices } from './dropped-check-notices.js';

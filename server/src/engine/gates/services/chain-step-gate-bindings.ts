@@ -64,6 +64,12 @@ type TemporaryGateTargetCheck = (
   runStepView: RunStepView | undefined
 ) => boolean;
 
+/** The walk settings the chain prompt's own resolution reads. */
+interface ChainPromptGateSettings {
+  readonly frameworkGateIds: ReadonlySet<string>;
+  readonly coveredGateIds: readonly string[];
+}
+
 /**
  * The chain prompt's own gates and the run's final step (R1 to R5), or undefined when the call
  * names no chain prompt (an arrow chain, a stepless run) or no walked step is live.
@@ -84,9 +90,8 @@ export async function chainPromptGates(
   context: PromptRequestContext,
   steps: readonly ChainStepPrompt[],
   runStepView: RunStepView | undefined,
-  frameworkGateIds: ReadonlySet<string>,
   frameworkId: string | undefined,
-  coveredGateIds: readonly string[]
+  { frameworkGateIds, coveredGateIds }: ChainPromptGateSettings
 ): Promise<ChainPromptGates | undefined> {
   const finalStep = finalWalkedStep(steps, runStepView);
   const input = chainPromptResolutionInput(context, frameworkGateIds, frameworkId, coveredGateIds);

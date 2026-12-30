@@ -3,9 +3,9 @@
 // The per-step inputs of the chain gate walk, apart from the service that runs it: the resolution
 // input a walked step asks `GateSetResolver` with, and the gate context its guidance renders under.
 // PURE: every answer reads only the step, its prompt and the walk's fixed settings, so each stays
-// answerable without a PromptRequestContext (`architecture.md`). `GateEnhancementService` calls
-// these from both walks it runs — the call's own (`enhanceChainSteps`) and the re-derivation after
-// a remainder (`inheritedReviewGateIdsNow`) — so the two cannot ask with different inputs.
+// answerable without a PromptRequestContext (`architecture.md`). The call's own walk
+// (`GateEnhancementService.enhanceChainSteps`) and the one taken again after a remainder
+// (`walkRunGates`) both ask with these, so the two cannot ask with different inputs.
 
 import { isFrameworkInjected } from '../../execution/pipeline/decisions/injection/index.js';
 import { resolveDeclaredArtifacts } from '../utils/artifact-kinds.js';

@@ -11,6 +11,7 @@ import {
   renderPausedMintRefusal,
   renderPausedRefusal,
 } from './conversation-control-response.js';
+import { stepCheckLine, verdictRequestLines } from './step-grading-lines.js';
 import { declaresFrameworkSections } from '../../frameworks/declared-sections.js';
 import { JUDGE_OUTPUT_PLACEHOLDER } from '../../gates/core/review-utils.js';
 import { liveNodeIds } from '../../gates/services/run-step-view.js';
@@ -25,10 +26,7 @@ import {
   afterForm,
   buildVerdictForm,
   describeSpentAttempts,
-  inlineVerdictForm,
   OVERALL_VERDICT_GUIDE,
-  reminderIdLine,
-  semanticResumePointer,
   semanticReviewResume,
 } from '../pipeline/decisions/gates/describe-review-for-render.js';
 import { projectFrozenReview } from '../pipeline/decisions/gates/semantic-review-context.js';
@@ -57,7 +55,6 @@ import type {
 import type { PromptRequestContext } from '../context/index.js';
 import type { DelegationPayload } from '../delegation/types.js';
 import type { GateOperator } from '../parsers/types/operator-types.js';
-import type { NamedReminder } from '../pipeline/decisions/gates/describe-review-for-render.js';
 import type { ConvertedPrompt, ExecutionModifiers } from '../types.js';
 
 import { attemptInHand, formatAttempt } from '#shared/utils/attempt-number.js';
@@ -531,34 +528,15 @@ export class ResponseAssembler {
       // review leaves the saved answer in place, so asking for another answer would be misleading.
     } else if (hasPendingReview || this.renderAsksVerdict(context)) {
       // Gate review, or a gated step's render: every render of a gated step asks for its verdict
-      // the same way (R171) — only when not delegating. A semantic review's resume is one line
-      // here: the review call to action above carries its instructions and full resume fence,
-      // and a reply renders them once. The fallback offers the object form, the only shape
-      // `gate_verdict` accepts and the object a semantic report extends (`per_gate[i].evaluation`).
-      lines.push(
-        semanticResumePointer(sessionContext.pendingReview, chainIdentifier) ??
-          `Next: chain_id="${chainIdentifier}", user_response="<your step output>", gate_verdict=${inlineVerdictForm(this.owesReminders(context))}`
-      );
-      const reminders = hasPendingReview ? [] : this.renderedReminders(context);
-      if (reminders.length > 0) lines.push(reminderIdLine(reminders));
+      // the same way (R171), and only when not delegating.
+      lines.push(...verdictRequestLines(context, chainIdentifier));
     } else if (sessionContext.currentStep && sessionContext.totalSteps) {
       lines.push(`Next: chain_id="${chainIdentifier}", user_response="<your step output>"`);
     }
 
-    if (!isComplete && !reviewExhausted) lines.push(...this.buildStepCheckLine(context));
+    lines.push(...stepCheckLine(context));
 
     return lines.join('\n');
-  }
-
-  /** The check that runs on the answer this reply asks for, so no step is graded unannounced. */
-  private buildStepCheckLine(context: PromptRequestContext): string[] {
-    const check = context.state.gates.pendingShellVerification;
-    if (check === undefined || check.attemptCount > 0) return [];
-    const { maxAttempts, shellVerify } = check;
-    return [
-      `Check: \`${shellVerify.command}\` runs on your answer to this step ` +
-        `(${maxAttempts} attempt${maxAttempts === 1 ? '' : 's'}).`,
-    ];
   }
 
   /**
@@ -748,21 +726,6 @@ export class ResponseAssembler {
   /** The rendered step carries gates and its render asked for the verdict (R171). */
   private renderAsksVerdict(context: PromptRequestContext): boolean {
     return context.executionResults?.metadata?.['asksVerdict'] === true;
-  }
-
-  /** The reminder gates the rendered step is graded on, as its guidance names them. */
-  private renderedReminders(context: PromptRequestContext): readonly NamedReminder[] {
-    return (
-      (context.executionResults?.metadata?.['reminders'] as readonly NamedReminder[] | undefined) ??
-      []
-    );
-  }
-
-  /** Whether the verdict asked for includes `reminders`: the open review's gates, else the step's. */
-  private owesReminders(context: PromptRequestContext): boolean {
-    return context.hasPendingReview()
-      ? [...this.resolveGateTiers(context).values()].includes('reminder')
-      : this.renderedReminders(context).length > 0;
   }
 
   private isCurrentStepDelegated(context: PromptRequestContext): boolean {

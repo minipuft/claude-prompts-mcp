@@ -6,8 +6,15 @@ import {
   filterGatesForTarget,
   withStepGates,
 } from './chain-step-gate-bindings.js';
+import {
+  coveredReminderIds,
+  defaultFrameworkGateSuits,
+  namedReminders,
+  semanticallyGradedIds,
+} from './gate-definition-queries.js';
 import { DEFAULT_FRAMEWORK_GATE_ID, GateSetResolver } from './gate-set-resolver.js';
 import { declaredStepGateCount, suppressingModifier } from './gate-suppression-refusal.js';
+import { walkRunGates } from './run-gate-walk.js';
 import { liveNodeIds } from './run-step-view.js';
 import {
   resolvedInlineGateIds,
@@ -21,7 +28,6 @@ import {
 import { parseChainGateDefinitionRef } from '../../execution/parsers/chain-step-projection.js';
 import { resolveEnforcementMode } from '../../execution/pipeline/decisions/index.js';
 import { isFrameworkInjected } from '../../execution/pipeline/decisions/injection/index.js';
-import { deriveGateTier, hasSemanticEvaluation, isCoveredReminder } from '../core/gate-tier.js';
 import { resolveDeclaredArtifacts } from '../utils/artifact-kinds.js';
 
 import type { StateStoreOptions } from '#infra/database/stores/interface.js';
@@ -36,12 +42,12 @@ import type {
   GateResolutionResult,
   ResolvedGate,
 } from './gate-set-resolver.js';
+import type { RunWalk } from './run-gate-walk.js';
 import type { RunStepView, RunStepViewProvider } from './run-step-view.js';
 import type { RegisteredGateResult, StepGateDefinition } from './temporary-gate-registrar.js';
 import type { PromptRequestContext, SessionContext } from '../../execution/context/index.js';
 import type { ChainStepPrompt } from '../../execution/operators/types.js';
 import type { PromptLookup } from '../../execution/parsers/symbolic-command-builder.js';
-import type { NamedReminder } from '../../execution/pipeline/decisions/gates/describe-review-for-render.js';
 import type { FrameworkDecisionInput } from '../../execution/pipeline/decisions/index.js';
 import type { GateSource } from '../../execution/pipeline/state/types.js';
 import type { ConvertedPrompt, ExecutionModifiers } from '../../execution/types.js';
@@ -128,14 +134,6 @@ interface ChainStepEnhancementInput {
 interface StepWalkOutcome {
   readonly applied: number;
   readonly accepted: readonly ResolvedGate[];
-}
-
-/** The gate walk taken again after a remainder changed the run. */
-interface RunWalk {
-  readonly steps: readonly ChainStepPrompt[];
-  readonly gateIds: ReadonlySet<string>;
-  readonly stepBindings: StepGateBindings;
-  readonly chainGates: Awaited<ReturnType<typeof chainPromptGates>>;
 }
 
 const NOTHING_WALKED: StepWalkOutcome = { applied: 0, accepted: [] };
@@ -235,24 +233,6 @@ export class GateEnhancementService {
   }
 
   /**
-   * The reminder gates `gates.harnessCovers` names, read before gates are resolved so that a
-   * covered one is never applied. Skipping only its text left the review grading a gate the reply
-   * had not shown. Read through the loader on each call, as the framework ids are.
-   */
-  private async loadCoveredGateIds(
-    gatesConfig: GateSystemSettings | undefined
-  ): Promise<readonly string[]> {
-    const harnessCovers = gatesConfig?.harnessCovers ?? [];
-    if (harnessCovers.length === 0 || this.gateLoader === undefined) {
-      return [];
-    }
-    const definitions = await this.gateLoader.listAvailableGateDefinitions();
-    return definitions
-      .filter((gate) => isCoveredReminder(gate, harnessCovers))
-      .map((gate) => gate.id);
-  }
-
-  /**
    * Type-safe resolution of gate enhancement context.
    */
   resolveGateContext(context: PromptRequestContext): GateEnhancementContext | null {
@@ -337,7 +317,7 @@ export class GateEnhancementService {
     // chain-step path (`stepResolutionInput` / its gate context) already reads `prompt.category`
     // on both sides; this is that shape.
     const gateCategory = resolveRunCategory(prompt.category, executionPlan.category);
-    const coveredGateIds = await this.loadCoveredGateIds(gatesConfig);
+    const coveredGateIds = await coveredReminderIds(this.gateLoader, gatesConfig);
     // A remainder can grow this prompt into a run on this call, and its steps are gated from these.
     context.state.gates.chainWalkSettings = {
       gatesConfig,
@@ -370,7 +350,7 @@ export class GateEnhancementService {
     });
 
     let gateIds = [...context.gates.getAll()];
-    if (await this.defaultFrameworkGateSuits(gateCategory, activeFrameworkId)) {
+    if (await defaultFrameworkGateSuits(this.gateLoader, gateCategory, activeFrameworkId)) {
       gateIds = this.ensureDefaultFrameworkGate(
         gateIds,
         gatesConfig,
@@ -466,7 +446,7 @@ export class GateEnhancementService {
 
     // Seeded without the covered reminders: every step reads these ids, and so does a review an
     // inserted step inherits, which asks no step's resolution.
-    const coveredGateIds = await this.loadCoveredGateIds(gatesConfig);
+    const coveredGateIds = await coveredReminderIds(this.gateLoader, gatesConfig);
     const uncovered = (ids: readonly string[]): string[] =>
       ids.filter((id) => !coveredGateIds.includes(id));
     this.addGatesToAccumulator(
@@ -503,9 +483,8 @@ export class GateEnhancementService {
       context,
       steps,
       runStepView,
-      frameworkGateIds,
       this.getActiveFrameworkId(context),
-      coveredGateIds
+      { frameworkGateIds, coveredGateIds }
     );
     let stepBindings = chainPromptBindings(chainGates, runWide);
     context.state.gates.gatedStepNumbers = [];
@@ -745,7 +724,7 @@ export class GateEnhancementService {
         const stepGateInstructions = enhancedTemplate.substring(originalTemplate.length).trim();
         step.metadata ??= {};
         step.metadata['gateInstructions'] = stepGateInstructions;
-        step.reminders = await this.namedReminders(gateIds);
+        step.reminders = await namedReminders(this.gateLoader, gateIds);
       }
 
       this.metricsRecorder.recordGateUsageMetrics(input.context, gateIds, result.instructionLength);
@@ -873,7 +852,9 @@ export class GateEnhancementService {
       { nodeId: sessionContext.currentNodeId, stepNumber: sessionContext.currentStep },
       runStepView,
       walkSettings?.stepBindings ?? NO_STEP_BINDINGS,
-      target === undefined ? new Set() : await this.semanticGateIds(accumulatedGateIds)
+      target === undefined
+        ? new Set()
+        : await semanticallyGradedIds(this.gateLoader, accumulatedGateIds)
     );
     if (gateIds.length === 0) {
       return;
@@ -902,7 +883,7 @@ export class GateEnhancementService {
    * The full step-applicable set for `target` (targeted matches + untargeted pass-through, via
    * `filterGatesForTarget` — identical semantics to the per-step walk), but returned ONLY when at
    * least one member of that set opens its review early: an EXPLICIT registry step target, or a
-   * semantic gate (`semanticGateIds`). Any other match returns `[]`, which is what keeps
+   * semantic gate (`semanticallyGradedIds`). Any other match returns `[]`, which is what keeps
    * {@link ensurePostAdvanceReview} from firing on a run-wide reminder or check alone (see its doc
    * comment).
    */
@@ -924,25 +905,6 @@ export class GateEnhancementService {
       (gateId) => semanticGateIds.has(gateId) || this.hasExplicitStepTarget(gateId)
     );
     return hasNewlyTargetedGate ? matched : [];
-  }
-
-  /**
-   * Which of `gateIds` are semantic, read through the loader the review authority snapshots
-   * definitions from.
-   */
-  private async semanticGateIds(gateIds: readonly string[]): Promise<ReadonlySet<string>> {
-    if (this.gateLoader === undefined) return new Set();
-    const definitions = await this.gateLoader.loadGates([...gateIds]);
-    return new Set(definitions.filter((gate) => hasSemanticEvaluation(gate)).map(({ id }) => id));
-  }
-
-  /** The reminders among `gateIds`, named as the step's guidance names them. */
-  private async namedReminders(gateIds: readonly string[]): Promise<NamedReminder[]> {
-    if (this.gateLoader === undefined) return [];
-    const definitions = await this.gateLoader.loadGates([...gateIds]);
-    return definitions
-      .filter((gate) => deriveGateTier(gate) === 'reminder')
-      .map(({ id, name }) => ({ id, name }));
   }
 
   /** Whether `gateId` carries a declared step target in the temporary gate registry. */
@@ -1296,39 +1258,13 @@ export class GateEnhancementService {
     if (gateContext?.type !== 'chain') {
       return undefined;
     }
-    const resolver = this.buildGateSetResolver();
-    const activeFrameworkId = this.getActiveFrameworkId(context);
-    const accumulated = new Set(settings.seedGateIds);
-    const runWide: RunWideGates = {
-      seedGateIds: new Set(settings.seedGateIds),
-      frameworkGateIds: settings.frameworkGateIds,
-    };
-    const chainGates = await chainPromptGates(
-      resolver,
+    return walkRunGates(this.buildGateSetResolver(), {
       context,
-      gateContext.steps,
+      steps: gateContext.steps,
       runStepView,
-      settings.frameworkGateIds,
-      activeFrameworkId,
-      settings.coveredGateIds
-    );
-    let stepBindings = chainPromptBindings(chainGates, runWide);
-    for (const step of gateContext.steps) {
-      const prompt = step.convertedPrompt;
-      if (prompt === undefined || this.shouldSkip(step.executionPlan?.modifiers)) {
-        continue;
-      }
-      const frameworkId = step.frameworkContext?.selectedFramework.id ?? activeFrameworkId;
-      const resolution = await resolver.resolve(
-        walkedStepResolutionInput(step, prompt, frameworkId, settings)
-      );
-      resolution.accepted.forEach((gate) => accumulated.add(gate.id));
-      if (step === chainGates?.finalStep) {
-        chainGates.resolution.accepted.forEach((gate) => accumulated.add(gate.id));
-      }
-      stepBindings = withStepGates(stepBindings, step, resolution.accepted, runWide);
-    }
-    return { steps: gateContext.steps, gateIds: accumulated, stepBindings, chainGates };
+      activeFrameworkId: this.getActiveFrameworkId(context),
+      settings,
+    });
   }
 
   /**
@@ -1437,24 +1373,6 @@ export class GateEnhancementService {
     }
 
     return result;
-  }
-
-  /**
-   * Whether the default framework gate's own `activation` accepts a single prompt of this category.
-   * The fallback names a gate nobody asked for, so the gate's rule decides: it keeps itself off
-   * simple prompts. A chain's steps get the fallback whatever their category. An unloadable gate
-   * stays in, so the renderer reports it missing.
-   */
-  private async defaultFrameworkGateSuits(
-    category: string,
-    framework: string | undefined
-  ): Promise<boolean> {
-    const gate = await this.gateLoader?.loadGate(DEFAULT_FRAMEWORK_GATE_ID);
-    if (this.gateLoader === undefined || gate === undefined || gate === null) return true;
-    return this.gateLoader.isGateActive(gate, {
-      ...(category.length > 0 ? { promptCategory: category } : {}),
-      ...(framework !== undefined ? { framework } : {}),
-    });
   }
 
   /**
