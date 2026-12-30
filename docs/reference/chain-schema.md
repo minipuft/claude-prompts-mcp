@@ -267,12 +267,13 @@ A source is never a literal value. To fix a value for one step, use `args`:
     type: resume
 ```
 
-A bare name may also be one of the step prompt's own arguments or a run value such as `chain_id` or
-`total_steps`.
+A bare name may also be one of the step prompt's own arguments that declares a default, or a run
+value such as `chain_id` or `total_steps`.
 
 Saving a chain through `resource_manager` is refused when a source can never be read, a
 `chain_args` name the chain does not declare included, and the reply says what to write. A chain already on disk still loads; the step that was to receive the value
-carries a `[CONTEXT MISSING]` line naming it.
+carries a `[CONTEXT MISSING]` line naming it, except for a `chain_args` source, which gives no line:
+the step keeps what it already has.
 
 A step that has not answered yet, such as a detached step that has not reported, reads as a
 `[CONTEXT PENDING]` line.
@@ -282,16 +283,17 @@ A step that has not answered yet, such as a detached step that has not reported,
 A later step's arguments come from, in this order:
 
 1. what the step itself sets: `args` or `inputMapping` in a saved chain, or a value named on its
-   segment of a typed line, blank included;
+   segment of a typed line, blank included. A mapping that delivers a value wins over `args`;
 2. the run's value: the chain prompt's arguments, or the first step's on a `-->` line. A value
    that step takes from its environment counts, and so does a blank typed there (`topic:""`);
 3. the step prompt's own default.
 
 On a typed line the first prompt's default also fills a later argument that has no default of its
-own, and a run value that the later prompt's pattern or length rule refuses is not taken.
+own. Where the later argument has a default, a run value that its type, pattern or length rule
+refuses is not taken.
 
 In a saved chain, a `chain_args` mapping whose argument nobody typed leaves the step's own value.
-A declared chain argument nobody typed otherwise reaches a step as a blank, in place of the step
+A mapping beats a run value of the same name. A declared chain argument nobody typed otherwise reaches a step as a blank, in place of the step
 prompt's default. A saved chain does not check a run value against the step prompt's rules.
 
 ### Example Mapping

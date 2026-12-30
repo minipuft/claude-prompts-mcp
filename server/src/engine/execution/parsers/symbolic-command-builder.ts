@@ -5,6 +5,7 @@ import {
   hasRequestArguments,
   mergeRequestArguments,
 } from './argument-parser.js';
+import { ArgumentSchemaValidator } from './argument-schema.js';
 import { projectChainPromptSteps } from './chain-step-projection.js';
 import { namedGateBindingKey } from './symbolic-operator-parser.js';
 import { declaredNodesOf } from './workflow-command-builder.js';
@@ -18,7 +19,6 @@ import type {
   WorkflowRejection,
 } from '#modules/workflow-ir/types.js';
 import type { ArgumentContext, ArgumentParser, RequestArgumentLayers } from './argument-parser.js';
-import { ArgumentSchemaValidator } from './argument-schema.js';
 import type { ShellVerifyGate } from '../../gates/shell/types.js';
 import type { ParsedCommand } from '../context/index.js';
 import type { ConvertedPrompt } from '../types.js';
@@ -109,9 +109,7 @@ function fillFromRunArguments(
       if (named.has(name)) return [name, value];
       const blank = value === '' || value === undefined;
       const offered = name in run.typed ? run.typed[name] : blank ? run.all[name] : undefined;
-      if (offered === undefined || offered === '') {
-        return [name, name in run.typed ? offered : value];
-      }
+      if (offered === undefined) return [name, value];
       return [name, acceptsRunValue(prompt, name, offered) ? offered : value];
     })
   );

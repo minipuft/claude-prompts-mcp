@@ -51,9 +51,10 @@ export function resolveStepInputs({
     if (value !== undefined) {
       context[name] = value;
       if (path !== undefined) mappedFrom[name] = path;
-      // A withheld history is empty on purpose. A chain argument the run does not hold is a
-      // misspelling, which withholding history does not explain.
-    } else if (fromChain || !withheld.has('chain_history')) {
+      // A withheld history is empty on purpose. A chain argument gets no line: the run may not hold
+      // one that was typed (a paused run claimed elsewhere, a chain placed second on a typed line),
+      // so "there is no such value" could be untrue. Saving refuses a misspelled name.
+    } else if (!fromChain && !withheld.has('chain_history')) {
       unfilled.push(`\`${name}\` from \`${source}\``);
     }
   }

@@ -282,8 +282,8 @@ describe('Streamable HTTP: what a later chain step is given', () => {
     );
   }, 180000);
 
-  test('on disk, an untyped chain argument keeps the default and a misspelled one is named', async () => {
-    const { call } = await connect((workspace) => {
+  test('on disk, a chain argument of any kind that nobody typed keeps the default, with no notice', async () => {
+    const { call, author } = await connect((workspace) => {
       const write = (id: string, yaml: string) => {
         const dir = path.join(workspace, 'resources', 'prompts', 'general', id);
         mkdirSync(dir, { recursive: true });
@@ -306,7 +306,23 @@ describe('Streamable HTTP: what a later chain step is given', () => {
     expect(lineWith(two, 'TAKE[')).toBe('TAKE[OWN-DEF]');
     expect(two).not.toContain('[CONTEXT MISSING]');
     const three = await call({ chain_id: chainIdOf(opened), user_response: 'TWO' });
-    expect(three).toContain('`text` from `chain_args.otehr`');
+    expect(lineWith(three, 'TAKE[')).toBe('TAKE[OWN-DEF]');
+    expect(three).not.toContain('[CONTEXT MISSING]');
+
+    // An untyped argument that is not text arrives as no value at all, not as a blank.
+    for (const type of ['number', 'boolean', 'array', 'object']) {
+      await author(`si_${type}`, 'chain', {
+        arguments: [{ ...optional('other'), type }],
+        chain_steps: [
+          { promptId: 'si_keeps', stepName: 'First' },
+          { promptId: 'si_keeps', stepName: 'Use', inputMapping: { text: 'chain_args.other' } },
+        ],
+      });
+      const run = await call({ command: `>>si_${type}` });
+      const later = await call({ chain_id: chainIdOf(run), user_response: 'ONE' });
+      expect([type, lineWith(later, 'TAKE[')]).toEqual([type, 'TAKE[OWN-DEF]']);
+      expect(later).not.toContain('[CONTEXT MISSING]');
+    }
   }, 180000);
 
   test("a value typed at the start beats a later prompt's default, as in a saved chain", async () => {
@@ -336,5 +352,6 @@ describe('Streamable HTTP: what a later chain step is given', () => {
     });
     expect(await second('>>si_first topic:"fast" --> si_strict')).toContain('mode[strict]');
     expect(await second('>>si_first topic:"loose" --> si_strict')).toContain('mode[loose]');
+    expect(await second('>>si_first topic:"" --> si_strict')).toContain('mode[strict]');
   }, 180000);
 });
