@@ -28,6 +28,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 
 import { loadHistory } from '../../../src/cli-shared/version-history.js';
+import { isolateResourceLocations } from '../../helpers/resource-locations.js';
 import { saveVersion } from '../../helpers/version-history-writer.js';
 import { SqliteEngine } from '../../../src/infra/database/index.js';
 import { testScratchPath } from '../../helpers/scratch-path.js';
@@ -43,6 +44,9 @@ const testDir = testScratchPath('cli-schema-ownership');
 const promptDir = path.join(testDir, 'resources', 'prompts', 'general', 'demo');
 
 describe('CLI never owns state.db schema', () => {
+  // No location variable set, so the CLI finds `state.db` by walking up from the prompt folder.
+  isolateResourceLocations();
+
   beforeEach(async () => {
     await fs.rm(testDir, { recursive: true, force: true });
     await fs.mkdir(path.join(testDir, 'runtime-state'), { recursive: true });

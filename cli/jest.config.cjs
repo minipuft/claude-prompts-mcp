@@ -2,7 +2,11 @@
 module.exports = {
   preset: 'ts-jest/presets/default-esm',
   extensionsToTreatAsEsm: ['.ts'],
-  testEnvironment: 'node',
+  // Node, with each test file pointed at a stand-in profile, and a run that fails naming any file
+  // that touched it: see server/tests/helpers/profile-guard.cjs.
+  testEnvironment: '<rootDir>/tests/helpers/profile-guard.environment.cjs',
+  globalSetup: '<rootDir>/../server/tests/helpers/profile-guard.setup.cjs',
+  globalTeardown: '<rootDir>/../server/tests/helpers/profile-guard.teardown.cjs',
   roots: ['<rootDir>/tests'],
   testMatch: ['<rootDir>/tests/**/*.test.ts'],
   transform: {
