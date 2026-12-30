@@ -340,6 +340,8 @@ describe('frozen semantic source rendering', () => {
       noReview?: boolean;
       privateFields?: boolean;
       structural?: boolean;
+      /** A later answer passed the section check; the structural id stays until the verdict. */
+      sectionsPass?: boolean;
       collision?: boolean;
       verificationProvider?: boolean;
       capturedThisCall?: boolean;
@@ -403,7 +405,7 @@ describe('frozen semantic source rendering', () => {
         gateId: PHASE_GUARD_GATE_ID,
         feedback: 'STRUCTURAL FINDING',
         retryHints: ['Structural fix'],
-        failedPhases: ['phase'],
+        failedPhases: options.sectionsPass === true ? [] : ['phase'],
         mode: 'enforce',
         previousResponse: 'CAPTURED OUTPUT A Ω',
         reviewedStep: { nodeId: 'n1', stepNumber: 1 },
@@ -636,8 +638,15 @@ describe('frozen semantic source rendering', () => {
     );
   });
 
-  test('canonical structural composition keeps a synthetic missing definition beside required semantics', async () => {
+  test('a judged review whose sections still fail asks for the corrected answer, not a report', async () => {
     const result = await fixture('self', { structural: true, mixed: true });
+    expect(projectFrozenReview(result.review).submission).toBe('correct-first');
+    expect(result.assembled).toContain('user_response="<the whole corrected answer>"');
+    expect(result.assembled).not.toContain('PUBLIC QUESTION A');
+  });
+
+  test('canonical structural composition keeps a synthetic missing definition beside required semantics', async () => {
+    const result = await fixture('self', { structural: true, sectionsPass: true, mixed: true });
     expect(result.review.gateIds).toEqual(['semantic-source', PHASE_GUARD_GATE_ID]);
     expect(result.review.structuralGateIds).toEqual([PHASE_GUARD_GATE_ID]);
     expect(result.review.semanticContext?.definitions).not.toHaveProperty(PHASE_GUARD_GATE_ID);
@@ -649,7 +658,11 @@ describe('frozen semantic source rendering', () => {
   });
 
   test('canonical authored collision retains its own frozen semantic definition and binding', async () => {
-    const result = await fixture('judge', { collision: true, structural: true });
+    const result = await fixture('judge', {
+      collision: true,
+      structural: true,
+      sectionsPass: true,
+    });
     expect(result.review.gateIds).toEqual([PHASE_GUARD_GATE_ID]);
     expect(result.review.structuralGateIds).toEqual([PHASE_GUARD_GATE_ID]);
     expect(projectFrozenReview(result.review).semanticReviews[0]?.binding?.gate_id).toBe(

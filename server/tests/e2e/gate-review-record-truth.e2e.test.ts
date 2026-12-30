@@ -54,11 +54,10 @@ interface Session {
   stop(): Promise<void>;
 }
 
-/** Sections present but short: the phase guard fails them on every step. */
-const shortSections = (step: number): string =>
-  `## Context\nstep ${step}\n## Analysis\nx\n## Goals\ny\n## Execution\nz`;
+/** An answer with none of the required CAGEERF sections: the phase guard holds it. */
+const sectionless = (step: number): string => `Step ${step} is done.`;
 
-/** Every required CAGEERF section at its minimum length or more: the phase guard passes it. */
+/** Every required CAGEERF section: the phase guard passes it. */
 const fullSections = (step: number): string =>
   ['Context', 'Analysis', 'Goals', 'Execution']
     .map(
@@ -186,15 +185,15 @@ describe('Streamable HTTP: a gate review states one state', () => {
     const session = await startSession();
     const chainId = chainIdOf(await session.call({ command: '>>quick_decision topic:"latch"' }));
 
-    // Only the final answer is short. Every answer sent with a verdict is graded (row 3.15), so a
-    // short mid-run answer opens its own review, and the mid-run control below would then read a
+    // Only the final answer lacks sections. Every answer sent with a verdict is graded (row 3.15),
+    // so one mid-run opens its own review, and the mid-run control below would then read a
     // review instead of the line it pins.
     const replies: string[] = [];
     for (const step of [1, 2, 3]) {
       replies.push(
         await session.call({
           chain_id: chainId,
-          user_response: step === 3 ? shortSections(step) : fullSections(step),
+          user_response: step === 3 ? sectionless(step) : fullSections(step),
           gate_verdict: { overall: 'PASS', rationale: 'reviewed' },
         })
       );
@@ -214,7 +213,8 @@ describe('Streamable HTTP: a gate review states one state', () => {
     // The verdict it waits for is accepted — not refused as a resume of a finished run.
     const landed = await session.call({
       chain_id: chainId,
-      gate_verdict: { overall: 'PASS', rationale: 'sections expanded' },
+      user_response: fullSections(3),
+      gate_verdict: { overall: 'PASS', rationale: 'sections written' },
     });
     expect(landed).not.toContain('already complete');
     expect(landed).toContain('✓ Chain complete (3/3)');
