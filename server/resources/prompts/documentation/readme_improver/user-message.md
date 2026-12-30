@@ -257,12 +257,12 @@ code example
 
 ### Anti-Patterns (AVOID)
 
-| Don't                             | Why                      | Instead                  |
-| --------------------------------- | ------------------------ | ------------------------ |
-| Include step-by-step instructions | That's How-to            | Link to How-to           |
-| Document every parameter          | That's Reference         | Link to Reference        |
-| Endless scope creep               | Loses focus              | Use "About X" framing    |
-| Fragment across docs              | Reduces connection power | Consolidate explanations |
+| Don't                         | Why                      | Instead                                                                           |
+| ----------------------------- | ------------------------ | --------------------------------------------------------------------------------- |
+| Give the procedure for a task | That's How-to            | Link to How-to. A worked example the reader follows to see why is not a procedure |
+| Document every parameter      | That's Reference         | Link to Reference                                                                 |
+| Endless scope creep           | Loses focus              | Use "About X" framing                                                             |
+| Fragment across docs          | Reduces connection power | Consolidate explanations                                                          |
 
 ### Template
 
@@ -537,13 +537,13 @@ The guidelines above say what a page of each type contains. This section says ho
 
 Each doc type carries a different share of this:
 
-| Doc type    | Room for the reader's "why"                                                                  |
-| ----------- | -------------------------------------------------------------------------------------------- |
-| tutorial    | The opening says what the learner will be able to do. A step may carry one clause of why.    |
-| howto       | The goal statement says when someone wants this. Steps stay imperative.                      |
-| reference   | One line per entry says what it is for. No scenario.                                         |
-| explanation | The scenario may be the spine: organise the page around one reader's question, start to end. |
-| readme      | The hook is the reader's problem. Each feature leads with what it lets them do.              |
+| Doc type    | Room for the reader's "why"                                                                                                                                                             |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| tutorial    | The opening says what the learner will be able to do. A step may carry one clause of why.                                                                                               |
+| howto       | The goal statement says when someone wants this. Steps stay imperative.                                                                                                                 |
+| reference   | One line per entry says what it is for. No scenario.                                                                                                                                    |
+| explanation | The scenario may be the spine: organise the page around one reader's question, start to end. It may show what to type along the way. A task with a goal of its own still gets a how-to. |
+| readme      | The hook is the reader's problem. Each feature leads with what it lets them do.                                                                                                         |
 
 A project's own voice notes, when given in **Context**, take precedence over this section.
 
