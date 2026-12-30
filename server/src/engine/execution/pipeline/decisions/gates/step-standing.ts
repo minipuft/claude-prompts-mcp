@@ -19,7 +19,8 @@ import type { PendingShellVerificationSnapshot } from '#shared/types/chain-execu
  * - `check-failed`: a corrected answer, sent alone, runs the typed check again.
  * - `check-spent`: the typed check has no attempts left, so only a `gate_action` moves it.
  * - `correction-due`: the review was failed or reopened and no answer came since, so a corrected
- *   one is asked for. A PASS sent alone is still accepted unless a gate's own check is missing.
+ *   one is asked for. A PASS sent alone is still accepted, unless a gate's own check failed or has
+ *   not run.
  * - `sections-missing`: the saved answer fails its section check, which no verdict can settle.
  * - `review-open`: a verdict moves it, and so does a corrected answer with its verdict.
  * - `unjudged`: the verdict is all that is owed.
@@ -101,6 +102,21 @@ export function nextCallOf(standing: StepStanding): NextCall {
 /** Whether the typed check decides the next call, so a verdict and its form have no place yet. */
 export function isHeldByCheck(standing: StepStanding | undefined): boolean {
   return standing === 'check-failed' || standing === 'check-spent';
+}
+
+/**
+ * Whether a review with no attempts left takes `skip` as well as `retry`. `skip` goes on with the
+ * saved answer, so the server refuses it on a step that has none.
+ */
+export function spentReviewTakesSkip(standing: StepStanding | undefined): boolean {
+  return standing !== 'answer-due';
+}
+
+/** What a review with no attempts left accepts, in the words every reply holding one uses. */
+export function describeSpentReviewChoice(standing: StepStanding | undefined): string {
+  return spentReviewTakesSkip(standing)
+    ? 'Choose a review `gate_action`: `retry`, or `skip` to accept the answer already given.'
+    : 'No answer is saved, so there is nothing for `skip` to accept. Send `gate_action:"retry"`, then answer the step.';
 }
 
 /**

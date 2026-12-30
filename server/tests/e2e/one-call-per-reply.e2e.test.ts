@@ -8,8 +8,9 @@
  * more row in `GATES`.
  *
  * Replies that name what a step owes without showing it are held to the step's own reply: at every
- * stop the run is paused, claimed and resumed, and a verdict no reply asked for is sent. Whichever
- * call those texts name has to be the one the step's reply asks for.
+ * stop the run is paused, claimed and resumed, and a verdict, a `resume` and a `skip` no reply asked
+ * for are sent. Whichever call those texts name has to be the one the step's reply asks for. Some
+ * runs start with their review used up before any answer, where `skip` has nothing to go on with.
  *
  * MEASURED on `17a3285f1` (2026-12-30), by the longer walk this was cut from: of 8,686 calls, 173
  * that a reply asked for were refused, 168 of them a verdict on a step with no answer yet.
@@ -88,6 +89,8 @@ const fieldsNamed = (sentence: string): string =>
       sentence.replace(/with no `gate_verdict`|\(no gate_verdict\)|without a gate_verdict/g, '')
     )
   ).join('+');
+
+const offersSkip = (text: string): boolean => /gate_action(=|: )"skip"/.test(text);
 
 /** The verdict a reply's form asks for, filled in; a judged report quotes the shown answer. */
 function filledVerdict(text: string, overall: 'PASS' | 'FAIL'): Args {
@@ -262,6 +265,26 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
     return faults;
   };
 
+  /** What a `resume` and a `skip` no reply asked for are told: refused, and sent to the same call. */
+  const faultsInRefusedActions = async (
+    send: (args: Args) => Promise<Reply>,
+    asked: string,
+    shown: string
+  ): Promise<string[]> => {
+    const faults: string[] = [];
+    const actions = asked === 'gate_action' && !offersSkip(shown) ? ['resume', 'skip'] : ['resume'];
+    for (const gate_action of actions) {
+      const { text, refused } = await send({ gate_action });
+      const named = fieldsNamed(/\bSend (.*)$/m.exec(text)?.[1] ?? '');
+      if (!refused) faults.push(`${gate_action}: accepted: ${text.slice(0, 200)}`);
+      // With no review open, `resume` is told only that nothing here waits for it, and a run held
+      // for a worker answers any empty call with that worker's own instructions.
+      else if (/refused: (this run is holding|nothing to skip)/.test(text) && named !== asked)
+        faults.push(`${gate_action}: names ${named}, not ${asked}: ${text}`);
+    }
+    return faults;
+  };
+
   /** Each way to fill in the calls a reply asks for. */
   function movesFrom(reply: string, node: string | undefined): Array<[string, () => Args]> {
     const verdicts = /"overall": "PASS\|FAIL"|"evaluation"/.test(reply)
@@ -273,7 +296,9 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
         moves.push(
           [UNASKED, () => ({ gate_verdict: { overall: 'FAIL', rationale: 'poor' } })],
           ['retry', () => ({ gate_action: 'retry' })],
-          ['skip', () => ({ gate_action: 'skip' })]
+          ...(offersSkip(reply)
+            ? [['skip', () => ({ gate_action: 'skip' })] as [string, () => Args]]
+            : [])
         );
       } else if (fields === 'chain_id') {
         moves.push(['go on', () => ({})]);
@@ -311,8 +336,9 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
   const UNASKED = 'a FAIL nobody asked for';
   const FRAMED = '^CAGEERF ';
   const CHECK = ':: verify:"test -f MARKER" max:1';
-  // [what holds the step, command, the handed-off node, steps answered before the walk]
-  test.each<[string, string, string | undefined, number]>([
+  // [what holds the step, command, the handed-off node, steps answered before the walk, whether the
+  // review is used up before any answer]
+  test.each<[string, string, string | undefined, number, boolean?]>([
     ['a typed sentence', `>>oc_say :: "${SENTENCE}" --> oc_after`, undefined, 0],
     ['a typed sentence, last step', `>>oc_after --> oc_say :: "${SENTENCE}"`, undefined, 1],
     ['a typed sentence, single prompt', `>>oc_say :: "${SENTENCE}"`, undefined, 0],
@@ -338,9 +364,26 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
     ['a command gate, handed off', '>>oc_after ==> oc_say :: oc_check --> oc_after', 'n2', 1],
     ['a typed check, handed off', `>>oc_after ==> oc_say ${CHECK} --> oc_after`, 'n2', 1],
     ['sections, detached', `${FRAMED}>>oc_far`, 'far', 0],
+    ['no answer, review used up', `>>oc_say :: "${SENTENCE}" --> oc_after`, undefined, 0, true],
+    [
+      'no answer, review used up, last step',
+      `>>oc_after --> oc_say :: "${SENTENCE}"`,
+      undefined,
+      1,
+      true,
+    ],
+    ['no answer, review used up, single prompt', `>>oc_say :: "${SENTENCE}"`, undefined, 0, true],
+    [
+      'no answer, review used up, handed off',
+      `>>oc_after ==> oc_say :: "${SENTENCE}" --> oc_after`,
+      'n2',
+      1,
+      true,
+    ],
   ])(
     '%s',
-    async (name, command, node, answered) => {
+    // The default keeps Jest from passing its `done` callback where a row leaves the flag out.
+    async (name, command, node, answered, usedUp = false) => {
       poorLacksSections = name.includes('sections');
       const faults: string[] = [];
       let taken = 0;
@@ -352,6 +395,10 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
         };
         for (let i = 0; i < answered; i++) {
           await send({ user_response: answer(true, '', undefined), gate_verdict: PASS });
+        }
+        if (usedUp) {
+          for (let i = 0; i < 2; i++) await send({ gate_verdict: { ...PASS, overall: 'FAIL' } });
+          if (trail.length === 0 && offersSkip(reply.text)) faults.push('offers a refused skip');
         }
         let before = '';
         for (const label of trail) {
@@ -388,11 +435,11 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
         }
         if (asked !== undefined && asked !== 'chain_id') {
           const block = asked.includes('user_response') && /node: ([\w-]+)>?"$/m.exec(shown)?.[1];
-          const wrong = await faultsWhilePaused(
-            async (args) => call({ chain_id: id, ...args }),
-            asked,
-            block || undefined
-          );
+          const sendAside = async (args: Args) => call({ chain_id: id, ...args });
+          const wrong = [
+            ...(await faultsWhilePaused(sendAside, asked, block || undefined)),
+            ...(await faultsInRefusedActions(sendAside, asked, shown)),
+          ];
           faults.push(...wrong.map((fault) => `${at} > ${fault}`));
         }
         if (trail.length === DEPTH) return;
@@ -431,6 +478,27 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
     const released = await run.send({ user_response: answer(true, '', undefined) });
     expect(released.refused).toBe(false);
   });
+
+  test.each([
+    ['oc_judged', "Semantic gate 'oc_judged' needs gate_verdict.per_gate["],
+    ['oc_check', 'missing check results for oc_check'],
+  ])(
+    'a PASS on %s refused over a failed typed check says why, then names the call',
+    async (gate, why) => {
+      const run = await start(
+        `>>oc_say :: ${gate} ${CHECK.replace('max:1', 'max:2')} --> oc_after`
+      );
+      const whole = answer(true, '', undefined);
+      rmSync(marker);
+      await run.send({ user_response: whole });
+      const reply = await run.send({ gate_verdict: PASS });
+      expect(reply.refused).toBe(true);
+      expect(reply.text).toContain(why);
+      expect(fieldsNamed(/\bSend (.*)$/m.exec(reply.text)?.[1] ?? '')).toBe('user_response');
+      // A verdict sent again, with its evidence, would be taken and leave the step held.
+      expect(reply.text).not.toContain('Resubmit');
+    }
+  );
 
   test('a detached result with missing sections is offered the one verdict it takes', async () => {
     const run = await start(`${FRAMED}>>oc_far`);

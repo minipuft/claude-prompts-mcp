@@ -1,14 +1,19 @@
 // @lifecycle canonical - Assembles response content for pipeline formatting stage.
 import { correctionReceipt, reviewSkipReceipt } from './chain-action-receipts.js';
 import {
-  EXHAUSTED_REVIEW_CHOICE,
   renderConversationControl,
   renderPausedCustody,
   renderPausedMintRefusal,
   renderPausedRefusal,
 } from './conversation-control-response.js';
 import { buildHandoffFooterLines } from './handoff-footer-lines.js';
-import { heldRunLines, heldStepLines, renderReviewForm, standingOf } from './held-step-call.js';
+import {
+  heldRunLines,
+  heldStepLines,
+  renderReviewForm,
+  spentReviewLines,
+  standingOf,
+} from './held-step-call.js';
 import { stepCheckLine, verdictRequestLines } from './step-grading-lines.js';
 import {
   declaresFrameworkSections,
@@ -31,7 +36,10 @@ import {
   semanticReviewResume,
 } from '../pipeline/decisions/gates/describe-review-for-render.js';
 import { projectFrozenReview } from '../pipeline/decisions/gates/semantic-review-context.js';
-import { isHeldByCheck } from '../pipeline/decisions/gates/step-standing.js';
+import {
+  describeSpentReviewChoice,
+  isHeldByCheck,
+} from '../pipeline/decisions/gates/step-standing.js';
 import { hasStructuralFinding } from '../pipeline/decisions/gates/structural-review-composition.js';
 import { isUnknownInterruptPending } from '../pipeline/decisions/index.js';
 import { isFrameworkInjected } from '../pipeline/decisions/injection/index.js';
@@ -313,7 +321,7 @@ export class ResponseAssembler {
     const exhausted = context.sessionContext?.pendingReview?.phase === 'exhausted';
     sections.push(
       exhausted
-        ? `**To proceed**: ${EXHAUSTED_REVIEW_CHOICE}`
+        ? `**To proceed**: ${describeSpentReviewChoice(standingOf(context))}`
         : '**To proceed**: Address the gate criteria and resubmit with `gate_verdict`.'
     );
 
@@ -336,7 +344,9 @@ export class ResponseAssembler {
     if (chainId !== undefined && chainId !== '') {
       sections.push('');
       sections.push(
-        exhausted ? exhaustedReviewMoves(chainId) : this.buildBlockedResubmitBlock(context, chainId)
+        exhausted
+          ? spentReviewLines(chainId, standingOf(context))
+          : this.buildBlockedResubmitBlock(context, chainId)
       );
     }
 
@@ -533,7 +543,7 @@ export class ResponseAssembler {
         `Next: chain_id="${chainIdentifier}", gate_action="resume" | gate_action="accept_alternative" (with remainder) | gate_action="abort"`
       );
     } else if (reviewExhausted) {
-      lines.push(exhaustedReviewMoves(chainIdentifier));
+      lines.push(spentReviewLines(chainIdentifier, standing));
     } else if (context.executionResults?.metadata?.['heldRun'] === true) {
       lines.push(...heldRunLines(context));
     } else if (isComplete) {
@@ -1418,7 +1428,8 @@ export class ResponseAssembler {
     // An exhausted review refuses every verdict (R9): offer the moves it accepts, no template.
     if (pendingReview.phase === 'exhausted') {
       lines.push('**Review Retry Limit Reached**', '', describeSpentAttempts(pendingReview), '');
-      lines.push(EXHAUSTED_REVIEW_CHOICE, '', exhaustedReviewMoves(chainId));
+      const spent = standingOf(context);
+      lines.push(describeSpentReviewChoice(spent), '', spentReviewLines(chainId, spent));
       return true;
     }
     const workerToken = workerTokenFor(context.state.session.delegatedStep, pendingReview.nodeId);
@@ -1673,9 +1684,4 @@ export class ResponseAssembler {
 
     return parts.join(', ') || '(none)';
   }
-}
-
-/** Review-scoped next actions and the independent run-level stop action. */
-function exhaustedReviewMoves(chainId: string): string {
-  return `Next: chain_id="${chainId}", gate_action="retry" | gate_action="skip"\nStop the whole run at any time: chain_id="${chainId}", gate_action="abort". No node, trailer or report is required.`;
 }

@@ -8,7 +8,7 @@
  */
 
 import { describeOpenReview } from './describe-review-for-render.js';
-import { nextCallOf, resolveStepStanding } from './step-standing.js';
+import { nextCallOf, resolveStepStanding, spentReviewTakesSkip } from './step-standing.js';
 import { HANDOFF_RESULT_HEADING } from '../../../delegation/handoff-contract.js';
 
 import type { GateReview } from '#shared/types/chain-execution.js';
@@ -47,13 +47,16 @@ function isDelegated(run: SavedRun, nodeId: string): boolean {
 }
 
 /**
- * What an answer's call says about the verdict. A step shown for the first time has no review open
- * yet, and the run does not record whether its reply asked for a verdict, so the words leave it to
- * that reply.
+ * What an answer's call says about the verdict. Where no review is open yet, the run does not record
+ * whether the step's reply asked for a verdict, so the words leave it to that reply, and say how to
+ * see it: a client that claimed the run never received it.
  */
 function describeVerdictSlot(asked: boolean, open: OpenReviewFacts | undefined): string {
   if (asked && open === undefined) {
-    return ", with your `gate_verdict` on it if the step's reply asked for one";
+    return (
+      ", with your `gate_verdict` on it if the step's reply asked for one " +
+      '(a call with `chain_id` alone shows that reply again)'
+    );
   }
   return !asked || open?.oneAtATime === true
     ? ', with no `gate_verdict`'
@@ -82,9 +85,12 @@ export function readSavedStep(run: SavedRun, nodeId: string): SavedStep {
   const answerCall =
     `${answer === 'new' ? 'its answer' : 'the whole corrected answer'} as \`user_response\`${block}` +
     describeVerdictSlot(verdict === true, open);
+  const moves = spentReviewTakesSkip(standing)
+    ? '`gate_action:"retry"` or `gate_action:"skip"`'
+    : '`gate_action:"retry"`, then answer the step';
   const call =
     action === true || reviewSpent
-      ? '`gate_action:"retry"` or `gate_action:"skip"`'
+      ? moves
       : answer === undefined
         ? 'your `gate_verdict` on the saved answer'
         : answerCall;
@@ -93,7 +99,10 @@ export function readSavedStep(run: SavedRun, nodeId: string): SavedStep {
 
 /** Why the step still holds the run, for a sentence that goes on with {@link SavedStep.call}. PURE. */
 export function describeSavedStep({ standing, reviewSpent }: SavedStep): string {
-  if (reviewSpent) return 'its gate review has no attempts left';
+  if (reviewSpent) {
+    const spent = 'its gate review has no attempts left';
+    return standing === 'answer-due' ? `it has no answer, and ${spent}` : spent;
+  }
   switch (standing) {
     case 'answer-due':
       return 'it still needs its answer';

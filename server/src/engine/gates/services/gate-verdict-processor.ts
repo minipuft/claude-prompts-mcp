@@ -28,7 +28,10 @@ import { workerTokenFor } from '../../execution/delegation/handoff-contract.js';
 import { gateLabels } from '../../execution/pipeline/decisions/gates/describe-review-for-render.js';
 import { advanceReview } from '../../execution/pipeline/decisions/gates/review-lifecycle.js';
 import { resolveReviewTarget } from '../../execution/pipeline/decisions/gates/review-target.js';
-import { collectRunHolds } from '../../execution/pipeline/decisions/gates/saved-step.js';
+import {
+  collectRunHolds,
+  readSavedStep,
+} from '../../execution/pipeline/decisions/gates/saved-step.js';
 import {
   projectRenewedSemanticCapture,
   resolveSemanticTargetResponseAdmission,
@@ -54,6 +57,7 @@ import type {
   McpNotificationEmitterPort,
 } from '#shared/types/index.js';
 import type { GradedReview, ReviewCheckRunner } from './gate-review-grading.js';
+import type { RefusalText } from './gate-review-refusal.js';
 import type { PromptRequestContext, SessionContext } from '../../execution/context/index.js';
 import type { HandoffEvidenceMode } from '../../execution/delegation/handoff-contract.js';
 import type { ReviewEvent } from '../../execution/pipeline/decisions/gates/review-lifecycle.js';
@@ -137,7 +141,7 @@ type AppliedAdvance = Exclude<ReturnType<typeof advanceReview>, { outcome: 'refu
  * and the enforcement mode that decided a FAIL. A refusal carries the sentence the caller reads.
  */
 type ReviewAnswer =
-  | { readonly kind: 'refused'; readonly message: string }
+  | ({ readonly kind: 'refused' } & RefusalText)
   | {
       readonly kind: 'answered';
       readonly review: GateReview;
@@ -384,7 +388,7 @@ export class GateVerdictProcessor {
     const target = session === undefined ? undefined : addressedReview(session);
     const pending = target?.kind === 'review' ? session?.reviews?.[target.nodeId] : undefined;
 
-    if (pending === undefined) {
+    if (session === undefined || pending === undefined) {
       return {
         kind: 'refused',
         message:
@@ -400,7 +404,7 @@ export class GateVerdictProcessor {
         message:
           `gate_action:"${action}" refused: this run is holding on a gate review ` +
           `(${gateLabels(pending.gateIds ?? [], pending.prompts).join(', ')}), not on a blocking-unknown interrupt. ` +
-          'Answer it with `gate_verdict`.',
+          `Send ${readSavedStep(session, pending.nodeId).call}. Nothing was recorded.`,
       };
     }
 
@@ -429,16 +433,11 @@ export class GateVerdictProcessor {
       remainderAccepted,
     });
 
-    const deferredAdvance =
-      session === undefined
-        ? undefined
-        : resolveCompletedCaptureAdvance(
-            session,
-            pending.nodeId,
-            this.chainSessionStore.getChainContext(sessionId, context.getScopeOptions())[
-              'step_results'
-            ]
-          );
+    const deferredAdvance = resolveCompletedCaptureAdvance(
+      session,
+      pending.nodeId,
+      this.chainSessionStore.getChainContext(sessionId, context.getScopeOptions())['step_results']
+    );
     return { kind: 'resolved', ...(deferredAdvance === undefined ? {} : { deferredAdvance }) };
   }
 
@@ -473,8 +472,8 @@ export class GateVerdictProcessor {
       target.kind === 'review' &&
       !this.holdsAnswer(target.nodeId, session)
     ) {
-      const ordinal = ordinalOf(session.state.nodes, target.nodeId);
-      const message = `❌ gate_action "skip" refused: nothing to skip past on step ${ordinal}; answer it first. Nothing was recorded.`;
+      const { stepNumber, call } = readSavedStep(session, target.nodeId);
+      const message = `❌ gate_action "skip" refused: nothing to skip past on step ${stepNumber}; answer it first. Send ${call}. Nothing was recorded.`;
       context.setResponse({ content: [{ type: 'text', text: message }], isError: true });
       return undefined;
     }
@@ -758,12 +757,14 @@ export class GateVerdictProcessor {
           }
         : {}),
     });
-    if (hasResponse || answer.kind !== 'refused') return answer;
+    if (answer.kind !== 'refused') return answer;
     const due = this.unansweredReviewNode(session, trailerNodeId);
-    return {
-      kind: 'refused',
-      message: describeLoneVerdictRefusal(answer.message, session, trailerNodeId, due),
-    };
+    if (due !== undefined && (!hasResponse || session.reviews?.[due]?.phase === 'exhausted')) {
+      return { kind: 'refused', message: describeUnansweredStep(session, due) };
+    }
+    return hasResponse
+      ? answer
+      : { kind: 'refused', message: describeLoneVerdictRefusal(answer, session, trailerNodeId) };
   }
 
   /**
@@ -884,7 +885,7 @@ export class GateVerdictProcessor {
     );
     if (advance.outcome === 'refused') {
       await this.keepRefusedCheckEvidence(session, review, found);
-      return { kind: 'refused', message: describeRefusal(advance.reason, review, section) };
+      return { kind: 'refused', ...describeRefusal(advance.reason, review, section) };
     }
     if (event.type === 'verdict') {
       await this.chainSessionStore.recordGateReviewOutcome(session.sessionId, {

@@ -84,12 +84,15 @@ const currentStepReview = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-const render = async (over: Record<string, unknown> = {}): Promise<string> => {
+const render = async (
+  over: Record<string, unknown> = {},
+  chainContext: Record<string, unknown> = {}
+): Promise<string> => {
   const executor = new ChainOperatorExecutor(logger, prompts, gateGuidanceRenderer);
   const result = await executor.renderStep({
     executionType: 'gate_review',
     stepPrompts: steps,
-    chainContext: { current_step: 2 },
+    chainContext: { current_step: 2, ...chainContext },
     additionalGateIds: ['extra'],
     review: currentStepReview(over) as any,
   });
@@ -237,16 +240,26 @@ describe('gate-review render of a current-step review is byte-identical (row 3.5
     expect(distinct).toContain('**Last Review:** Another reason.');
   });
 
+  test('an exhausted review of a step with no answer offers no skip, which would be refused', async () => {
+    const content = await render({ attemptCount: 3, phase: 'exhausted' });
+    expect(content).toContain('Reset retry count and answer the step; no answer is saved yet');
+    expect(content).not.toContain('gate_action: "skip"');
+    expect(content).toContain('gate_action: "abort"');
+  });
+
   // R165 (P6.72): the moves only. The retry abbreviation, the inline fix line and the hint the
   // review holds are not rendered: they ask for a fix against criteria the render withholds.
   test('an exhausted review offers the three gate actions', async () => {
     expect(
-      await render({
-        attemptCount: 3,
-        phase: 'exhausted',
-        retryHints: ['only hint'],
-        history: [{ timestamp: 1, status: 'fail', reasoning: 'x'.repeat(250) }],
-      })
+      await render(
+        {
+          attemptCount: 3,
+          phase: 'exhausted',
+          retryHints: ['only hint'],
+          history: [{ timestamp: 1, status: 'fail', reasoning: 'x'.repeat(250) }],
+        },
+        { step_results: { '2': 'the saved answer' } }
+      )
     ).toMatchInlineSnapshot(`
       "
       ## ⚠️ Retry Limit Reached

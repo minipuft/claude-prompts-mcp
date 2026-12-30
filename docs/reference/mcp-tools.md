@@ -441,7 +441,8 @@ Notes:
 - The FAIL that spends a review's last attempt answers with a "Retry Limit Reached" block
   offering `gate_action`. The review is then exhausted: a further `gate_verdict` is refused and
   records nothing. `gate_action:"retry"` resets the counter and reopens the review;
-  `gate_action:"skip"` closes it without a verdict. Independently, `gate_action:"abort"` stops
+  `gate_action:"skip"` closes it without a verdict and goes on with the saved answer, so it is
+  offered and taken only when there is one. Independently, `gate_action:"abort"` stops
   the whole run before review admission, including before retry exhaustion.
 
 ````

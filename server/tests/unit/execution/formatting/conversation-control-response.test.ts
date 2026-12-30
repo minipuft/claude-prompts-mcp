@@ -63,9 +63,15 @@ describe('conversation-control packet and text agree with one run snapshot', () 
     ],
     [
       'exhausted retry',
+      run({ reviews: review({ phase: 'exhausted' }), state: answered as never }),
+      'exhausted-retry',
+      'has spent its retries. Choose a review `gate_action`: `retry`, or `skip` to accept',
+    ],
+    [
+      'exhausted retry with no answer saved',
       run({ reviews: review({ phase: 'exhausted' }) }),
       'exhausted-retry',
-      'retry budget is spent',
+      'nothing for `skip` to accept. Send `gate_action:"retry"`, then answer the step.',
     ],
     [
       'shell verification',

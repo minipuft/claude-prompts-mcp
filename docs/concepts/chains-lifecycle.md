@@ -116,18 +116,20 @@ is the whole call to action.
 A reply about a held step asks for one call, and its review form, its `Next:` line and any notice
 above them name the same fields. Which call it is depends on where the step stands:
 
-| The step                                               | The reply asks for                                   |
-| ------------------------------------------------------ | ---------------------------------------------------- |
-| has no answer yet                                      | the answer, with its verdict when the step has gates |
-| failed its `:: verify:` check, attempts left           | the whole corrected answer, alone                    |
-| failed its `:: verify:` check, none left               | `gate_action: "retry"` or `"skip"`                   |
-| failed its review or a gate's check, or lacks sections | the whole corrected answer, with its verdict         |
-| has used every attempt of its review                   | `gate_action: "retry"` or `"skip"`                   |
-| holds an answer nobody has judged                      | the verdict                                          |
+| The step                                               | The reply asks for                                                        |
+| ------------------------------------------------------ | ------------------------------------------------------------------------- |
+| has no answer yet                                      | the answer, with its verdict when the step has gates                      |
+| failed its `:: verify:` check, attempts left           | the whole corrected answer, alone                                         |
+| failed its `:: verify:` check, none left               | `gate_action: "retry"` or `"skip"`                                        |
+| failed its review or a gate's check, or lacks sections | the whole corrected answer, with its verdict                              |
+| has used every attempt of its review                   | `gate_action: "retry"` or `"skip"`; with no answer saved, `"retry"` alone |
+| holds an answer nobody has judged                      | the verdict                                                               |
 
 A gate judged by quoted evidence takes the answer and the verdict on separate calls, so there the
 corrected answer is asked for alone. The replies to `pause`, `resume` and a claimed run name the
-same call in words, one line for each step or worker that still owes something. Replies name a sentence typed after `::` by the sentence. Its
+same call in words, one line for each step or worker that still owes something. Where a step has been
+shown and has no review open yet, the line leaves the verdict to the step's own reply, which a call with
+`chain_id` alone shows again. Replies name a sentence typed after `::` by the sentence. Its
 generated `temp_…` id appears only in the list of ids `reminders` takes, beside the sentence.
 
 > [!NOTE]
@@ -286,11 +288,11 @@ review has the phase guard's own). The FAIL that spends the last attempt answers
 Limit Reached" block. From then on the review is exhausted: a further `gate_verdict` is refused,
 and nothing is recorded. Resolve it with `gate_action`:
 
-| `gate_action` | Effect                                                                                                                                                       |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `"retry"`     | Resets the attempt counter and reopens the review for another verdict.                                                                                       |
-| `"skip"`      | Closes the review without a verdict. If the review was the only hold, the run shows the next prompt or finishes at the end. A detached step's result stands. |
-| `"abort"`     | Stops the whole run at any time, independently of the review phase or detached routing.                                                                      |
+| `gate_action` | Effect                                                                                                                                                                                                                                   |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `"retry"`     | Resets the attempt counter and reopens the review for another verdict.                                                                                                                                                                   |
+| `"skip"`      | Closes the review without a verdict. If the review was the only hold, the run shows the next prompt or finishes at the end. A detached step's result stands. It goes on with the saved answer, so it is refused on a step that has none. |
+| `"abort"`     | Stops the whole run at any time, independently of the review phase or detached routing.                                                                                                                                                  |
 
 Abort is run control, so it is admitted before command parsing, report routing and review
 selection. `prompt_engine(chain_id:"...", gate_action:"abort")` needs no node, trailer, report,

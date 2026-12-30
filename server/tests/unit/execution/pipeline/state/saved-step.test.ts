@@ -11,6 +11,7 @@ import {
   describeGatelessStep,
   describeLoneVerdictRefusal,
   describeMissingReview,
+  describeUnansweredStep,
 } from '../../../../../src/engine/gates/services/gate-review-refusal.js';
 
 import type { GateReview } from '../../../../../src/shared/types/chain-execution.js';
@@ -82,6 +83,17 @@ describe('what a saved step owes, and the one call that answers it', () => {
     expect(describeSavedStep(step)).toBe('its gate review has no attempts left');
   });
 
+  test('a review used up before any answer offers no skip', () => {
+    const step = readSavedStep(
+      run({ review: review({ attemptCount: 2, phase: 'exhausted' }) }),
+      'n2'
+    );
+    expect(step.call).toBe('`gate_action:"retry"`, then answer the step');
+    expect(describeSavedStep(step)).toBe(
+      'it has no answer, and its gate review has no attempts left'
+    );
+  });
+
   test("a handed-off step's answer is asked for with the worker's block; a check on it too", () => {
     const block = 'ending with its `HANDOFF RESULT` block (`node: n2`)';
     expect(readSavedStep(run({ delegated: true }), 'n2').call).toContain(block);
@@ -122,13 +134,40 @@ describe('a refused verdict names the call the step takes', () => {
     expect(describeGatelessStep(run({}), 2)).toContain('send its output as user_response');
   });
 
-  test('a verdict sent alone is told of the missing answer or the failed check first', () => {
-    const refuse = (facts: Parameters<typeof run>[0], due?: string) =>
-      describeLoneVerdictRefusal('the refusal', run(facts), undefined, due);
-    expect(refuse({ review: review() }, 'n2')).toContain('Step 2 has no answer yet');
-    expect(refuse({ review: review(), check: check(2) })).toContain(`Send ${MOVES}.`);
-    expect(refuse({ review: review(), answered: true })).toBe('the refusal');
+  test('over a failed check a verdict sent alone keeps its own reason and is given its call', () => {
+    const refusal = { reason: 'It lacks evidence.', message: 'It lacks evidence. Send it again.' };
+    const refuse = (facts: Parameters<typeof run>[0], said: typeof refusal | { message: string }) =>
+      describeLoneVerdictRefusal(said, run(facts), undefined);
+    for (const [attempts, call] of [
+      [1, CORRECTED + ALONE],
+      [2, MOVES],
+    ] as const) {
+      const text = refuse({ review: review(), check: check(attempts) }, refusal);
+      expect(text).toMatch(/^It lacks evidence\. Step 2 is not finished: /);
+      expect(text).toContain(`Send ${call}. Nothing was recorded.`);
+      // The refusal's own next call would leave the step held, so it is left out.
+      expect(text).not.toContain('Send it again');
+    }
+    // A refusal that names no separate reason is kept whole, and closes once.
+    const plain = refuse(
+      { review: review(), check: check(1) },
+      { message: 'It names another node. Nothing was recorded.' }
+    );
+    expect(plain).toMatch(/^It names another node\. Step 2 is not finished: /);
+    expect(plain.split('Nothing was recorded.')).toHaveLength(2);
+    // With no check on the step, or a review out of attempts, the refusal stands as it is.
+    expect(refuse({ review: review(), answered: true }, refusal)).toBe(refusal.message);
     const spent = review({ attemptCount: 2, phase: 'exhausted' });
-    expect(refuse({ review: spent, check: check(1) }, 'n2')).toBe('the refusal');
+    expect(refuse({ review: spent, check: check(1) }, refusal)).toBe(refusal.message);
+  });
+
+  test('a step with no answer is told so, and of a review that takes no more verdicts', () => {
+    const text = describeUnansweredStep(run({ review: review() }), 'n2');
+    expect(text).toContain('Step 2 has no answer yet, so a gate_verdict alone has nothing');
+    expect(text).toContain(`Send ${ANSWER}${JOINED}.`);
+    const spent = run({ review: review({ attemptCount: 2, phase: 'exhausted' }) });
+    expect(describeUnansweredStep(spent, 'n2')).toContain(
+      'its gate review has no attempts left, so it takes no verdict. Send `gate_action:"retry"`, then'
+    );
   });
 });

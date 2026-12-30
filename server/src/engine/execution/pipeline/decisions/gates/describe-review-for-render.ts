@@ -18,6 +18,7 @@
 
 import { missingReviewCheckEvidence } from './ground-truth-coverage.js';
 import { projectFrozenReview } from './semantic-review-context.js';
+import { spentReviewTakesSkip } from './step-standing.js';
 import {
   PHASE_GUARD_GATE_ID,
   standingStructuralFailures,
@@ -41,7 +42,7 @@ import type {
   PendingGateReview,
 } from '#shared/types/chain-execution.js';
 import type { FrozenReviewProjection } from './semantic-review-context.js';
-import type { OpenReviewFacts } from './step-standing.js';
+import type { OpenReviewFacts, StepStanding } from './step-standing.js';
 import type { GateTier } from '../../../../gates/core/gate-tier.js';
 import type { JudgeReviewMetadata } from '../../../../gates/core/review-utils.js';
 
@@ -162,22 +163,27 @@ export function describeSpentAttempts(
  * The sections a review's render appends after the gate guidance, in render order. PURE.
  *
  * @param inlineGateFocus an inline gate triggered the review, so its fix comes first
+ * @param standing where the reviewed step stands: with no answer saved, `skip` is not offered
  */
 export function renderReviewSupplements(
   facts: ReviewRenderFacts,
-  inlineGateFocus: boolean
+  inlineGateFocus: boolean,
+  standing: StepStanding
 ): string[] {
   // An exhausted review takes only a `gate_action` and lists no criteria (P6.45), so it carries
   // no fix line, no hint and no quoted review that could name a criterion it dropped (R165).
   if (facts.exhausted !== undefined) {
+    const skippable = spentReviewTakesSkip(standing);
     return [
       `\n## ⚠️ Retry Limit Reached\n\n` +
         `${facts.exhausted.summary}\n\n` +
         `### Choose an action:\n\n` +
         `| Action | Description |\n` +
         `|--------|-------------|\n` +
-        `| \`gate_action: "retry"\` | Reset retry count and try again with improvements |\n` +
-        `| \`gate_action: "skip"\` | Skip this gate check and continue the chain |\n` +
+        `| \`gate_action: "retry"\` | Reset retry count and ${skippable ? 'try again with improvements' : 'answer the step; no answer is saved yet'} |\n` +
+        (skippable
+          ? `| \`gate_action: "skip"\` | Skip this gate check and continue the chain |\n`
+          : '') +
         `| \`gate_action: "abort"\` | Stop chain execution entirely |\n\n` +
         `**To continue**, include one of the above in your next call.`,
     ];

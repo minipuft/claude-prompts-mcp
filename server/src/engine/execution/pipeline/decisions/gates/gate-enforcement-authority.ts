@@ -285,7 +285,8 @@ export class GateEnforcementAuthority {
 
   /**
    * Later capture wiring supplies actual output; submitted evaluation reports never enter here.
-   * `failed` marks an answer whose own call failed it; the next answer's binding drops the mark.
+   * `failed` marks an answer whose own call was graded FAIL, even where its verdict said PASS (an
+   * answer that lacks required sections). The next answer's binding drops the mark.
    */
   bindReviewOutput(review: GateReview, actualResponse: string, failed = false): GateReview {
     const authority = review.semanticContext;

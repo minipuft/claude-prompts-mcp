@@ -22,6 +22,13 @@ import type { resolveReviewTarget } from '../../execution/pipeline/decisions/gat
 import { attemptInHand, formatAttempt } from '#shared/utils/attempt-number.js';
 import { ordinalOf } from '#shared/utils/node-order.js';
 
+/** What a refused call reads. */
+export interface RefusalText {
+  readonly message: string;
+  /** `message` up to the call it asks for, for a step that another call moves on. */
+  readonly reason?: string;
+}
+
 /**
  * The sentence a refused event reads (`advanceReview` refused it, and nothing was charged).
  *
@@ -38,10 +45,14 @@ export function describeRefusal(
   reason: ReviewRefusal,
   review: GateReview,
   checkOutput = ''
-): string {
+): RefusalText {
   if (reason === 'missing-check') {
     const missing = gateLabels(missingReviewCheckEvidence(review), review.prompts).join(', ');
-    return `❌ Gate verdict refused: missing check results for ${missing}. Resubmit the step's answer for verification before sending PASS.`;
+    const why = `❌ Gate verdict refused: missing check results for ${missing}.`;
+    return {
+      reason: why,
+      message: `${why} Resubmit the step's answer for verification before sending PASS.`,
+    };
   }
   if (reason === 'failing-check') {
     const failed = (review.checkResults ?? []).filter((result) => !result.passed);
@@ -52,7 +63,11 @@ export function describeRefusal(
       review.kind === 'detached'
         ? 'Submit FAIL to request a replacement worker result.'
         : "Fix the cause, then resubmit the step's answer.";
-    return `❌ Gate verdict refused: ${gateIds} recorded a failing check (${summaries}). ${recovery}${checkOutput === '' ? '' : `\n\n${checkOutput}`}`;
+    const why = `❌ Gate verdict refused: ${gateIds} recorded a failing check (${summaries}).`;
+    return {
+      reason: why,
+      message: `${why} ${recovery}${checkOutput === '' ? '' : `\n\n${checkOutput}`}`,
+    };
   }
   const waitingFor: Record<GateReview['phase'], string> = {
     'awaiting-verdict': 'a gate_verdict',
@@ -60,10 +75,11 @@ export function describeRefusal(
     exhausted:
       'gate_action "retry" or "skip"; to stop the run, use gate_action "abort" with chain_id',
   };
-  return (
-    `❌ The gate review of node '${review.nodeId}' (${formatAttempt(attemptInHand(review.attemptCount, review.maxAttempts), review.maxAttempts)}) ` +
-    `is waiting for ${waitingFor[review.phase]}. Nothing was recorded.`
-  );
+  return {
+    message:
+      `❌ The gate review of node '${review.nodeId}' (${formatAttempt(attemptInHand(review.attemptCount, review.maxAttempts), review.maxAttempts)}) ` +
+      `is waiting for ${waitingFor[review.phase]}. Nothing was recorded.`,
+  };
 }
 
 /**
@@ -75,12 +91,13 @@ export function describePassOverSections(
   review: GateReview,
   sectionFailure: string,
   workerToken: string | undefined
-): string {
+): RefusalText {
   const recovery =
     review.kind === 'detached'
       ? 'Send FAIL to ask the worker for a replacement result.'
       : `Send the whole corrected answer as user_response alone, without a verdict.${describeHandoffTrailer(workerToken)}`;
-  return `❌ Gate verdict refused: ${SECTION_CHECK_FAILED} ${sectionFailure}\n\n${recovery} No attempt was used.`;
+  const reason = `❌ Gate verdict refused: ${SECTION_CHECK_FAILED} ${sectionFailure}`;
+  return { reason, message: `${reason}\n\n${recovery} No attempt was used.` };
 }
 
 /** The sentence a call reads when no review answers it: a name the run lacks, or no open review. */
@@ -109,28 +126,23 @@ export function describeMissingReview(
 }
 
 /**
- * What a refused verdict sent alone reads. A step with no answer yet, or one a failed shell check
- * holds, takes another call first, so the reply names that call and not the one the review would
- * take after it. Any other refusal, and an exhausted review's, keeps its own words.
+ * What a verdict sent alone reads when it was refused on an answered step. The refusal's own reason
+ * always stands. Where a failed shell check holds the step, a better verdict would be taken and leave
+ * the step held, so the reply asks for the check's call instead. An exhausted review comes before it.
  */
 export function describeLoneVerdictRefusal(
-  refusal: string,
+  refusal: RefusalText,
   session: ChainSession,
-  trailerNodeId: string | undefined,
-  unansweredNodeId: string | undefined
+  trailerNodeId: string | undefined
 ): string {
-  const spent = (nodeId: string): boolean => session.reviews?.[nodeId]?.phase === 'exhausted';
-  if (unansweredNodeId !== undefined && !spent(unansweredNodeId)) {
-    return describeUnansweredStep(session, unansweredNodeId);
-  }
   const checked = session.pendingShellVerification?.nodeId;
   const owed = describeFailedCheck(session);
-  if (checked === undefined || owed === undefined) return refusal;
-  const reviewed = session.reviews?.[checked] !== undefined;
+  if (checked === undefined || owed === undefined) return refusal.message;
+  const review = session.reviews?.[checked];
   const elsewhere = trailerNodeId !== undefined && trailerNodeId !== checked;
-  return !reviewed || spent(checked) || elsewhere
-    ? refusal
-    : `❌ Gate verdict refused: the shell check comes before the gate review. ${owed} Nothing was recorded.`;
+  return review === undefined || review.phase === 'exhausted' || elsewhere
+    ? refusal.message
+    : `${refusal.reason ?? refusal.message.replace(/ Nothing was recorded\.$/, '')} ${owed} Nothing was recorded.`;
 }
 
 /** What the step a failed shell check holds owes; undefined when no check holds one. */
@@ -164,13 +176,17 @@ export function describeInBudgetAction(
   );
 }
 
-/** The sentence a response-less PASS reads when the step its review grades has no answer. */
+/**
+ * The sentence a refused verdict reads when the step its review grades has no answer. With attempts
+ * left the verdict came alone; with none left the review takes no verdict, whatever came with it.
+ */
 export function describeUnansweredStep(session: ChainSession, nodeId: string): string {
-  const { stepNumber, call } = readSavedStep(session, nodeId);
-  return (
-    `❌ Step ${stepNumber} has no answer yet, so a gate_verdict alone has nothing to grade. ` +
-    `Send ${call}. Nothing was recorded.`
-  );
+  const { stepNumber, reviewSpent, call } = readSavedStep(session, nodeId);
+  const why = reviewSpent
+    ? 'has no saved answer, and its gate review has no attempts left, so it takes no verdict'
+    : 'has no answer yet, so a gate_verdict alone has nothing to grade';
+  const stop = reviewSpent ? ' To stop the run, use gate_action "abort" with chain_id.' : '';
+  return `❌ Step ${stepNumber} ${why}. Send ${call}.${stop} Nothing was recorded.`;
 }
 
 /**
@@ -180,7 +196,7 @@ export function describeUnansweredStep(session: ChainSession, nodeId: string): s
  * review's own structured template, its binding already filled in. An exhausted review takes no
  * verdict at all (R9), so it reads the retry-limit sentence instead of an invitation to resubmit.
  */
-export function describeMissingSemanticReport(review: GateReview, gateId: string): string {
+export function describeMissingSemanticReport(review: GateReview, gateId: string): RefusalText {
   if (review.phase === 'exhausted') return describeRefusal('phase', review);
   const index = review.gateIds.indexOf(gateId) + 1;
   const form = buildVerdictForm(
@@ -190,9 +206,9 @@ export function describeMissingSemanticReport(review: GateReview, gateId: string
     new Map((review.checkResults ?? []).map((result) => [result.gateId, result])),
     projectFrozenReview(review)
   );
-  return (
-    `Semantic gate '${gateId}' needs gate_verdict.per_gate[${index}].evaluation; ` +
-    'the submitted verdict carries none. ' +
-    `No attempt was used. Resubmit:\n\n\`\`\`\ngate_verdict=${form.template}\n\`\`\`${afterForm(form)}`
-  );
+  const why = `Semantic gate '${gateId}' needs gate_verdict.per_gate[${index}].evaluation; the submitted verdict carries none.`;
+  return {
+    reason: why,
+    message: `${why} No attempt was used. Resubmit:\n\n\`\`\`\ngate_verdict=${form.template}\n\`\`\`${afterForm(form)}`,
+  };
 }

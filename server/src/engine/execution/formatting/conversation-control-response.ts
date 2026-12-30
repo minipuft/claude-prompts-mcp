@@ -14,6 +14,7 @@ import {
   isSavedAnswerOwedVerdict,
   readSavedStep,
 } from '../pipeline/decisions/gates/saved-step.js';
+import { describeSpentReviewChoice } from '../pipeline/decisions/gates/step-standing.js';
 import { isUnknownInterruptPending } from '../pipeline/decisions/index.js';
 
 import type { GateReview, GateReviewKind, GateReviewPhase } from '#shared/types/chain-execution.js';
@@ -28,10 +29,6 @@ import type { ToolResponse } from '#shared/types/index.js';
 
 import { unreportedDetachedNodeIds } from '#shared/types/chain-execution.js';
 import { currentOrdinal, ordinalOf, totalOf } from '#shared/utils/node-order.js';
-
-/** What an exhausted review accepts, in the words every reply holding one uses. */
-export const EXHAUSTED_REVIEW_CHOICE =
-  'The retry budget is spent. Choose a review `gate_action`: `retry`, or `skip` to accept the answer already given.';
 
 /** The run as a control reply reads it: the durable inspection's view, credential stripped. */
 export type ControlRunSnapshot = ConversationControlInspection['session'];
@@ -165,7 +162,7 @@ function describeDetachedReviewCall(
   const head = `the detached review of step ${owed.step} (node \`${owed.nodeId}\`)`;
   const block = trailer(owed.nodeId);
   if (owed.review?.phase === 'exhausted') {
-    return `${head} has spent its retries. ${EXHAUSTED_REVIEW_CHOICE} Send it with ${call} and \`user_response\`, ${block}.`;
+    return `${head} has spent its retries. ${describeSpentReviewChoice(readSavedStep(session, owed.nodeId).standing)} Send it with ${call} and \`user_response\`, ${block}.`;
   }
   if (owed.review?.phase === 'awaiting-replacement') {
     return `${head} asks for a replacement answer: send it as \`user_response\` with ${call}, ${block}.`;
@@ -184,7 +181,7 @@ function describeStepCall(
   const at = `step ${owed.step} (node \`${owed.nodeId}\`)`;
   const step = readSavedStep(session, owed.nodeId);
   if (step.reviewSpent) {
-    return `the review of ${at} has spent its retries. ${EXHAUSTED_REVIEW_CHOICE}`;
+    return `the review of ${at} has spent its retries. ${describeSpentReviewChoice(step.standing)}`;
   }
   return owed.review !== undefined && isSavedAnswerOwedVerdict(step)
     ? `the ${owed.review.kind} review of ${at} awaits a \`gate_verdict\`: send it with ${call}.`

@@ -24,6 +24,7 @@ import {
   nextCallLine,
   nextCallOf,
   resolveStepStanding,
+  spentReviewTakesSkip,
 } from '../pipeline/decisions/gates/step-standing.js';
 
 import type { PromptRequestContext } from '../context/index.js';
@@ -77,6 +78,12 @@ export function heldStepLines(
   });
   if (isHeldByCheck(standing)) return [next];
   return [semanticResumePointer(pendingReview, chainId, workerToken) ?? next, ...reminderLines];
+}
+
+/** The moves a review with no attempts left takes, and the run-level stop that is always there. */
+export function spentReviewLines(chainId: string, standing: StepStanding | undefined): string {
+  const moves = `gate_action="retry"${spentReviewTakesSkip(standing) ? ' | gate_action="skip"' : ''}`;
+  return `Next: chain_id="${chainId}", ${moves}\nStop the whole run at any time: chain_id="${chainId}", gate_action="abort". No node, trailer or report is required.`;
 }
 
 /** The `Next:` line of a run held open past its last step, when a worker's result is what it needs. */

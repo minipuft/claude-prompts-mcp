@@ -181,7 +181,7 @@ export class ChainOperatorExecutor {
     // Retry hints, the last review and the retry-limit prompt, read off the review record.
     // Attempt display and a semantic review's instructions are rendered once, by
     // ResponseAssembler.buildGateReviewCTA(); this render carries a one-line pointer to them.
-    const supplementalSections = renderReviewSupplements(review, hasInlineGateFocus);
+    const supplementalSections = renderReviewSupplements(review, hasInlineGateFocus, standing);
 
     // Framework guidance for the review, whenever the call's decision injects it — retries
     // included (R152): a FAIL re-render is the step's render for this call, and a step carries the

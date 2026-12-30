@@ -483,8 +483,8 @@ describe.each(['stdio', 'http'] as const)('shipped tool checks over %s (P4.140)'
     writeFileSync(marker, 'ok');
     const review = await resume({ user_response: 'resent answer' });
     const verdict = await resume(pass);
-    // The typed check still holds the step, so its call comes before the script's missing result.
-    expect(uncheckedVerdict).toContain('the shell check comes before the gate review');
+    // The reason is the script's missing result; the call is the one the typed check takes.
+    expect(uncheckedVerdict).toContain('missing check results');
     expect(uncheckedVerdict).toContain('Send the whole corrected answer as `user_response`');
     expect(verdict).toContain('recorded a failing check');
     expect(review).toContain('Shipped Script — FAILED');
@@ -497,7 +497,7 @@ describe.each(['stdio', 'http'] as const)('shipped tool checks over %s (P4.140)'
     unlinkSync(marker);
     await resume({ user_response: 'answer changed while inline verification is failing' });
     await resume();
-    expect(await resume(pass)).toContain('the shell check comes before the gate review');
+    expect(await resume(pass)).toContain('missing check results');
     expect(readFileSync(checkedAnswers, 'utf8')).toBe('resent answer\ncorrected answer\n');
 
     writeFileSync(marker, 'ok');
