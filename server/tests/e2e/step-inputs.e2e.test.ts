@@ -59,20 +59,30 @@ describe('Streamable HTTP: what a later chain step is given', () => {
 
   async function connect(seed?: (workspace: string) => void): Promise<{
     call: Call;
+    /** Stop this server and start another over the same workspace and state. */
+    replaceServer: () => Promise<void>;
     author: (id: string, template: string, more?: Record<string, unknown>) => Promise<string>;
   }> {
     const roots = createHermeticRoots('step-inputs-e2e');
     const workspace = path.join(roots.root, 'workspace');
     mkdirSync(workspace, { recursive: true });
     seed?.(workspace);
-    const port = await getAvailablePort();
-    const baseUrl = `http://127.0.0.1:${port}`;
-    const proc = startServerWithHttp(port, {
-      env: { HOME: roots.home, MCP_WORKSPACE: workspace, MCP_RUNTIME_ROOT: roots.runtimeRoot },
-    });
-    teardown.push(roots.cleanup, () => killServer(proc));
-    await waitForHealth(baseUrl, { timeout: 45000, interval: 200 });
-    const client = new ModernMcpClient(baseUrl, 'step-inputs-e2e');
+    teardown.push(roots.cleanup);
+    const start = async () => {
+      const port = await getAvailablePort();
+      const baseUrl = `http://127.0.0.1:${port}`;
+      const proc = startServerWithHttp(port, {
+        env: { HOME: roots.home, MCP_WORKSPACE: workspace, MCP_RUNTIME_ROOT: roots.runtimeRoot },
+      });
+      teardown.push(() => killServer(proc));
+      await waitForHealth(baseUrl, { timeout: 45000, interval: 200 });
+      return { proc, client: new ModernMcpClient(baseUrl, 'step-inputs-e2e') };
+    };
+    let { proc, client } = await start();
+    const replaceServer = async () => {
+      await killServer(proc);
+      ({ proc, client } = await start());
+    };
     let nextId = 1;
     const call: Call = async (args, tool = 'prompt_engine') => {
       const outcome = await client.callToolWithNotifications(tool, args, nextId++);
@@ -97,7 +107,7 @@ describe('Streamable HTTP: what a later chain step is given', () => {
         },
         'resource_manager'
       );
-    return { call, author };
+    return { call, author, replaceServer };
   }
 
   const optional = (name: string) => ({ name, type: 'string', required: false, description: name });
@@ -353,5 +363,109 @@ describe('Streamable HTTP: what a later chain step is given', () => {
     expect(await second('>>si_first topic:"fast" --> si_strict')).toContain('mode[strict]');
     expect(await second('>>si_first topic:"loose" --> si_strict')).toContain('mode[loose]');
     expect(await second('>>si_first topic:"" --> si_strict')).toContain('mode[strict]');
+  }, 180000);
+
+  test('a run claimed by a new server still quotes its earlier answers', async () => {
+    const { call, author, replaceServer } = await connect();
+    await author('si_note', 'Note it.');
+    await author(
+      'si_quote',
+      'QUOTE one[{{step1_result}}] two[{{step2_result}}] kept[{{outputs.kept}}] by[{{m}}] topic[{{topic}}]',
+      { arguments: [optional('m'), optional('topic')] }
+    );
+    await author('si_claimed', 'chain', {
+      arguments: [optional('topic')],
+      chain_steps: [
+        { promptId: 'si_note', stepName: 'Gather', outputMapping: { kept: 'output' } },
+        { promptId: 'si_note', stepName: 'Second' },
+        { promptId: 'si_quote', stepName: 'Use', inputMapping: { m: 'steps.Gather.result' } },
+      ],
+    });
+    const chainId = chainIdOf(await call({ command: '>>si_claimed topic:"T-ONE"' }));
+    await call({ chain_id: chainId, user_response: 'ANSWER-ONE' });
+    const paused = await call({ chain_id: chainId, gate_action: 'pause' });
+    const token = /hnd_[A-Za-z0-9_-]+/.exec(paused)?.[0];
+
+    await replaceServer();
+    await call({ claim_token: token });
+    await call({ chain_id: chainId, gate_action: 'resume' });
+    const three = await call({ chain_id: chainId, user_response: 'ANSWER-TWO' });
+
+    expect(lineWith(three, 'QUOTE ')).toBe(
+      'QUOTE one[ANSWER-ONE] two[ANSWER-TWO] kept[ANSWER-ONE] by[ANSWER-ONE] topic[T-ONE]'
+    );
+  }, 180000);
+
+  test('a whole collection written bare prints as JSON', async () => {
+    const { call, author } = await connect();
+    await author('si_note', 'Note it.');
+    await author('si_bare', 'BARE {{step_results}} AND {{original_args}}', {
+      arguments: [optional('topic')],
+    });
+
+    const opened = await call({ command: '>>si_note --> si_bare topic:"T"' });
+    const two = await call({ chain_id: chainIdOf(opened), user_response: 'ANSWER-ONE' });
+
+    expect(two).not.toContain('[object Object]');
+    expect(two).toContain('"1": "ANSWER-ONE"');
+  }, 180000);
+
+  test('a typed number or yes/no reaches a later text argument, and a patterned required one is filled', async () => {
+    const { call, author } = await connect();
+    const typed = (type: string) => ({ arguments: [{ ...optional('v'), type }] });
+    await author('si_number', 'FIRST {{v}}', typed('number'));
+    await author('si_flag', 'FIRST {{v}}', typed('boolean'));
+    await author('si_text', 'LATER[{{v}}]', { arguments: [optional('v')] });
+    await author('si_strict', 'LATER[{{v}}]', {
+      arguments: [
+        { ...optional('v'), required: true, validation: { pattern: '^(loose|strict)$' } },
+      ],
+    });
+
+    for (const [command, reads] of [
+      ['>>si_number v:5 --> si_text', 'LATER[5]'],
+      ['>>si_flag v:false --> si_text', 'LATER[false]'],
+      ['>>si_text v:"loose" --> si_strict', 'LATER[loose]'],
+    ] as const) {
+      const opened = await call({ command });
+      const two = await call({ chain_id: chainIdOf(opened), user_response: 'ONE' });
+      expect([command, lineWith(two, 'LATER[')]).toEqual([command, reads]);
+    }
+  }, 180000);
+
+  test('a run argument that delivers nothing is refused at save, and says so on disk', async () => {
+    const { call, author } = await connect((workspace) => {
+      for (const [id, yaml] of [
+        [
+          'sm_take',
+          'userMessageTemplate: "TAKE[{{text}}]"\narguments:\n  - {name: text, type: string, description: t}\n',
+        ],
+        [
+          'sm_chain',
+          'userMessageTemplate: chain\narguments:\n  - {name: subject, type: string, description: s}\nchainSteps:\n  - {promptId: sm_take, stepName: First}\n  - {promptId: sm_take, stepName: Typo, inputMapping: {text: chain_args.subjekt}}\n',
+        ],
+      ] as const) {
+        const dir = path.join(workspace, 'resources', 'prompts', 'general', id);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(
+          path.join(dir, 'prompt.yaml'),
+          `id: ${id}\nname: ${id}\ncategory: general\ndescription: ${id}\ngateConfiguration:\n  framework_gates: false\n  exclude: [content-structure]\n${yaml}`
+        );
+      }
+    });
+
+    await expect(
+      author('sm_input', 'chain', {
+        chain_steps: [
+          { promptId: 'sm_take', stepName: 'First' },
+          { promptId: 'sm_take', stepName: 'Use', inputMapping: { text: 'chain_args.input' } },
+        ],
+      })
+    ).rejects.toThrow(/declares no argument 'input'/);
+
+    const opened = await call({ command: '>>sm_chain subject:"S"' });
+    const two = await call({ chain_id: chainIdOf(opened), user_response: 'ONE' });
+    expect(two).toContain('[CONTEXT MISSING]');
+    expect(two).toContain('chain_args.subjekt');
   }, 180000);
 });

@@ -28,7 +28,6 @@ import type { ConvertedPrompt } from '#engine/execution/types.js';
 import type { GateManager } from '#engine/gates/gate-manager.js';
 import type { ScriptToolRuntime } from '#engine/gates/services/script-tool-criterion-runner.js';
 import type { PromptData } from '#modules/prompts/types.js';
-import type { PersistedArgumentHistory } from '#modules/text-refs/types.js';
 import type { RemainderSubmission, WorkflowIR } from '#modules/workflow-ir/types.js';
 import type {
   ChainSession,
@@ -90,7 +89,7 @@ import {
   getDefaultStyleDefinitionLoader,
 } from '#modules/formatting/index.js';
 import { PromptAssetManager } from '#modules/prompts/index.js';
-import { TextReferenceStore, ArgumentHistoryTracker } from '#modules/text-refs/index.js';
+import { TextReferenceStore } from '#modules/text-refs/index.js';
 import {
   isConversationPaused,
   isTerminalRunStatus,
@@ -137,7 +136,6 @@ export class PromptExecutor {
    * announcement that never fires is precisely the defect this wiring exists to close.
    */
   private readonly chainSessionStoreInstance: ChainSessionStore;
-  private readonly argumentHistoryTracker: ArgumentHistoryTracker;
 
   /** Execution log writer (Tier 5). Created when setDatabasePort wires the DB. */
   private executionRecordStore: ExecutionRecordStore | null = null;
@@ -186,7 +184,7 @@ export class PromptExecutor {
   /** Notification emitter for MCP client notifications */
   private notificationEmitter?: McpNotificationEmitterPort;
 
-  /** Launch workspace scope, shared by the chain stores and the argument history store. */
+  /** Launch workspace scope, for the chain stores. */
   private readonly workspaceScope: StateStoreOptions | undefined;
 
   private convertedPrompts: ConvertedPrompt[] = [];
@@ -247,17 +245,10 @@ export class PromptExecutor {
       ...(databasePort !== undefined ? { databasePort } : {}),
     };
 
-    this.argumentHistoryTracker = new ArgumentHistoryTracker(logger, 50);
-    // Initialize async - will be ready when DatabasePort is set via setDatabasePort
-    this.argumentHistoryTracker.initialize().catch((error) => {
-      logger.warn('Failed to initialize ArgumentHistoryTracker:', error);
-    });
-
     this.chainSessionStoreInstance = createChainSessionStore(
       logger,
       textReferenceStore,
-      chainSessionOptions,
-      this.argumentHistoryTracker
+      chainSessionOptions
     );
     this.chainSessionStore = this.chainSessionStoreInstance;
     // Abort can be the first call: observe the durable event without building the pipeline.
@@ -380,21 +371,7 @@ export class PromptExecutor {
     this.analyticsService = analyticsService;
   }
 
-  setDatabasePort(
-    db: import('#shared/types/persistence.js').DatabasePort,
-    argHistoryStore?: StateStore<PersistedArgumentHistory>
-  ): void {
-    // The store arrives already built rather than being constructed here: `mcp/` (Layer 4) is
-    // barred from importing `infra/` by `mcp-no-infra-static`, exactly as `modules/` is by
-    // `modules-no-infra-static`. Only the composition root may name the concrete store, so it
-    // hands one down. Scope is applied here because this layer owns the launch workspace.
-    if (argHistoryStore !== undefined) {
-      this.argumentHistoryTracker.setStateStore(argHistoryStore, this.workspaceScope);
-    } else {
-      this.logger.warn(
-        'PromptExecutor.setDatabasePort called without an argument-history store; argument history will not persist.'
-      );
-    }
+  setDatabasePort(db: import('#shared/types/persistence.js').DatabasePort): void {
     // Still forwarded: an executor constructed without a port (tests, and any composition that
     // opens the database late) gets its chain persistence here. When the store was constructed
     // with this same port the call is inert — its re-arm is guarded by `!runRegistry`, and the

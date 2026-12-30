@@ -21,7 +21,7 @@ export interface SqliteStateStoreConfig {
    *
    * When set, all reads/writes/deletes scope additionally by `WHERE key = ?`,
    * allowing multiple logically distinct state slots (framework, gates,
-   * argument history, resource hashes) to share one physical table.
+   * resource hashes) to share one physical table.
    *
    * When unset, the store uses the legacy single-table-per-purpose pattern.
    */

@@ -98,7 +98,7 @@ describe('Streamable HTTP: a gate review is a record of one node (shipped defaul
 
   /**
    * Step 1's recorded output as the run's store holds it: its node row, and the answer the
-   * argument history recorded for it (`kv_state` key `arg_history`).
+   * run carries for it (`chain_runs.state`, `stepAnswers`).
    */
   function stepOneRecord(): { completed: boolean; history: string } {
     const db = new DatabaseSync(path.join(runtimeRoot, 'runtime-state', 'state.db'));
@@ -108,11 +108,12 @@ describe('Streamable HTTP: a gate review is a record of one node (shipped defaul
           'SELECT completed_at, is_placeholder FROM chain_run_nodes ORDER BY position LIMIT 1'
         )
         .get() as { completed_at: number | null; is_placeholder: number | null } | undefined;
-      const history = db.prepare("SELECT state FROM kv_state WHERE key = 'arg_history'").get() as
+      const run = db.prepare('SELECT state FROM chain_runs LIMIT 1').get() as
         { state: string } | undefined;
+      const answers = (JSON.parse(run?.state ?? '{}') as { stepAnswers?: unknown }).stepAnswers;
       return {
         completed: node?.completed_at != null && node.is_placeholder !== 1,
-        history: history?.state ?? '',
+        history: JSON.stringify(answers ?? {}),
       };
     } finally {
       db.close();

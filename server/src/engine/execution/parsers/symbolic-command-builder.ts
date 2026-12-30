@@ -88,6 +88,13 @@ function runArgumentsOf(
   return { all: args, typed: Object.fromEntries(typed) };
 }
 
+/** A run value as `name` takes it: a number or a yes/no is written out for a text argument. */
+function asDeclaredKind(prompt: ConvertedPrompt, name: string, value: unknown): unknown {
+  const declared = prompt.arguments.find((argument) => argument.name === name);
+  if (declared === undefined || (declared.type ?? 'string') !== 'string') return value;
+  return typeof value === 'number' || typeof value === 'boolean' ? String(value) : value;
+}
+
 /** Whether the later prompt's own rule for `name` accepts a value taken from the run. */
 function acceptsRunValue(prompt: ConvertedPrompt, name: string, value: unknown): boolean {
   const { issues } = new ArgumentSchemaValidator().validate(prompt, { [name]: value });
@@ -107,15 +114,23 @@ function fillFromRunArguments(
 ): Record<string, unknown> {
   if (run === undefined) return stepArgs;
   const named = new Set(getExplicitArgumentKeys(segmentText));
-  return Object.fromEntries(
-    Object.entries(stepArgs).map(([name, value]) => {
-      if (named.has(name)) return [name, value];
-      const blank = value === '' || value === undefined;
-      const offered = name in run.typed ? run.typed[name] : blank ? run.all[name] : undefined;
-      if (offered === undefined) return [name, value];
-      return [name, acceptsRunValue(prompt, name, offered) ? offered : value];
-    })
-  );
+  // Every declared argument, not only the parsed ones: a blank the prompt's rule refuses is
+  // already gone from `stepArgs`, and the run's value still has to reach it.
+  const names = new Set([
+    ...Object.keys(stepArgs),
+    ...prompt.arguments.map((argument) => argument.name),
+  ]);
+  const filled = { ...stepArgs };
+  for (const name of names) {
+    if (named.has(name)) continue;
+    const value = stepArgs[name];
+    const blank = value === '' || value === undefined;
+    const offered = name in run.typed ? run.typed[name] : blank ? run.all[name] : undefined;
+    if (offered === undefined) continue;
+    const taken = asDeclaredKind(prompt, name, offered);
+    if (acceptsRunValue(prompt, name, taken)) filled[name] = taken;
+  }
+  return filled;
 }
 
 /**
