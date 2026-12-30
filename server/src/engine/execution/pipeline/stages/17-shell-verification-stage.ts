@@ -46,8 +46,8 @@ import type {
 import type { WorkflowVerifyIdentity } from '../../../gates/shell/types.js';
 import type { PromptRequestContext } from '../../context/index.js';
 
-import { reserveExecutionId } from '#modules/chains/execution-record-store.js';
 import { formatAttempt } from '#shared/utils/attempt-number.js';
+import { nextExecutionId } from '#shared/utils/execution-record-id.js';
 import {
   buildIdentityScope,
   resolveContinuityScopeId,
@@ -527,7 +527,7 @@ export class ShellVerificationStage extends BasePipelineStage {
       return 'left-to-review';
     }
     await this.advanceOwner.applyDeferredAdvance(context, { sessionId, nodeId, reason });
-    context.state.session.releasedStep = { nodeId, executionId: reserveExecutionId() };
+    context.state.session.releasedStep = { nodeId, executionId: nextExecutionId() };
     return 'released';
   }
 

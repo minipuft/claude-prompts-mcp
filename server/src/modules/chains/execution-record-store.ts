@@ -13,15 +13,6 @@
  * without requiring an extra timestamp index for ordering.
  */
 
-import { monotonicFactory } from 'ulid';
-
-/**
- * Monotonic ULID factory — guarantees lexical ordering across rapid successive
- * calls within the same millisecond. Without this, two `ulid()` calls in the
- * same ms get random suffixes and sort non-deterministically.
- */
-const ulid = monotonicFactory();
-
 import type {
   ExecutionRecord,
   StepLifecycle,
@@ -34,6 +25,7 @@ import type { HandoffEvidenceReason } from '#shared/types/handoff-evidence.js';
 import type { Logger } from '#shared/types/index.js';
 import type { DatabasePort, StateStoreOptions } from '#shared/types/persistence.js';
 
+import { nextExecutionId } from '#shared/utils/execution-record-id.js';
 import { resolveContinuityScopeId } from '#shared/utils/request-identity-scope.js';
 
 interface ExecutionRecordRow {
@@ -128,9 +120,6 @@ const DEFAULT_RECENT_LIMIT = 50;
 /** Ceiling for `queryRecent`, so a caller cannot request the entire ledger in one call. */
 const MAX_RECENT_LIMIT = 500;
 
-/** A place in the ledger's order, taken now for a row that will be appended later. */
-export const reserveExecutionId = (): string => ulid();
-
 /** Coerce an untrusted limit into `[1, MAX_RECENT_LIMIT]`; non-finite input falls back to default. */
 function clampRecentLimit(limit: number): number {
   if (!Number.isFinite(limit)) return DEFAULT_RECENT_LIMIT;
@@ -148,11 +137,11 @@ export class ExecutionRecordStore {
    * executionId. Best-effort: failures are logged at warn level but do not throw
    * — emission must never break pipeline execution.
    *
-   * `reservedId` is one from {@link reserveExecutionId}, taken earlier in the call for a fact
+   * `reservedId` is one from {@link nextExecutionId}, taken earlier in the call for a fact
    * that is only written later: the row keeps the place in the order the fact happened at.
    */
   append(input: ExecutionRecordAppendInput, reservedId?: string): string {
-    const executionId = reservedId ?? ulid();
+    const executionId = reservedId ?? nextExecutionId();
     const params = buildAppendParams(executionId, input, resolveContinuityScopeId(input.scope));
 
     try {
@@ -211,7 +200,7 @@ export class ExecutionRecordStore {
    * from the ones this call writes (R55).
    */
   watermark(): string {
-    return ulid();
+    return nextExecutionId();
   }
 
   /**
