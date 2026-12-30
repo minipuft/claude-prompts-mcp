@@ -254,7 +254,9 @@ describe('delegated review client parity over actual MCP transports', () => {
       const accepted = await resume({ gate_verdict: pass });
       expect(accepted.isError).toBe(false);
       // The first step works on a source file, which puts these two in every step's review. The
-      // second worker is told so before it answers (R171).
+      // second worker is told so before it answers (R171). Whether a later step should be graded
+      // on them at all is an open question, not a ruling: this pins only that a step is told what
+      // it will be graded on.
       const nextBrief = nativeBrief(accepted.text, 'parity-next', [
         'Code Quality Standards',
         'Security Best Practices',

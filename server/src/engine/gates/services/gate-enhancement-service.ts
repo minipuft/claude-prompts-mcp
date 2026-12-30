@@ -756,11 +756,11 @@ export class GateEnhancementService {
    * Semantic only: a reminder or check gate's review-less render already carries the footer its
    * later review accepts, so it keeps its timing (the review opens on the call that captures the
    * step's output).
-   * An untargeted gate already got its one opportunity to review when its id first entered
-   * `reviewGateIds` at the step the request started on, and the NEXT call's ordinary pre-advance
-   * creation (`SessionManagementStage`, which by then sees this step's identity as its OWN
-   * pre-advance state) picks it up on schedule — same timing as before this method existed. If
-   * this method fired on an untargeted gate alone, it would create that same-content review one
+   * An untargeted reminder or check gate already got its one opportunity to review when its id
+   * first entered `reviewGateIds` at the step the request started on, and the NEXT call's ordinary
+   * pre-advance creation (`SessionManagementStage`, which by then sees this step's identity as its
+   * OWN pre-advance state) picks it up on schedule — same timing as before this method existed. If
+   * this method fired on such a gate alone, it would create that same-content review one
    * call EARLIER than today for every chain that carries only run-wide gates, changing what
    * renders on a request that must stay unchanged (P5-F6 regression, reproduced 2026-08-16 via
    * `p5-acceptance.integration.test.ts`: a narrower, step-targeted-only review created here

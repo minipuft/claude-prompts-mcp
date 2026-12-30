@@ -209,24 +209,26 @@ export class SessionManagementStage extends BasePipelineStage {
    *
    * Names the chain and the final status so a driver can tell "your run is done" apart from
    * "your chain_id was wrong" — the two were indistinguishable when the old path answered with
-   * a fresh gate review. A run that was cancelled or failed is not called complete: it says how
-   * it ended, counts only the steps it got past, and says this call saved nothing.
+   * a fresh gate review. A cancelled run is not called complete: it says so, counts only the
+   * steps it moved past (a detached step still waiting on its worker is one), and says this call
+   * saved nothing. A failed run never shows this reply: only a failed start call writes that
+   * status, and the pipeline answers it with its own refusal (`reportPreviousFailure`).
    */
   private buildEndedRunResponse(session: ChainSession): ToolResponse {
     const totalSteps = totalOf(session.state.nodes);
-    const stoppedEarly = session.runStatus === 'cancelled' || session.runStatus === 'failed';
-    const stepsPassed = stoppedEarly ? session.executionOrder.length : totalSteps;
+    const cancelled = session.runStatus === 'cancelled';
+    const stepsPassed = cancelled ? session.executionOrder.length : totalSteps;
     const restart = 'To run the chain again, send its command without chain_id.';
     const lines = [
-      stoppedEarly
-        ? `🛑 Chain run ${session.runStatus === 'failed' ? 'failed' : 'was cancelled'}. Nothing in this call was saved.`
+      cancelled
+        ? `🛑 Chain run was cancelled. Nothing in this call was saved.`
         : `✓ Chain run already complete.`,
       ``,
       `Chain: ${session.chainId}`,
       `Status: ${session.runStatus}`,
       `Steps: ${stepsPassed}/${totalSteps}`,
       ``,
-      stoppedEarly
+      cancelled
         ? `This run takes no more answers. ${restart}`
         : `No user_response or gate_verdict is needed. ${restart}`,
     ];

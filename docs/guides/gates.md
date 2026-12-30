@@ -595,7 +595,7 @@ To stop the whole run at any time, send `prompt_engine(chain_id:"...", gate_acti
 It works during active execution, a blocking-unknown pause, an ordinary review or a detached hold.
 No node, trailer, report, retry exhaustion or command is required. The run moves durably to
 `cancelled`, retaining its state and artifacts; a later resume answers "Chain run was
-cancelled. Nothing in this call was saved." with the number of steps the run finished.
+cancelled. Nothing in this call was saved." with the number of steps the run had moved past.
 Repeated abort succeeds for an already-cancelled run. Completed, failed, missing or out-of-scope
 runs return a non-applied refusal. To run the chain again, send its
 command without `chain_id`.
