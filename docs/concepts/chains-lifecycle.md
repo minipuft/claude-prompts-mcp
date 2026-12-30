@@ -325,7 +325,8 @@ can complete without a verdict. Concretely:
   `system_control(action: "execution_history")` reports the step as planned and executed from the
   first response onward rather than undercounting by one.
 
-Completed single prompts and chains offer Re-run to start fresh. They do not request Continue,
+Completed single prompts and chains offer Re-run to start fresh. The line carries the arguments
+and gates the run was started with and runs as printed. They do not request Continue,
 another step output, or a gate verdict. A genuine pending review still shows its accepted next
 action, including on a final step that has not completed.
 

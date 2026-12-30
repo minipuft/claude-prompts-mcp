@@ -8,8 +8,11 @@ import { hasSemanticReviewRequirements } from '../pipeline/decisions/gates/seman
 import { buildPipelineHookContext } from '../pipeline/hook-context.js';
 
 import type { Logger } from '#infra/logging/index.js';
-import type { ExecutionRecordStore } from '#modules/chains/execution-record-store.js';
-import type { GateReview, InputRequiredReason } from '#shared/types/chain-execution.js';
+import type {
+  ExecutionRecordAppendInput,
+  ExecutionRecordStore,
+} from '#modules/chains/execution-record-store.js';
+import type { GateReview } from '#shared/types/chain-execution.js';
 import type {
   ChainSession,
   ChainSessionService,
@@ -130,7 +133,7 @@ export class StepCaptureService {
     private readonly chainSessionStore: ChainSessionService,
     private readonly logger: Logger,
     /**
-     * Ledger writer for the capture-time `completed` step row (S8). Optional, matching the
+     * Ledger writer for the step rows (S8). Optional, matching the
      * pipeline stages that hold the same store: absent, capture still happens, just unledgered.
      */
     private readonly executionRecordStore: ExecutionRecordStore | null = null,
@@ -338,9 +341,7 @@ export class StepCaptureService {
     });
     if (!completed) throw new Error(`Output completion refused for node '${target.nodeId}'`);
     await this.bindCapturedReview(context, sessionId, review, reply);
-    this.ledgerCapturedStep(context, sessionId, session.chainId, target, reply, {
-      holdable: false,
-    });
+    this.ledgerCapturedStep(context, sessionId, session.chainId, target, reply);
     await this.announceStepComplete(context, session.chainId, target, reply);
   }
 
@@ -408,9 +409,7 @@ export class StepCaptureService {
     if (!completed) throw new Error(`Output completion refused for node '${target.nodeId}'`);
     await this.bindCapturedReview(context, sessionId, review, responseContent);
 
-    this.ledgerCapturedStep(context, sessionId, chainId, target, responseContent, {
-      holdable: true,
-    });
+    this.ledgerCapturedStep(context, sessionId, chainId, target, responseContent);
 
     // Publish which step this call GRADED, for the stages that run after the advance (row 2.11).
     // Here rather than at either call site because this is the one place a non-placeholder
@@ -506,7 +505,11 @@ export class StepCaptureService {
   }
 
   /**
-   * Append the capture-time `completed` row for the step whose real output was just captured.
+   * Queue the capture-time row for the step whose real output was just captured. Its status is
+   * not decided here: the shell check, the gate review and the section check have not run yet, so
+   * {@link StepRecordSettlement} writes `input_required` for a step the run still holds and
+   * `completed` otherwise. (R72 kept `completed` for a held step until a record reader needed to
+   * know it was held without a verdict row; `execution_history` and `status` are that reader.)
    * This is the moment the handoff-evidence fact exists and the only writer that binds
    * `handoff_evidence`: the reason a delegated step's resume was or was not acceptable, bound
    * for EVERY delegated step and in both evidence modes, NULL only when the step was not
@@ -534,26 +537,12 @@ export class StepCaptureService {
     sessionId: string,
     chainId: string,
     target: StepTarget,
-    responseContent: string,
-    options: { readonly holdable: boolean }
+    responseContent: string
   ): void {
     if (this.executionRecordStore === null) return;
 
     const session = this.chainSessionStore.getSession(sessionId, context.getScopeOptions());
     const { step, promptId } = recordedStep(context, session, target.nodeId, target.ordinal);
-    // A verdict on this call that left a review holding this step leaves the step waiting on the
-    // submitter (R66): a FAIL sent with the answer keeps the review open, and the record says so
-    // rather than `completed` — the outcome test `ledgerSubmittedVerdict` applies to the same
-    // verdict sent alone. Stage 16 processed it before the capture, so the store's reviews are
-    // current. An answer sent with NO verdict keeps its `completed` row (P4.86: the record of what
-    // the step produced; its verdict appends the next row). A detached report is never held here —
-    // it answers a node the run already passed.
-    const detection = context.state.gates.verdictDetection;
-    const heldBy =
-      options.holdable && detection !== undefined && detection.outcome !== 'cleared'
-        ? session
-        : undefined;
-    const held = heldBy !== undefined && reviewHolding(heldBy, target.nodeId) !== undefined;
 
     // The token is derived from the step the same way the brief derived it — one exported
     // derivation, so "what the brief printed" and "what the record measures the reply against"
@@ -570,22 +559,32 @@ export class StepCaptureService {
     const gateVerdicts = context.state.gates.perGateVerdicts;
 
     const capturedAt = Date.now();
-    this.executionRecordStore.append({
+    this.queueStepRecord(context, {
       sessionId,
       chainId,
       stepNumber: target.ordinal,
       nodeId: target.nodeId,
       ...(promptId !== undefined ? { promptId } : {}),
-      status: held ? 'input_required' : 'completed',
+      status: 'completed',
       substate: { respondedAt: capturedAt },
       startedAt: capturedAt,
-      ...(held
-        ? { inputRequired: describeOutstandingReview(heldBy, target) }
-        : { completedAt: capturedAt }),
+      completedAt: capturedAt,
       ...(handoffEvidence !== undefined ? { handoffEvidence } : {}),
       ...(gateVerdicts !== undefined ? { gateVerdicts } : {}),
       scope: context.getScopeOptions(),
     });
+  }
+
+  /**
+   * Hold a step row back until the call's checks have run ({@link StepRecordSettlement}), with
+   * the id that keeps its place in the ledger. `status` as queued is provisional.
+   */
+  private queueStepRecord(context: PromptRequestContext, record: ExecutionRecordAppendInput): void {
+    if (this.executionRecordStore === null) return;
+    context.state.session.unsettledStepRecords = [
+      ...(context.state.session.unsettledStepRecords ?? []),
+      { executionId: this.executionRecordStore.watermark(), record },
+    ];
   }
 
   /** Persist authorized bypass custody before a caller may advance or complete the held run. */
@@ -650,9 +649,8 @@ export class StepCaptureService {
    * is not always the step the run stands on: a PASS sent alone for step 1's structural review
    * while the run waits on a delegated step 2 records step 1, and step 2 gets no row (R27).
    *
-   * `status` is the STEP's lifecycle as this call leaves it, not the verdict's wording: a
-   * cleared review means the step is done, an uncleared one means the run is waiting on the
-   * submitter, which is what `input_required` says.
+   * `status` is the STEP's lifecycle as this call leaves it, not the verdict's wording, and
+   * {@link StepRecordSettlement} decides it from what the run holds once the call is over.
    */
   ledgerSubmittedVerdict(
     context: PromptRequestContext,
@@ -682,18 +680,16 @@ export class StepCaptureService {
     const gateVerdicts = context.state.gates.perGateVerdicts;
     const submittedAt = Date.now();
 
-    this.executionRecordStore.append({
+    this.queueStepRecord(context, {
       sessionId,
       chainId: session.chainId,
       stepNumber: target.ordinal,
       nodeId: target.nodeId,
       ...(promptId !== undefined ? { promptId } : {}),
-      status: detection.outcome === 'cleared' ? 'completed' : 'input_required',
+      status: 'completed',
       substate: { respondedAt: submittedAt },
       startedAt: submittedAt,
-      ...(detection.outcome === 'cleared'
-        ? { completedAt: submittedAt }
-        : { inputRequired: describeOutstandingReview(session, target) }),
+      completedAt: submittedAt,
       ...(gateVerdicts !== undefined ? { gateVerdicts } : {}),
       scope: context.getScopeOptions(),
     });
@@ -949,19 +945,4 @@ export function recordedStep(
     ledger: session?.unknownsLedger,
   }).steps[index];
   return { step, promptId: step?.promptId };
-}
-
-/**
- * Why a verdict-time record says the step is still waiting on its submitter.
- *
- * Read off the review the run is holding on, so the row names the gate and the attempt rather
- * than restating the status in a second vocabulary. A run whose review was cleared between the
- * snapshot and this call answers the generic reason instead of inventing a gate id.
- */
-function describeOutstandingReview(session: ChainSession, target: StepTarget): InputRequiredReason {
-  const review = reviewHolding(session, target.nodeId);
-  const gateId = review?.gateIds[0];
-  return gateId === undefined || review === undefined
-    ? { kind: 'awaiting_response' }
-    : { kind: 'gate_review', gateId, attempt: review.attemptCount };
 }

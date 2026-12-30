@@ -141,8 +141,9 @@ export class StatusActionHandler extends ActionHandler {
       // (P4.87).
       const ledger = this.tallyLedger();
       response += `📊 **Recorded Steps** (this workspace):\n`;
-      response += `- Steps Recorded: ${ledger.records}\n`;
+      response += `- Steps Recorded: ${ledger.steps}\n`;
       response += `- Completed: ${ledger.completed}\n`;
+      response += `- Held for a review or check: ${ledger.held}\n`;
       response += `- Failed: ${ledger.failed}\n\n`;
     }
 

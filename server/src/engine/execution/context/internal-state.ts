@@ -1,4 +1,5 @@
 // @lifecycle canonical - Defines internal execution context state contracts.
+import type { ExecutionRecordAppendInput } from '#modules/chains/execution-record-store.js';
 import type { GateReview } from '#shared/types/chain-execution.js';
 import type {
   ConfirmationRequired,
@@ -140,6 +141,16 @@ export interface PipelineInternalState {
      * re-decides replaces the object, so no reader can observe a half-updated interrupt.
      */
     chainInterrupt?: ChainInterrupt;
+    /**
+     * Step rows of the execution ledger this call still owes, each with the id that fixes its
+     * place in the ledger. Writer: `StepCaptureService` (capture and verdict rows). Reader:
+     * `StepRecordSettlement`, which the pipeline runs after its stages: only then is it known
+     * whether the run holds the step, which decides `completed` or `input_required`.
+     */
+    unsettledStepRecords?: ReadonlyArray<{
+      readonly executionId: string;
+      readonly record: ExecutionRecordAppendInput;
+    }>;
   };
 
   /**

@@ -77,6 +77,12 @@ export class ExecutionHistoryActionHandler extends ActionHandler {
       (sessionId) => store.queryBySession(sessionId, this.context.requestScope)
     );
     const latestGates = latestGateFacts(historical);
+    const ended = historical
+      .filter((record) => record.nodeId === undefined && record.stepNumber === undefined)
+      .at(-1);
+    if (ended !== undefined && TERMINAL_STATUSES.has(ended.status)) {
+      lines.push(`Run ended: ${statusIcon(ended.status)} \`${ended.status}\``, '');
+    }
     for (const record of records) {
       const step = record.stepNumber !== undefined ? `step ${record.stepNumber}` : 'step ?';
       const prompt = record.promptId !== undefined ? ` · ${record.promptId}` : '';
@@ -131,7 +137,7 @@ function formatRecords(records: readonly ExecutionRecord[]): string {
 
   if (unterminated > 0) {
     lines.push(
-      `_${unterminated} record(s) are not in a terminal state — these are either in flight or predate terminal-record emission._`,
+      `_${unterminated} record(s) are not in a terminal state: a step rendered or held for a review or check, a run in flight, or a run from before terminal records._`,
       ''
     );
   }
@@ -148,7 +154,9 @@ function formatSessionRecords(sessionId: string, records: readonly ExecutionReco
   if (newest === undefined) return [];
   const chainLabel = newest.chainId !== undefined ? ` \`${newest.chainId}\`` : '';
   const lines = [`### ${statusIcon(newest.status)} ${sessionId}${chainLabel}`];
-  const telemetry = formatTelemetryLine(newest, records);
+  // Telemetry rides the run-level record, which a step's later record can follow.
+  const measured = records.find((record) => record.stepsPlanned !== undefined) ?? newest;
+  const telemetry = formatTelemetryLine(measured, records);
   if (telemetry !== undefined) lines.push(telemetry);
   for (const record of records) lines.push(...formatRecordLines(record));
   lines.push('');

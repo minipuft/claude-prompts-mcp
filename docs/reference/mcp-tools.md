@@ -1747,14 +1747,16 @@ system_control(action:"execution_history", operation:"list", limit:10)
 system_control(action:"execution_history", operation:"steps", session_id:"chain-quick_decision#1")
 ```
 
-A step's records are appended, never rewritten: `working` when it renders, `completed` when its
-answer is captured, and one more row when a gate verdict arrives on a call of its own. `list`
-shows that whole series; `steps` resolves it, so a step answered and then failed by its reviewer
-reads as `input_required` with the failing gate, not as `completed`.
+A step's records are appended, never rewritten: `working` when it renders, then one row for each
+call that answers it, grades it or releases it. That row says what the call left behind:
+`input_required` while the run holds the step for a review, a missing section or a shell check,
+and `completed` once nothing does. `list` shows that whole series; `steps` shows each step's
+latest row, and says when the whole run ended. `status` and `analytics` count each step once, by
+its latest row, and report held steps apart from completed ones.
 
-Distinct from `session`, which reports runs that are **currently live**: chain sessions are
-deleted per server PID at cleanup, so a finished run disappears from `session` but stays in
-`execution_history`.
+Distinct from `session`, which reports the runs whose state this server still **retains**: chain
+sessions are deleted per server PID at cleanup, so a finished run leaves `session` then but stays
+in `execution_history`.
 
 Records that never reached a terminal state are called out in the output. Terminal records are
 emitted on completion, on user abort, and on failure — a run that predates that emission may show
@@ -1835,8 +1837,13 @@ touch the execution ledger, which is append-only — the report says that too.
 
 ### Session Operations
 
+Each listed run carries its status: Active, Awaiting Review, Held (shell check not passed),
+Waiting on a detached step, Paused, Completed, Cancelled or Failed. Ended runs stay listed until
+they are cleared, and are not offered for resume. `inspect` and `clear` take a session id or a
+chain id.
+
 ```bash
-# List active chain sessions
+# List retained chain sessions, live and ended
 system_control(action:"session", operation:"list", show_details:true)
 
 # Inspect a specific session (state, step, pending gates, context variables)

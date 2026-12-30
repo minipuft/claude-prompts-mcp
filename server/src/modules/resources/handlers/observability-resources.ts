@@ -16,6 +16,7 @@ import { ResourceTemplate } from '@modelcontextprotocol/server';
 import { ResourceNotFoundError, RESOURCE_URI_PATTERNS } from '../types.js';
 
 import type {
+  SessionHoldFacts,
   SessionPauseFacts,
   SessionResourceMetadata,
   ResourceDependencies,
@@ -23,7 +24,12 @@ import type {
 } from '../types.js';
 import type { McpServer, ReadResourceResult } from '@modelcontextprotocol/server';
 
-import { isConversationPaused } from '#shared/types/chain-session.js';
+import {
+  formatRunStanding,
+  isConversationPaused,
+  runStandingOf,
+} from '#shared/types/chain-session.js';
+import type { ChainState } from '#shared/types/chain-execution.js';
 import { isChainId } from '#shared/utils/chain-id-codec.js';
 import { currentOrdinal, totalOf } from '#shared/utils/node-order.js';
 
@@ -144,12 +150,13 @@ function registerSessionResources(server: McpServer, dependencies: ResourceDepen
           uri: buildUri(RESOURCE_URI_PATTERNS.SESSION_ITEM, s.chainId),
           name: s.chainId,
           title: s.promptName ?? s.chainId,
-          description: `Step ${s.currentStep}/${s.totalSteps}${s.pendingReview ? ' (pending review)' : ''}`,
+          description: `Step ${s.currentStep}/${s.totalSteps} — ${formatRunStanding(s.standing)}`,
           mimeType: 'application/json',
           chainId: s.chainId,
           currentStep: s.currentStep,
           totalSteps: s.totalSteps,
           pendingReview: s.pendingReview,
+          standing: s.standing,
           lastActivity: s.lastActivity,
           ...listedPause(chainSessionStore, s),
         }));
@@ -168,12 +175,13 @@ function registerSessionResources(server: McpServer, dependencies: ResourceDepen
         uri: buildUri(RESOURCE_URI_PATTERNS.SESSION_ITEM, s.chainId),
         name: s.chainId,
         title: s.promptName ?? s.chainId,
-        description: `Step ${s.currentStep}/${s.totalSteps}${s.pendingReview ? ' (pending review)' : ''}`,
+        description: `Step ${s.currentStep}/${s.totalSteps} — ${formatRunStanding(s.standing)}`,
         mimeType: 'application/json',
         chainId: s.chainId,
         currentStep: s.currentStep,
         totalSteps: s.totalSteps,
         pendingReview: s.pendingReview,
+        standing: s.standing,
         lastActivity: s.lastActivity,
         ...listedPause(chainSessionStore, s),
       }));
@@ -310,16 +318,21 @@ function buildSessionContent(
     state: {
       currentNodeId: string | null;
       nodes: Array<{ id: string }>;
-      stepStates?: Map<string, unknown>;
+      stepStates?: ChainState['stepStates'];
     };
     startTime: number;
     lastActivity: number;
     originalArgs: Record<string, unknown>;
     reviews?: Readonly<Record<string, SessionReviewFacts>>;
-  } & SessionPauseFacts
+  } & SessionPauseFacts &
+    SessionHoldFacts
 ): string {
-  const currentStep = currentOrdinal(session.state.nodes, session.state.currentNodeId);
   const totalSteps = totalOf(session.state.nodes);
+  const currentStep = Math.min(
+    currentOrdinal(session.state.nodes, session.state.currentNodeId),
+    totalSteps
+  );
+  const standing = runStandingOf({ ...session, runStatus: session.runStatus ?? 'working' });
 
   // Convert step states Map to object if present
   const stepStates: Record<string, unknown> = {};
@@ -332,6 +345,8 @@ function buildSessionContent(
   const content = {
     sessionId: session.sessionId,
     chainId: session.chainId,
+    standing,
+    status: formatRunStanding(standing),
     progress: {
       currentStep,
       totalSteps,

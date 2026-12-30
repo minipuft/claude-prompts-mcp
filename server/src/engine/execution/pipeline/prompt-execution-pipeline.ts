@@ -12,6 +12,7 @@ import {
 } from './execution-metrics.js';
 import { buildRootSpanAttributes } from './execution-telemetry.js';
 import { formatStageOrderViolations, validateStageOrder } from './validate-stage-order.js';
+import { StepRecordSettlement } from '../capture/step-record-settlement.js';
 import { PromptRequestContext } from '../context/index.js';
 
 import type { Logger } from '#infra/logging/index.js';
@@ -78,6 +79,7 @@ export class PromptExecutionPipeline {
   private readonly executionRecordStore: ExecutionRecordStore | undefined;
   private readonly chainSessionStore: ChainSessionService | undefined;
   private readonly temporaryGateRegistry: TemporaryGateRegistry | undefined;
+  private readonly stepRecords: StepRecordSettlement | undefined;
 
   /**
    * @param stages Executed in array order. The caller owns the ordering and its
@@ -104,6 +106,10 @@ export class PromptExecutionPipeline {
     this.executionRecordStore = ports.executionRecordStore;
     this.chainSessionStore = ports.chainSessionStore;
     this.temporaryGateRegistry = ports.temporaryGateRegistry;
+    this.stepRecords =
+      this.executionRecordStore !== undefined && this.chainSessionStore !== undefined
+        ? new StepRecordSettlement(this.executionRecordStore, this.chainSessionStore, this.logger)
+        : undefined;
   }
 
   /**
@@ -330,6 +336,8 @@ export class PromptExecutionPipeline {
         // Throw or not (P6.111): a throw does not end the run, so a stage failing after stage 13
         // created or resumed it must still hand it this call's gates, or they go as unowned.
         this.adoptCallGatesIntoRun(context);
+        // After every check of this call, and on a throw too: a captured answer keeps its row.
+        this.stepRecords?.settle(context);
       }
       await this.completeFinishedRun(context);
 

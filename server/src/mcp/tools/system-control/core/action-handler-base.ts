@@ -32,7 +32,10 @@ export interface GateOutcomeTally {
 /** What one scoped page of the execution ledger says; acceptance is not model accuracy. */
 export interface LedgerTally {
   records: number;
+  /** Distinct steps the records describe; `completed` and `held` count them by latest record. */
+  steps: number;
   completed: number;
+  held: number;
   failed: number;
   averageDurationMs: number;
   reviewedRecords: number;
@@ -109,11 +112,29 @@ function foldVerdicts(record: ExecutionRecord, tally: LedgerTally): void {
   }
 }
 
+/**
+ * Each step's latest record. A step has several (`working`, then what became of it), so counting
+ * records counts one step more than once and counts a step held after its answer as done.
+ * `records` is newest first, as `queryRecent` returns it, so the first seen is the latest.
+ */
+function latestPerStep(records: readonly ExecutionRecord[]): ExecutionRecord[] {
+  const latest = new Map<string, ExecutionRecord>();
+  for (const record of records) {
+    const step = record.nodeId ?? record.stepNumber;
+    if (step === undefined) continue; // a record of the whole run
+    const key = JSON.stringify([record.sessionId, step]);
+    if (!latest.has(key)) latest.set(key, record);
+  }
+  return [...latest.values()];
+}
+
 /** Pure fold over an already-scoped page of records — the whole derivation, in one place. */
 function foldLedger(records: readonly ExecutionRecord[]): LedgerTally {
   const tally: LedgerTally = {
     records: records.length,
+    steps: 0,
     completed: 0,
+    held: 0,
     failed: 0,
     averageDurationMs: 0,
     reviewedRecords: 0,
@@ -124,8 +145,12 @@ function foldLedger(records: readonly ExecutionRecord[]): LedgerTally {
   let durationTotal = 0;
   let durationSamples = 0;
 
+  const steps = latestPerStep(records);
+  tally.steps = steps.length;
+  tally.completed = steps.filter((record) => record.status === 'completed').length;
+  tally.held = steps.filter((record) => record.status === 'input_required').length;
+
   for (const record of records) {
-    if (record.status === 'completed') tally.completed += 1;
     if (record.status === 'failed') tally.failed += 1;
     if (record.completedAt !== undefined) {
       durationTotal += record.completedAt - record.startedAt;

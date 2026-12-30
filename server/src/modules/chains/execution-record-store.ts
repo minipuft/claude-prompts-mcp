@@ -144,9 +144,12 @@ export class ExecutionRecordStore {
    * Append a record describing one lifecycle transition. Returns the generated
    * executionId. Best-effort: failures are logged at warn level but do not throw
    * — emission must never break pipeline execution.
+   *
+   * `reservedId` is one taken from {@link watermark} earlier in the call, for a row whose status
+   * is only known later: the row keeps the place in the order its fact happened at.
    */
-  append(input: ExecutionRecordAppendInput): string {
-    const executionId = ulid();
+  append(input: ExecutionRecordAppendInput, reservedId?: string): string {
+    const executionId = reservedId ?? ulid();
     const params = buildAppendParams(executionId, input, resolveContinuityScopeId(input.scope));
 
     try {

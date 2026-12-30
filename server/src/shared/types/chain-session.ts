@@ -459,6 +459,50 @@ export const isRunComplete = (session: RunHoldFacts & { runStatus: ChainRunStatu
   isTerminalRunStatus(session.runStatus) ||
   (session.state.currentNodeId === null && !isRunHeldOpen(session));
 
+/** What a run is right now, as every list and status of it says (one derivation). */
+export type RunStanding =
+  'active' | 'awaiting-review' | 'check-failed' | 'awaiting-worker' | 'paused' | ChainRunStatusEnd;
+
+type ChainRunStatusEnd = 'completed' | 'cancelled' | 'failed';
+
+const RUN_STANDING_LABELS: Readonly<Record<RunStanding, string>> = {
+  active: '🟢 Active',
+  'awaiting-review': '⚠️ Awaiting Review',
+  'check-failed': '⚠️ Held: shell check not passed',
+  'awaiting-worker': '⏳ Waiting on a detached step',
+  paused: '⏸️ Paused',
+  completed: '✅ Completed',
+  cancelled: '🚫 Cancelled',
+  failed: '❌ Failed',
+};
+
+export const formatRunStanding = (standing: RunStanding): string => RUN_STANDING_LABELS[standing];
+
+/** A run that accepts no further step: listed because its state is retained, never as live. */
+export const isEndedStanding = (standing: RunStanding): boolean =>
+  standing === 'completed' || standing === 'cancelled' || standing === 'failed';
+
+/**
+ * Read a run's standing off its header: the terminal status first, then what holds it. PURE.
+ * A shell check is reported only once it has run on the step it names: a passed check is re-armed
+ * on the next step before that step has an answer (R32), which holds nothing yet.
+ */
+export function runStandingOf(
+  run: RunHoldFacts &
+    Pick<ChainSession, 'conversationPause' | 'runStatus' | 'pendingShellVerification'>
+): RunStanding {
+  const { runStatus } = run;
+  if (runStatus === 'completed' || runStatus === 'cancelled' || runStatus === 'failed') {
+    return runStatus;
+  }
+  if (isConversationPaused(run)) return 'paused';
+  if (isRunComplete(run)) return 'completed';
+  const check = run.pendingShellVerification;
+  if (check?.nodeId !== undefined && check.attemptCount > 0) return 'check-failed';
+  if (Object.keys(run.reviews ?? {}).length > 0) return 'awaiting-review';
+  return isRunHeldOpen(run) ? 'awaiting-worker' : 'active';
+}
+
 /**
  * True when a call carrying request gates and no verdict joins `review` (R173): a step's gate
  * review awaiting a verdict, so the next verdict grades what joined. The run-step view reads it to
@@ -591,8 +635,10 @@ export interface GateReviewOutcomeUpdate {
 export interface ChainSessionSummary {
   sessionId: string;
   chainId: string;
+  /** 1-based, never above `totalSteps`: a run past its last step reads as on the last one. */
   currentStep: number;
   totalSteps: number;
+  standing: RunStanding;
   pendingReview: boolean;
   lastActivity: number;
   startTime: number;

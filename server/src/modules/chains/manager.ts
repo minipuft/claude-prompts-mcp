@@ -72,6 +72,7 @@ import {
   isTerminalRunStatus,
   RunOperationRefusedError,
   stampLegacyReview,
+  runStandingOf,
 } from '#shared/types/chain-session.js';
 import { formatChainId, parseRunNumber, stripRunNumber } from '#shared/utils/chain-id-codec.js';
 // Node identity is what the store addresses by; every integer position it emits is derived
@@ -2931,8 +2932,12 @@ export class ChainSessionStore implements ChainSessionService {
         sessionId: session.sessionId,
         chainId: session.chainId,
         // Summaries are a display projection: ints computed here, never stored.
-        currentStep: currentOrdinal(session.state.nodes, session.state.currentNodeId),
+        currentStep: Math.min(
+          currentOrdinal(session.state.nodes, session.state.currentNodeId),
+          totalOf(session.state.nodes)
+        ),
         totalSteps: totalOf(session.state.nodes),
+        standing: runStandingOf(session),
         pendingReview: Object.keys(session.reviews ?? {}).length > 0,
         lastActivity: session.lastActivity,
         startTime: session.startTime,
