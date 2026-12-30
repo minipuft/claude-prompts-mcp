@@ -210,9 +210,8 @@ export class SessionManagementStage extends BasePipelineStage {
    *
    * Names the chain and the final status so a driver can tell "your run is done" apart from
    * "your chain_id was wrong" — the two were indistinguishable when the old path answered with
-   * a fresh gate review. A cancelled run is not called complete: it says so, counts only the
-   * steps it has an answer for (a detached step it moved past while its worker was out is named,
-   * not counted), and says this call saved nothing. A failed run never shows this reply: only a failed start call writes that
+   * a fresh gate review. A cancelled run is not called complete: it says so, counts the
+   * steps it moved past (a detached one whose worker is still out is named, not counted), and says this call saved nothing. A failed run never shows this reply: only a failed start call writes that
    * status, and the pipeline answers it with its own refusal (`reportPreviousFailure`).
    */
   private buildEndedRunResponse(session: ChainSession): ToolResponse {
@@ -220,7 +219,7 @@ export class SessionManagementStage extends BasePipelineStage {
     const cancelled = session.runStatus === 'cancelled';
     const { nodes, stepStates } = session.state;
     const unreported = cancelled ? unreportedDetachedNodeIds(nodes, stepStates) : [];
-    const stepsAnswered = cancelled
+    const stepsPassed = cancelled
       ? session.executionOrder.filter((nodeId) => !unreported.includes(nodeId)).length
       : totalSteps;
     const restart = 'To run the chain again, send its command without chain_id.';
@@ -231,7 +230,7 @@ export class SessionManagementStage extends BasePipelineStage {
       ``,
       `Chain: ${session.chainId}`,
       `Status: ${session.runStatus}`,
-      `Steps: ${stepsAnswered}/${totalSteps}`,
+      `Steps: ${stepsPassed}/${totalSteps}`,
       ...unreported.map(
         (nodeId) => `Step ${ordinalOf(nodes, nodeId)} was handed off and its worker never reported.`
       ),

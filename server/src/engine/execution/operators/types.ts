@@ -4,6 +4,7 @@ import type { StateStoreOptions } from '#shared/types/persistence.js';
 import type { ScriptReferenceResolverPort } from '#shared/utils/jsonUtils.js';
 import type { DeclaredSection } from '../../frameworks/declared-sections.js';
 import type { FrameworkExecutionContext } from '../../frameworks/types/index.js';
+import type { PendingCheckFacts, SavedResultStanding } from '../delegation/saved-result.js';
 import type { PromptReferenceResolver } from '../reference/index.js';
 import type { ConvertedPrompt, ExecutionModifiers, ExecutionPlan } from '../types.js';
 
@@ -120,6 +121,8 @@ interface BaseChainStepExecutionInput {
    * changed renders this framework as the run's planned steps do.
    */
   readonly runFrameworkId?: string;
+  /** The run's typed `:: verify` check, read for whether it holds a delegated step's saved result. */
+  readonly pendingCheck?: PendingCheckFacts;
 }
 
 /**
@@ -173,6 +176,8 @@ export interface ChainStepRenderResult {
   currentStepDelegated?: boolean;
   /** True when that delegated step is detached (`await: run`): the footer must not ask to wait. */
   currentStepDetached?: boolean;
+  /** Where a delegated step's saved result stands; the footer's `Next:` asks for what it owes. */
+  savedResult?: SavedResultStanding;
   /**
    * True when THIS rendered step carries gates, so the render named them and asked for the step's
    * verdict (R171). Read by the footer, whose `Next:` line then names `gate_verdict` too.

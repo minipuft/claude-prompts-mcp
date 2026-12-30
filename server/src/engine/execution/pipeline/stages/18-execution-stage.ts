@@ -284,6 +284,7 @@ export class StepExecutionStage extends BasePipelineStage {
       },
       additionalGateIds: executionPlan.gates,
       scope: scopeOptions,
+      pendingCheck: run?.pendingShellVerification,
       ...(executionPlan.modifiers !== undefined ? { runModifiers: executionPlan.modifiers } : {}),
       // The run's framework decision, which a contributed step renders under (R88).
       ...(context.frameworkAuthority.getCachedFrameworkId() !== undefined
@@ -456,6 +457,7 @@ export class StepExecutionStage extends BasePipelineStage {
         nextStepDelegated: renderResult.nextStepDelegated,
         currentStepDelegated: renderResult.currentStepDelegated,
         currentStepDetached: renderResult.currentStepDetached,
+        savedResult: renderResult.savedResult,
         asksVerdict: renderResult.asksVerdict,
       },
       generatedAt: Date.now(),

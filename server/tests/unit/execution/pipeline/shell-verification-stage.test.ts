@@ -13,6 +13,7 @@ import type {
   ShellVerifyExecutor,
   VerifyActiveStateStore,
 } from '../../../../src/engine/gates/shell/index.js';
+import type { GateEnhancementService } from '../../../../src/engine/gates/services/gate-enhancement-service.js';
 import type { GateVerdictProcessor } from '../../../../src/engine/gates/services/gate-verdict-processor.js';
 import type { ChainSessionService } from '../../../../src/shared/types/chain-session.js';
 import type { Logger } from '../../../../src/infra/logging/index.js';
@@ -71,6 +72,13 @@ const createAdvanceOwner = () => ({
     .mockResolvedValue(undefined),
 });
 
+/** Opens the review of the step a release reaches (`GateEnhancementService`). */
+const createReviewOpener = () => ({
+  ensurePostAdvanceReview: jest
+    .fn<GateEnhancementService['ensurePostAdvanceReview']>()
+    .mockResolvedValue(undefined),
+});
+
 describe('ShellVerificationStage', () => {
   test('sets shellVerifyPassedForGates when verification passes with sourceGateIds', async () => {
     const executor = createMockExecutor(true);
@@ -80,6 +88,7 @@ describe('ShellVerificationStage', () => {
       stateManager,
       createMockSessionService(),
       createAdvanceOwner(),
+      createReviewOpener(),
       createLogger()
     );
 
@@ -110,6 +119,7 @@ describe('ShellVerificationStage', () => {
       stateManager,
       createMockSessionService(),
       createAdvanceOwner(),
+      createReviewOpener(),
       createLogger()
     );
 
@@ -139,6 +149,7 @@ describe('ShellVerificationStage', () => {
       stateManager,
       createMockSessionService(),
       createAdvanceOwner(),
+      createReviewOpener(),
       createLogger()
     );
 
@@ -169,6 +180,7 @@ describe('ShellVerificationStage', () => {
       stateManager,
       createMockSessionService(),
       createAdvanceOwner(),
+      createReviewOpener(),
       createLogger()
     );
 
@@ -199,6 +211,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
       const context = new PromptRequestContext({ command: '>>chain :: verify:"npm test"' });
@@ -226,6 +239,7 @@ describe('ShellVerificationStage', () => {
         stateManager,
         createMockSessionService(),
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
       const armed = new PromptRequestContext({ chain_id: 'chain-x#1' });
@@ -253,6 +267,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
       const context = new PromptRequestContext({ chain_id: 'chain-test#1', user_response: 'done' });
@@ -278,6 +293,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
       const context = new PromptRequestContext({
@@ -354,6 +370,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
       const context = replyCall({ user_response: 'one more try' });
@@ -386,6 +403,7 @@ describe('ShellVerificationStage', () => {
         stateManager,
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
       const context = replyCall({ user_response: 'one more try' });
@@ -434,6 +452,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
 
@@ -466,6 +485,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         advanceOwner,
+        createReviewOpener(),
         createLogger()
       );
       const context = replyCall({ user_response: 'my answer', gate_action: 'skip' });
@@ -500,6 +520,7 @@ describe('ShellVerificationStage', () => {
         stateManager,
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
       const context = new PromptRequestContext({
@@ -572,6 +593,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         advanceOwner,
+        createReviewOpener(),
         createLogger()
       );
       const context = new PromptRequestContext({
@@ -641,6 +663,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         advanceOwner,
+        createReviewOpener(),
         createLogger()
       );
       const context = new PromptRequestContext({
@@ -701,6 +724,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
 
@@ -758,6 +782,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
 
@@ -790,6 +815,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         advanceOwner,
+        createReviewOpener(),
         createLogger()
       );
 
@@ -811,6 +837,46 @@ describe('ShellVerificationStage', () => {
     });
 
     /**
+     * Stage 16 opens the next step's review after its own advances; the advance a check held back
+     * lands here, so this stage opens it. Without it a step judged by quoted evidence rendered with
+     * no review and asked for the result and the verdict together, which is refused.
+     */
+    test.each([
+      ['moves the run', 'node-2', 1],
+      ['leaves it where it stood', 'node-1', 0],
+    ])('a release that %s opens the review of the step it reached', async (_, reached, opened) => {
+      const sessionService = createMockSessionService();
+      (sessionService.getPendingShellVerification as jest.Mock).mockReturnValue({
+        nodeId: 'node-1',
+      });
+      const advanceOwner = createAdvanceOwner();
+      advanceOwner.applyDeferredAdvance.mockImplementation(async (moved) => {
+        moved.sessionContext = { ...moved.sessionContext!, currentNodeId: reached };
+      });
+      const reviewOpener = createReviewOpener();
+      const stage = new ShellVerificationStage(
+        createMockExecutor(true),
+        createMockStateManager(),
+        sessionService,
+        advanceOwner,
+        reviewOpener,
+        createLogger()
+      );
+      const context = createEscalatedContext('skip');
+      context.sessionContext = {
+        sessionId: 'test-session',
+        isChainExecution: true,
+        currentStep: 1,
+        currentNodeId: 'node-1',
+        totalSteps: 2,
+      };
+
+      await stage.execute(context);
+
+      expect(reviewOpener.ensurePostAdvanceReview).toHaveBeenCalledTimes(opened);
+    });
+
+    /**
      * P6.56: one call acts once. When the step's exhausted review already answered this call's
      * `gate_action` (stage 16), the check does not act on it too: it keeps holding the step.
      */
@@ -825,6 +891,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         advanceOwner,
+        createReviewOpener(),
         createLogger()
       );
       const context = createEscalatedContext('skip');
@@ -845,6 +912,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
       const context = createEscalatedContext('retry');
@@ -866,6 +934,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         advanceOwner,
+        createReviewOpener(),
         createLogger()
       );
 
@@ -901,6 +970,7 @@ describe('ShellVerificationStage', () => {
         stateManager,
         createMockSessionService(),
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
 
@@ -936,6 +1006,7 @@ describe('ShellVerificationStage', () => {
         stateManager,
         createMockSessionService(),
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
 
@@ -969,6 +1040,7 @@ describe('ShellVerificationStage', () => {
         stateManager,
         createMockSessionService(),
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
 
@@ -1044,6 +1116,7 @@ describe('ShellVerificationStage', () => {
         stateManager,
         store,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
       const context = new PromptRequestContext({ chain_id: run.chainId });

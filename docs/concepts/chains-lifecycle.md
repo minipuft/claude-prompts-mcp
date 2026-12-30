@@ -102,8 +102,8 @@ Chains persist across messages. You don't need to feed the entire history back t
 The MCP server recognizes active sessions. If you reply to a chain step, it automatically routes your response to the running session, restoring the execution context.
 
 Resuming a run that already completed returns an "already complete" notice instead of re-opening
-it. An answer sent to a run that was cancelled is told so, with the number of steps that were
-answered and any handed-off step whose worker never reported, and nothing in the call is saved. A run that failed on its start call answers with a
+it. An answer sent to a run that was cancelled is told so, with the number of steps the run had
+moved past and any handed-off step whose worker never reported (not counted), and nothing in the call is saved. A run that failed on its start call answers with a
 refusal that carries the failure. Resuming a run parked on its final step without an explicit `chain_id` does not restart it
 from step 1 — only an explicit `force_restart` does.
 
@@ -658,10 +658,11 @@ The handoff instructions say how to send the result back. For most gates it trav
 `gate_verdict` on one call. A gate judged by quoted evidence refuses the two together, so there the
 instructions ask for the result alone, and the reply to it carries the report to fill in.
 
-Once the worker's result is saved, a reply asks only for the verdict on it: no second EXECUTION
-BRIEF, no handoff instructions, no authored worker system instructions. Review retries carry none
-of them either, and abbreviate the task to Review Context and feedback. When a typed check on the saved
-result fails, the reply asks for the whole corrected result, not for a new worker.
+Once the worker's result is saved, no reply carries a second EXECUTION BRIEF or handoff instructions.
+Its first sentence and its `Next:` line name what is owed on the saved result: the verdict; the whole
+corrected result, after a failed typed check, missing sections or a failed review; or
+`gate_action: "retry"` or `"skip"`, once that check has no attempts left. Review retries also leave out
+the step's authored system message, and abbreviate the task to Review Context and feedback.
 
 #### Worker response format
 

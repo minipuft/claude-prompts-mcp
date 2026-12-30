@@ -414,6 +414,7 @@ export class GateReviewStage extends BasePipelineStage {
         review: reviewForRender,
         additionalGateIds: reviewForRender.gateIds,
         scope: context.getScopeOptions(),
+        pendingCheck: run?.pendingShellVerification,
         ...(context.executionPlan?.modifiers !== undefined
           ? { runModifiers: context.executionPlan.modifiers }
           : {}),
@@ -436,6 +437,7 @@ export class GateReviewStage extends BasePipelineStage {
           totalSteps: renderResult.totalSteps,
           promptId: renderResult.promptId,
           promptName: renderResult.promptName,
+          savedResult: renderResult.savedResult,
           gateReview: {
             gateIds: pendingReview.gateIds,
             attemptCount: pendingReview.attemptCount,

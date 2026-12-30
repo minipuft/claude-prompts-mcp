@@ -15,6 +15,7 @@ import { liveNodeIds } from '../../gates/services/run-step-view.js';
 import { formatGateShellVerifySection } from '../../gates/shell/shell-verify-message-formatter.js';
 import { SHELL_VERIFY_DEFAULT_MAX_ITERATIONS } from '../../gates/shell/types.js';
 import { handoffNodeToken } from '../delegation/handoff-contract.js';
+import { savedResultNext } from '../delegation/saved-result.js';
 import { DelegationRenderer } from '../delegation/renderer.js';
 import { getHandoffFooterInstruction } from '../delegation/strategy.js';
 import { rerunCommandText } from '../parsers/command-parser.js';
@@ -50,6 +51,7 @@ import type {
   SinglePromptFormattingContext,
 } from './formatting-context.js';
 import type { PromptRequestContext } from '../context/index.js';
+import type { SavedResultStanding } from '../delegation/saved-result.js';
 import type { DelegationPayload } from '../delegation/types.js';
 import type { GateOperator } from '../parsers/types/operator-types.js';
 import type { ConvertedPrompt, ExecutionModifiers } from '../types.js';
@@ -505,6 +507,7 @@ export class ResponseAssembler {
     // `nextStepDelegated`-only response carries the one-line advisory, not a handoff, so it
     // falls through to the normal resume/gate-review lines below.
     const currentStepDelegated = this.isCurrentStepDelegated(context);
+    const savedResultLine = this.buildSavedResultLine(context, chainIdentifier);
 
     if (currentStepDelegated) {
       // Handoff takes priority — gate enforcement passes to sub-agent
@@ -520,6 +523,8 @@ export class ResponseAssembler {
       );
     } else if (reviewExhausted) {
       lines.push(exhaustedReviewMoves(chainIdentifier));
+    } else if (savedResultLine !== undefined) {
+      lines.push(savedResultLine);
     } else if (isComplete || awaitingFinalVerdict) {
       // One payload states one state (R96). A finished run has no next step, and a run holding
       // its FINAL step for a verdict has none either: the review above says how to answer it,
@@ -636,6 +641,29 @@ export class ResponseAssembler {
   private resolveClientProfile(context: PromptRequestContext): RequestClientProfile | undefined {
     const identityContext = context.state.identity.context;
     return identityContext?.clientProfile ?? identityContext?.identity.clientProfile;
+  }
+
+  /**
+   * `Next:` for a handed-off step whose result is saved: what is owed on that result, never a new
+   * answer. A semantic review's own line stands while the verdict is what is owed, and a run's last
+   * step owing only its verdict carries none, as below.
+   */
+  private buildSavedResultLine(
+    context: PromptRequestContext,
+    chainIdentifier: string
+  ): string | undefined {
+    const standing = context.executionResults?.metadata?.['savedResult'] as
+      SavedResultStanding | undefined;
+    if (standing === undefined) return undefined;
+    if (standing === 'check-failed' || standing === 'check-spent') {
+      return savedResultNext(standing, chainIdentifier);
+    }
+    const { currentStep, totalSteps, pendingReview } = context.sessionContext ?? {};
+    if (standing === 'unjudged' && currentStep === totalSteps) return undefined;
+    return (
+      semanticResumePointer(pendingReview, chainIdentifier) ??
+      savedResultNext(standing, chainIdentifier)
+    );
   }
 
   private buildHandoffFooterLine(context: PromptRequestContext, chainIdentifier: string): string {
