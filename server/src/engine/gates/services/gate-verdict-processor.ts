@@ -875,8 +875,13 @@ export class GateVerdictProcessor {
       advanceReview(adjudicated.review, event, enforcement)
     );
     // Detached grading reads the saved result. An ordinary combined submission graded its
-    // proposed answer, which has not been captured and cannot supply evidence for a bare PASS.
-    if (advance.outcome === 'refused' && review.kind === 'detached' && review !== found) {
+    // proposed answer, which is not captured on a refusal: its results are recorded only while
+    // the node holds no other answer they could be taken for.
+    if (
+      advance.outcome === 'refused' &&
+      review !== found &&
+      (review.kind === 'detached' || !this.holdsAnswer(review.nodeId, session))
+    ) {
       await this.chainSessionStore.setReview(session.sessionId, review);
     }
     if (advance.outcome === 'refused') {
