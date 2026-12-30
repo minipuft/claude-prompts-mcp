@@ -116,12 +116,12 @@ You've successfully built [outcome]! You now know how to:
 
 ### Anti-Patterns (AVOID)
 
-| Don't                     | Why                | Instead                   |
-| ------------------------- | ------------------ | ------------------------- |
-| Explain why steps work    | Not the goal here  | Link to Explanation       |
-| Teach prerequisite skills | That's a Tutorial  | Link to Tutorial          |
-| Cover every option        | That's Reference   | Show one working path     |
-| Include obvious steps     | Wastes reader time | Skip "open terminal" etc. |
+| Don't                            | Why                | Instead                                     |
+| -------------------------------- | ------------------ | ------------------------------------------- |
+| Explain at length why steps work | Not the goal here  | One clause of why, then link to Explanation |
+| Teach prerequisite skills        | That's a Tutorial  | Link to Tutorial                            |
+| Cover every option               | That's Reference   | Show one working path                       |
+| Include obvious steps            | Wastes reader time | Skip "open terminal" etc.                   |
 
 ### Template
 
@@ -526,6 +526,29 @@ Please specify a valid document type.
 
 ---
 
+## Voice: Start From the Reader's Situation (All Doc Types)
+
+The guidelines above say what a page of each type contains. This section says how the page speaks. A reader keeps reading when the page starts where they are and each feature arrives as the answer to something they need.
+
+- **Open on the situation.** The first lines name what the reader has just done or needs now, in their words. Product vocabulary comes after.
+- **Introduce a feature by the need it answers.** Say what the reader could not do a moment ago, then what does it. One sentence is enough, and the mechanics follow.
+- **Carry one example through the page** where the doc type has room for it. An example that grows teaches more than a new one in every section.
+- **Be plain where the reader came to act or to look something up.** Steps, commands and reference entries say the thing directly.
+
+Each doc type carries a different share of this:
+
+| Doc type    | Room for the reader's "why"                                                                  |
+| ----------- | -------------------------------------------------------------------------------------------- |
+| tutorial    | The opening says what the learner will be able to do. A step may carry one clause of why.    |
+| howto       | The goal statement says when someone wants this. Steps stay imperative.                      |
+| reference   | One line per entry says what it is for. No scenario.                                         |
+| explanation | The scenario may be the spine: organise the page around one reader's question, start to end. |
+| readme      | The hook is the reader's problem. Each feature leads with what it lets them do.              |
+
+A project's own voice notes, when given in **Context**, take precedence over this section.
+
+---
+
 ## Prose Hygiene — Removing AI Cadence (All Doc Types)
 
 LLM-drafted prose carries recognizable tells. Readers who notice them discount the whole document. Run this pass on every draft, last, after structure is settled.
@@ -626,9 +649,9 @@ Using the guidelines above for **{{ doc_type }}** documentation:
 
 1. **Analyze** the input content for alignment with Diátaxis principles
 2. **Identify** what quadrant content is misplaced (if refactoring)
-3. **Write/Rewrite** following the structure template exactly
+3. **Write/Rewrite** to the Structure Requirements. The template is the default outline: cover what it covers, and rename, merge or reorder its headings when the page is organised around the reader's situation
 4. **Include** proper cross-links to other documentation types
-5. **Maintain** the appropriate tone for the quadrant
+5. **Maintain** the appropriate tone for the quadrant, with the share of the reader's "why" the Voice section gives it
 6. **Run the Prose Hygiene pass** last: strip AI-cadence tells, enforce the aphorism budget, verify every sentence survives the read-aloud test
 
 Output polished Markdown ready for use.
