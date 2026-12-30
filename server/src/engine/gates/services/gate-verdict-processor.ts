@@ -32,7 +32,10 @@ import {
   resolvePinnedSemanticContext,
   resolveSemanticTargetResponseAdmission,
 } from '../../execution/pipeline/decisions/gates/semantic-review-context.js';
-import { hasStructuralFinding } from '../../execution/pipeline/decisions/gates/structural-review-composition.js';
+import {
+  hasStructuralFinding,
+  PHASE_GUARD_GATE_ID,
+} from '../../execution/pipeline/decisions/gates/structural-review-composition.js';
 import {
   isUnknownInterruptPending,
   resolveEnforcementMode,
@@ -179,6 +182,8 @@ interface ReviewEntry {
   readonly grade?: (review: GateReview) => Promise<GradedReview>;
   /** The call carries no answer; with an unanswered node, the verdict grades nothing (R26). */
   readonly answerless?: boolean;
+  /** A changed answer graded against the addressed node's existing structural review. */
+  readonly structuralFailure?: { readonly nodeId: string; readonly feedback: string };
 }
 
 /**
@@ -613,7 +618,8 @@ export class GateVerdictProcessor {
     session: ChainSession,
     sessionContext: SessionContext,
     userResponse: string | undefined,
-    trailerNodeId?: string
+    trailerNodeId?: string,
+    structuralFailure?: ReviewEntry['structuralFailure']
   ): Promise<VerdictProcessingResult> {
     const untouched = { passClearedThisCall: false, earlyExit: false, userResponse };
     const verdictPayload = this.parseVerdict(context, context.getGateVerdict(), 'gate_verdict');
@@ -636,7 +642,8 @@ export class GateVerdictProcessor {
       session,
       verdictPayload,
       hasResponse ? userResponse : undefined,
-      trailerNodeId
+      trailerNodeId,
+      structuralFailure
     );
     if (answer.kind === 'refused') {
       context.setResponse({ content: [{ type: 'text', text: answer.message }], isError: true });
@@ -714,7 +721,8 @@ export class GateVerdictProcessor {
     session: ChainSession,
     verdict: ParsedGateVerdict,
     userResponse: string | undefined,
-    trailerNodeId: string | undefined
+    trailerNodeId: string | undefined,
+    structuralFailure: ReviewEntry['structuralFailure']
   ): Promise<ReviewAnswer> {
     const hasResponse = userResponse !== undefined;
     const gateless =
@@ -733,6 +741,7 @@ export class GateVerdictProcessor {
     return this.answerReview(context, session, {
       event: { type: 'verdict', verdict, at: Date.now() },
       answerless: !hasResponse,
+      structuralFailure,
       ...(trailerNodeId !== undefined ? { trailerNodeId } : {}),
       ...(userResponse !== undefined
         ? {
@@ -864,12 +873,37 @@ export class GateVerdictProcessor {
       this.withAnswerState(entry, review.nodeId, session)
     );
     if (adjudicated.kind === 'refused') return adjudicated;
-    const { event } = adjudicated;
+    const structuralFail =
+      adjudicated.event.type === 'verdict' &&
+      entry.structuralFailure?.nodeId === review.nodeId &&
+      hasStructuralFinding(review);
+    const event =
+      structuralFail &&
+      adjudicated.event.type === 'verdict' &&
+      adjudicated.event.verdict.verdict === 'PASS' &&
+      !(review.checkResults ?? []).some((result) => !result.passed)
+        ? {
+            ...adjudicated.event,
+            verdict: {
+              ...adjudicated.event.verdict,
+              verdict: 'FAIL' as const,
+              rationale: entry.structuralFailure.feedback,
+            },
+          }
+        : adjudicated.event;
     const original = entry.event.type === 'verdict' ? entry.event.verdict : undefined;
     const reported =
       original === undefined ? [] : this.readPerGateVerdicts(context, original, review);
-    const failedGateIds = failedReviewGateIds(review, reported, adjudicated.failedGateIds);
-    const enforcement = await this.resolveFailEnforcement(context, review, failedGateIds);
+    const failedGateIds = failedReviewGateIds(
+      review,
+      reported,
+      structuralFail
+        ? [...adjudicated.failedGateIds, PHASE_GUARD_GATE_ID]
+        : adjudicated.failedGateIds
+    );
+    const enforcement = structuralFail
+      ? 'blocking'
+      : await this.resolveFailEnforcement(context, review, failedGateIds);
     const advance = this.applyReviewAttemptIntent(
       context,
       entry,
@@ -902,6 +936,7 @@ export class GateVerdictProcessor {
     context.state.gates.perGateVerdicts = projectGateVerdictSummaries({
       reported,
       semantic: adjudicated.semantic ?? [],
+      structuralFailure: structuralFail ? entry.structuralFailure.feedback : undefined,
       review,
       original,
       outcome: advance.outcome,

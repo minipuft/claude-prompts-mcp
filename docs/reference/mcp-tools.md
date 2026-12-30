@@ -427,10 +427,11 @@ Notes:
   already left (a structural review opened after the capture moved on). That review closes, and
   the run stays on the step it moved to.
 - While the run stands on a step awaiting review, send `PASS` alone to accept its saved answer.
-  Where the review accepts a combined call, sending `PASS` with changed text submits a correction
-  to that step. The reply names the saved correction and asks for the next step's answer in a
-  separate call once the run advances. [Bound semantic reviews](#bound-semantic-report-acceptance)
-  require their own submission sequence.
+  For a reminder or missing-sections review, send the whole corrected `user_response` on its
+  own to save it for the next verdict. Where the review accepts a combined call, sending
+  `PASS` with changed text submits a correction to that step. The reply names the saved
+  correction and asks for the next step's answer in a separate call once the run advances.
+  [Bound semantic reviews](#bound-semantic-report-acceptance) require their own submission sequence.
 - On PASS without an existing review, the chain continues; on FAIL, a review screen is created
   with context.
 - The FAIL that spends a review's last attempt answers with a "Retry Limit Reached" block
@@ -729,10 +730,10 @@ prompt_engine(command:">>bugfix :: verify:'npm test' :full loop:true")
 1. The command runs after each answer — never on the call that renders the prompt, even when that call carries a `user_response`, because nothing has been answered yet. On a chain, every step's answer is checked and each step gets its own attempt budget (`max:N` bounds each step); the chain completes only when the last step's check passes.
 2. A chain step is held while its check is pending: the run stays on that step until the check passes or a `gate_action` moves it.
    A `gate_verdict` sent in the same call as the answer grades the step once: when the check passes, the step advances in that call and the reply shows the result under `Shell Verification Results`; when it fails, the reply is the bounce-back and the step stays held.
-   After a failed check, send the corrected `user_response`, on its own or with a verdict. The server saves it on the held step and reruns the command. When the step advances, the next prompt receives the corrected answer. On a step that also has a gate needing a written judgment, send the correction on its own: it opens a fresh review attempt on the new text and spends none of the review's attempts, and a correction sent with a verdict is refused.
-   A passing check can still leave a structural review open. A changed answer sent with a `PASS` to that review replaces the saved answer. The command and the structural checks run again on the correction, and a remaining structural issue holds the step.
+   While attempts remain, send the whole corrected `user_response` on its own to save it on the held step and rerun the command. Where the review accepts a combined call, the same answer can carry a verdict. The reply names the step that saved it. A gate needing a written judgment takes the correction on its own and opens a fresh review attempt on the new text without spending an attempt.
+   A passing check can still leave a missing-sections review open. Its counter survives a shell failure. A changed answer submitted with a `PASS` spends one review attempt if it still misses the required sections.
 3. If FAIL + attempts remain → bounce-back (Claude retries automatically)
-4. If FAIL + max reached → escalation (user chooses `retry`/`skip` via `gate_action`; `abort` stops the whole run at any time). Answering again after the attempts are spent re-shows the escalation without running the command.
+4. If FAIL + max reached → escalation (user chooses `retry`/`skip` via `gate_action`; `abort` stops the whole run at any time). Answering again after the attempts are spent re-shows the escalation and keeps the saved answer. A replacement sent with a verdict is refused until the check is retried or skipped.
 5. When a step has both an exhausted gate review and a pending check, a `retry` or `skip` action answers the review only. After a `skip`, the check still holds the step and the reply says so; answer again to re-run it, or send `skip` again to skip the check.
 6. With `loop:true` → Stop hook blocks completion until tests pass
 
