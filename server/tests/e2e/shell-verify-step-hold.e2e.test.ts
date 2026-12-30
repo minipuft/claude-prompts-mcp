@@ -520,11 +520,14 @@ describe('Streamable HTTP: a step under a pending shell check is held', () => {
 
   test('P6.56 (a): a skip that answers an exhausted review acts once; the check still holds the step', async () => {
     const { call, marker, runs } = await startVerifiedChain(false, '', { authored: true });
-    await call({ user_response: 'A out', gate_verdict: FAIL });
+    const first = await call({ user_response: 'A out', gate_verdict: FAIL });
+    expect(first.text).toContain('Shell Verification FAILED (Attempt 1/5)');
+    expect(runs()).toBe(1);
+
+    // The last FAIL exhausts the review. The declined answer leaves the check's count alone.
     const exhausted = await call({ user_response: 'A out again', gate_verdict: FAIL });
-    // The FAIL spent the review, so it declines the new answer and the command does not run on it.
-    expect(exhausted.text).toContain('The step kept its saved answer.');
     expect(exhausted.text).toContain('Review Retry Limit Reached');
+    expect(exhausted.text).toContain('The step kept its saved answer.');
     expect(runs()).toBe(1);
 
     // The skip answers the exhausted review only: nothing moves, the check is named as pending
