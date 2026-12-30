@@ -1,12 +1,14 @@
 #!/usr/bin/env node
-// validate-readme.js — enforce docs/portfolio/readme-charter.md rules on README.md, and check that
-// the prompt ids named by commands on the pages where ids must be real resolve to shipped prompts
-// Usage: node server/scripts/validate-readme.js [--mode=block|warn] [--path=README.md]
+// validate-readme.js — enforce docs/portfolio/readme-charter.md rules on README.md, check that the
+// prompt ids named by commands on the pages where ids must be real resolve to shipped prompts, and
+// check that relative links on the README and every docs page name a file that exists
+// Usage: node server/scripts/validate-readme.js [--mode=block|warn] [--path=README.md] [--docs-dir=docs]
 // Scope: the charter checks and the shipped-prompt count read README.md only. The prompt-operand
 //   check reads README.md, every `*.md` under docs/tutorials/, and docs/reference/mcp-tools.md;
 //   the guides keep illustrative ids and are out of scope. The tutorial pages are measured from
-//   disk, so a new tutorial is covered the day it is added. `--path=<file>` runs every check on
-//   that one file and no other page.
+//   disk, so a new tutorial is covered the day it is added. The relative-link check also reads
+//   every `*.md` under docs/ (`--docs-dir=<dir>` reads that folder in its place). `--path=<file>`
+//   runs every check on that one file and no other page.
 // Exit: 0 = clean (or warn-only mode), 1 = block-mode violations, 2 = invalid args
 
 import { execFileSync } from 'node:child_process';
@@ -18,7 +20,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const DEFAULT_README = path.join(REPO_ROOT, 'README.md');
 const CHARTER_PATH = path.join(REPO_ROOT, 'docs/portfolio/readme-charter.md');
-const TUTORIALS_DIR = path.join(REPO_ROOT, 'docs/tutorials');
+const DOCS_DIR = path.join(REPO_ROOT, 'docs');
+const TUTORIALS_DIR = path.join(DOCS_DIR, 'tutorials');
 const TOOLS_REFERENCE = path.join(REPO_ROOT, 'docs/reference/mcp-tools.md');
 
 // Budgets — charter §4 (sync manually when charter changes)
@@ -56,9 +59,10 @@ function escapeRegExp(str) {
 }
 
 function parseArgs(argv) {
-  const args = { mode: 'block', readme: DEFAULT_README, singleFile: false };
+  const args = { mode: 'block', readme: DEFAULT_README, singleFile: false, docsDir: DOCS_DIR };
   for (const a of argv.slice(2)) {
     if (a.startsWith('--mode=')) args.mode = a.slice(7);
+    else if (a.startsWith('--docs-dir=')) args.docsDir = path.resolve(a.slice(11));
     else if (a.startsWith('--path=')) {
       args.readme = path.resolve(a.slice(7));
       args.singleFile = true;
@@ -229,7 +233,7 @@ function checkReaderFacingTerminology(lines) {
   return violations;
 }
 
-function checkInternalLinks(lines, readmeDir) {
+function checkInternalLinks(lines, pageDir) {
   const violations = [];
   for (let i = 0; i < lines.length; i++) {
     const targets = [
@@ -240,12 +244,12 @@ function checkInternalLinks(lines, readmeDir) {
       if (/^(https?:|mailto:|#|tel:)/.test(target)) continue;
       const cleanPath = target.split('#')[0];
       if (!cleanPath) continue;
-      const resolved = path.resolve(readmeDir, cleanPath);
+      const resolved = path.resolve(pageDir, cleanPath);
       if (!fs.existsSync(resolved)) {
         violations.push({
           line: i + 1,
           category: 'link',
-          detail: `internal link "${target}" → ${path.relative(readmeDir, resolved)} not found`,
+          detail: `internal link "${target}" → ${path.relative(pageDir, resolved)} not found`,
         });
       }
     }
@@ -589,8 +593,18 @@ function operandPages(readme, singleFile) {
   return [readme, ...markdownFilesUnder(TUTORIALS_DIR), TOOLS_REFERENCE];
 }
 
+/** Dead relative links on each of `pages`, labelled by the page that holds them. */
+function checkPageLinks(pages) {
+  return pages.flatMap((page) =>
+    checkInternalLinks(fs.readFileSync(page, 'utf8').split('\n'), path.dirname(page)).map((v) => ({
+      ...v,
+      file: path.relative(REPO_ROOT, page),
+    }))
+  );
+}
+
 function main() {
-  const { mode, readme, singleFile } = parseArgs(process.argv);
+  const { mode, readme, singleFile, docsDir } = parseArgs(process.argv);
   if (!['block', 'warn'].includes(mode)) {
     process.stderr.write(`Unknown mode "${mode}". Use --mode=block or --mode=warn.\n`);
     process.exit(2);
@@ -625,6 +639,9 @@ function main() {
     ...checkShippedPromptCount(lines),
   ].map((v) => ({ ...v, file: 'README.md' }));
 
+  const docPages = singleFile ? [] : markdownFilesUnder(docsDir);
+  violations.push(...checkPageLinks(docPages));
+
   let operandCount = 0;
   let declaredCount = 0;
   for (const page of pages) {
@@ -639,7 +656,8 @@ function main() {
   if (violations.length === 0) {
     process.stdout.write(
       `README.md: charter checks passed (${lines.length} lines); prompt operands: ` +
-        `${pages.length} page(s), ${operandCount} operand(s), ${declaredCount} declared illustrative prompt(s)\n`
+        `${pages.length} page(s), ${operandCount} operand(s), ${declaredCount} declared illustrative prompt(s); ` +
+        `links: ${docPages.length} docs page(s)\n`
     );
     process.exit(0);
   }

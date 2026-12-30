@@ -9,8 +9,8 @@ Execute prompts, build workflows, and manage your resource library — all throu
 <!-- illustrative-prompts: summary -->
 
 ```bash
-# Discover prompts (use resources for token efficiency)
-ReadMcpResourceTool uri="resource://prompt/"
+# Discover prompts
+resource_manager(resource_type:"prompt", action:"list")
 
 # Execute a prompt with arguments
 prompt_engine(command:"^CAGEERF analysis_report content:'Q4 metrics'")
@@ -28,7 +28,7 @@ resource_manager(resource_type:"gate", action:"inspect", id:"code-quality")
 resource_manager(resource_type:"framework", action:"switch", id:"cageerf")
 ```
 
-**That's it.** Resources for READ, tools for WRITE. Everything below is details.
+**That's it.** Everything below is details.
 
 ---
 
