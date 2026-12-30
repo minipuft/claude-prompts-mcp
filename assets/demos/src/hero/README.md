@@ -1,7 +1,8 @@
 # Hero demo — source
 
-The README's hero clip is a **real Claude Code session**, recorded once with asciinema and
-rendered as often as needed. Nothing here is a screen capture, and no render re-runs the model.
+This folder records a **real Claude Code session** once with asciinema and renders it as often as
+needed. Nothing here is a screen capture, and no render re-runs the model. The README does not
+embed the clip, and its renders stay out of git.
 
 | File                        | Role                                                                                                                                                                                                                                                                                                                                             |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -62,8 +63,8 @@ storyboard is the input.
 5. **Review bundle** for the owner: one `evidence.json` per take under `.grade/<date>/<slice>/`
    with a beat timeline, the old/new pair, the size measurement and an interview; serve it with
    the evidence-report renderer and record the answers beside it.
-6. **Ship** when the interview says so: `render.sh`, swap the README caption, commit cast and
-   GIF together. For a playing video in the README, `publish.sh` uploads the mp4 the way the
+6. **Ship** when the interview says so: `render.sh`, then commit the cast. The GIF and the mp4
+   are render outputs and are not committed. For a playing video on GitHub, `publish.sh` uploads the mp4 the way the
    web editor does (GitHub plays only `user-attachments` URLs; a repo-relative mp4 or a release
    asset is a download link), posts the URL as a comment on the issue you name, and prints it
    once a logged-out fetch serves it; paste that into the `<video src>`. Until a posted comment
@@ -112,7 +113,7 @@ the gnu build wants glibc 2.38), `vhs` ≥ 0.10, `ffmpeg`, `jq`, `node` ≥ 22, 
   command is marked as four whole blocks, arguments included (owner ruling 2026-10-27: the line
   reads as its grammar). The status beat plays as a flash (`speed` 12): the chain command shows routing
   better than `>>status` did, and the hook only routes it, the server still answers it.
-- Render a rehearsal without touching the README assets:
+- Render a rehearsal without touching the renders in `assets/demos/`:
   `CAST=/tmp/cpm-hero/smoke.cast TRACE_CAST=/tmp/cpm-hero/smoke-trace.cast OUT=/tmp/out bash render.sh`.
 
 ## Measured while building (2026-10-20)

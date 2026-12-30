@@ -1,5 +1,8 @@
 // @lifecycle canonical - Pure refusal wording for gate review transitions.
-import { buildStructuredVerdictTemplate } from '../../execution/pipeline/decisions/gates/describe-review-for-render.js';
+import {
+  afterForm,
+  buildVerdictForm,
+} from '../../execution/pipeline/decisions/gates/describe-review-for-render.js';
 import { missingReviewCheckEvidence } from '../../execution/pipeline/decisions/gates/ground-truth-coverage.js';
 import { projectFrozenReview } from '../../execution/pipeline/decisions/gates/semantic-review-context.js';
 
@@ -110,7 +113,7 @@ export function describeUnansweredStep(session: ChainSession, nodeId: string): s
 export function describeMissingSemanticReport(review: GateReview, gateId: string): string {
   if (review.phase === 'exhausted') return describeRefusal('phase', review);
   const index = review.gateIds.indexOf(gateId) + 1;
-  const template = buildStructuredVerdictTemplate(
+  const form = buildVerdictForm(
     review.gateIds,
     review.prompts,
     new Map(Object.entries(review.gateTiers ?? {})),
@@ -120,6 +123,6 @@ export function describeMissingSemanticReport(review: GateReview, gateId: string
   return (
     `Semantic gate '${gateId}' needs gate_verdict.per_gate[${index}].evaluation; ` +
     'the submitted verdict carries none. ' +
-    `No attempt was used. Resubmit:\n\n\`\`\`\ngate_verdict=${template}\n\`\`\``
+    `No attempt was used. Resubmit:\n\n\`\`\`\ngate_verdict=${form.template}\n\`\`\`${afterForm(form)}`
   );
 }

@@ -8,6 +8,7 @@ import type {
   ExecutionModifiers,
 } from '../../../../src/engine/execution/types.js';
 import type { GateReviewPrompt } from '../../../../src/shared/types/chain-execution.js';
+import { advertisedReminders } from '../../../helpers/advertised-reminders.js';
 
 /**
  * Tests for the operator-aware CTA system (buildNextActionCTA).
@@ -217,7 +218,7 @@ describe('ResponseAssembler – operator-aware CTA system', () => {
       // free-text `GATE_REVIEW:` template the server used to ask the model to
       // reproduce and then read back with five fallback regexes.
       expect(result).toContain('gate_verdict={');
-      expect(result).toContain('"overall": "PASS"');
+      expect(result).toContain('gate_verdict={\n  "overall": "PASS|FAIL"');
       expect(result).toContain('"per_gate"');
       expect(result).not.toContain('gate_verdict="GATE_REVIEW:');
       expect(result).toContain('intent-quality');
@@ -769,9 +770,8 @@ describe('ResponseAssembler – operator-aware CTA system', () => {
       // matches back against — dropping the reminder must not renumber the survivor.
       expect(result).toContain('"index": 1');
       expect(result).not.toContain('"index": 2');
-      expect(result).toContain(
-        '"reminders": {"satisfied": ["code-quality"], "not_applicable": []}'
-      );
+      expect(result).toContain('"reminders": {"satisfied": [], "not_applicable": []}');
+      expect(advertisedReminders(result)).toEqual(['code-quality']);
       expect(result).toContain('No criterion results are recorded for this review');
     });
 
@@ -806,9 +806,7 @@ describe('ResponseAssembler – operator-aware CTA system', () => {
       const result = assembler.formatSinglePromptResponse(context, {} as any);
 
       expect(result).not.toContain('"per_gate"');
-      expect(result).toContain(
-        '"reminders": {"satisfied": ["code-quality", "prose-hygiene"], "not_applicable": []}'
-      );
+      expect(advertisedReminders(result)).toEqual(['code-quality', 'prose-hygiene']);
     });
 
     test('a run of leading reminders does not push a later check off the template', () => {

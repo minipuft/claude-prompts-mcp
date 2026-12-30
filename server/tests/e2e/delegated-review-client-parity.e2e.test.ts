@@ -24,7 +24,7 @@ import {
   projectFrozenReview,
 } from '../../src/engine/execution/pipeline/decisions/gates/semantic-review-context.js';
 import {
-  buildStructuredVerdictTemplate,
+  buildVerdictForm,
   describeReviewForRender,
   semanticReviewResume,
 } from '../../src/engine/execution/pipeline/decisions/gates/describe-review-for-render.js';
@@ -705,13 +705,13 @@ describe('frozen semantic source rendering', () => {
     const result = await fixture();
     const facts = describeReviewForRender(result.review);
     const template = JSON.parse(
-      buildStructuredVerdictTemplate(
+      buildVerdictForm(
         result.review.gateIds,
         result.review.prompts,
         new Map(),
         new Map(),
         facts.protocol
-      )
+      ).template
     );
     expect(template.per_gate[0].evaluation.binding).toEqual(
       facts.protocol.semanticReviews[0]?.binding
@@ -748,7 +748,7 @@ describe('frozen semantic source rendering', () => {
     expect(result.assembled).toContain('gate_action: "retry"');
   });
 
-  test('contextless legacy protocol and template remain unchanged', () => {
+  test('a review with no semantic context gets the open verdict form', () => {
     const review: GateReview = {
       nodeId: 'n1',
       kind: 'gate',
@@ -765,8 +765,8 @@ describe('frozen semantic source rendering', () => {
       semanticReviews: [],
     });
     expect(semanticReviewResume(review, 'chain-legacy')).toBeUndefined();
-    expect(buildStructuredVerdictTemplate(['legacy'], [], new Map(), new Map())).toBe(
-      '{\n  "overall": "PASS",\n  "rationale": "<overall assessment>",\n  "per_gate": [\n    {"index": 1, "passed": true, "rationale": "legacy: <why>"}\n  ]\n}'
+    expect(buildVerdictForm(['legacy'], [], new Map(), new Map()).template).toBe(
+      '{\n  "overall": "PASS|FAIL",\n  "rationale": "<overall assessment>",\n  "per_gate": [\n    {"index": 1, "passed": true|false, "rationale": "legacy: <why>"}\n  ]\n}'
     );
   });
 });

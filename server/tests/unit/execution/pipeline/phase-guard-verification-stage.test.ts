@@ -88,6 +88,7 @@ function createMockSessionStore(declaredSections?: readonly string[]): ChainSess
       .fn<ChainSessionService['setPendingGateReview']>()
       .mockResolvedValue(undefined),
     getReview: jest.fn().mockReturnValue(undefined),
+    getPendingShellVerification: () => undefined,
     setReview: jest.fn<ChainSessionService['setReview']>().mockResolvedValue(undefined),
     getSession: jest.fn().mockReturnValue(session),
     createSession: jest.fn().mockResolvedValue(undefined),
@@ -1019,6 +1020,7 @@ function createMultiNodeStore(
       .fn<ChainSessionService['setPendingGateReview']>()
       .mockResolvedValue(undefined),
     getReview: () => undefined,
+    getPendingShellVerification: () => undefined,
     getSession: () => session,
     createSession: async () => undefined,
     updateSession: async () => undefined,

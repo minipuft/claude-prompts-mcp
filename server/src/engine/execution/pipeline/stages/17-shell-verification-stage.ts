@@ -49,6 +49,16 @@ import {
 } from '#shared/utils/request-identity-scope.js';
 
 /**
+ * How to resume after the check held the step. A resent answer is graded like the first one,
+ * structure included, so the hint asks for the whole answer and not a note that it is fixed.
+ */
+function resumeHintFor(chainId: string | undefined): string {
+  return chainId !== undefined
+    ? `\n\n---\n**Resume with:** \`chain_id: "${chainId}"\` and \`user_response\` holding the step's whole corrected answer. It is checked like the first one.`
+    : '';
+}
+
+/**
  * Shell Verification Stage - thin orchestration layer.
  *
  * Delegates to:
@@ -89,6 +99,7 @@ export class ShellVerificationStage extends BasePipelineStage {
       this.logExit({ skipped: 'No pending shell verification' });
       return;
     }
+    if (await this.disarmAfterLastStep(context, pending)) return;
 
     // Handle gate_action response (retry/skip); run-level abort exits in the executor.
     const gateAction = context.mcpRequest.gate_action;
@@ -260,10 +271,7 @@ export class ShellVerificationStage extends BasePipelineStage {
 
     // Include chain_id so the LLM can resume the chain after fixing (prefer human-readable ID)
     const chainId = context.getRequestedChainId() ?? context.state.session.resumeChainId;
-    const resumeHint =
-      chainId !== undefined
-        ? `\n\n---\n**Resume with:** \`chain_id: "${chainId}"\` and \`user_response\` containing your fix.`
-        : '';
+    const resumeHint = resumeHintFor(chainId);
 
     context.setResponse({
       content: [{ type: 'text', text: feedbackMessage + resumeHint }],
@@ -271,8 +279,8 @@ export class ShellVerificationStage extends BasePipelineStage {
   }
 
   /**
-   * One call acts once (P6.56): an action the step's exhausted review already answered on this
-   * call is not also applied to the check, which keeps holding the step.
+   * One call acts once (P6.56). The review consumes the action. If verification still holds an
+   * answer, show that hold. If the review advanced, let execution render the next prompt.
    */
   private reviewAnsweredAction(
     context: PromptRequestContext,
@@ -282,7 +290,9 @@ export class ShellVerificationStage extends BasePipelineStage {
     if (gateAction === undefined || context.state.gates.gateActionAnsweredReview !== true) {
       return false;
     }
-    if (gateAction === 'skip') this.renderStillPending(context, pending);
+    if (gateAction === 'skip' && this.heldNodeId(context) !== undefined) {
+      this.renderStillPending(context, pending);
+    }
     this.logExit({ skipped: 'gate_action answered the step review' });
     return true;
   }
@@ -296,10 +306,7 @@ export class ShellVerificationStage extends BasePipelineStage {
     pending: PendingShellVerification
   ): void {
     const chainId = context.getRequestedChainId() ?? context.state.session.resumeChainId;
-    const resumeHint =
-      chainId !== undefined
-        ? `\n\n---\n**Resume with:** \`chain_id: "${chainId}"\` and \`user_response\` containing your fix.`
-        : '';
+    const resumeHint = resumeHintFor(chainId);
     context.setResponse({
       content: [
         {
@@ -317,6 +324,21 @@ export class ShellVerificationStage extends BasePipelineStage {
     if (outcome === 'foreign' || outcome === 'unbound') {
       throw new Error(`Failed to clear verify-loop state for run ${runSessionId}: ${outcome}`);
     }
+  }
+
+  /** A review can advance past the last step with verification still armed for the next answer. */
+  private async disarmAfterLastStep(
+    context: PromptRequestContext,
+    pending: PendingShellVerification
+  ): Promise<boolean> {
+    if (context.sessionContext?.currentNodeId !== null || this.hasAnswerToGrade(context)) {
+      return false;
+    }
+    if (pending.shellVerify.loop === true) await this.releaseLoopState(context);
+    await this.clearFromSession(context);
+    context.state.gates.pendingShellVerification = undefined;
+    this.logExit({ skipped: 'No next step to verify' });
+    return true;
   }
 
   /**
@@ -427,6 +449,7 @@ export class ShellVerificationStage extends BasePipelineStage {
    * Release the hold on a step once its check passes or is skipped (R29): advance past it through
    * the one advance owner, which announces its `step_complete` on this call. A step an open review
    * holds — its own, or an earlier node's (R14, `reviewHolding`, P6.53) — is left to that review.
+   * A structural hold already decided by capture also counts before stage 19 opens its review.
    */
   private async releaseHeldStep(
     context: PromptRequestContext,
@@ -435,6 +458,10 @@ export class ShellVerificationStage extends BasePipelineStage {
   ): Promise<'released' | 'left-to-review' | 'none'> {
     const sessionId = runSessionId(context);
     if (nodeId === undefined || sessionId === undefined) return 'none';
+    const grade = context.state.gates.answerGrade;
+    if (grade?.kind === 'evaluated' && grade.holdsNodeId === nodeId) {
+      return 'left-to-review';
+    }
     const session = this.chainSessionService.getSession(sessionId, context.getScopeOptions());
     if (session !== undefined && reviewHolding(session, nodeId) !== undefined) {
       return 'left-to-review';
@@ -530,10 +557,7 @@ export class ShellVerificationStage extends BasePipelineStage {
           gateId: pending.gateId,
         });
 
-        const resumeHint =
-          chainId !== undefined
-            ? `\n\n---\n**Resume with:** \`chain_id: "${chainId}"\` and \`user_response\` containing your fix.`
-            : '';
+        const resumeHint = resumeHintFor(chainId);
         context.setResponse({
           content: [
             {

@@ -87,7 +87,7 @@ recovered holds with no issued step. Ordinary reviews retain their gate-verdict 
 ```text
 [Chain] Step 2/5 - call prompt_engine to continue
 [Gate] code-quality
-  Submit: gate_verdict={"overall":"PASS","rationale":"<reason>"}
+  Submit: gate_verdict={"overall":"PASS|FAIL","rationale":"<reason>"}
   Use FAIL for unmet criteria; follow the returned server template for applicable report fields.
 ```
 
