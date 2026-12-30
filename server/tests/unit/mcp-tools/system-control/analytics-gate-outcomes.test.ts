@@ -28,6 +28,8 @@ const record = (overrides: Partial<ExecutionRecord>): ExecutionRecord =>
   ({
     executionId: 'x',
     sessionId: 'sess-1',
+    // A record counts as a step only when it names one; each id below is its own step.
+    nodeId: overrides.executionId ?? 'x',
     status: 'completed',
     startedAt: 0,
     gateVerdicts: [],

@@ -15,6 +15,27 @@ import {
 import { formatAttempt } from '#shared/utils/attempt-number.js';
 
 /**
+ * The record of how the run ended, for the newest run among those a chain id has named: ids are
+ * used again after `clear` or a restart. A `failed` run-level record is a call that failed, and
+ * the run may go on, so only completion and cancellation count.
+ */
+function endOfNewestRun(
+  latest: readonly ExecutionRecord[],
+  historical: readonly ExecutionRecord[]
+): ExecutionRecord | undefined {
+  const newest = latest.reduce((a, b) => (b.executionId > a.executionId ? b : a));
+  return historical
+    .filter(
+      (record) =>
+        record.sessionId === newest.sessionId &&
+        record.nodeId === undefined &&
+        record.stepNumber === undefined &&
+        (record.status === 'completed' || record.status === 'cancelled')
+    )
+    .at(-1);
+}
+
+/**
  * Reader for `execution_records`, the append-only chain execution ledger.
  *
  * The ledger is written by pipeline stages 18 and 21. The `v_execution_status` view cannot
@@ -77,6 +98,10 @@ export class ExecutionHistoryActionHandler extends ActionHandler {
       (sessionId) => store.queryBySession(sessionId, this.context.requestScope)
     );
     const latestGates = latestGateFacts(historical);
+    const ended = endOfNewestRun(records, historical);
+    if (ended !== undefined) {
+      lines.push(`Run ended: ${statusIcon(ended.status)} \`${ended.status}\``, '');
+    }
     for (const record of records) {
       const step = record.stepNumber !== undefined ? `step ${record.stepNumber}` : 'step ?';
       const prompt = record.promptId !== undefined ? ` · ${record.promptId}` : '';
@@ -131,7 +156,7 @@ function formatRecords(records: readonly ExecutionRecord[]): string {
 
   if (unterminated > 0) {
     lines.push(
-      `_${unterminated} record(s) are not in a terminal state — these are either in flight or predate terminal-record emission._`,
+      `_${unterminated} record(s) are not in a terminal state: a step rendered or held for a review or check, a run in flight, or a run from before terminal records._`,
       ''
     );
   }
@@ -148,7 +173,9 @@ function formatSessionRecords(sessionId: string, records: readonly ExecutionReco
   if (newest === undefined) return [];
   const chainLabel = newest.chainId !== undefined ? ` \`${newest.chainId}\`` : '';
   const lines = [`### ${statusIcon(newest.status)} ${sessionId}${chainLabel}`];
-  const telemetry = formatTelemetryLine(newest, records);
+  // Telemetry rides the run-level record, which a step's later record can follow.
+  const measured = records.find((record) => record.stepsPlanned !== undefined) ?? newest;
+  const telemetry = formatTelemetryLine(measured, records);
   if (telemetry !== undefined) lines.push(telemetry);
   for (const record of records) lines.push(...formatRecordLines(record));
   lines.push('');

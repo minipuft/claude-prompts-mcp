@@ -450,7 +450,8 @@ export const TABLE_CONTRACTS: readonly TableContract[] = [
     owner: 'src/modules/chains/execution-record-store.ts',
     posture: 'ephemeral',
     scope: 'workspace',
-    // 5000 rows, not a smaller number: this is an append-only per-STEP ledger, so a single busy
+    // 5000 rows, not a smaller number: this is an append-only per-STEP ledger (the one update is a
+    // call settling the status of a row it wrote), so a single busy
     // chain run contributes dozens of rows, and the `execution_history` action reads it newest-
     // first with a clamp of 500. A cap an order of magnitude above the largest readable page
     // keeps history the reader can actually reach while bounding a file shared across every
@@ -482,7 +483,7 @@ export const TABLE_CONTRACTS: readonly TableContract[] = [
       'writer can bind the v21 group and miss these. They are the surviving audit of adaptive ' +
       'mutation once chain_run_nodes (ephemeral, PID-deleted at cleanup) is gone. ' +
       'handoff_evidence (v30, replacing the v24 acknowledgment boolean) is bound by a THIRD ' +
-      'row type: the capture-time `completed` step row StepCaptureService appends when a chain ' +
+      'row type: the capture-time step row StepCaptureService writes when a chain ' +
       'resume captures real step output. It is bound for EVERY delegated step, in both evidence ' +
       'modes, and carries the REASON the resume was or was not acceptable — ' +
       "'ok' | 'trailer' | 'node-line' | 'node-mismatch', the enumeration " +

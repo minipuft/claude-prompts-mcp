@@ -12,7 +12,11 @@ import type {
 
 import { describePausedRun } from '#engine/execution/formatting/conversation-control-response.js';
 import { LightweightGateSystem } from '#engine/gates/core/index.js';
-import { isConversationPaused } from '#shared/types/chain-session.js';
+import {
+  formatRunStanding,
+  isConversationPaused,
+  isEndedStanding,
+} from '#shared/types/chain-session.js';
 import { ToolResponse } from '#shared/types/index.js';
 import { currentOrdinal, totalOf } from '#shared/utils/node-order.js';
 
@@ -212,12 +216,16 @@ export class ChainSessionRouter implements ChainSessionRouterPort {
       );
     }
 
-    const lines: string[] = ['## 📋 Active Chain Sessions'];
+    const lines: string[] = ['## 📋 Chain Sessions'];
     activeSessions.forEach((summary) => {
+      // An ended run takes no further step, so it is not offered for resume.
+      const resume = isEndedStanding(summary.standing)
+        ? ''
+        : ` → resume with \`chain_id=${summary.chainId}\``;
       lines.push(
-        `- **${summary.chainId}** → resume with \`chain_id=${summary.chainId}\` (archive run ${summary.sessionId})` +
+        `- **${summary.chainId}**${resume} (archive run ${summary.sessionId})` +
           ` — Step ${summary.currentStep}/${summary.totalSteps}` +
-          `${summary.pendingReview ? ' — pending gate review' : ''}`
+          ` — ${formatRunStanding(summary.standing)}`
       );
       const run = this.peekSession(summary.chainId, scope);
       const paused = run === undefined ? undefined : pausedSection(run);

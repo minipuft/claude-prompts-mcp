@@ -44,6 +44,20 @@ const prompts = [
       { promptId: 'sv_a', stepName: 'B' },
     ],
   },
+  {
+    id: 'sv_many',
+    name: 'sv_many',
+    description: 'd',
+    category: 'c',
+    userMessageTemplate: 'MANY',
+    arguments: [
+      { name: 'title', type: 'string', required: false },
+      { name: 'body', type: 'string', required: false },
+      { name: 'items', type: 'array', required: false },
+      { name: 'options', type: 'object', required: false },
+      { name: 'publish', type: 'boolean', required: false },
+    ],
+  },
 ] as unknown as ConvertedPrompt[];
 
 const stage = new CommandParsingStage(
@@ -121,6 +135,19 @@ describe('P6.178: the Re-run line re-parses to the command that produced it', ()
     '#concise >>sv_a',
   ])('twin: %s round-trips', async (command) => {
     const first = await parse(command);
+    expect(meaning(await parse(rerunOf(first)))).toEqual(meaning(first));
+  });
+
+  // An omitted typed argument parses as `undefined`; the line spelled it "undefined", and sent
+  // back it read `publish:"false"`, a value nobody chose (sweep 19, 2026-12-30).
+  test('an argument nobody passed is not on the line', async () => {
+    expect(rerunOf(await parse('>>sv_many'))).toBe('>>sv_many');
+    expect(rerunOf(await parse('>>sv_many publish:"true"'))).toBe('>>sv_many publish:"true"');
+  });
+
+  test('a passed array and object re-run as themselves', async () => {
+    const first = await parse(`>>sv_many items:'["a","b"]' options:'{"depth":2}'`);
+    expect(first.promptArgs).toMatchObject({ items: ['a', 'b'], options: { depth: 2 } });
     expect(meaning(await parse(rerunOf(first)))).toEqual(meaning(first));
   });
 
