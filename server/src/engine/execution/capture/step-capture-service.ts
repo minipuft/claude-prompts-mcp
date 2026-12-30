@@ -377,8 +377,9 @@ export class StepCaptureService {
       context,
       originalReview,
       responseContent,
+      // A verdict in the same call has already graded this text: its check results stay.
       this.acceptsCheckRetry(context, originalReview) ||
-        this.acceptsShellRetry(session, target.nodeId)
+        (context.getGateVerdict() === undefined && this.acceptsShellRetry(session, target.nodeId))
     );
     if (review !== undefined && review !== originalReview) {
       // Invalidate evidence before writing a replacement, even if inline verification stops

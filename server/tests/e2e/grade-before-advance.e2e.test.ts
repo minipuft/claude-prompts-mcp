@@ -218,6 +218,30 @@ const authorFixtures = async (tool: CallTool): Promise<void> => {
   }
 };
 
+/** What the `says-good` tool gate runs on the answer it is given. */
+const SAYS_GOOD = 'sh -c grep -q GOOD';
+
+/** A gate with a tool check: the answer, on stdin, must contain GOOD. */
+const writeToolGate = (workspace: string): void => {
+  const dir = path.join(workspace, 'resources', 'gates', 'says-good');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    path.join(dir, 'gate.yaml'),
+    [
+      'id: says-good',
+      'name: Says Good',
+      'description: The answer must contain GOOD',
+      'type: validation',
+      'enforcement_mode: blocking',
+      'pass_criteria:',
+      '  - type: shell_verify',
+      '    shell_command: ["sh", "-c", "grep -q GOOD"]',
+      '    shell_stdin_source: agent_response',
+      '',
+    ].join('\n')
+  );
+};
+
 /** A gate whose one criterion needs a written judgment bound to the saved answer. */
 const writeJudgedGate = (workspace: string): void => {
   const dir = path.join(workspace, 'resources', 'gates', 'judged');
@@ -441,6 +465,34 @@ const SHELL_RETRY_CASES = [
 
       expect(judged.isError).toBe(false);
       expect(judged.text).toContain('BODY-gp PREV[CORRECTED-ANSWER]');
+      expect(readRun(runtimeRoot, chainId).current).toBe('n2');
+    },
+  },
+  {
+    name: 'a correction sent with a FAIL keeps the tool check result a later PASS needs',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      rmSync(retryMarker(runtimeRoot), { force: true });
+      const first = await tool('prompt_engine', {
+        command: [`>>u1 :: verify:"${retryCommand(runtimeRoot)}"`, '>>gp'].join(ARROW),
+        gates: ['says-good'],
+      });
+      const chainId = /chain_id[=:] ?"(chain-[A-Za-z0-9_#-]+)"/.exec(first.text)?.[1];
+      if (chainId === undefined) throw new Error(`no chain id in: ${first.text}`);
+      const resume = (args: Record<string, unknown>) =>
+        tool('prompt_engine', { chain_id: chainId, ...args });
+      const bounced = await resume({ user_response: 'GOOD-FIRST' });
+      expect(bounced.text).toContain('Shell Verification FAILED');
+      writeFileSync(retryMarker(runtimeRoot), 'ready');
+
+      const corrected = await resume({ user_response: 'GOOD-SECOND', gate_verdict: FAIL });
+      expect(corrected.isError).toBe(false);
+      expect(readRun(runtimeRoot, chainId).current).toBe('n1');
+
+      const accepted = await resume({ gate_verdict: PASS });
+
+      expect(accepted.isError).toBe(false);
+      expect(accepted.text).not.toContain('missing check results');
+      expect(accepted.text).toContain('BODY-gp PREV[GOOD-SECOND]');
       expect(readRun(runtimeRoot, chainId).current).toBe('n2');
     },
   },
@@ -826,6 +878,7 @@ describe('Streamable HTTP: an answer is graded before the run advances (P6.274, 
     const workspace = path.join(roots.root, 'workspace');
     mkdirSync(workspace, { recursive: true });
     writeJudgedGate(workspace);
+    writeToolGate(workspace);
     const port = await getAvailablePort();
     const baseUrl = `http://127.0.0.1:${port}`;
     const proc = startServerWithHttp(port, {
@@ -833,7 +886,7 @@ describe('Streamable HTTP: an answer is graded before the run advances (P6.274, 
         HOME: roots.home,
         MCP_WORKSPACE: workspace,
         MCP_RUNTIME_ROOT: runtimeRoot,
-        MCP_SHELL_VERIFY_ALLOWLIST: `true\n${retryCommand(runtimeRoot)}`,
+        MCP_SHELL_VERIFY_ALLOWLIST: `true\n${retryCommand(runtimeRoot)}\n${SAYS_GOOD}`,
       },
     });
     cleanup.push(() => killServer(proc));
@@ -1014,13 +1067,14 @@ describe('STDIO: an answer is graded before the run advances (P6.303, R170 trans
     const workspace = path.join(roots.root, 'workspace');
     mkdirSync(workspace, { recursive: true });
     writeJudgedGate(workspace);
+    writeToolGate(workspace);
     proc = spawn('node', [DIST_ENTRY, '--transport=stdio', '--quiet'], {
       cwd: SERVER_ROOT,
       env: buildServerEnv({
         HOME: roots.home,
         MCP_WORKSPACE: workspace,
         MCP_RUNTIME_ROOT: runtimeRoot,
-        MCP_SHELL_VERIFY_ALLOWLIST: `true\n${retryCommand(runtimeRoot)}`,
+        MCP_SHELL_VERIFY_ALLOWLIST: `true\n${retryCommand(runtimeRoot)}\n${SAYS_GOOD}`,
       }),
       stdio: ['pipe', 'pipe', 'pipe'],
     });
