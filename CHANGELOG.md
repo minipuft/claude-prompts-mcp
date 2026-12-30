@@ -69,6 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The brief for a handed-off step now carries the previous step's answer.** A prompt whose template did not name `{{previous_step_output}}` handed its sub-agent every earlier answer except the one it follows. The answer is now listed under `Chain History` unless the template already placed it whole, and a `visibility` that withholds only `chain_history` no longer keeps it back. A handed-off step's closing `HANDOFF RESULT` block is left off the listed answers, and a step that has not been answered is not listed with the server's stand-in line and its chain id.
+
 - **An exported skill's gate hook no longer carries the exporting machine's path.** A user-scope export whose output directory is configured under `~` writes `$HOME/...` into the `Stop` hook command. Export again to update a skill exported earlier.
 - **A `>>prompt` call suggested by the hook carries its arguments once.** The prompt-suggest hook repeated a command's inline arguments in `options`. On an ad-hoc chain that copy handed the first step the arguments written for the second, and a `:: verify:"..."` criterion was sent to the prompt as an argument. The hook now sends the command alone, and a launch-mode prompt returns its arguments in `inputs`, the one place a call carries argument values outside the command.
 - **A chain step's inline gates run whether or not its prompt binds a script tool.** A step that declared inline gates was planned `clean` when its prompt was a script tool, and the step ran without them; the clean default now applies only to a step that declares no gate, and a step plan carrying both is refused by name.

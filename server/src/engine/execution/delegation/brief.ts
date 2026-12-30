@@ -2,18 +2,25 @@
 /**
  * The brief is the delegation contract: everything a spawned executor needs, rendered as text in
  * the SAME response as the delegated step (R-1, delegation plan implementation notes §Rulings).
- * Text is the only channel by design — the executor has no `mcp__` tools, so the chain resume
- * token never leaves the parent; these builders produce worker-facing sections the operator
- * embeds between {@link BRIEF_START} / {@link BRIEF_END}.
+ * Text is the only channel by design — the executor has no `mcp__` tools, and no builder here
+ * adds the chain resume token (a step's own template still can); these builders produce
+ * worker-facing sections the operator embeds between {@link BRIEF_START} / {@link BRIEF_END}.
  *
  * Pure functions over plain data: `delegation/` is a rendering module and takes no pipeline
  * imports.
  */
 
-import { buildHandoffResultSection, handoffNodeToken } from './handoff-contract.js';
+import {
+  buildHandoffResultSection,
+  classifyHandoffBody,
+  handoffNodeToken,
+  parseHandoffTrailer,
+} from './handoff-contract.js';
 import { renderDelegatedStepHandoff } from './renderer.js';
 
 import type { RequestClientProfile } from '#shared/types/request-identity.js';
+
+import { processTemplate } from '#shared/utils/jsonUtils.js';
 
 const BRIEF_DELIMITER = '═'.repeat(65);
 
@@ -51,14 +58,117 @@ export interface BriefHistoryEntry {
   readonly output: string;
 }
 
+/** Stands for the previous answer in the probe render. Two lines, so indent or cut breaks it. */
+const PLACEMENT_MARKER = '\u27e6previous-step\u27e7\n\u27e6answer\u27e7';
+
+/** One render of a step's own template, as far as placement is concerned. */
+export interface TemplateRender {
+  readonly source: string;
+  readonly context: Record<string, unknown>;
+  readonly rendered: string;
+  /** The step's `inputMapping`, which republishes results under the author's own names. */
+  readonly inputMapping?: Readonly<Record<string, string>> | undefined;
+}
+
+/** The step a brief follows, as far as finding its answer in a render context is concerned. */
+export interface PreviousStep {
+  readonly stepNumber: number;
+  readonly outputMapping?: Readonly<Record<string, string>> | undefined;
+}
+
 /**
- * Chain-history section (S1): outputs of the steps BEFORE the previous one. The previous step's
- * output is not repeated here — it already reaches the worker through the rendered template's
- * `{{previous_step_output}}`, and `chain_history` / `previous_step_output` are distinct
- * {@link VisibilityItem}s precisely so an author can withhold one without the other.
+ * Where a render context publishes the previous step's answer. `step{N}_result` is one above the
+ * step it holds (`TextReferenceStore.buildChainVariables`). On a step asked again after it
+ * answered, `previous_step_result` holds that step's own answer instead, which loses nothing.
+ * A place missing here costs a repeated answer, never a lost one.
+ */
+function previousAnswerPaths({ stepNumber, outputMapping }: PreviousStep): readonly string[] {
+  return [
+    'previous_step_output',
+    'previous_step_result',
+    `step_results.${stepNumber}`,
+    `previous_step_results.${stepNumber}`,
+    `step${stepNumber + 1}_result`,
+    ...Object.keys(outputMapping ?? {}).map((name) => `outputs.${name}`),
+  ];
+}
+
+/** `value`, found at `path`, with `output` swapped for the marker wherever `paths` reach it. */
+function markPreviousAnswer(
+  value: unknown,
+  path: string,
+  paths: readonly string[],
+  output: string
+): unknown {
+  if (paths.includes(path)) return value === output ? PLACEMENT_MARKER : value;
+  const holdsOne = paths.some((known) => known.startsWith(`${path}.`));
+  if (!holdsOne || value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [
+      key,
+      markPreviousAnswer(entry, `${path}.${key}`, paths, output),
+    ])
+  );
+}
+
+/**
+ * Whether the step's own template put the previous step's answer, `output`, into its rendered
+ * text. Rendered a second time with a marker wherever the context publishes that step's answer:
+ * it is placed only when putting the answer back over the marker gives the real render exactly.
+ * The marker goes by place, not by text, so the same words from the author, from an earlier
+ * step's answer or from an argument under a name of its own are not taken for it. One case still
+ * is: an argument that a caller passes under a name the previous answer is also published under
+ * (an `inputMapping` name the server did not apply, or a result key itself) and that holds exactly
+ * the answer's words. The template then prints those words, and the step is not listed again.
+ * Any doubt (a reshaped answer, a `{{ref:}}` or `{{script:}}` template, which is not run twice)
+ * reads as not placed, and the worker gets the whole answer in the history section.
+ */
+export function templatePlacedOutput(
+  render: TemplateRender,
+  output: string,
+  previous: PreviousStep
+): boolean {
+  if (/\{\{\s*(ref|script):/.test(render.source)) return false;
+  const paths = previousAnswerPaths(previous);
+  const context = Object.fromEntries(
+    Object.entries(render.context).map(([key, value]) => [
+      key,
+      // An `inputMapping` name holds what its source holds, so it is read at the source's place.
+      markPreviousAnswer(value, render.inputMapping?.[key] ?? key, paths, output),
+    ])
+  );
+  let probe: string;
+  try {
+    probe = processTemplate(render.source, context, {});
+  } catch {
+    return false;
+  }
+  return (
+    probe.includes(PLACEMENT_MARKER) &&
+    probe.split(PLACEMENT_MARKER).join(output) === render.rendered
+  );
+}
+
+/**
+ * `output` without the `HANDOFF RESULT` block that the worker of node `token` closed it with,
+ * which in a later brief is a second `node:` line. Only a complete block naming that node is
+ * taken: anything else in an answer is the answer. Call only for a step that was handed off.
+ */
+export function withoutHandoffEnvelope(output: string, token: string): string {
+  const { envelope } = classifyHandoffBody(output);
+  if (envelope === null) return output;
+  const block = output.slice(envelope.start, envelope.end);
+  if (parseHandoffTrailer(block).node !== token) return output;
+  return `${output.slice(0, envelope.start)}${output.slice(envelope.end)}`.trim();
+}
+
+/**
+ * Chain-history section (S1): the outputs of earlier steps. The previous step's is among them
+ * unless the step's template already placed it ({@link templatePlacedOutput}).
  *
- * Caller applies the P5 visibility decision BEFORE calling (withheld history = do not call);
- * this builder only formats what the policy admitted.
+ * Caller applies the P5 visibility decision BEFORE calling: `previous_step_output` governs the
+ * previous step's entry and `chain_history` the ones before it, so an author can withhold one
+ * without the other.
  */
 export function buildChainHistorySection(entries: readonly BriefHistoryEntry[]): string | null {
   if (entries.length === 0) {
@@ -89,7 +199,7 @@ export interface BriefBodyInputs {
   readonly workerLines: readonly string[];
   /** The delegated step's OWN gate text (stage 11's per-step field) — S4. */
   readonly stepGateText: string | undefined;
-  /** Visibility-admitted prior outputs — empty when `chain_history` is withheld (S1). */
+  /** Prior outputs that visibility admits and the template did not place (S1). */
   readonly historyEntries: readonly BriefHistoryEntry[];
   /** Withheld item names for the manifest line. */
   readonly manifest: readonly string[];
