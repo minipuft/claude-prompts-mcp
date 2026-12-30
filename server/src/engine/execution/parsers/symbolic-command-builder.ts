@@ -20,6 +20,7 @@ import type {
 } from '#modules/workflow-ir/types.js';
 import type { ArgumentContext, ArgumentParser, RequestArgumentLayers } from './argument-parser.js';
 import type { ShellVerifyGate } from '../../gates/shell/types.js';
+import type { NamedInlineGate } from '../context/context-types.js';
 import type { ParsedCommand } from '../context/index.js';
 import type { ConvertedPrompt } from '../types.js';
 import type { SymbolicCommandParseResult } from './types/operator-types.js';
@@ -47,6 +48,8 @@ export interface CollectedNamedGate {
   gateId: string;
   criteria: string[];
   shellVerify?: ShellVerifyGate;
+  /** On a shell check: the 0-based arrow segment it was typed on. */
+  segment?: number;
 }
 
 /**
@@ -144,7 +147,7 @@ function promptLevelDelegationFallback(
  * arrow-chain segment's tokens) and leave the command level, as `stepsCarryInlineGates` clears it
  * on the arrow-chain path. A named non-shell gate stays on `namedInlineGates`, which stage 05
  * registers under its own id BEFORE it reads step criteria, so its id on a step resolves to that
- * one gate. A shell verification is not folded: it is the run's check, not a step's (R32).
+ * one gate. A shell verification is not folded into criteria: `withCheckedSteps` binds it.
  */
 function foldCommandGatesOntoSteps(
   parsedCommand: ParsedCommand,
@@ -169,6 +172,20 @@ function foldCommandGatesOntoSteps(
     inlineGateCriteria: Array.from(new Set([...(step.inlineGateCriteria ?? []), ...folded])),
   }));
   delete parsedCommand.inlineGateCriteria;
+}
+
+/**
+ * The command's named gates, each shell check carrying the steps it grades: the ones it was typed
+ * on, as every other `::` gate binds. `stepsOfSegment` answers for one arrow segment, which is
+ * several steps when the segment names a chain prompt.
+ */
+function withCheckedSteps(
+  namedGates: readonly CollectedNamedGate[],
+  stepsOfSegment: (segment: number) => readonly string[]
+): NamedInlineGate[] {
+  return namedGates.map(({ segment, ...gate }) =>
+    segment === undefined ? gate : { ...gate, nodeIds: [...stepsOfSegment(segment)] }
+  );
 }
 
 /**
@@ -310,6 +327,7 @@ export class SymbolicCommandBuilder {
 
         if (gate.shellVerify) {
           namedGate.shellVerify = gate.shellVerify;
+          namedGate.segment = gate.segment ?? 0;
         }
 
         this.logger.debug('[collectGateCriteria] Created namedGate:', {
@@ -394,7 +412,9 @@ export class SymbolicCommandBuilder {
     }
 
     if (namedGates.length > 0) {
-      parsedCommand.namedInlineGates = namedGates;
+      const nodeIds =
+        parsedCommand.steps?.flatMap((step) => step.nodeId ?? []) ?? mintSequentialIds(1);
+      parsedCommand.namedInlineGates = withCheckedSteps(namedGates, () => nodeIds);
     }
     if (parseResult.executionPlan.styleSelection !== undefined) {
       parsedCommand.styleSelection = parseResult.executionPlan.styleSelection;
@@ -522,7 +542,10 @@ export class SymbolicCommandBuilder {
     };
 
     if (namedGates.length > 0) {
-      parsedCommand.namedInlineGates = namedGates;
+      parsedCommand.namedInlineGates = withCheckedSteps(namedGates, (segment) => {
+        const nodeId = nodes[segment]?.id;
+        return nodeId === undefined ? [] : (validation.expanded?.stepsOf[nodeId] ?? [nodeId]);
+      });
     }
     if (parseResult.executionPlan.styleSelection !== undefined) {
       parsedCommand.styleSelection = parseResult.executionPlan.styleSelection;

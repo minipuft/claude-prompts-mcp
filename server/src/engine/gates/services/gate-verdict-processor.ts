@@ -13,6 +13,7 @@ import {
   projectGateVerdictSummaries,
   projectVerdictDetection,
   projectReviewActionDetection,
+  withGatesLeftFailing,
 } from './gate-verdict-summary.js';
 import {
   projectCurrentResponseTarget,
@@ -871,7 +872,11 @@ export class GateVerdictProcessor {
     const advance = this.applyReviewAttemptIntent(
       context,
       entry,
-      advanceReview(adjudicated.review, event, enforcement)
+      advanceReview(
+        adjudicated.review,
+        withGatesLeftFailing(event, review, reported, failedGateIds),
+        enforcement
+      )
     );
     if (advance.outcome === 'refused') {
       await this.keepRefusedCheckEvidence(session, review, found);

@@ -1,4 +1,6 @@
 // @lifecycle canonical - Formats acknowledgements for accepted changes to a chain step.
+import { describeSpentAttempts } from '../pipeline/decisions/gates/describe-review-for-render.js';
+
 import type { PromptRequestContext } from '../context/index.js';
 
 import { attemptInHand, formatAttempt } from '#shared/utils/attempt-number.js';
@@ -62,7 +64,7 @@ export function shellHeldReviewReceipt(context: PromptRequestContext): string[] 
     lines.push('Gate verdict FAIL recorded.');
   }
   if (pending?.phase === 'exhausted') {
-    lines.push('## Review Retry Limit Reached');
+    lines.push('## Review Retry Limit Reached', describeSpentAttempts(pending));
   } else if (verdict !== undefined && pending?.nodeId === verdict.nodeId) {
     const next = attemptInHand(pending.attemptCount, pending.maxAttempts);
     lines.push(`**Gate Review Required** (${formatAttempt(next, pending.maxAttempts)})`);

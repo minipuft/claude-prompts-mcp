@@ -598,7 +598,8 @@ const reachAppended = (unknownId: string): ReachStep[] => [
 /**
  * (c) The gates were reviewed and PASSed on `c` while it was final, and that PASS raised the
  * unknown: its node is inserted after `c`, and answering it appends `r1`. MEASURED: `r1` is the
- * final node now, so it is reviewed against the chain's gates again. No re-review is designed.
+ * final node now, so the reply that adds it names the chain's gates and it is reviewed against them
+ * again. No re-review is designed.
  */
 const reachAppendedAfterPass = (unknownId: string): ReachStep[] => [
   ungated('a'),
@@ -606,7 +607,7 @@ const reachAppendedAfterPass = (unknownId: string): ReachStep[] => [
   finalRender('c'),
   finalReview('c'),
   ungated(`inv-${unknownId}`),
-  ungated('r1'),
+  finalRender('r1'),
   finalReview('r1'),
   ungated(null),
 ];

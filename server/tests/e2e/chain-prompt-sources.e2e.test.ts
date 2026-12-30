@@ -18,7 +18,7 @@
  * and no reply carried it.
  *
  * Now (R37) the builder folds a command's anonymous, canonical and named non-shell gates onto
- * every projected step; a shell verification stays the command-level check (R32).
+ * every projected step; a shell verification stays one check, run on each step's answer.
  */
 import { afterAll, beforeAll, describe, expect, test } from '@jest/globals';
 
@@ -4031,7 +4031,7 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
       expect(second).not.toContain('EXTRA-CRIT-78');
     }, 120000);
 
-    test('(c) a shell verification stays the command-level check and folds onto no step', async () => {
+    test('(c) a shell verification joins no step gate list and runs on the answer', async () => {
       const run = await start({ command: '>>sv_chain :: verify:"false"' });
       const state = runState(run.chainId);
       expect(state.steps).toEqual([

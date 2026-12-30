@@ -231,7 +231,7 @@ Read top-to-bottom:
 - `>>review target:'src/auth/'` runs the `review` prompt against your auth folder.
 - `^ReACT` overlays the ReACT reasoning framework on this step.
 - `:: 'cite sources'` adds a reminder. The AI judges its own answer against it, and nothing else checks; if it answers FAIL, the step waits for another try. To hold a step on more than the AI's word, use `verify:` or a gate that [runs a check or asks for evidence](docs/guides/gates.md#criterion-types).
-- `--> security_scan :: verify:"npm test"` chains to step 2, which must pass `npm test` before producing output.
+- `--> security_scan :: verify:"npm test"` chains to step 2. `npm test` runs on its answer, and the chain waits there until it passes.
 - `==> implementation` hands the final step off to a client-native agent (a subagent in Claude Code).
 
 `review` ships with the server; `security_scan` and `implementation` stand in for prompts you write.

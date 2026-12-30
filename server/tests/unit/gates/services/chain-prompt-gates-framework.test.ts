@@ -55,14 +55,10 @@ const steps = [{ stepNumber: 1, promptId: 'step-one' }] as unknown as ChainStepP
 
 const acceptedFor = async (frameworkId: string | undefined): Promise<string[]> => {
   const resolver = new GateSetResolver(logger as never, registry as never, undefined, undefined);
-  const result = await chainPromptGates(
-    resolver,
-    chainContext,
-    steps,
-    undefined,
-    new Set(),
-    frameworkId
-  );
+  const result = await chainPromptGates(resolver, chainContext, steps, undefined, frameworkId, {
+    frameworkGateIds: new Set(),
+    coveredGateIds: [],
+  });
   return (result?.resolution.accepted ?? []).map((gate) => gate.id);
 };
 

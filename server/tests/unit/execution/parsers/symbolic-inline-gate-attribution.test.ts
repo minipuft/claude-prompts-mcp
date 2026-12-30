@@ -10,7 +10,10 @@ import type {
   ArgumentParser,
   ArgumentParsingResult,
 } from '../../../../src/engine/execution/parsers/argument-parser.js';
-import type { ChainOperator } from '../../../../src/engine/execution/parsers/types/operator-types.js';
+import type {
+  ChainOperator,
+  GateOperator,
+} from '../../../../src/engine/execution/parsers/types/operator-types.js';
 import type { ConvertedPrompt } from '../../../../src/engine/execution/types.js';
 import type { Logger } from '../../../../src/infra/logging/index.js';
 
@@ -22,7 +25,8 @@ import type { Logger } from '../../../../src/infra/logging/index.js';
  * zero writers). These tests pin the fix: the token is stripped from the segment and the
  * anonymous/canonical criteria attach to the step that carried it. A named form registers once on
  * the global namedInlineGates path, and since R44 (P6.99) its id also joins the criteria of the
- * segment that carried it, so that segment's node binds it; `verify:` stays command-level (R32).
+ * segment that carried it, so that segment's node binds it. A `verify:` is no criterion of any
+ * segment: the operator records which segment it was typed on, and its command grades that step.
  */
 describe('S9 — inline gate token attribution in symbolic chains', () => {
   let parser: ReturnType<typeof createSymbolicCommandParser>;
@@ -107,9 +111,23 @@ describe('S9 — inline gate token attribution in symbolic chains', () => {
     expect(chainOp.steps.map((step) => step.inlineGateCriteria)).toEqual([undefined, ['mygate']]);
   });
 
-  test('P6.99 control: a `verify:` token on a segment stays command-level and binds no segment', () => {
-    const chainOp = chainOpOf('>>a --> >>b :: verify:"true"');
-    expect(chainOp.steps.map((step) => step.inlineGateCriteria)).toEqual([undefined, undefined]);
+  test('a `verify:` token is no criterion of its segment; the operator records the segment', () => {
+    const command = '>>a :: verify:"one" --> >>b --> >>c :: verify:"three" max:2';
+    expect(chainOpOf(command).steps.map((step) => step.inlineGateCriteria)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    const checks = parser
+      .detectOperators(command)
+      .operators.filter((op): op is GateOperator => op.type === 'gate');
+    expect(checks.map((op) => [op.segment, op.shellVerify?.command])).toEqual([
+      [0, 'one'],
+      [2, 'three'],
+    ]);
+    // Options belong to the check they follow, and each check keeps its own id.
+    expect(checks.map((op) => op.shellVerify?.maxIterations)).toEqual([undefined, 2]);
+    expect(new Set(checks.map((op) => op.gateId)).size).toBe(2);
   });
 
   test('regression: `::` inside a double-quoted arg value is preserved verbatim', () => {

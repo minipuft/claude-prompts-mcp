@@ -409,6 +409,11 @@ export interface GateReviewHistoryEntry {
   status: 'pending' | 'pass' | 'fail' | 'retry' | string;
   reasoning?: string;
   reviewer?: string;
+  /**
+   * On a FAIL: the gates it left failing. Absent on an entry recorded before the field existed;
+   * empty when the verdict was FAIL over gates it had each passed.
+   */
+  failedGateIds?: readonly string[];
 }
 
 /**

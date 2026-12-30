@@ -1,6 +1,7 @@
 // @lifecycle canonical - Public exports for the P4 adaptive chain-mutation decision.
 
 export { decideMutation, investigatedUnknownIds } from './mutation-policy.js';
+export { describeMutation, investigationNode } from './describe-mutation.js';
 export {
   decideInterrupt,
   isInterruptResolutionAction,
