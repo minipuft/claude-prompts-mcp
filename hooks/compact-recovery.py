@@ -67,7 +67,9 @@ def main():
     # Build continuation directive matching prompt-suggest.py patterns
     reminder = format_chain_reminder(state, mode="full")
 
-    if pending_gate:
+    if state.get("retries_exhausted"):
+        directive = ""  # the reminder already names the exits
+    elif pending_gate:
         directive = f'<GATE-REVIEW>chain_id="{chain_id}" gates="{pending_gate}" → Submit gate_verdict</GATE-REVIEW>'
     elif pending_verify:
         directive = (

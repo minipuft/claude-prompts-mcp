@@ -423,6 +423,8 @@ def _review_fields(review: object) -> dict:
         "pending_gate": label_gate_ids(ids) if ids else None,
         "shell_verify_attempts": review.get("attemptCount", 0),
     }
+    if review.get("phase") == "exhausted":
+        fields["retries_exhausted"] = True
     context = review.get("semanticContext")
     if not isinstance(context, dict) or "target" in context or review.get("phase") == "exhausted":
         return fields
@@ -440,6 +442,12 @@ def _review_fields(review: object) -> dict:
         ):
             return {**fields, "pending_gate": None, "capture_required": True}
     return fields
+
+
+def _is_spent(shell_verify: dict) -> bool:
+    """A shell check that has used its attempts (stage 17's own test)."""
+    attempts, limit = shell_verify.get("attemptCount"), shell_verify.get("maxAttempts")
+    return isinstance(attempts, int) and isinstance(limit, int) and attempts >= limit
 
 
 def read_run_projection(identity: RunIdentity) -> dict | None:
@@ -485,6 +493,8 @@ def _view_row_to_hook_state(row: sqlite3.Row) -> dict | None:
         cmd_info = pending_shell_verification.get("shellVerify", {})
         result["pending_shell_verify"] = cmd_info.get("command")
         result["shell_verify_attempts"] = pending_shell_verification.get("attemptCount", 0)
+        if _is_spent(pending_shell_verification):
+            result["retries_exhausted"] = True
 
     return result
 
@@ -589,6 +599,8 @@ def _session_to_hook_state(session: dict) -> dict | None:
         cmd_info = shell_verify.get("shellVerify", {})
         result["pending_shell_verify"] = cmd_info.get("command")
         result["shell_verify_attempts"] = shell_verify.get("attemptCount", 0)
+        if _is_spent(shell_verify):
+            result["retries_exhausted"] = True
 
     return result
 
