@@ -25,6 +25,8 @@ import { afterEach, describe, expect, test } from '@jest/globals';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
+import { decodeTime } from 'ulid';
+
 import { ExecutionRecordStore } from '../../src/modules/chains/execution-record-store.js';
 
 import type { DatabasePort } from '../../src/shared/types/persistence.js';
@@ -49,6 +51,8 @@ interface Session {
     nodeId: string;
     gateVerdicts: GateVerdictSummary[];
     startedAt: number;
+    /** When the row was written, read off its id. */
+    recordedAt: number;
     status: string;
   }>;
   stop(): Promise<void>;
@@ -159,9 +163,10 @@ describe('Streamable HTTP: a gate review states one state', () => {
         try {
           const rows = db
             .prepare(
-              'SELECT node_id, gate_verdicts_json, started_at, status FROM execution_records ORDER BY execution_id'
+              'SELECT execution_id, node_id, gate_verdicts_json, started_at, status FROM execution_records ORDER BY execution_id'
             )
             .all() as Array<{
+            execution_id: string;
             node_id: string;
             gate_verdicts_json: string;
             started_at: number;
@@ -170,6 +175,7 @@ describe('Streamable HTTP: a gate review states one state', () => {
           return rows.map((row) => ({
             nodeId: row.node_id,
             startedAt: row.started_at,
+            recordedAt: decodeTime(row.execution_id),
             status: row.status,
             gateVerdicts: JSON.parse(row.gate_verdicts_json) as GateVerdictSummary[],
           }));
@@ -270,6 +276,8 @@ describe('Streamable HTTP: a gate review states one state', () => {
   test('authorized skip appends server BYPASS after genuine FAILs without accepting client BYPASS', async () => {
     const session = await startSession();
     const chainId = chainIdOf(await session.call(gatedSinglePrompt));
+    // The step is shown now and held later, so a row's start and its write time differ.
+    await new Promise((resolve) => setTimeout(resolve, 25));
     await session.call({
       chain_id: chainId,
       user_response: 'review output',
@@ -328,8 +336,12 @@ describe('Streamable HTTP: a gate review states one state', () => {
     const history = await session.control({ action: 'execution_history', operation: 'list' });
     expect(history).toContain('↪ `pr-security` BYPASS');
     expect(history).toContain('Disposition: bypassed');
+    // Each row is listed at the time it was written, not the time its step was first shown.
+    const heldRows = before.filter((record) => record.status === 'input_required');
+    expect(heldRows.length).toBeGreaterThan(0);
+    for (const record of heldRows) expect(record.recordedAt).toBeGreaterThan(record.startedAt);
     for (const record of before)
-      expect(history).toContain(new Date(record.startedAt).toISOString());
+      expect(history).toContain(new Date(record.recordedAt).toISOString());
     expect(history).toContain('`input_required`');
     expect(history).toContain('second failure');
     const steps = await session.control({
