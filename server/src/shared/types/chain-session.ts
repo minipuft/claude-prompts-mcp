@@ -363,6 +363,20 @@ export class RunOperationRefusedError extends Error {
   }
 }
 
+/** The node ids one `replace` remainder removed from the run, and the ids it put in their place. */
+export interface StepReplacement {
+  readonly removed: readonly string[];
+  readonly added: readonly string[];
+}
+
+/** One step's answer as the run keeps it. `ordinal` is the position the step held when stored. */
+export interface StoredStepAnswer {
+  readonly content: string;
+  readonly ordinal: number;
+  readonly isPlaceholder: boolean;
+  readonly outputMapping?: Record<string, string>;
+}
+
 export interface ChainSession {
   conversationPause?: ConversationPause;
   sessionId: string;
@@ -373,6 +387,8 @@ export interface ChainSession {
   startTime: number;
   lastActivity: number;
   originalArgs: Record<string, unknown>;
+  /** Each step's stored answer, by node id. Saved with the run, so whoever holds it can quote it. */
+  stepAnswers?: Record<string, StoredStepAnswer>;
   /** Continuity scope ID for tenant isolation. Sessions with matching scope are visible to each other. */
   continuityScopeId?: string;
   /**
@@ -393,6 +409,8 @@ export interface ChainSession {
    * these ids. The blueprint keeps the recorded ids. Absent when every gate kept its recorded id.
    */
   gateRemap?: Record<string, string>;
+  /** Each `replace` remainder the run took, in order: whatever was bound to a removed step reads it. */
+  replacedSteps?: StepReplacement[];
   /** Pending shell verification state for bounce-back resume across MCP requests. */
   pendingShellVerification?: PendingShellVerificationSnapshot;
   blueprint?: SessionBlueprint;
@@ -458,6 +476,52 @@ export function isConversationPaused(
 export const isRunComplete = (session: RunHoldFacts & { runStatus: ChainRunStatus }): boolean =>
   isTerminalRunStatus(session.runStatus) ||
   (session.state.currentNodeId === null && !isRunHeldOpen(session));
+
+/** What a run is right now, as every list and status of it says (one derivation). */
+export type RunStanding =
+  'active' | 'awaiting-review' | 'check-failed' | 'awaiting-worker' | 'paused' | ChainRunStatusEnd;
+
+type ChainRunStatusEnd = 'completed' | 'cancelled' | 'failed';
+
+const RUN_STANDING_LABELS: Readonly<Record<RunStanding, string>> = {
+  active: '🟢 Active',
+  'awaiting-review': '⚠️ Awaiting Review',
+  'check-failed': '⚠️ Held: shell check not passed',
+  'awaiting-worker': '⏳ Waiting on a detached step',
+  paused: '⏸️ Paused',
+  completed: '✅ Completed',
+  cancelled: '🚫 Cancelled',
+  failed: '❌ Failed',
+};
+
+export const formatRunStanding = (standing: RunStanding): string => RUN_STANDING_LABELS[standing];
+
+/** A run that accepts no further step: listed because its state is retained, never as live. */
+export const isEndedStanding = (standing: RunStanding): boolean =>
+  standing === 'completed' || standing === 'cancelled' || standing === 'failed';
+
+/**
+ * Read a run's standing off its header: the terminal status first, then what holds it. PURE.
+ * A shell check is reported only once it has run on the step it names: a passed check is re-armed
+ * on the next step before that step has an answer (R32), which holds nothing yet.
+ */
+export function runStandingOf(
+  run: RunHoldFacts &
+    Pick<ChainSession, 'conversationPause' | 'runStatus' | 'pendingShellVerification'>
+): RunStanding {
+  const { runStatus } = run;
+  if (runStatus === 'completed' || runStatus === 'cancelled' || runStatus === 'failed') {
+    return runStatus;
+  }
+  if (isConversationPaused(run)) return 'paused';
+  if (isRunComplete(run)) return 'completed';
+  const check = run.pendingShellVerification;
+  // A check that names a step grades that step's answer and has not passed it; `retry` resets the
+  // attempts and keeps the name. One only armed for a later answer names none.
+  if (check?.nodeId !== undefined) return 'check-failed';
+  if (Object.keys(run.reviews ?? {}).length > 0) return 'awaiting-review';
+  return isRunHeldOpen(run) ? 'awaiting-worker' : 'active';
+}
 
 /**
  * True when a call carrying request gates and no verdict joins `review` (R173): a step's gate
@@ -591,8 +655,10 @@ export interface GateReviewOutcomeUpdate {
 export interface ChainSessionSummary {
   sessionId: string;
   chainId: string;
+  /** 1-based, never above `totalSteps`: a run past its last step reads as on the last one. */
   currentStep: number;
   totalSteps: number;
+  standing: RunStanding;
   pendingReview: boolean;
   lastActivity: number;
   startTime: number;

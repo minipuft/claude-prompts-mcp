@@ -156,25 +156,17 @@ export const TABLE_CONTRACTS: readonly TableContract[] = [
     scope: 'workspace',
     retention: 'unbounded-justified',
     retentionRationale:
-      'One row per (scope, key) discriminator, so growth is bounded by workspace count. ' +
-      "The key='arg_history' payload is itself capped at 50 entries per chain by its writer.",
+      'One row per (scope, key) discriminator, so growth is bounded by workspace count.',
     readers: [
       'src/engine/frameworks/framework-state-store.ts',
       'src/engine/gates/gate-state-store.ts',
       'src/infra/observability/tracking/resource-change-tracker.ts',
-      'src/modules/text-refs/argument-history-tracker.ts',
     ],
     finding:
-      'One open violation. F9 (argument-history-tracker.ts writing raw SQL with a hardcoded ' +
-      "'default' scope) was closed by Tier 4.2 — it now receives a SqliteStateStore through the " +
-      'StateStore interface, built by the composition root because neither modules/ nor mcp/ may ' +
-      'import infra/. Still open: ' +
-      "mixed posture — key='resource_hashes' is a cache, but key='framework', 'gates' and " +
-      "'arg_history' are user state that today does not survive a SCHEMA_VERSION bump. The table " +
-      'carries one posture while its discriminators need two. Not closed by any current tier — ' +
-      'raised during Tier 1 and recorded in the deviation log for a scoping decision.',
-    // Foreign-writer exception removed by Tier 4.2: the tracker no longer writes SQL at all.
-    // It is still a reader above, but reads go through the injected store.
+      "One open violation: mixed posture — key='resource_hashes' is a cache, but " +
+      "key='framework' and 'gates' are user state that today does not survive a SCHEMA_VERSION " +
+      'bump. The table carries one posture while its discriminators need two. Not closed by any ' +
+      'current tier — raised during Tier 1 and recorded in the deviation log for a scoping decision.',
     acceptedPhantomColumns: [
       {
         subject: 'key',
@@ -450,7 +442,8 @@ export const TABLE_CONTRACTS: readonly TableContract[] = [
     owner: 'src/modules/chains/execution-record-store.ts',
     posture: 'ephemeral',
     scope: 'workspace',
-    // 5000 rows, not a smaller number: this is an append-only per-STEP ledger, so a single busy
+    // 5000 rows, not a smaller number: this is an append-only per-STEP ledger (the one update is a
+    // call settling the status of a row it wrote), so a single busy
     // chain run contributes dozens of rows, and the `execution_history` action reads it newest-
     // first with a clamp of 500. A cap an order of magnitude above the largest readable page
     // keeps history the reader can actually reach while bounding a file shared across every
@@ -470,19 +463,19 @@ export const TABLE_CONTRACTS: readonly TableContract[] = [
       'decode to a lifecycle outside StepLifecycle, so these rows must not survive a bump. ' +
       'P2 (v21) added steps_planned, gates_fired, gate_retries, unknowns_opened and ' +
       'unknowns_closed. These are populated ONLY on terminal rows, by the two terminal-record ' +
-      'writers (21-formatting-stage.ts, prompt-execution-pipeline.ts), and are NULL on per-step ' +
+      'writers (run-end-records.ts, prompt-execution-pipeline.ts), and are NULL on per-step ' +
       '`working` rows. That is intentional partial population BY ROW TYPE — not the value-dead ' +
       'pattern F2 named: a writer binds a real number on every row where the fact exists. They ' +
       'are record-only (master decision D4): no consumer scores, weights, or routes on them. ' +
       'P3 (v22) added node_id: bound by the two per-step writers (18-execution-stage, ' +
       '20-gate-review-stage) and bound NULL explicitly by the two run-level terminal writers ' +
-      '(21-formatting-stage, prompt-execution-pipeline), which describe a run rather than a node. ' +
+      '(run-end-records, prompt-execution-pipeline), which describe a run rather than a node. ' +
       'P4 (v23) added nodes_inserted and nodes_skipped on the same terminal-rows-only terms: ' +
       'they ride the same getRunTelemetry object both terminal writers spread, so neither ' +
       'writer can bind the v21 group and miss these. They are the surviving audit of adaptive ' +
       'mutation once chain_run_nodes (ephemeral, PID-deleted at cleanup) is gone. ' +
       'handoff_evidence (v30, replacing the v24 acknowledgment boolean) is bound by a THIRD ' +
-      'row type: the capture-time `completed` step row StepCaptureService appends when a chain ' +
+      'row type: the capture-time step row StepCaptureService writes when a chain ' +
       'resume captures real step output. It is bound for EVERY delegated step, in both evidence ' +
       'modes, and carries the REASON the resume was or was not acceptable — ' +
       "'ok' | 'trailer' | 'node-line' | 'node-mismatch', the enumeration " +

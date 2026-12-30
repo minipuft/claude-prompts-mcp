@@ -167,7 +167,10 @@ describe('delegated review client parity over actual MCP transports', () => {
     expect(brief).not.toContain('**Summary**:');
     expect(brief).not.toContain('**Gate Coverage**:');
     expect(text.slice(text.indexOf(BRIEF_END))).toContain('**Summary**:');
-    expect(text.slice(text.indexOf(BRIEF_END))).toContain('**Gate Coverage**:');
+    // A step graded on no gate asks for no coverage.
+    expect(text.slice(text.indexOf(BRIEF_END)).includes('**Gate Coverage**:')).toBe(
+      gateNames.length > 0
+    );
     for (const name of gateNames) expect(brief).toContain(`### ${name}`);
     return brief;
   }
@@ -253,14 +256,11 @@ describe('delegated review client parity over actual MCP transports', () => {
       };
       const accepted = await resume({ gate_verdict: pass });
       expect(accepted.isError).toBe(false);
-      // The first step works on a source file, which puts these two in every step's review. The
-      // second worker is told so before it answers (R171). Whether a later step should be graded
-      // on them at all is an open question, not a ruling: this pins only that a step is told what
-      // it will be graded on.
-      const nextBrief = nativeBrief(accepted.text, 'parity-next', [
-        'Code Quality Standards',
-        'Security Best Practices',
-      ]);
+      // The first step works on a source file, which switches Code Quality and Security on for that
+      // step and no other (owner ruling, 2026-12-30): the second worker is told of neither.
+      const nextBrief = nativeBrief(accepted.text, 'parity-next', []);
+      expect(nextBrief).not.toContain('Code Quality Standards');
+      expect(nextBrief).not.toContain('Security Best Practices');
       const advanced = snapshot(dbPath, chainId);
       expect(advanced.current_node_id).toBe('parity-next');
       expect(advanced.reviews['parity-first']).toBeUndefined();
@@ -340,6 +340,8 @@ describe('frozen semantic source rendering', () => {
       noReview?: boolean;
       privateFields?: boolean;
       structural?: boolean;
+      /** A later answer passed the section check; the structural id stays until the verdict. */
+      sectionsPass?: boolean;
       collision?: boolean;
       verificationProvider?: boolean;
       capturedThisCall?: boolean;
@@ -367,7 +369,7 @@ describe('frozen semantic source rendering', () => {
     const renderer = new GateGuidanceRenderer(logger, {
       frameworkIdentifierProvider: () => undefined,
       gateLoader: liveProvider,
-      gatesConfigProvider: () => ({ harnessCovers: ['code'], reminderTokenBudget: 0 }),
+      gatesConfigProvider: () => ({ reminderTokenBudget: 0 }),
     });
     const executor = new ChainOperatorExecutor(logger, [prompt], renderer);
     const gateId = options.collision === true ? PHASE_GUARD_GATE_ID : 'semantic-source';
@@ -403,7 +405,7 @@ describe('frozen semantic source rendering', () => {
         gateId: PHASE_GUARD_GATE_ID,
         feedback: 'STRUCTURAL FINDING',
         retryHints: ['Structural fix'],
-        failedPhases: ['phase'],
+        failedPhases: options.sectionsPass === true ? [] : ['phase'],
         mode: 'enforce',
         previousResponse: 'CAPTURED OUTPUT A Ω',
         reviewedStep: { nodeId: 'n1', stepNumber: 1 },
@@ -636,8 +638,15 @@ describe('frozen semantic source rendering', () => {
     );
   });
 
-  test('canonical structural composition keeps a synthetic missing definition beside required semantics', async () => {
+  test('a judged review whose sections still fail asks for the corrected answer, not a report', async () => {
     const result = await fixture('self', { structural: true, mixed: true });
+    expect(projectFrozenReview(result.review).submission).toBe('correct-first');
+    expect(result.assembled).toContain('user_response="<the whole corrected answer>"');
+    expect(result.assembled).not.toContain('PUBLIC QUESTION A');
+  });
+
+  test('canonical structural composition keeps a synthetic missing definition beside required semantics', async () => {
+    const result = await fixture('self', { structural: true, sectionsPass: true, mixed: true });
     expect(result.review.gateIds).toEqual(['semantic-source', PHASE_GUARD_GATE_ID]);
     expect(result.review.structuralGateIds).toEqual([PHASE_GUARD_GATE_ID]);
     expect(result.review.semanticContext?.definitions).not.toHaveProperty(PHASE_GUARD_GATE_ID);
@@ -649,7 +658,11 @@ describe('frozen semantic source rendering', () => {
   });
 
   test('canonical authored collision retains its own frozen semantic definition and binding', async () => {
-    const result = await fixture('judge', { collision: true, structural: true });
+    const result = await fixture('judge', {
+      collision: true,
+      structural: true,
+      sectionsPass: true,
+    });
     expect(result.review.gateIds).toEqual([PHASE_GUARD_GATE_ID]);
     expect(result.review.structuralGateIds).toEqual([PHASE_GUARD_GATE_ID]);
     expect(projectFrozenReview(result.review).semanticReviews[0]?.binding?.gate_id).toBe(

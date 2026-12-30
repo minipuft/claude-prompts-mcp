@@ -7,12 +7,13 @@ import {
   describeInBudgetAction,
   describeUnansweredStep,
 } from './gate-review-refusal.js';
-import { adjudicateReviewEvent, applyStructuralFailure } from './gate-verdict-adjudication.js';
+import { adjudicateReviewEvent } from './gate-verdict-adjudication.js';
 import {
   failedReviewGateIds,
   projectGateVerdictSummaries,
   projectVerdictDetection,
   projectReviewActionDetection,
+  withGatesLeftFailing,
 } from './gate-verdict-summary.js';
 import {
   projectCurrentResponseTarget,
@@ -22,6 +23,7 @@ import {
   resolveCompletedCaptureAdvance,
 } from '../../execution/capture/step-capture-service.js';
 import { collectDetachedNodeFacts, collectRunHolds } from '../../execution/delegation/detached.js';
+import { workerTokenFor } from '../../execution/delegation/handoff-contract.js';
 import { advanceReview } from '../../execution/pipeline/decisions/gates/review-lifecycle.js';
 import { resolveReviewTarget } from '../../execution/pipeline/decisions/gates/review-target.js';
 import {
@@ -30,7 +32,7 @@ import {
 } from '../../execution/pipeline/decisions/gates/semantic-review-context.js';
 import {
   hasStructuralFinding,
-  PHASE_GUARD_GATE_ID,
+  standingSectionFailure,
 } from '../../execution/pipeline/decisions/gates/structural-review-composition.js';
 import {
   isUnknownInterruptPending,
@@ -49,11 +51,11 @@ import type {
   McpNotificationEmitterPort,
 } from '#shared/types/index.js';
 import type { GradedReview, ReviewCheckRunner } from './gate-review-grading.js';
-import type { StructuralReviewFailure } from './gate-verdict-adjudication.js';
 import type { PromptRequestContext, SessionContext } from '../../execution/context/index.js';
 import type { HandoffEvidenceMode } from '../../execution/delegation/handoff-contract.js';
 import type { ReviewEvent } from '../../execution/pipeline/decisions/gates/review-lifecycle.js';
 import type { SemanticTargetAdmission } from '../../execution/pipeline/decisions/gates/semantic-review-context.js';
+import type { StructuralGrade } from '../../execution/pipeline/decisions/gates/structural-review-composition.js';
 import type {
   EnforcementMode,
   GateAction,
@@ -158,8 +160,8 @@ interface ReviewEntry {
   readonly grade?: (review: GateReview) => Promise<GradedReview>;
   /** The call carries no answer; with an unanswered node, the verdict grades nothing (R26). */
   readonly answerless?: boolean;
-  /** A changed answer graded against the addressed node's existing structural review. */
-  readonly structuralFailure?: StructuralReviewFailure;
+  /** The section check of the answer this call brought; `failure` is absent when it passed. */
+  readonly structuralGrade?: StructuralGrade;
 }
 
 /**
@@ -595,7 +597,7 @@ export class GateVerdictProcessor {
     sessionContext: SessionContext,
     userResponse: string | undefined,
     trailerNodeId?: string,
-    structuralFailure?: ReviewEntry['structuralFailure']
+    structuralGrade?: StructuralGrade
   ): Promise<VerdictProcessingResult> {
     const untouched = { passClearedThisCall: false, earlyExit: false, userResponse };
     const verdictPayload = this.parseVerdict(context, context.getGateVerdict(), 'gate_verdict');
@@ -619,7 +621,7 @@ export class GateVerdictProcessor {
       verdictPayload,
       hasResponse ? userResponse : undefined,
       trailerNodeId,
-      structuralFailure
+      structuralGrade
     );
     if (answer.kind === 'refused') {
       context.setResponse({ content: [{ type: 'text', text: answer.message }], isError: true });
@@ -698,7 +700,7 @@ export class GateVerdictProcessor {
     verdict: ParsedGateVerdict,
     userResponse: string | undefined,
     trailerNodeId: string | undefined,
-    structuralFailure: ReviewEntry['structuralFailure']
+    structuralGrade: StructuralGrade | undefined
   ): Promise<ReviewAnswer> {
     const hasResponse = userResponse !== undefined;
     const gateless =
@@ -717,7 +719,7 @@ export class GateVerdictProcessor {
     return this.answerReview(context, session, {
       event: { type: 'verdict', verdict, at: Date.now() },
       answerless: !hasResponse,
-      structuralFailure,
+      structuralGrade,
       ...(trailerNodeId !== undefined ? { trailerNodeId } : {}),
       ...(userResponse !== undefined
         ? {
@@ -844,26 +846,23 @@ export class GateVerdictProcessor {
     const { review, section } = await (entry.grade ?? withoutGrading)(found);
     context.state.gates.verdictCheckOutput = { nodeId: review.nodeId, section };
 
+    const submitted = this.withAnswerState(entry, review.nodeId, session);
+    const structuralFailure =
+      submitted.type === 'verdict'
+        ? standingSectionFailure(review, entry.structuralGrade)
+        : undefined;
     const adjudicated = adjudicateReviewEvent(
       review,
-      this.withAnswerState(entry, review.nodeId, session)
+      submitted,
+      structuralFailure,
+      workerTokenFor(context.state.session.delegatedStep, review.nodeId)
     );
     if (adjudicated.kind === 'refused') return adjudicated;
-    const { event, structuralFailure } = applyStructuralFailure(
-      review,
-      adjudicated.event,
-      entry.structuralFailure
-    );
+    const { event } = adjudicated;
     const original = entry.event.type === 'verdict' ? entry.event.verdict : undefined;
     const reported =
       original === undefined ? [] : this.readPerGateVerdicts(context, original, review);
-    const failedGateIds = failedReviewGateIds(
-      review,
-      reported,
-      structuralFailure === undefined
-        ? adjudicated.failedGateIds
-        : [...adjudicated.failedGateIds, PHASE_GUARD_GATE_ID]
-    );
+    const failedGateIds = failedReviewGateIds(review, reported, adjudicated.failedGateIds);
     const enforcement =
       structuralFailure === undefined
         ? await this.resolveFailEnforcement(context, review, failedGateIds)
@@ -871,7 +870,11 @@ export class GateVerdictProcessor {
     const advance = this.applyReviewAttemptIntent(
       context,
       entry,
-      advanceReview(adjudicated.review, event, enforcement)
+      advanceReview(
+        adjudicated.review,
+        withGatesLeftFailing(event, review, reported, failedGateIds),
+        enforcement
+      )
     );
     if (advance.outcome === 'refused') {
       await this.keepRefusedCheckEvidence(session, review, found);

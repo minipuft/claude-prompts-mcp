@@ -26,8 +26,8 @@ export interface DelegationStrategy {
     mode: DelegationMode
   ): string;
 
-  /** Format enforcement constraints shown after instructions. */
-  formatConstraints(): string;
+  /** Format enforcement constraints shown after instructions; a `detached` node is not waited on. */
+  formatConstraints(mode: DelegationMode): string;
 }
 
 export type DelegationStrategyStatus = 'canonical' | 'experimental';
@@ -119,6 +119,15 @@ function formatHandoffBlock(
   return [header, ...(params.length === 0 ? [] : ['→ Parameters:', ...params])].join('\n');
 }
 
+/** The result line of a host's constraints: `whenBlocking`, or the one a detached node can obey. */
+function resultContract(mode: DelegationMode, whenBlocking: string): string {
+  const contract =
+    mode === 'detached'
+      ? 'Resume without waiting; send the handed-off output in user_response when it arrives.'
+      : whenBlocking;
+  return `⚠️ RESULT CONTRACT: ${contract}`;
+}
+
 /** Default strategy for Claude Code (Task tool, Claude model names). */
 export class ClaudeCodeStrategy implements DelegationStrategy {
   readonly clientId = 'claude-code';
@@ -201,11 +210,11 @@ export class CodexStrategy implements DelegationStrategy {
     );
   }
 
-  formatConstraints(): string {
+  formatConstraints(mode: DelegationMode): string {
     return [
       '⚠️ CONSTRAINT: Handoff first; do not complete handed-off work inline.',
       '⚠️ FALLBACK: If spawn_agent is unavailable in this runtime, use your client handoff mechanism and keep agent_type + result contract.',
-      '⚠️ RESULT CONTRACT: Return the spawned agent output in user_response before resuming.',
+      resultContract(mode, 'Return the spawned agent output in user_response before resuming.'),
     ].join('\n');
   }
 }
@@ -232,10 +241,10 @@ export class GeminiStrategy implements DelegationStrategy {
     );
   }
 
-  formatConstraints(): string {
+  formatConstraints(mode: DelegationMode): string {
     return [
       '⚠️ CONSTRAINT: Handoff this step through Gemini sub-agent flow; do not complete it inline.',
-      '⚠️ RESULT CONTRACT: Return handed-off output in user_response before resuming.',
+      resultContract(mode, 'Return handed-off output in user_response before resuming.'),
     ].join('\n');
   }
 }
@@ -262,10 +271,10 @@ export class OpenCodeStrategy implements DelegationStrategy {
     );
   }
 
-  formatConstraints(): string {
+  formatConstraints(mode: DelegationMode): string {
     return [
       '⚠️ CONSTRAINT: Route handed-off work through OpenCode agent capability; do not execute inline.',
-      '⚠️ RESULT CONTRACT: Return handed-off output in user_response before resuming.',
+      resultContract(mode, 'Return handed-off output in user_response before resuming.'),
     ].join('\n');
   }
 }
@@ -292,11 +301,11 @@ export class CursorStrategy implements DelegationStrategy {
     );
   }
 
-  formatConstraints(): string {
+  formatConstraints(mode: DelegationMode): string {
     return [
       '⚠️ CONSTRAINT: Use Cursor agent handoff for this step; do not perform inline edits.',
       '⚠️ EXPERIMENTAL: Cursor handoff behavior is in testing; if unavailable, use your runtime handoff mechanism.',
-      '⚠️ RESULT CONTRACT: Return handed-off output in user_response before resuming.',
+      resultContract(mode, 'Return handed-off output in user_response before resuming.'),
     ].join('\n');
   }
 }
@@ -323,10 +332,10 @@ export class NeutralStrategy implements DelegationStrategy {
     );
   }
 
-  formatConstraints(): string {
+  formatConstraints(mode: DelegationMode): string {
     return [
       '⚠️ CONSTRAINT: Use handed-off execution when available; do not answer inline if handoff exists.',
-      '⚠️ RESULT CONTRACT: Include handed-off output in user_response and then resume the chain.',
+      resultContract(mode, 'Include handed-off output in user_response and then resume the chain.'),
     ].join('\n');
   }
 }

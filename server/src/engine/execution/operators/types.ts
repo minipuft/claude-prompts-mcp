@@ -4,6 +4,8 @@ import type { StateStoreOptions } from '#shared/types/persistence.js';
 import type { ScriptReferenceResolverPort } from '#shared/utils/jsonUtils.js';
 import type { DeclaredSection } from '../../frameworks/declared-sections.js';
 import type { FrameworkExecutionContext } from '../../frameworks/types/index.js';
+import type { PendingCheckFacts, SavedResultStanding } from '../delegation/saved-result.js';
+import type { NamedReminder } from '../pipeline/decisions/gates/describe-review-for-render.js';
 import type { PromptReferenceResolver } from '../reference/index.js';
 import type { ConvertedPrompt, ExecutionModifiers, ExecutionPlan } from '../types.js';
 
@@ -31,8 +33,12 @@ export interface ChainStepPrompt {
   inlineGateIds?: string[];
   convertedPrompt?: ConvertedPrompt; // Optional - looked up if not provided
   metadata?: Record<string, unknown>; // For storing step-specific data like gate instructions
+  /** The reminder gates among those instructions, written with them by gate enhancement. */
+  reminders?: readonly NamedReminder[];
   executionPlan?: ExecutionPlan;
   frameworkContext?: FrameworkExecutionContext;
+  /** The authored `stepName`, which a later step's `steps.<name>.result` reads this one by. */
+  readonly variableName?: string | undefined;
   /** Map step results to semantic names (e.g., { "research": "step1_result" }) */
   inputMapping?: Record<string, string>;
   /** Name this step's output for downstream steps */
@@ -120,6 +126,8 @@ interface BaseChainStepExecutionInput {
    * changed renders this framework as the run's planned steps do.
    */
   readonly runFrameworkId?: string;
+  /** The run's typed `:: verify` check, read for whether it holds a delegated step's saved result. */
+  readonly pendingCheck?: PendingCheckFacts;
 }
 
 /**
@@ -171,11 +179,17 @@ export interface ChainStepRenderResult {
    * than answer inline.
    */
   currentStepDelegated?: boolean;
+  /** True when that delegated step is detached (`await: run`): the footer must not ask to wait. */
+  currentStepDetached?: boolean;
+  /** Where a delegated step's saved result stands; the footer's `Next:` asks for what it owes. */
+  savedResult?: SavedResultStanding;
   /**
    * True when THIS rendered step carries gates, so the render named them and asked for the step's
    * verdict (R171). Read by the footer, whose `Next:` line then names `gate_verdict` too.
    */
   asksVerdict?: boolean;
+  /** The reminder gates that verdict attests, so the footer can give the ids `reminders` takes. */
+  reminders?: readonly NamedReminder[];
   /**
    * Phase-guard section headers this render actually declared to the model, verbatim. Recorded
    * into the run so `19-phase-guard-verification-stage` can tell a header the prompt asked for

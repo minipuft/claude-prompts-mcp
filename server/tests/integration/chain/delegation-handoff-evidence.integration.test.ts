@@ -52,6 +52,7 @@ import { PhaseGuardVerificationStage } from '../../../src/engine/execution/pipel
 import { GateReviewStage } from '../../../src/engine/execution/pipeline/stages/20-gate-review-stage.js';
 import { GateLoader } from '../../../src/engine/gates/core/gate-loader.js';
 import { TemporaryGateRegistry } from '../../../src/engine/gates/core/temporary-gate-registry.js';
+import { recordRunEnds } from '../../../src/engine/execution/capture/run-end-records.js';
 import { ResponseFormattingStage } from '../../../src/engine/execution/pipeline/stages/21-formatting-stage.js';
 import { GateVerdictProcessor } from '../../../src/engine/gates/services/gate-verdict-processor.js';
 import { ResponseFormatter } from '../../../src/mcp/tools/prompt-engine/processors/response-formatter.js';
@@ -365,7 +366,6 @@ const buildPipeline = (options: {
       new ResponseFormatter(logger),
       new ResponseAssembler(),
       logger,
-      recordStore,
       sessionStore
     ),
   };
@@ -494,6 +494,7 @@ describe('delegation handoff evidence at resume (Tier 2 row 2.7)', () => {
     sessionStore = new ChainSessionStore(logger, new StubTextReferenceStore() as any, {
       cleanupIntervalMs: 60_000,
     });
+    recordRunEnds(sessionStore, () => recordStore);
   });
 
   afterEach(async () => {
@@ -524,17 +525,33 @@ describe('delegation handoff evidence at resume (Tier 2 row 2.7)', () => {
       state: { currentNodeId: string };
     };
 
-  /** The capture-time rows this feature writes: per-step `completed` rows, oldest first. */
+  /** The rows written for captured steps, oldest first: `completed`, or held for a review. */
   const capturedRows = (
     sessionId: string
   ): Array<{ step_number: number | null; handoff_evidence: string | null }> =>
     db
       .prepare(
         `SELECT step_number, handoff_evidence FROM execution_records
-         WHERE session_id = ? AND status = 'completed' AND step_number IS NOT NULL
+         WHERE session_id = ? AND status != 'working' AND step_number IS NOT NULL
          ORDER BY execution_id ASC`
       )
       .all(sessionId) as Array<{ step_number: number | null; handoff_evidence: string | null }>;
+
+  /** The run's capture and verdict rows (render-time `working` rows left out), oldest first. */
+  const recordRows = (sessionId: string): Array<[number | null, string | null, string]> =>
+    (
+      db
+        .prepare(
+          `SELECT step_number, node_id, status FROM execution_records
+           WHERE session_id = ? AND step_number IS NOT NULL AND status != 'working'
+           ORDER BY execution_id ASC`
+        )
+        .all(sessionId) as Array<{
+        step_number: number | null;
+        node_id: string | null;
+        status: string;
+      }>
+    ).map((row) => [row.step_number, row.node_id, row.status]);
 
   // These cases add real identity resolution, resource loading, FrameworkManager/CAGEERF and
   // phase guards to the lifecycle harness. Parsing/planning/gate-selection adapters provide
@@ -828,6 +845,9 @@ describe('delegation handoff evidence at resume (Tier 2 row 2.7)', () => {
      * step 2, and the guard then fails STEP 1's output. Two facts have to hold in the one
      * response that follows, and before row 2.11 neither did — the review quoted step 2's task
      * above step 1's missing sections, and it was the only thing in the response.
+     *
+     * This harness wires no grading hook into the capture stage, so the run gets past step 1. The
+     * server wires them and holds the run on step 1 (`grade-before-advance.e2e.test.ts`).
      */
     const resumeStep1With = async (
       reply: string
@@ -847,6 +867,15 @@ describe('delegation handoff evidence at resume (Tier 2 row 2.7)', () => {
       } as any);
       return { pipeline, chainId, sessionId, rendered: text(rendered) };
     };
+
+    /** The run's open reviews as `[nodeId, phase, attemptCount]`, for the P6.15 twins. */
+    const openReviews = (): Array<[string, string, number]> =>
+      Object.values(
+        (onlySession() as unknown as { reviews?: Record<string, unknown> }).reviews ?? {}
+      ).map((review) => {
+        const r = review as { nodeId: string; phase: string; attemptCount: number };
+        return [r.nodeId, r.phase, r.attemptCount];
+      });
 
     /** A step-1 reply that satisfies the guarded phase — the sibling case's positive control. */
     const conformingStep1 = `${GUARDED_HEADER}\n\nThe context, stated.\n\nstep 1 output`;
@@ -886,6 +915,16 @@ describe('delegation handoff evidence at resume (Tier 2 row 2.7)', () => {
     test('the brief in that response is the one a conforming worker reply clears the run with', async () => {
       const { pipeline, chainId, sessionId, rendered } = await resumeStep1With('step 1 output');
 
+      // Step 1's sections are still missing, so a verdict cannot settle its review: the attempts
+      // run out and `skip` moves past it.
+      for (let sent = 0; openReviews()[0]?.[1] !== 'exhausted' && sent < 5; sent++) {
+        await pipeline.execute({ chain_id: chainId, gate_verdict: passVerdict } as any);
+      }
+      expect(openReviews()).toEqual([['n1', 'exhausted', 3]]);
+      await pipeline.execute({ chain_id: chainId, gate_action: 'skip' } as any);
+      expect(openReviews()).toEqual([]);
+      expect(onlySession().state.currentNodeId).toBe(DELEGATED_NODE_ID);
+
       // The worker's reply reads the token out of the brief this render printed, so the accept
       // path cannot pass against a brief the response never carried.
       const accepted = await pipeline.execute({
@@ -896,19 +935,16 @@ describe('delegation handoff evidence at resume (Tier 2 row 2.7)', () => {
 
       expect(accepted.isError).not.toBe(true);
       expect(capturedRows(sessionId)).toEqual([
+        // Step 1's answer, then each PASS that left it held.
+        { step_number: 1, handoff_evidence: null },
+        { step_number: 1, handoff_evidence: null },
+        { step_number: 1, handoff_evidence: null },
+        { step_number: 1, handoff_evidence: null },
+        // The `skip`, recorded against the step it moved past.
         { step_number: 1, handoff_evidence: null },
         { step_number: 2, handoff_evidence: 'ok' },
       ]);
     });
-
-    /** The run's open reviews as `[nodeId, phase, attemptCount]`, for the P6.15 twins. */
-    const openReviews = (): Array<[string, string, number]> =>
-      Object.values(
-        (onlySession() as unknown as { reviews?: Record<string, unknown> }).reviews ?? {}
-      ).map((review) => {
-        const r = review as { nodeId: string; phase: string; attemptCount: number };
-        return [r.nodeId, r.phase, r.attemptCount];
-      });
 
     const failVerdict: GateVerdictSubmission = {
       overall: 'FAIL',
@@ -916,12 +952,13 @@ describe('delegation handoff evidence at resume (Tier 2 row 2.7)', () => {
       per_gate: [{ index: 1, passed: false, rationale: `${GATE_ID}: not satisfied` }],
     };
 
-    test("P6.15 (a): a verdict alone answers step 1's review; the delegated node is not captured", async () => {
+    test("P6.15 (a): a verdict alone goes to step 1's review; the delegated node is not captured", async () => {
       const { pipeline, chainId, sessionId } = await resumeStep1With('step 1 output');
       expect(openReviews()).toEqual([['n1', 'awaiting-verdict', 0]]);
 
       // R19: the call carries no reply, so it owes no trailer — the review it answers is the
-      // run's one open step review (`resolveReviewTarget`), which is step 1's.
+      // run's one open step review (`resolveReviewTarget`), which is step 1's. Its sections are
+      // still missing, so the PASS spends an attempt there and settles nothing.
       const answered = await pipeline.execute({
         chain_id: chainId,
         gate_verdict: passVerdict,
@@ -930,12 +967,10 @@ describe('delegation handoff evidence at resume (Tier 2 row 2.7)', () => {
 
       expect(answered.isError).not.toBe(true);
       expect(message).not.toContain('❌');
-      expect(message).not.toContain('Structural Review Required');
-      expect(openReviews()).toEqual([]);
-      // The run still waits on its worker: the brief is handed over again, the node holds no
-      // captured output, and the run has not moved.
-      expect(message).toContain('EXECUTION BRIEF');
-      expect(message).toContain(`node: ${DELEGATED_NODE_ID}`);
+      expect(message).toContain('Your PASS did not settle this step.');
+      expect(openReviews()).toEqual([['n1', 'awaiting-verdict', 1]]);
+      // The run still waits on its worker: the node holds no captured output, and the run has not
+      // moved.
       expect(onlySession().state.currentNodeId).toBe(DELEGATED_NODE_ID);
       expect(sessionStore.isStepComplete(sessionId, DELEGATED_NODE_ID)).toBe(false);
       expect(capturedRows(sessionId).filter((row) => row.handoff_evidence !== null)).toEqual([]);
@@ -990,34 +1025,19 @@ describe('delegation handoff evidence at resume (Tier 2 row 2.7)', () => {
       expect(sessionStore.isStepComplete(sessionId, DELEGATED_NODE_ID)).toBe(false);
     });
 
-    /** The run's capture and verdict rows (render-time `working` rows left out), oldest first. */
-    const recordRows = (sessionId: string): Array<[number | null, string | null, string]> =>
-      (
-        db
-          .prepare(
-            `SELECT step_number, node_id, status FROM execution_records
-             WHERE session_id = ? AND step_number IS NOT NULL AND status != 'working'
-             ORDER BY execution_id ASC`
-          )
-          .all(sessionId) as Array<{
-          step_number: number | null;
-          node_id: string | null;
-          status: string;
-        }>
-      ).map((row) => [row.step_number, row.node_id, row.status]);
-
     test("P6.36 (a): a verdict alone on step 1's review records step 1, never the delegated node", async () => {
       const { pipeline, chainId, sessionId } = await resumeStep1With('step 1 output');
       expect(openReviews()).toEqual([['n1', 'awaiting-verdict', 0]]);
-      expect(recordRows(sessionId)).toEqual([[1, 'n1', 'completed']]);
+      expect(recordRows(sessionId)).toEqual([[1, 'n1', 'input_required']]);
 
       await pipeline.execute({ chain_id: chainId, gate_verdict: passVerdict } as any);
 
-      // R27: the verdict row names the node whose review it answered (step 1), and the
-      // delegated step 2 — which never produced anything — gets no row at all.
+      // R27: the verdict row names the node whose review it answered (step 1, still open because
+      // its sections are missing), and the delegated step 2 — which never produced anything — gets
+      // no row at all.
       expect(recordRows(sessionId)).toEqual([
-        [1, 'n1', 'completed'],
-        [1, 'n1', 'completed'],
+        [1, 'n1', 'input_required'],
+        [1, 'n1', 'input_required'],
       ]);
       expect(onlySession().state.currentNodeId).toBe(DELEGATED_NODE_ID);
     });
@@ -1037,7 +1057,7 @@ describe('delegation handoff evidence at resume (Tier 2 row 2.7)', () => {
       await pipeline.execute({ chain_id: chainId, gate_verdict: passVerdict } as any);
 
       expect(recordRows(sessionId)).toEqual([
-        [1, 'n1', 'completed'],
+        [1, 'n1', 'input_required'],
         [1, 'n1', 'completed'],
       ]);
       expect(onlySession().state.currentNodeId).toBe(DELEGATED_NODE_ID);
@@ -1128,7 +1148,10 @@ describe('delegation handoff evidence at resume (Tier 2 row 2.7)', () => {
       expect(text(reply)).not.toContain('Chain complete');
       expect(onlySession().state.currentNodeId).toBe(DELEGATED_NODE_ID);
       expect(sessionStore.isStepComplete(sessionId, DELEGATED_NODE_ID)).toBe(false);
-      expect(capturedRows(sessionId)).toEqual([{ step_number: 1, handoff_evidence: null }]);
+      // The FAIL is on record for the delegated node as held: nothing has answered it.
+      expect(recordRows(sessionId).filter(([, node]) => node === DELEGATED_NODE_ID)).toEqual([
+        [2, DELEGATED_NODE_ID, 'input_required'],
+      ]);
     });
 
     test('CONTROL at the delegated step: the same FAIL sent with the answer finishes the chain', async () => {

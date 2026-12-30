@@ -70,6 +70,18 @@ export class ChainBlueprintResolver {
     context.state.session.isBlueprintRestored = true;
   }
 
+  /** The steps a `remainder` added to the restored run; the blueprint holds the planned ones only. */
+  addedNodeIds(context: PromptRequestContext): string[] {
+    const sessionId = context.state.session.resumeSessionId;
+    const session =
+      sessionId === undefined
+        ? undefined
+        : this.chainSessionStore.getSession(sessionId, context.getScopeOptions());
+    return (session?.state.nodes ?? [])
+      .filter(({ origin }) => origin === 'remainder')
+      .map(({ id }) => id);
+  }
+
   private cloneParsedCommand(parsedCommand: ParsedCommand): ParsedCommand {
     return JSON.parse(JSON.stringify(parsedCommand)) as ParsedCommand;
   }

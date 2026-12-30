@@ -1,13 +1,22 @@
 // @lifecycle canonical - Admits chain corrections and carries their grades to the step review.
+import { buildRetryHints } from '../../frameworks/phase-guards/index.js';
 import { hasStructuralFinding } from '../pipeline/decisions/gates/structural-review-composition.js';
 
 import type { ChainSession, ChainSessionService } from '#shared/types/index.js';
 import type { StepTarget } from './step-capture-service.js';
 import type { AnswerGrade } from '../../frameworks/phase-guards/index.js';
 import type { PromptRequestContext } from '../context/index.js';
+import type { StructuralGrade } from '../pipeline/decisions/gates/structural-review-composition.js';
 
 type EvaluatedGrade = Extract<AnswerGrade, { kind: 'evaluated' }>;
-type ReviewFailure = { readonly nodeId: string; readonly feedback: string };
+
+/** An answer to a missing-sections review, graded before its verdict is read. */
+interface StructuralCorrection {
+  /** The evaluation the capture and the review reuse; absent when the check graded nothing. */
+  readonly grade?: EvaluatedGrade;
+  /** What the verdict path reads of it. */
+  readonly structuralGrade: StructuralGrade;
+}
 
 export interface CorrectionGrading {
   readonly gradeAnswer?: (context: PromptRequestContext) => AnswerGrade;
@@ -42,7 +51,7 @@ export function gradeStructuralCorrection(
   session: ChainSession,
   ordinal: number,
   gradeCorrection: CorrectionGrading['gradeCorrection']
-): { readonly grade: EvaluatedGrade; readonly failure?: ReviewFailure } | undefined {
+): StructuralCorrection | undefined {
   const nodeId = session.state.currentNodeId;
   const response = context.mcpRequest.user_response?.trim() ?? '';
   const review = nodeId === null ? undefined : session.reviews?.[nodeId];
@@ -59,15 +68,19 @@ export function gradeStructuralCorrection(
     return undefined;
   }
   const grade = gradeCorrection?.(context, { nodeId, ordinal });
-  if (grade?.kind !== 'evaluated') return undefined;
+  if (grade === undefined) return undefined;
+  if (grade.kind !== 'evaluated') return { structuralGrade: { nodeId } };
+  // A grade that holds nothing (it passed, or the check only warns) settles the finding.
   const failure =
-    grade.holdsNodeId === undefined
-      ? undefined
-      : { nodeId: grade.holdsNodeId, feedback: grade.result.retryFeedback };
-  return { grade, failure };
+    grade.holdsNodeId === undefined ? {} : { failure: buildRetryHints(grade.result).join(' ') };
+  return { grade, structuralGrade: { nodeId, ...failure } };
 }
 
-/** A shell reply can end the call, so settle the grade of a captured correction beforehand. */
+/**
+ * A failing shell check ends the call before the phase guard stage, so record the grade here when
+ * one is waiting: a held answer's missing sections, first answer or correction, are then on its
+ * review whatever the command does. Also settles a correction that refreshes such a review.
+ */
 export async function gradeCapturedAnswer(
   context: PromptRequestContext,
   store: ChainSessionService,
@@ -80,16 +93,14 @@ export async function gradeCapturedAnswer(
       ? correction
       : grading.gradeAnswer?.(context);
   if (grade?.kind !== 'evaluated') return undefined;
-  if (captured?.replacedResponse === true) {
-    context.state.gates.answerGrade = grade;
-    const sessionId = context.getSessionId();
-    const carried =
-      sessionId === undefined
-        ? undefined
-        : store.getPendingShellVerification(sessionId)?.structuralRetry;
-    if (correction !== undefined || carried?.nodeId === captured.nodeId) {
-      await grading.settleCorrectionGrade?.(context);
-    }
+  const sessionId = context.getSessionId();
+  const shell = sessionId === undefined ? undefined : store.getPendingShellVerification(sessionId);
+  const corrects =
+    captured?.replacedResponse === true &&
+    (correction !== undefined || shell?.structuralRetry?.nodeId === captured.nodeId);
+  if (captured?.replacedResponse === true) context.state.gates.answerGrade = grade;
+  if (corrects || (shell !== undefined && grade.holdsNodeId !== undefined)) {
+    await grading.settleCorrectionGrade?.(context);
   }
   return grade.holdsNodeId;
 }

@@ -2194,6 +2194,27 @@ describe('chain run storage (chain_runs + chain_run_nodes)', () => {
     await reader.cleanup();
   });
 
+  test.each(['replace', 'append'] as const)(
+    'a removed id is not given to a later step: %s',
+    async (mode) => {
+      const store = newStore();
+      const session = `sess-rem-reserved-${mode}`;
+      await remainderSession(store, session);
+      await store.replaceRemainder(session, [{ promptId: 'p', stepName: 'A' }], 'u1', 'replace');
+      // n3 left the run on the call before, so only the record of what was removed holds its id.
+      await store.replaceRemainder(
+        session,
+        [{ promptId: 'p', stepName: 'B', id: 'n3' }],
+        'u2',
+        mode
+      );
+
+      const { nodes: after } = (store.getSession(session) as ChainSession).state;
+      expect(after.at(-1)?.id).toBe('n3-2');
+      await store.cleanup();
+    }
+  );
+
   test('the per-unknown-id cap refuses a second remainder for the same unknown', async () => {
     const store = newStore();
     await remainderSession(store, 'sess-rem-cap');

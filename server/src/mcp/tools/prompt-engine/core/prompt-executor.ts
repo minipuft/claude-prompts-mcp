@@ -28,7 +28,6 @@ import type { ConvertedPrompt } from '#engine/execution/types.js';
 import type { GateManager } from '#engine/gates/gate-manager.js';
 import type { ScriptToolRuntime } from '#engine/gates/services/script-tool-criterion-runner.js';
 import type { PromptData } from '#modules/prompts/types.js';
-import type { PersistedArgumentHistory } from '#modules/text-refs/types.js';
 import type { RemainderSubmission, WorkflowIR } from '#modules/workflow-ir/types.js';
 import type {
   ChainSession,
@@ -38,6 +37,7 @@ import type {
 import type { GateSpecification, McpToolRequest } from '#shared/types/execution.js';
 import type { DatabasePort, StateStore, StateStoreOptions } from '#shared/types/persistence.js';
 
+import { recordRunEnds } from '#engine/execution/capture/run-end-records.js';
 import { abortRunControl } from '#engine/execution/formatting/conversation-control-response.js';
 import { ResponseAssembler } from '#engine/execution/formatting/response-assembler.js';
 import { ChainOperatorExecutor } from '#engine/execution/operators/chain-operator-executor.js';
@@ -90,7 +90,7 @@ import {
   getDefaultStyleDefinitionLoader,
 } from '#modules/formatting/index.js';
 import { PromptAssetManager } from '#modules/prompts/index.js';
-import { TextReferenceStore, ArgumentHistoryTracker } from '#modules/text-refs/index.js';
+import { TextReferenceStore } from '#modules/text-refs/index.js';
 import {
   isConversationPaused,
   isTerminalRunStatus,
@@ -137,7 +137,6 @@ export class PromptExecutor {
    * announcement that never fires is precisely the defect this wiring exists to close.
    */
   private readonly chainSessionStoreInstance: ChainSessionStore;
-  private readonly argumentHistoryTracker: ArgumentHistoryTracker;
 
   /** Execution log writer (Tier 5). Created when setDatabasePort wires the DB. */
   private executionRecordStore: ExecutionRecordStore | null = null;
@@ -186,7 +185,7 @@ export class PromptExecutor {
   /** Notification emitter for MCP client notifications */
   private notificationEmitter?: McpNotificationEmitterPort;
 
-  /** Launch workspace scope, shared by the chain stores and the argument history store. */
+  /** Launch workspace scope, for the chain stores. */
   private readonly workspaceScope: StateStoreOptions | undefined;
 
   private convertedPrompts: ConvertedPrompt[] = [];
@@ -247,33 +246,14 @@ export class PromptExecutor {
       ...(databasePort !== undefined ? { databasePort } : {}),
     };
 
-    this.argumentHistoryTracker = new ArgumentHistoryTracker(logger, 50);
-    // Initialize async - will be ready when DatabasePort is set via setDatabasePort
-    this.argumentHistoryTracker.initialize().catch((error) => {
-      logger.warn('Failed to initialize ArgumentHistoryTracker:', error);
-    });
-
     this.chainSessionStoreInstance = createChainSessionStore(
       logger,
       textReferenceStore,
-      chainSessionOptions,
-      this.argumentHistoryTracker
+      chainSessionOptions
     );
     this.chainSessionStore = this.chainSessionStoreInstance;
     // Abort can be the first call: observe the durable event without building the pipeline.
-    this.chainSessionStore.onRunEnded((sessionId, terminal) => {
-      if (terminal?.status !== 'cancelled') return;
-      this.executionRecordStore?.append({
-        sessionId,
-        chainId: terminal.chainId,
-        ...(terminal.promptId !== undefined ? { promptId: terminal.promptId } : {}),
-        status: 'cancelled',
-        startedAt: terminal.completedAt,
-        completedAt: terminal.completedAt,
-        ...(terminal.scope !== undefined ? { scope: terminal.scope } : {}),
-        ...terminal.telemetry,
-      });
-    });
+    recordRunEnds(this.chainSessionStore, () => this.executionRecordStore);
     const temporaryGateRegistry = createTemporaryGateRegistry(logger, {
       maxMemoryGates: 100,
       defaultExpirationMs: 30 * 60 * 1000,
@@ -292,8 +272,6 @@ export class PromptExecutor {
     });
     this.gateGuidanceRenderer = createGateGuidanceRenderer(logger, {
       gateLoader: this.lightweightGateSystem.gateLoader,
-      temporaryGateRegistry:
-        this.lightweightGateSystem.getTemporaryGateRegistry?.() ?? temporaryGateRegistry,
       frameworkIdentifierProvider: () => {
         const frameworks = this.frameworkManager?.listFrameworks(false) ?? [];
         const identifiers = new Set<string>();
@@ -309,8 +287,8 @@ export class PromptExecutor {
 
         return Array.from(identifiers);
       },
-      // A provider, not a snapshot: `system_control` can change `gates.harnessCovers` /
-      // `gates.reminderTokenBudget` after startup, and the renderer reads it per render.
+      // A provider, not a snapshot: `system_control` can change `gates.reminderTokenBudget` after
+      // startup, and the renderer reads it per render.
       gatesConfigProvider: () => this.configManager.getGatesConfig(),
       resourceListInForce: () => this.configManager.getConfig().paths.resources.length > 0,
     });
@@ -382,21 +360,7 @@ export class PromptExecutor {
     this.analyticsService = analyticsService;
   }
 
-  setDatabasePort(
-    db: import('#shared/types/persistence.js').DatabasePort,
-    argHistoryStore?: StateStore<PersistedArgumentHistory>
-  ): void {
-    // The store arrives already built rather than being constructed here: `mcp/` (Layer 4) is
-    // barred from importing `infra/` by `mcp-no-infra-static`, exactly as `modules/` is by
-    // `modules-no-infra-static`. Only the composition root may name the concrete store, so it
-    // hands one down. Scope is applied here because this layer owns the launch workspace.
-    if (argHistoryStore !== undefined) {
-      this.argumentHistoryTracker.setStateStore(argHistoryStore, this.workspaceScope);
-    } else {
-      this.logger.warn(
-        'PromptExecutor.setDatabasePort called without an argument-history store; argument history will not persist.'
-      );
-    }
+  setDatabasePort(db: import('#shared/types/persistence.js').DatabasePort): void {
     // Still forwarded: an executor constructed without a port (tests, and any composition that
     // opens the database late) gets its chain persistence here. When the store was constructed
     // with this same port the call is inert — its re-arm is guarded by `!runRegistry`, and the
@@ -864,7 +828,7 @@ export class PromptExecutor {
           text:
             `🛑 **Chain Cancelled**: \`${chainId}\`\n\n` +
             'Further progression is blocked. Session state and artifacts are retained — remove ' +
-            'them with `system_control(action:"session", operation:"clear")`.',
+            `them with \`system_control(action:"session", operation:"clear", session_id:"${trimmed}")\`.`,
         },
       ],
       isError: false,

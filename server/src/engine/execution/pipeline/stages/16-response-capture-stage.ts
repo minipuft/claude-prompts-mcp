@@ -1,5 +1,7 @@
 // @lifecycle canonical - Captures model responses and lifecycle decisions.
 import { addressedReview } from '../../../gates/services/gate-verdict-processor.js';
+import { skippedCheckNotices } from '../../../gates/shell/index.js';
+import { addStepNotices, remainderNotices } from '../../capture/replaced-step-notices.js';
 import { recordedStep } from '../../capture/step-capture-service.js';
 import {
   exhaustedShellCorrectionRefusal,
@@ -17,6 +19,7 @@ import {
   resolveDetachedReport,
 } from '../../delegation/detached.js';
 import {
+  delegatedStepOf,
   HANDOFF_RESULT_HEADING,
   handoffNodeToken,
   resolveVerdictTrailerNode,
@@ -38,6 +41,7 @@ import {
   isUnknownInterruptPending,
   UNKNOWN_INTERRUPT_GATE_ID,
 } from '../decisions/index.js';
+import { describeMutation, investigationNode } from '../decisions/mutation/index.js';
 import { BasePipelineStage } from '../stage.js';
 
 import type { Logger } from '#infra/logging/index.js';
@@ -49,6 +53,7 @@ import type {
   UnknownObservation,
 } from '#shared/types/chain-session.js';
 import type { ChainSessionService, ToolResponse } from '#shared/types/index.js';
+import type { TemporaryGateRegistry } from '../../../gates/core/temporary-gate-registry.js';
 import type { GateEnhancementService } from '../../../gates/services/gate-enhancement-service.js';
 import type {
   DeferredAdvance,
@@ -71,20 +76,6 @@ import type { ChainInterrupt, ChainMutation } from '../decisions/index.js';
 
 import { isRunHeldOpen } from '#shared/types/chain-session.js';
 import { currentOrdinal, totalOf } from '#shared/utils/node-order.js';
-
-/**
- * Prompt id of the bundled investigation step the mutation policy inserts (OQ-P4-1).
- *
- * A real registry resource rather than a synthetic promptId: node rendering resolves promptId
- * through the prompt registry, so a synthetic id would need a special case in the render path.
- * Lives under a BUNDLED category (`resources/prompts/workflow/`) — the user-prompt categories
- * are gitignored, so a prompt authored into one of those would exist only on the machine that
- * created it and every other install would insert a node pointing at nothing.
- */
-const INVESTIGATION_PROMPT_ID = 'investigate_unknown';
-
-/** Longest statement fragment carried into an inserted node's step name. */
-const INSERTED_STEP_NAME_STATEMENT_LIMIT = 60;
 
 /** What the resume was missing, in the words a client sees. */
 const HANDOFF_MISSING_PHRASE: Readonly<
@@ -158,6 +149,8 @@ export class StepResponseCaptureStage extends BasePipelineStage {
      *
      * - `gateEnhancementService` — post-advance review re-evaluation (P5-F6). Absent, this stage
      *   falls back to the pre-existing behavior (no post-advance review).
+     * - `temporaryGates` — the call's own gates, to name one whose step a remainder replaced.
+     *   Absent, none is named.
      * - `remainderProcessor` — the `remainder` parameter (row 2.3). Absent, a submitted remainder
      *   is REFUSED rather than dropped (see `applyRemainder`).
      * - `handoffEvidenceMode` — the configured delegation evidence mode, read as a GETTER so a
@@ -178,6 +171,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
      */
     private readonly collaborators: {
       readonly gateEnhancementService?: GateEnhancementService;
+      readonly temporaryGates?: Pick<TemporaryGateRegistry, 'getTemporaryGate'>;
       readonly remainderProcessor?: RemainderProcessor;
       readonly handoffEvidenceMode?: () => HandoffEvidenceMode;
       readonly gradeLateReport?: (
@@ -309,7 +303,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
         this.resolveResumeStep(context, currentNodeIdAtStart, currentStepAtStart),
         context.parsedCommand?.steps
       ),
-      correction?.failure
+      correction?.structuralGrade
     );
     if (verdictResult.earlyExit) {
       await this.raiseInterrupt(context, sessionId, false);
@@ -512,6 +506,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     const sessionId = sessionContext.sessionId;
     const reply = context.mcpRequest.user_response?.trim() ?? '';
     const current = this.resolveResumeStep(context, currentNodeIdAtStart, currentStepAtStart);
+    context.state.session.delegatedStep = delegatedStepOf(currentNodeIdAtStart, current);
     const decision = resolveDetachedReport({
       reply,
       mode: this.resolveEvidenceMode(),
@@ -862,6 +857,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     if (remainder.kind === 'applied') {
       this.refreshTotals(context, sessionId, context.getScopeOptions());
       await this.reviewInsertedNodeAfterRemainder(context, sessionId, sessionContext);
+      await this.collaborators.gateEnhancementService?.gateStepsAddedByRemainder(context);
     }
 
     const resolution = await this.resolveInterrupt(context, sessionId, sessionContext, remainder);
@@ -1091,6 +1087,10 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     if (applied) {
       this.refreshTotals(context, sessionId, scopeOptions);
     }
+    if (applied && decision.kind === 'skip_node') {
+      const typed = context.parsedCommand?.namedInlineGates;
+      addStepNotices(context, skippedCheckNotices(typed, session.replacedSteps, decision.nodeId));
+    }
 
     // Only an INSERTION is reported back, not any applied mutation: the caller uses this to
     // decide whether to raise the hard pause (D-2), and the pause point is the inserted
@@ -1127,7 +1127,12 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     if (session === undefined) {
       return { kind: 'refused', message: 'remainder refused: the run is no longer active.' };
     }
-    return await processor.apply(sessionId, session, submission);
+    const application = await processor.apply(sessionId, session, submission);
+    if (application.kind === 'applied') {
+      const gates = this.collaborators.temporaryGates;
+      addStepNotices(context, remainderNotices(application, session, context, gates));
+    }
+    return application;
   }
 
   /**
@@ -1289,12 +1294,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       const inserted = await this.chainSessionStore.insertNodeAfter(
         sessionId,
         decision.afterNodeId,
-        {
-          stepName: buildInvestigationStepName(decision.statement),
-          promptId: INVESTIGATION_PROMPT_ID,
-          origin: 'inserted',
-          unknownId: decision.unknownId,
-        }
+        investigationNode(decision)
       );
       return inserted !== null;
     }
@@ -1442,27 +1442,6 @@ function buildUnknownInterruptReview(
       affectedStepIds: interrupt.affectedStepIds,
     },
   };
-}
-
-/** Human-legible step name for an inserted investigation node, statement truncated. */
-function buildInvestigationStepName(statement: string): string {
-  const trimmed = statement.trim();
-  const fragment =
-    trimmed.length > INSERTED_STEP_NAME_STATEMENT_LIMIT
-      ? `${trimmed.slice(0, INSERTED_STEP_NAME_STATEMENT_LIMIT - 1)}…`
-      : trimmed;
-  return `Investigate: ${fragment}`;
-}
-
-/** One-line description of a decision, including the named reason when nothing fired. */
-function describeMutation(decision: ChainMutation): string {
-  if (decision.kind === 'insert_investigation') {
-    return `insert_investigation after ${decision.afterNodeId} for unknown ${decision.unknownId}`;
-  }
-  if (decision.kind === 'skip_node') {
-    return `skip_node ${decision.nodeId} for unknown ${decision.unknownId}`;
-  }
-  return `none (${decision.reason})`;
 }
 
 /** Whether two gate lists hold the same ids, in any order. PURE. */

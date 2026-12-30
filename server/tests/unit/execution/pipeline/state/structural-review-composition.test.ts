@@ -6,12 +6,16 @@ import {
   hasStructuralFinding,
   PHASE_GUARD_GATE_ID,
   selectToolReviewGateIds,
+  standingSectionFailure,
+  standingStructuralFailures,
   withoutStructuralFinding,
 } from '../../../../../src/engine/execution/pipeline/decisions/gates/structural-review-composition.js';
 import { UNKNOWN_INTERRUPT_GATE_ID } from '../../../../../src/engine/execution/pipeline/decisions/mutation/types.js';
 import { PHASE_GUARD_GATE_ID as STAGE_STRUCTURAL_ID } from '../../../../../src/engine/execution/pipeline/stages/19-phase-guard-verification-stage.js';
 import { GateDefinitionSchema } from '../../../../../src/engine/gates/core/gate-schema.js';
+import { adjudicateReviewEvent } from '../../../../../src/engine/gates/services/gate-verdict-adjudication.js';
 
+import type { ParsedGateVerdict } from '../../../../../src/engine/gates/core/gate-verdict-contract.js';
 import type {
   GateReview,
   PendingGateReview,
@@ -290,5 +294,84 @@ describe('composeStructuralReview', () => {
     expect(hasStructuralFinding(marked)).toBe(true);
     expect(hasStructuralFinding({ ...marked, gateIds: ['my-gate'] })).toBe(false);
     expect(hasStructuralFinding(undefined)).toBe(false);
+  });
+});
+
+describe('a structural finding stands until an answer passes its section check', () => {
+  const structural = (): GateReview => ({
+    ...composeStructuralReview(undefined, finding(STEP_1)),
+    nodeId: 'n1',
+    kind: 'structural',
+    phase: 'awaiting-verdict',
+  });
+  const HINT = finding(STEP_1).retryHints[0];
+  const pass = {
+    type: 'verdict' as const,
+    at: 1,
+    verdict: {
+      verdict: 'PASS',
+      rationale: 'fine by me',
+      submission: { overall: 'PASS', rationale: 'fine by me' },
+    } as unknown as ParsedGateVerdict,
+  };
+
+  test('the saved failure stands when the call graded no answer', () => {
+    expect(standingStructuralFailures(structural())).toEqual([HINT]);
+    expect(standingSectionFailure(structural(), undefined)).toBe(HINT);
+  });
+
+  test("this call's grade decides over the saved one", () => {
+    expect(standingSectionFailure(structural(), { nodeId: 'n1' })).toBeUndefined();
+    expect(standingSectionFailure(structural(), { nodeId: 'n1', failure: 'still short' })).toBe(
+      'still short'
+    );
+    // A grade of another node says nothing about this review.
+    expect(standingSectionFailure(structural(), { nodeId: 'n2' })).toBe(HINT);
+  });
+
+  test('a review whose finding was refreshed, or that never had one, is free to settle', () => {
+    const { failedPhases: _dropped, ...metadata } = structural().metadata ?? {};
+    expect(standingStructuralFailures({ ...structural(), metadata })).toEqual([]);
+    expect(standingStructuralFailures(gateReview({ failedPhases: ['context'] }))).toEqual([]);
+  });
+
+  test('a PASS becomes a FAIL that names the sections, unless a failing check refuses it first', () => {
+    const held = adjudicateReviewEvent(structural(), pass, 'missing');
+    expect(held).toMatchObject({
+      kind: 'accepted',
+      failedGateIds: [PHASE_GUARD_GATE_ID],
+      event: { verdict: { verdict: 'FAIL', rationale: 'missing' } },
+    });
+    // The same PASS with nothing standing goes through untouched.
+    expect(adjudicateReviewEvent(structural(), pass)).toMatchObject({ event: pass });
+
+    const failingCheck = {
+      ...structural(),
+      checkResults: [{ gateId: 'lint', passed: false, summary: 'exit 1' }],
+    } as unknown as GateReview;
+    expect(adjudicateReviewEvent(failingCheck, pass, 'missing')).toMatchObject({ event: pass });
+  });
+
+  test('a PASS with no report on a judged review is refused, and only while it can still answer', () => {
+    // A context that names another node cannot be judged, so its adjudication refuses any verdict.
+    const judged = {
+      ...structural(),
+      semanticContext: { nodeId: 'other' },
+    } as unknown as GateReview;
+    const refused = adjudicateReviewEvent(judged, pass, 'missing', 'n1');
+    expect(refused).toMatchObject({ kind: 'refused' });
+    const message = refused.kind === 'refused' ? refused.message : '';
+    expect(message).toContain('missing');
+    expect(message).toContain('No attempt was used.');
+    expect(message).toContain('`node: n1`');
+    // A FAIL is still the way to the retry limit, and past it the lifecycle owns the refusal.
+    const fail = { ...pass, verdict: { ...pass.verdict, verdict: 'FAIL' as const } };
+    expect(adjudicateReviewEvent(judged, fail, 'missing')).toMatchObject({ kind: 'accepted' });
+    const exhausted = { ...judged, phase: 'exhausted' as const };
+    expect(adjudicateReviewEvent(exhausted, pass, 'missing')).toMatchObject({ kind: 'accepted' });
+    // A detached worker's result is corrected by the worker, not by this call.
+    const detached = { ...judged, kind: 'detached' as const };
+    const late = adjudicateReviewEvent(detached, pass, 'missing');
+    expect(late.kind === 'refused' ? late.message : '').toContain('Send FAIL to ask the worker');
   });
 });

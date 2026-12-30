@@ -86,6 +86,7 @@ Stages delegate decisions to these owners. Update the matrix and the owning `mod
 | Framework validity          | FrameworkManager         | `getFramework(id)`              |
 | Injection decisions         | InjectionDecisionService | `decide()`                      |
 | Style resolution            | StyleManager             | `getStyle()`                    |
+| Step inputs                 | `resolveStepInputs`      | `resolveStepInputs(input)`      |
 | Delegation handoff evidence | `resolveHandoffEvidence` | `resolveHandoffEvidence(input)` |
 | Detached report routing     | `resolveDetachedReport`  | `resolveDetachedReport(input)`  |
 

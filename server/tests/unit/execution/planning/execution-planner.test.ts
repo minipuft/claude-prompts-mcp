@@ -87,6 +87,16 @@ describe('ExecutionPlanner', () => {
     });
 
     expect(plan.gates).toContain('technical-accuracy');
+    expect(plan.requestedGates).toEqual(['technical-accuracy']);
+  });
+
+  test('marks no gate as requested when only the prompt includes one', async () => {
+    const plan = await new ExecutionPlanner(logger).createPlan({
+      convertedPrompt: { ...basePrompt, gateConfiguration: { include: ['technical-accuracy'] } },
+    });
+
+    expect(plan.gates).toContain('technical-accuracy');
+    expect(plan.requestedGates).toBeUndefined();
   });
 
   test('requires framework when symbolic plan contains framework override even if disabled', async () => {
@@ -440,6 +450,35 @@ describe('ExecutionPlanner — B13 declaredArtifacts', () => {
     });
 
     expect(calls[0]?.['declaredArtifacts']).toEqual(['test', 'plan']);
+  });
+
+  test("each chain step is classified by its own arguments, not the command's", async () => {
+    const { manager, calls } = createCapturingGateManager();
+    const planner = new ExecutionPlanner(logger);
+    planner.setGateManager(manager as never);
+    const step = (stepNumber: number, args: Record<string, unknown>) => ({
+      stepNumber,
+      nodeId: `n${stepNumber}`,
+      promptId: 'demo',
+      args,
+      convertedPrompt: {
+        ...basePrompt,
+        arguments: [{ name: 'files', required: false }],
+        artifacts: { fromArgument: 'files' },
+      } as ConvertedPrompt,
+    });
+
+    await planner.createChainPlan({
+      parsedCommand: parsedWithArgs({ files: 'src/a.ts' }),
+      steps: [step(1, { files: 'src/a.ts' }), step(2, {}), step(3, { files: 'README.md' })],
+    });
+
+    // The first call plans the chain itself; the rest plan its steps, in order.
+    expect(calls.slice(1).map((call) => call['declaredArtifacts'])).toEqual([
+      ['source'],
+      undefined,
+      ['readme'],
+    ]);
   });
 
   test('a prompt with no artifacts block leaves the selection context clean', async () => {

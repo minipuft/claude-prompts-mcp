@@ -1,6 +1,11 @@
 // @lifecycle canonical - Builds ParsedCommand structures from symbolic operator parse results.
 
-import { hasRequestArguments, mergeRequestArguments } from './argument-parser.js';
+import {
+  getExplicitArgumentKeys,
+  hasRequestArguments,
+  mergeRequestArguments,
+} from './argument-parser.js';
+import { ArgumentSchemaValidator } from './argument-schema.js';
 import { projectChainPromptSteps } from './chain-step-projection.js';
 import { namedGateBindingKey } from './symbolic-operator-parser.js';
 import { declaredNodesOf } from './workflow-command-builder.js';
@@ -15,6 +20,7 @@ import type {
 } from '#modules/workflow-ir/types.js';
 import type { ArgumentContext, ArgumentParser, RequestArgumentLayers } from './argument-parser.js';
 import type { ShellVerifyGate } from '../../gates/shell/types.js';
+import type { NamedInlineGate } from '../context/context-types.js';
 import type { ParsedCommand } from '../context/index.js';
 import type { ConvertedPrompt } from '../types.js';
 import type { SymbolicCommandParseResult } from './types/operator-types.js';
@@ -42,6 +48,8 @@ export interface CollectedNamedGate {
   gateId: string;
   criteria: string[];
   shellVerify?: ShellVerifyGate;
+  /** On a shell check: the 0-based arrow segment it was typed on. */
+  segment?: number;
 }
 
 /**
@@ -58,6 +66,71 @@ export interface CollectedGateCriteria {
  */
 function segmentArgumentText(input: string | undefined, rawArgs: string | undefined): string {
   return input !== undefined && input.trim() !== '' ? input : (rawArgs ?? '');
+}
+
+/** The first segment's arguments, as every later segment of the typed line reads them. */
+interface RunArguments {
+  readonly all: Readonly<Record<string, unknown>>;
+  /** Those the author typed, as opposed to the first prompt's defaults and blanks. */
+  readonly typed: Readonly<Record<string, unknown>>;
+}
+
+function runArgumentsOf(
+  args: Readonly<Record<string, unknown>>,
+  segmentText: string,
+  firstDefaults: Readonly<Record<string, unknown>>
+): RunArguments {
+  const named = new Set(getExplicitArgumentKeys(segmentText));
+  const typed = Object.entries(args).filter(
+    ([name, value]) =>
+      named.has(name) || (value !== '' && value !== undefined && value !== firstDefaults[name])
+  );
+  return { all: args, typed: Object.fromEntries(typed) };
+}
+
+/** A run value as `name` takes it: a number or a yes/no is written out for a text argument. */
+function asDeclaredKind(prompt: ConvertedPrompt, name: string, value: unknown): unknown {
+  const declared = prompt.arguments.find((argument) => argument.name === name);
+  if (declared === undefined || (declared.type ?? 'string') !== 'string') return value;
+  return typeof value === 'number' || typeof value === 'boolean' ? String(value) : value;
+}
+
+/** Whether the later prompt's own rule for `name` accepts a value taken from the run. */
+function acceptsRunValue(prompt: ConvertedPrompt, name: string, value: unknown): boolean {
+  const { issues } = new ArgumentSchemaValidator().validate(prompt, { [name]: value });
+  return issues.every((issue) => issue.argument !== name);
+}
+
+/**
+ * A later segment's arguments, with the ones it did not name taken from the run's: a value typed at
+ * the start of the line beats this prompt's default, and anything the run holds fills a blank. A
+ * value the segment names, blank included, stays, and so does one the prompt's rule would refuse.
+ */
+function fillFromRunArguments(
+  stepArgs: Record<string, unknown>,
+  segmentText: string,
+  run: RunArguments | undefined,
+  prompt: ConvertedPrompt
+): Record<string, unknown> {
+  if (run === undefined) return stepArgs;
+  const named = new Set(getExplicitArgumentKeys(segmentText));
+  // Every declared argument, not only the parsed ones: a blank the prompt's rule refuses is
+  // already gone from `stepArgs`, and the run's value still has to reach it.
+  const names = new Set([
+    ...Object.keys(stepArgs),
+    ...prompt.arguments.map((argument) => argument.name),
+  ]);
+  const filled = { ...stepArgs };
+  for (const name of names) {
+    if (named.has(name)) continue;
+    const value = stepArgs[name];
+    const blank = value === '' || value === undefined;
+    const offered = name in run.typed ? run.typed[name] : blank ? run.all[name] : undefined;
+    if (offered === undefined) continue;
+    const taken = asDeclaredKind(prompt, name, offered);
+    if (acceptsRunValue(prompt, name, taken)) filled[name] = taken;
+  }
+  return filled;
 }
 
 /**
@@ -89,7 +162,7 @@ function promptLevelDelegationFallback(
  * arrow-chain segment's tokens) and leave the command level, as `stepsCarryInlineGates` clears it
  * on the arrow-chain path. A named non-shell gate stays on `namedInlineGates`, which stage 05
  * registers under its own id BEFORE it reads step criteria, so its id on a step resolves to that
- * one gate. A shell verification is not folded: it is the run's check, not a step's (R32).
+ * one gate. A shell verification is not folded into criteria: `withCheckedSteps` binds it.
  */
 function foldCommandGatesOntoSteps(
   parsedCommand: ParsedCommand,
@@ -114,6 +187,20 @@ function foldCommandGatesOntoSteps(
     inlineGateCriteria: Array.from(new Set([...(step.inlineGateCriteria ?? []), ...folded])),
   }));
   delete parsedCommand.inlineGateCriteria;
+}
+
+/**
+ * The command's named gates, each shell check carrying the steps it grades: the ones it was typed
+ * on, as every other `::` gate binds. `stepsOfSegment` answers for one arrow segment, which is
+ * several steps when the segment names a chain prompt.
+ */
+function withCheckedSteps(
+  namedGates: readonly CollectedNamedGate[],
+  stepsOfSegment: (segment: number) => readonly string[]
+): NamedInlineGate[] {
+  return namedGates.map(({ segment, ...gate }) =>
+    segment === undefined ? gate : { ...gate, nodeIds: [...stepsOfSegment(segment)] }
+  );
 }
 
 /**
@@ -184,7 +271,8 @@ export class SymbolicCommandBuilder {
    */
   requestGateTargetRejections(
     parsedCommand: ParsedCommand,
-    requestGates: NonNullable<WorkflowIR['gates']>
+    requestGates: NonNullable<WorkflowIR['gates']>,
+    addedNodeIds: readonly string[] = []
   ): readonly WorkflowRejection[] {
     if (requestGates.length === 0) return [];
     const steps = parsedCommand.steps ?? [];
@@ -197,8 +285,9 @@ export class SymbolicCommandBuilder {
         : steps.length > 0
           ? steps.map((step) => ({ id: step.nodeId ?? '', promptId: step.promptId }))
           : mintSequentialIds(1).map((id) => ({ id, promptId: parsedCommand.promptId }));
+    const added = addedNodeIds.map((id) => ({ id, promptId: parsedCommand.promptId }));
     const validation = this.workflowIr.validate(
-      { version: 1, nodes, gates: requestGates },
+      { version: 1, nodes: [...nodes, ...added], gates: requestGates },
       { lookupPrompt: () => ({ requiredArguments: [] }), caps: UNBOUNDED_CAPS }
     );
     return validation.ok ? [] : validation.rejections;
@@ -255,6 +344,7 @@ export class SymbolicCommandBuilder {
 
         if (gate.shellVerify) {
           namedGate.shellVerify = gate.shellVerify;
+          namedGate.segment = gate.segment ?? 0;
         }
 
         this.logger.debug('[collectGateCriteria] Created namedGate:', {
@@ -339,7 +429,9 @@ export class SymbolicCommandBuilder {
     }
 
     if (namedGates.length > 0) {
-      parsedCommand.namedInlineGates = namedGates;
+      const nodeIds =
+        parsedCommand.steps?.flatMap((step) => step.nodeId ?? []) ?? mintSequentialIds(1);
+      parsedCommand.namedInlineGates = withCheckedSteps(namedGates, () => nodeIds);
     }
     if (parseResult.executionPlan.styleSelection !== undefined) {
       parsedCommand.styleSelection = parseResult.executionPlan.styleSelection;
@@ -399,6 +491,7 @@ export class SymbolicCommandBuilder {
       (step) => (step.inlineGateCriteria?.length ?? 0) > 0
     );
 
+    let run: RunArguments | undefined;
     for (const [index, step] of parseResult.executionPlan.steps.entries()) {
       if (!step.promptId) {
         continue;
@@ -409,7 +502,13 @@ export class SymbolicCommandBuilder {
         findPrompt,
         nodes.length,
         // The first segment only: see `buildSymbolicCommand`.
-        nodes.length === 0 ? requestArguments : undefined
+        nodes.length === 0 ? requestArguments : undefined,
+        run
+      );
+      run ??= runArgumentsOf(
+        node.args ?? {},
+        segmentArgumentText(argumentInputs[index], step.args),
+        this.collectArgumentDefaults(prompt)
       );
       promptsById.set(prompt.id, prompt);
       order.push(node.id);
@@ -460,7 +559,10 @@ export class SymbolicCommandBuilder {
     };
 
     if (namedGates.length > 0) {
-      parsedCommand.namedInlineGates = namedGates;
+      parsedCommand.namedInlineGates = withCheckedSteps(namedGates, (segment) => {
+        const nodeId = nodes[segment]?.id;
+        return nodeId === undefined ? [] : (validation.expanded?.stepsOf[nodeId] ?? [nodeId]);
+      });
     }
     if (parseResult.executionPlan.styleSelection !== undefined) {
       parsedCommand.styleSelection = parseResult.executionPlan.styleSelection;
@@ -485,7 +587,8 @@ export class SymbolicCommandBuilder {
     stepArgumentInput: string | undefined,
     findPrompt: PromptLookup,
     precedingNodes: number,
-    requestArguments?: RequestArgumentLayers
+    requestArguments?: RequestArgumentLayers,
+    run?: RunArguments
   ): Promise<{ node: WorkflowNode; prompt: ConvertedPrompt }> {
     const convertedPrompt = findPrompt(step.promptId);
     if (!convertedPrompt) {
@@ -506,11 +609,17 @@ export class SymbolicCommandBuilder {
       fallbackArgs?.processedArgs,
       requestArguments
     );
-    const stepArgs = this.applyRequestArguments(
-      convertedPrompt,
-      resolvedArgs.processedArgs,
-      segmentArgumentText(stepArgumentInput, step.args),
-      requestArguments
+    const segmentText = segmentArgumentText(stepArgumentInput, step.args);
+    const stepArgs = fillFromRunArguments(
+      this.applyRequestArguments(
+        convertedPrompt,
+        resolvedArgs.processedArgs,
+        segmentText,
+        requestArguments
+      ),
+      segmentText,
+      run,
+      convertedPrompt
     );
 
     // Frozen at mint by `symbolic-operator-parser.generateExecutionPlan`, never re-minted here:

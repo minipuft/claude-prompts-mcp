@@ -19,6 +19,7 @@ import {
   deriveGateTier,
   hasToolCheck,
   hasSemanticEvaluation,
+  isCoveredReminder,
   formatCheckLine,
   type GateTierSource,
 } from '../../../../src/engine/gates/core/gate-tier.js';
@@ -71,6 +72,25 @@ describe('deriveGateTier — unit cases', () => {
     };
     expect(deriveGateTier(def)).toBe('reminder');
   });
+});
+
+describe('isCoveredReminder', () => {
+  const reminder = { subject: 'security', pass_criteria: [{ type: 'inline_guidance' }] };
+
+  test('a reminder on a covered subject is covered', () => {
+    expect(isCoveredReminder(reminder, ['security'])).toBe(true);
+    expect(isCoveredReminder(reminder, ['style'])).toBe(false);
+    expect(isCoveredReminder({ pass_criteria: [] }, ['security'])).toBe(false);
+  });
+
+  test.each(['shell_verify', 'script_tool', 'semantic_evaluation'])(
+    'a %s gate on a covered subject is not: only reminders are',
+    (type) => {
+      expect(
+        isCoveredReminder({ subject: 'security', pass_criteria: [{ type }] }, ['security'])
+      ).toBe(false);
+    }
+  );
 });
 
 describe('authored semantic and mixed component requirements', () => {

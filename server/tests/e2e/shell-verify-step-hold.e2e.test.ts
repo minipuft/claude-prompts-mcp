@@ -15,9 +15,10 @@
  * created, and cleared on its first pass, so every step after the first held one ran unchecked —
  * step 2 answered with the marker deleted advanced with the command never run.
  *
- * Now (R32) a chain-level check grades EVERY step's answer: once a pass or a skip releases step N
- * and the run stands on a later step, the check is pending again for it with a fresh attempt
- * budget, and the run completes only when the last step's check passes (P6.52).
+ * Now a check typed on a prompt that is itself a chain grades EVERY step's answer: once a pass or a
+ * skip releases step N and the run stands on a later step, the check is pending again for it with
+ * a fresh attempt budget, and the run completes only when the last step's check passes (P6.52).
+ * One typed after an arrow step grades that step only (`gate-grades-its-own-step.e2e.test.ts`).
  *
  * MEASURED 2026-09-25 on `253f91a5` (authored chain, one blocking gate per step): a check that
  * passed while the step's own review was open left the step to that review and was cleared, not
@@ -346,9 +347,8 @@ describe('Streamable HTTP: a step under a pending shell check is held', () => {
   test('P6.52 (c): skip on an exhausted step-1 check arms step 2 with a fresh budget', async () => {
     const { call, runs } = await startVerifiedChain(false, ' max:2');
     await answer(call, 'Step 1');
-    expect((await call({ user_response: 'still missing' })).text).toContain(
-      'Maximum Attempts Reached'
-    );
+    const spent = await call({ user_response: cageerfAnswer('Step 1 again') });
+    expect(spent.text).toContain('Maximum Attempts Reached');
     expect((await skipThenPass(call)).passed.text).toContain('Progress 2/3');
     expect(runs()).toBe(2);
 
@@ -362,7 +362,7 @@ describe('Streamable HTTP: a step under a pending shell check is held', () => {
   test('P6.44 (a): skip on an exhausted check accepts the captured answer and advances', async () => {
     const { call } = await startVerifiedChain(false, ' max:2');
     await answer(call, 'Step 1');
-    const escalated = await call({ user_response: 'still missing' });
+    const escalated = await call({ user_response: cageerfAnswer('Step 1 again') });
     expect(escalated.text).toContain('Maximum Attempts Reached');
     expect(count(escalated, STEP_COMPLETE)).toBe(0);
 

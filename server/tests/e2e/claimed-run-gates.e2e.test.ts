@@ -609,6 +609,56 @@ describe('Streamable HTTP: a claimed run keeps its temporary gates', () => {
     });
   }, 180000);
 
+  test('a gate moved to a replacement step keeps its own criteria after a claim under a held id', async () => {
+    const roots = freshRoots();
+    const first = await startServer(roots);
+    await authorResources(first);
+    const chainId = chainIdOf(
+      (await first.call('prompt_engine', { command: `>>sv_a${ARROW}>>sv_b :: gmv:"A-ONE"` })).text
+    );
+    await first.call('prompt_engine', {
+      chain_id: chainId,
+      user_response: 'A out',
+      observations: [
+        { type: 'unknown_discovered', id: 'u-mv', statement: 'undecided', blocking: true },
+      ],
+    });
+    const replaced = await first.call('prompt_engine', {
+      chain_id: chainId,
+      user_response: 'investigated',
+      remainder: {
+        mode: 'replace',
+        nodes: [
+          { id: 'r1', promptId: 'sv_a' },
+          { id: 'r2', promptId: 'sv_b' },
+        ],
+      },
+    });
+    expect(replaced.text).not.toContain('A-ONE');
+    const minted = await first.call('prompt_engine', { chain_id: chainId, handoff: true });
+    const token = /Token: `(hnd_[^`]+)`/.exec(minted.text)?.[1];
+    if (token === undefined) throw new Error(`no token in: ${minted.text}`);
+    const second = await startServer(roots);
+    const other = await second.call('prompt_engine', {
+      command: `>>sv_a :: gmv:"B-ONE"${ARROW}>>sv_b`,
+    });
+    expect(other.text).toContain('B-ONE');
+    await first.stop();
+
+    const claimed = await second.call('prompt_engine', {
+      claim_token: token,
+      user_response: 'r1 out',
+    });
+    expect(claimed.text).toContain('A-ONE');
+    expect(claimed.text).not.toContain('B-ONE');
+    await second.call('prompt_engine', {
+      chain_id: chainId,
+      user_response: 'r2 out',
+      gate_verdict: FAIL,
+    });
+    expect(runRow(roots, chainId)?.reviews).toEqual({ r2: ['gmv-2'] });
+  }, 180000);
+
   test('P6.140 (b) control: with no collision the claimed review and inline gate ids are unchanged', async () => {
     const roots = freshRoots();
     const { chainId, second, failed, sessionId } = await claimWithOpenReview(roots, false);
