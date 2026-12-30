@@ -672,4 +672,9 @@ export interface ExecutionPlan {
    * every plan the planner produces: only the session stage writes it, into the blueprint's copy.
    */
   runFrameworkId?: string;
+  /**
+   * Those of `gates` the call named by id in its `gates` list. They apply to every step, so a step
+   * a `remainder` adds takes them too. Absent when it named none.
+   */
+  requestedGates?: string[];
 }

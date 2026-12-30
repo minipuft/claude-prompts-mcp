@@ -283,7 +283,8 @@ blocking unknown inserted is shown the run's framework too, and still declares n
 phase guard binds it. Gate
 enhancement walks the run's steps in the
 run's node order, so a contributed step accumulates only the gates of the steps before it in the run
-(a planned step a `replace` removed contributes none), and a run that began as one gated prompt is
+(the gates set on a planned step a `replace` removed move to the
+[new steps](../guides/gates.md#gates-on-a-replaced-step)), and a run that began as one gated prompt is
 walked the same way — and, once an insertion or a remainder has grown it past its one node, rendered
 the same way: each node renders its own prompt. A contributed node always blocks: which
 nodes a run does not wait on is decided when the run starts. Ask for isolation with `delegated: true`, and

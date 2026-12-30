@@ -1,4 +1,5 @@
 // @lifecycle canonical - Validates and applies a caller-authored chain remainder (OQ-3, row 2.3).
+import { withRunGates } from '../../gates/services/replaced-step-gates.js';
 import { decideInterrupt, isUnknownInterruptPending } from '../pipeline/decisions/index.js';
 import {
   createConvertedPromptLookup,
@@ -124,9 +125,13 @@ export class RemainderProcessor {
       return { kind: 'refused', message: describeUndeliverableSteps(undeliverableSteps) };
     }
 
+    const added = projectNodes(
+      expanded?.ir.nodes ?? submission.nodes,
+      expanded?.order ?? validation.order
+    );
     const outcome = await this.chainSessionStore.replaceRemainder(
       sessionId,
-      projectNodes(expanded?.ir.nodes ?? submission.nodes, expanded?.order ?? validation.order),
+      withRunGates(added, submission.mode, session),
       unknownId,
       submission.mode
     );
