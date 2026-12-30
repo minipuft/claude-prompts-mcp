@@ -194,10 +194,10 @@ export class SessionManagementStage extends BasePipelineStage {
    */
   private answerWithoutResuming(context: PromptRequestContext, session: ChainSession): boolean {
     if (!isRunComplete(session)) return false;
-    context.setResponse(this.buildAlreadyCompleteResponse(session));
+    context.setResponse(this.buildEndedRunResponse(session));
     context.state.session.lifecycleDecision = 'resume-completed';
     this.logExit({
-      skipped: 'Run already complete',
+      skipped: 'Run already ended',
       chainId: session.chainId,
       runStatus: session.runStatus,
     });
@@ -205,22 +205,32 @@ export class SessionManagementStage extends BasePipelineStage {
   }
 
   /**
-   * The answer a client gets when it resumes a run that already finished.
+   * The answer a client gets when it resumes a run that already ended.
    *
    * Names the chain and the final status so a driver can tell "your run is done" apart from
    * "your chain_id was wrong" — the two were indistinguishable when the old path answered with
-   * a fresh gate review.
+   * a fresh gate review. A cancelled run is not called complete: it says so, counts only the
+   * steps it moved past (a detached step still waiting on its worker is one), and says this call
+   * saved nothing. A failed run never shows this reply: only a failed start call writes that
+   * status, and the pipeline answers it with its own refusal (`reportPreviousFailure`).
    */
-  private buildAlreadyCompleteResponse(session: ChainSession): ToolResponse {
+  private buildEndedRunResponse(session: ChainSession): ToolResponse {
     const totalSteps = totalOf(session.state.nodes);
+    const cancelled = session.runStatus === 'cancelled';
+    const stepsPassed = cancelled ? session.executionOrder.length : totalSteps;
+    const restart = 'To run the chain again, send its command without chain_id.';
     const lines = [
-      `✓ Chain run already complete.`,
+      cancelled
+        ? `🛑 Chain run was cancelled. Nothing in this call was saved.`
+        : `✓ Chain run already complete.`,
       ``,
       `Chain: ${session.chainId}`,
       `Status: ${session.runStatus}`,
-      `Steps: ${totalSteps}/${totalSteps}`,
+      `Steps: ${stepsPassed}/${totalSteps}`,
       ``,
-      `No user_response or gate_verdict is needed. Start a fresh run with the chain command, or pass force_restart to re-run this chain.`,
+      cancelled
+        ? `This run takes no more answers. ${restart}`
+        : `No user_response or gate_verdict is needed. ${restart}`,
     ];
     return { content: [{ type: 'text', text: lines.join('\n') }], isError: false };
   }

@@ -297,6 +297,7 @@ describe.each(['stdio', 'http'] as const)('shipped tool checks over %s (P4.140)'
     expect(readFileSync(checkedAnswers, 'utf8')).toBe('answer sent with FAIL\n');
     expect(failed).toContain('"passed": true, "rationale": "Shipped Script');
     expect(failed).toContain('<recorded: sh ');
+    expect(failed.split('### Shipped Script — PASSED')).toHaveLength(2);
     expect(await resume({ user_response: 'replacement after FAIL' })).toContain(
       'Shipped Script — PASSED'
     );
@@ -305,6 +306,24 @@ describe.each(['stdio', 'http'] as const)('shipped tool checks over %s (P4.140)'
       'answer sent with FAIL\nreplacement after FAIL\n'
     );
   }, 120000);
+
+  test.each([
+    ['FAIL', FAIL],
+    ['PASS', PASS],
+  ])(
+    'an answer sent with a %s shows what its failing check printed',
+    async (_verdict, verdict) => {
+      const { start, checkedAnswers } = await startFixture(
+        '{ test "$answer" = "good" || { echo "CHECK-SAID $answer"; false; }; }'
+      );
+      const resume = await start({ command: `>>sv_first :: ${GATE_ID} --> sv_final` });
+      const reply = await resume({ user_response: 'bad', ...verdict });
+      expect(reply).toContain('### Shipped Script — FAILED');
+      expect(reply).toContain('CHECK-SAID bad');
+      expect(readFileSync(checkedAnswers, 'utf8')).toBe('bad\n');
+    },
+    120000
+  );
 
   test('a newer answer sent with a FAIL replaces the saved one', async () => {
     const { start, checkedAnswers } = await startFixture();

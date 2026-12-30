@@ -110,7 +110,11 @@ export function stepGateContext(
   inlineGateIds: string[] | undefined,
   frameworkId: string | undefined
 ): GateContext {
-  const gateCtx: GateContext = { promptId: prompt.id, criteriaExecution: 'pipeline' };
+  const gateCtx: GateContext = {
+    promptId: prompt.id,
+    criteriaExecution: 'pipeline',
+    resolvedForStep: true,
+  };
   if (inlineGateIds !== undefined) {
     gateCtx.explicitGateIds = inlineGateIds;
   }

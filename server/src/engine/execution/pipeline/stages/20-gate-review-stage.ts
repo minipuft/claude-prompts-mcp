@@ -338,7 +338,10 @@ export class GateReviewStage extends BasePipelineStage {
       // `shell_stdin_source: 'agent_response'` can verify response-content claims (file paths,
       // line numbers, symbols) against ground truth. A failing check of either kind blocks, and
       // coverage requires every required gate to have been verified by SOMETHING.
-      let shellSection = '';
+      // A verdict that came with its answer was graded before it landed; those checks do not run
+      // again below, so their output is the one this review shows.
+      const graded = context.state.gates.verdictCheckOutput;
+      let shellSection = graded?.nodeId === pendingReview.nodeId ? graded.section : '';
       const gateDefinitionProvider = this.gateDefinitionProvider;
       if (gateDefinitionProvider && pendingReview.gateIds.length > 0) {
         const evidence = await this.verifyReviewAnswer(
@@ -349,7 +352,7 @@ export class GateReviewStage extends BasePipelineStage {
           run?.pendingShellVerification?.nodeId === pendingReview.nodeId
         );
         const { checkResults } = evidence;
-        shellSection = evidence.section;
+        if (evidence.section !== '') shellSection = evidence.section;
 
         const coverage = resolveGroundTruthCoverage({
           requiredGateIds: pendingReview.gateIds,
