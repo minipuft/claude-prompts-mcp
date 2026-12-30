@@ -18,7 +18,7 @@ exports; near 1, it is a leaf that is cheap to change.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `server-source` | `src` | application | canonical | 1.00 | Server source composition root. | — | `index.ts` | cli-shared<br>infra-config<br>infra-logging<br>runtime<br>shared-utils | — |
 | `cli-shared` | `src/cli-shared` | adapter | canonical | 0.85 | Shared implementation used by the standalone CLI integration surface. | — | `index.ts` | engine-execution<br>engine-frameworks<br>engine-gates<br>formatting<br>prompts<br>resources<br>shared-types<br>shared-utils<br>versioning | infra-database<br>mcp-tools<br>runtime<br>server-source<br>skills-sync<br>versioning |
-| `execution-engine` | `src/engine` | layer | canonical | 0.65 | Client-guided execution, framework, and gate decision logic. | — | — | — | — |
+| `execution-engine` | `src/engine` | layer | canonical | 0.66 | Client-guided execution, framework, and gate decision logic. | — | — | — | — |
 | `engine-execution` | `src/engine/execution` | domain | canonical | 0.70 | Parses commands and coordinates the staged client-guided execution pipeline. | — | — | chains<br>engine-frameworks<br>engine-gates<br>infra-database<br>infra-logging<br>shared-types<br>shared-utils<br>workflow-ir | automation<br>chains<br>cli-shared<br>engine-frameworks<br>engine-gates<br>mcp-http<br>mcp-tools<br>prompts<br>runtime<br>workflow-ir |
 | `engine-frameworks` | `src/engine/frameworks` | domain | canonical | 0.37 | Loads, validates, selects, and applies reasoning frameworks. | — | — | engine-execution<br>infra-database<br>infra-logging<br>shared-core<br>shared-types<br>shared-utils | cli-shared<br>engine-execution<br>mcp-tools<br>resources<br>runtime |
 | `engine-gates` | `src/engine/gates` | domain | canonical | 0.56 | Selects, enhances, and evaluates quality-gate guidance. | — | — | engine-execution<br>infra-database<br>infra-logging<br>shared-core<br>shared-types<br>shared-utils<br>workflow-ir | cli-shared<br>engine-execution<br>mcp-tools<br>prompts<br>resources<br>runtime<br>skills-sync<br>versioning |
@@ -35,7 +35,7 @@ exports; near 1, it is a leaf that is cheap to change.
 | `mcp-http` | `src/mcp/http` | protocol | canonical | 0.92 | Implements the Streamable HTTP MCP transport boundary. | — | — | engine-execution<br>mcp-tools<br>prompts<br>shared-types<br>shared-utils | runtime |
 | `mcp-metadata` | `src/mcp/metadata` | protocol | canonical | 0.50 | Builds MCP server and capability metadata. | `server/src/mcp/metadata/README.md` | — | mcp-contracts<br>shared-types<br>shared-utils | mcp-contracts<br>mcp-tools |
 | `mcp-tools` | `src/mcp/tools` | protocol | canonical | 0.98 | Registers and routes the three public MCP tools. | — | `index.ts` | automation<br>chains<br>cli-shared<br>engine-execution<br>engine-frameworks<br>engine-gates<br>formatting<br>mcp-contracts<br>mcp-metadata<br>prompts<br>resources<br>shared-core<br>shared-types<br>shared-utils<br>skills-sync<br>text-references<br>versioning<br>workflow-ir | mcp-http<br>runtime |
-| `application-modules` | `src/modules` | layer | canonical | 0.55 | Feature modules that own prompt, chain, resource, and authoring behavior. | — | — | — | — |
+| `application-modules` | `src/modules` | layer | canonical | 0.56 | Feature modules that own prompt, chain, resource, and authoring behavior. | — | — | — | — |
 | `automation` | `src/modules/automation` | domain | canonical | 0.69 | Owns automation-oriented resource and workflow behavior. | — | — | engine-execution<br>hot-reload<br>shared-types<br>shared-utils | mcp-tools<br>prompts<br>resources<br>runtime |
 | `chains` | `src/modules/chains` | domain | canonical | 0.69 | Owns chain sessions, execution records, mutation, and persistence behavior. | — | — | engine-execution<br>shared-types<br>shared-utils<br>text-references | engine-execution<br>mcp-tools |
 | `formatting` | `src/modules/formatting` | domain | canonical | 0.47 | Owns response styles and output formatting behavior. | — | `index.ts` | shared-types<br>shared-utils | cli-shared<br>mcp-tools<br>resources<br>runtime |
@@ -67,6 +67,7 @@ capability listed here and a row there cannot diverge. "Defined in" is relative 
 | Injection decisions | `InjectionDecisionService` | `engine-execution` | `engine/execution/pipeline/decisions/injection/injection-decision-service.ts` |
 | Response assembly | `ResponseAssembler` | `engine-execution` | `engine/execution/formatting/response-assembler.ts` |
 | Step capture | `StepCaptureService` | `engine-execution` | `engine/execution/capture/step-capture-service.ts` |
+| Step inputs | `resolveStepInputs` | `engine-execution` | `engine/execution/operators/step-inputs.ts` |
 | Framework selection | `FrameworkManager` | `engine-frameworks` | `engine/frameworks/framework-manager.ts` |
 | Framework validity | `FrameworkManager` | `engine-frameworks` | `engine/frameworks/framework-manager.ts` |
 | Gate enhancement | `GateEnhancementService` | `engine-gates` | `engine/gates/services/gate-enhancement-service.ts` |

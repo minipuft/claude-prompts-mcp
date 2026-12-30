@@ -115,7 +115,7 @@ export function projectChainPromptSteps(
       // Threaded, not consumed (P5 Tier 1): step-declared visibility policy, carried through
       // to the parse-time step list so it survives blueprint clone / cold-load round-trips.
       ...(step.visibility != null ? { visibility: step.visibility } : {}),
-    } as ChainStepPrompt;
+    };
   });
 
   // Tier A: a YAML chain's declared budget reaches the run through the same field a
