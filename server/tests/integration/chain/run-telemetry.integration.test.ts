@@ -23,11 +23,10 @@ import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globa
 import { DatabaseSync } from 'node:sqlite';
 
 import { PromptRequestContext } from '../../../src/engine/execution/context/prompt-request-context.js';
-import { ResponseAssembler } from '../../../src/engine/execution/formatting/response-assembler.js';
 import { PromptExecutionPipeline } from '../../../src/engine/execution/pipeline/prompt-execution-pipeline.js';
+import { recordRunEnds } from '../../../src/engine/execution/capture/run-end-records.js';
 import { ResponseFormattingStage } from '../../../src/engine/execution/pipeline/stages/21-formatting-stage.js';
 import { ExecutionHistoryActionHandler } from '../../../src/mcp/tools/system-control/handlers/execution-history-action-handler.js';
-import { ResponseFormatter } from '../../../src/mcp/tools/prompt-engine/processors/response-formatter.js';
 import { ExecutionRecordStore } from '../../../src/modules/chains/execution-record-store.js';
 import { ChainSessionStore } from '../../../src/modules/chains/manager.js';
 
@@ -202,6 +201,7 @@ describe('run telemetry, session counters through the ledger', () => {
     sessionStore = new ChainSessionStore(createLogger(), new StubTextReferenceStore() as any, {
       cleanupIntervalMs: 1000,
     });
+    recordRunEnds(sessionStore, () => recordStore);
   });
 
   afterEach(async () => {
@@ -214,12 +214,12 @@ describe('run telemetry, session counters through the ledger', () => {
 
   /** One gate FAIL then PASS, one unknown discovered then resolved, N steps rendered. */
   const driveRunActivity = async (sessionId: string, stepsRendered: number): Promise<void> => {
-    await sessionStore.setPendingGateReview(sessionId, {
-      ...pendingReview(),
-      nodeId: sessionStore.getSession(sessionId)!.state.currentNodeId!,
-    });
+    const nodeId = sessionStore.getSession(sessionId)!.state.currentNodeId!;
+    await sessionStore.setPendingGateReview(sessionId, { ...pendingReview(), nodeId });
     await sessionStore.recordGateReviewOutcome(sessionId, { verdict: 'FAIL' });
     await sessionStore.recordGateReviewOutcome(sessionId, { verdict: 'PASS' });
+    // A run holding a review cannot complete: close it, as the call that passed it does.
+    await sessionStore.clearReview(sessionId, nodeId);
     await sessionStore.applyUnknownObservations(sessionId, 'n1', [
       { type: 'unknown_discovered', id: 'cache-ttl', statement: 'TTL undecided' },
     ]);
@@ -264,25 +264,7 @@ describe('run telemetry, session counters through the ledger', () => {
     );
     expect(outcome.kind).toBe('applied');
 
-    const stage = new ResponseFormattingStage(
-      new ResponseFormatter(createLogger()),
-      new ResponseAssembler(),
-      createLogger(),
-      recordStore,
-      sessionStore
-    );
-    const context = new PromptRequestContext({ command: '>>chain' });
-    context.executionPlan = { strategy: 'chain', gates: [] } as any;
-    context.sessionContext = {
-      sessionId: 'sess-interrupted',
-      chainId: 'chain-tel',
-      isChainExecution: true,
-      currentStep: 2,
-      totalSteps: 2,
-    };
-    context.executionResults = { content: 'final output' };
-    context.state.session.chainComplete = true;
-    await stage.execute(context);
+    await sessionStore.transitionRunStatus('sess-interrupted', 'completed');
 
     expect(readTelemetryRow(db, 'sess-interrupted')).toMatchObject({
       status: 'completed',
@@ -292,30 +274,12 @@ describe('run telemetry, session counters through the ledger', () => {
   });
 
   test('a mutated run stamps the P4 counters, values not NULLs, on BOTH terminal writers', async () => {
-    // Completed path (21-formatting-stage).
+    // Completed path (the run-ended record).
     await sessionStore.createSession('sess-mutated', 'chain-tel', 3);
     await driveRunActivity('sess-mutated', 3);
     await driveMutations('sess-mutated');
 
-    const stage = new ResponseFormattingStage(
-      new ResponseFormatter(createLogger()),
-      new ResponseAssembler(),
-      createLogger(),
-      recordStore,
-      sessionStore
-    );
-    const context = new PromptRequestContext({ command: '>>chain' });
-    context.executionPlan = { strategy: 'chain', gates: [] } as any;
-    context.sessionContext = {
-      sessionId: 'sess-mutated',
-      chainId: 'chain-tel',
-      isChainExecution: true,
-      currentStep: 4,
-      totalSteps: 4,
-    };
-    context.executionResults = { content: 'final output' };
-    context.state.session.chainComplete = true;
-    await stage.execute(context);
+    await sessionStore.transitionRunStatus('sess-mutated', 'completed');
 
     // Values, not NULLs, and steps_planned reflects the INSERTED node (3 planned + 1).
     expect(readTelemetryRow(db, 'sess-mutated')).toEqual({
@@ -389,34 +353,7 @@ describe('run telemetry, session counters through the ledger', () => {
     await sessionStore.createSession('sess-done', 'chain-tel', 3);
     await driveRunActivity('sess-done', 3);
 
-    const stage = new ResponseFormattingStage(
-      new ResponseFormatter(createLogger()),
-      new ResponseAssembler(),
-      createLogger(),
-      recordStore,
-      sessionStore
-    );
-
-    const context = new PromptRequestContext({ command: '>>chain' });
-    context.executionPlan = {
-      strategy: 'chain',
-      gates: [],
-      requiresFramework: false,
-      requiresSession: true,
-      llmValidationEnabled: true,
-      category: 'analysis',
-    } as any;
-    context.sessionContext = {
-      sessionId: 'sess-done',
-      chainId: 'chain-tel',
-      isChainExecution: true,
-      currentStep: 3,
-      totalSteps: 3,
-    };
-    context.executionResults = { content: 'final output' };
-    context.state.session.chainComplete = true;
-
-    await stage.execute(context);
+    await sessionStore.transitionRunStatus('sess-done', 'completed');
 
     expect(readTelemetryRow(db, 'sess-done')).toEqual({
       status: 'completed',
@@ -436,25 +373,7 @@ describe('run telemetry, session counters through the ledger', () => {
     await sessionStore.createSession('sess-agree', 'chain-tel', 3);
     await driveRunActivity('sess-agree', 2);
 
-    const stage = new ResponseFormattingStage(
-      new ResponseFormatter(createLogger()),
-      new ResponseAssembler(),
-      createLogger(),
-      recordStore,
-      sessionStore
-    );
-    const context = new PromptRequestContext({ command: '>>chain' });
-    context.executionPlan = { strategy: 'chain', gates: [] } as any;
-    context.sessionContext = {
-      sessionId: 'sess-agree',
-      chainId: 'chain-tel',
-      isChainExecution: true,
-      currentStep: 3,
-      totalSteps: 3,
-    };
-    context.executionResults = { content: 'final output' };
-    context.state.session.chainComplete = true;
-    await stage.execute(context);
+    await sessionStore.transitionRunStatus('sess-agree', 'completed');
 
     const telemetry = sessionStore.getRunTelemetry('sess-agree');
     const row = readTelemetryRow(db, 'sess-agree');
@@ -529,25 +448,7 @@ describe('run telemetry, session counters through the ledger', () => {
     await sessionStore.createSession('sess-render', 'chain-tel', 3);
     await driveRunActivity('sess-render', 3);
 
-    const stage = new ResponseFormattingStage(
-      new ResponseFormatter(createLogger()),
-      new ResponseAssembler(),
-      createLogger(),
-      recordStore,
-      sessionStore
-    );
-    const context = new PromptRequestContext({ command: '>>chain' });
-    context.executionPlan = { strategy: 'chain', gates: [] } as any;
-    context.sessionContext = {
-      sessionId: 'sess-render',
-      chainId: 'chain-tel',
-      isChainExecution: true,
-      currentStep: 3,
-      totalSteps: 3,
-    };
-    context.executionResults = { content: 'final output' };
-    context.state.session.chainComplete = true;
-    await stage.execute(context);
+    await sessionStore.transitionRunStatus('sess-render', 'completed');
 
     const text = await renderHistory(recordStore);
 

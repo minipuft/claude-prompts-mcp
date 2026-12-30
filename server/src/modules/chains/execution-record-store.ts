@@ -219,6 +219,21 @@ export class ExecutionRecordStore {
   }
 
   /**
+   * When step `nodeId` of a session was first handed to the client: the start of its oldest row.
+   * A step's later rows start there too, so their duration is the step's, not the write's.
+   */
+  shownAt(sessionId: string, nodeId: string, scope?: StateStoreOptions): number | undefined {
+    const rows = this.db.query<{ started_at: number }>(
+      `SELECT started_at FROM execution_records
+       WHERE session_id = ? AND node_id = ? AND tenant_id = ?
+       ORDER BY execution_id ASC
+       LIMIT 1`,
+      [sessionId, nodeId, resolveContinuityScopeId(scope)]
+    );
+    return rows[0]?.started_at;
+  }
+
+  /**
    * Return the most recent records for the resolved scope, newest first.
    *
    * Ordering is by `execution_id` rather than by `started_at` because ULIDs are

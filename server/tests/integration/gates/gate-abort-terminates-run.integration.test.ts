@@ -429,7 +429,9 @@ describe('gate_action:"abort" terminates the run', () => {
     store.onRunEnded(ended);
     await store.clearSession('clear', scope);
     expect(ended).toHaveBeenCalledWith('clear');
-    expect(executor.getExecutionRecordStore()!.queryRecent(100, scope)).toEqual([]);
+    // The run that completed here has its own row; nothing says any run was cancelled.
+    const rows = executor.getExecutionRecordStore()!.queryRecent(100, scope);
+    expect(rows.map((row) => [row.sessionId, row.status])).toEqual([['completed', 'completed']]);
   });
 
   test.each(['persist', 'record'] as const)(

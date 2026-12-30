@@ -52,6 +52,7 @@ import { StepExecutionStage } from '../../../src/engine/execution/pipeline/stage
 import { PhaseGuardVerificationStage } from '../../../src/engine/execution/pipeline/stages/19-phase-guard-verification-stage.js';
 import { GateReviewStage } from '../../../src/engine/execution/pipeline/stages/20-gate-review-stage.js';
 import { GateLoader } from '../../../src/engine/gates/core/gate-loader.js';
+import { recordRunEnds } from '../../../src/engine/execution/capture/run-end-records.js';
 import { ResponseFormattingStage } from '../../../src/engine/execution/pipeline/stages/21-formatting-stage.js';
 import { StepCaptureService } from '../../../src/engine/execution/capture/step-capture-service.js';
 import { UnknownObservationProcessor } from '../../../src/engine/execution/capture/unknown-observation-processor.js';
@@ -390,7 +391,6 @@ const buildPipeline = (options: {
       new ResponseFormatter(logger),
       new ResponseAssembler(),
       logger,
-      recordStore,
       sessionStore
     ),
   };
@@ -529,6 +529,7 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
     sessionStore = new ChainSessionStore(logger, new TextReferenceStore(logger), {
       cleanupIntervalMs: 60_000,
     });
+    recordRunEnds(sessionStore, () => recordStore);
     gateRegistry = new TemporaryGateRegistry(logger, { isCanonicalGateId: () => false });
 
     pipeline = buildPipeline({
@@ -1953,6 +1954,7 @@ describe('a mutated run survives a cold load (P4 row 4.2 / F10)', () => {
     const store = newStore();
     await awaitInit(store);
     const recordStore = new ExecutionRecordStore(engine, logger);
+    recordRunEnds(store, () => recordStore);
     const pipeline = buildPipeline({
       sessionStore: store,
       recordStore,

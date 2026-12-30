@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 
 import { DatabaseSync } from 'node:sqlite';
 
+import { RunEndRecorder } from '../../../src/engine/execution/capture/run-end-records.js';
 import { ExecutionRecordStore } from '../../../src/modules/chains/execution-record-store.js';
 import { createMockLogger } from '../../helpers/test-database.js';
 
@@ -145,7 +146,7 @@ describe('ExecutionRecordStore (integration)', () => {
     expect(records[0].errorMessage).toBeUndefined();
   });
 
-  test('StepExecutionStage-style per-step + ResponseFormattingStage-style chain-terminal records both persist', () => {
+  test('StepExecutionStage-style per-step and run-level terminal records both persist', () => {
     const t1 = Date.now();
     const t2 = t1 + 10;
     const t3 = t2 + 10;
@@ -169,7 +170,7 @@ describe('ExecutionRecordStore (integration)', () => {
       substate: { renderedAt: t2 },
       startedAt: t2,
     });
-    // Chain-terminal record (ResponseFormattingStage emission shape — no stepNumber/promptId)
+    // Chain-terminal record (the RunEndRecorder emission shape — no stepNumber)
     store.append({
       sessionId: 'sess-multi',
       chainId: 'chain-multi#1',
@@ -221,6 +222,29 @@ describe('ExecutionRecordStore (integration)', () => {
     expect(ids.filter((id) => id > mark)).toEqual(after);
     expect(ids).not.toContain(mark);
   });
+
+  // A start call that throws ends its run `failed`; no reply drives that without a planted fault.
+  test.each([
+    ['failed', ['working', 'failed']],
+    ['cancelled', ['working', 'cancelled', 'cancelled']],
+    ['completed', ['working', 'completed']],
+  ] as const)(
+    'a run that ends %s leaves no step of a failed or cancelled run open',
+    (status, rows) => {
+      store.append({
+        sessionId: 's',
+        chainId: 'c#1',
+        nodeId: 'n1',
+        stepNumber: 1,
+        status: 'working',
+      });
+
+      new RunEndRecorder(store).record('s', { chainId: 'c#1', status, completedAt: Date.now() });
+
+      // A failed run's own row is the pipeline's, with the error; the recorder writes the step's.
+      expect(store.queryBySession('s').map((row) => row.status)).toEqual(rows);
+    }
+  );
 
   test('queryByChain returns same records as queryBySession via different key', () => {
     store.append({

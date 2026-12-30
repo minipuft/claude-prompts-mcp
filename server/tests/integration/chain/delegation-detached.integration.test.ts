@@ -40,6 +40,7 @@ import {
   PhaseGuardVerificationStage,
 } from '../../../src/engine/execution/pipeline/stages/19-phase-guard-verification-stage.js';
 import { GateReviewStage } from '../../../src/engine/execution/pipeline/stages/20-gate-review-stage.js';
+import { recordRunEnds } from '../../../src/engine/execution/capture/run-end-records.js';
 import { ResponseFormattingStage } from '../../../src/engine/execution/pipeline/stages/21-formatting-stage.js';
 import { runGateReviewEvidence } from '../../../src/engine/gates/services/gate-review-evidence.js';
 import { GateVerdictProcessor } from '../../../src/engine/gates/services/gate-verdict-processor.js';
@@ -327,7 +328,6 @@ const buildPipeline = (options: {
       new ResponseFormatter(logger),
       new ResponseAssembler(),
       logger,
-      recordStore,
       sessionStore
     ),
   };
@@ -427,6 +427,7 @@ describe('detached delegation (await: run) through the pipeline', () => {
     sessionStore = new ChainSessionStore(logger, new StubTextReferenceStore() as any, {
       cleanupIntervalMs: 60_000,
     });
+    recordRunEnds(sessionStore, () => recordStore);
   });
 
   afterEach(async () => {

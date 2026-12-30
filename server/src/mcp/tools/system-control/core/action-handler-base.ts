@@ -146,9 +146,6 @@ function foldLedger(
     byGate: new Map(),
   };
 
-  let durationTotal = 0;
-  let durationSamples = 0;
-
   const steps = latestPerStep(records);
   tally.steps = steps.length;
   tally.completed = steps.filter((record) => record.status === 'completed').length;
@@ -157,17 +154,42 @@ function foldLedger(
     (record) => record.status === 'input_required' && isOpenRun(record)
   ).length;
 
-  for (const record of records) {
-    if (record.status === 'failed') tally.failed += 1;
-    if (record.completedAt !== undefined) {
-      durationTotal += record.completedAt - record.startedAt;
-      durationSamples += 1;
-    }
-    foldVerdicts(record, tally);
-  }
+  for (const record of records) foldVerdicts(record, tally);
 
-  tally.averageDurationMs = durationSamples > 0 ? durationTotal / durationSamples : 0;
+  tally.failed = countFailures(records, steps);
+  tally.averageDurationMs = averageDurationMs(steps);
   return tally;
+}
+
+/**
+ * Failed steps, plus each failed call whose run has no failed step: a run that failed as it
+ * started closes its steps as failed, and that is one failure, not two. PURE.
+ */
+function countFailures(
+  records: readonly ExecutionRecord[],
+  steps: readonly ExecutionRecord[]
+): number {
+  const failedSteps = steps.filter((record) => record.status === 'failed');
+  const counted = new Set(failedSteps.map((record) => record.sessionId));
+  const calls = records.filter(
+    (record) =>
+      record.status === 'failed' &&
+      record.nodeId === undefined &&
+      record.stepNumber === undefined &&
+      !counted.has(record.sessionId)
+  );
+  return failedSteps.length + calls.length;
+}
+
+/** How long a completed step took, on average: shown to done. Held and ended steps are not done. */
+function averageDurationMs(steps: readonly ExecutionRecord[]): number {
+  const durations = steps.flatMap((record) =>
+    record.status === 'completed' && record.completedAt !== undefined
+      ? [record.completedAt - record.startedAt]
+      : []
+  );
+  if (durations.length === 0) return 0;
+  return durations.reduce((total, duration) => total + duration, 0) / durations.length;
 }
 
 /**

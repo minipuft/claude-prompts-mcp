@@ -248,7 +248,7 @@ describe('Streamable HTTP: a failing shell verification on the last step holds t
         .get(otherActive.session_id);
       const history = runs
         .prepare(
-          "SELECT COUNT(*) AS count FROM execution_records WHERE session_id = ? AND status = 'cancelled'"
+          "SELECT COUNT(*) AS count FROM execution_records WHERE session_id = ? AND status = 'cancelled' AND node_id IS NULL"
         )
         .get(before.session_id) as { count: number };
       const counterAfter = readFileSync(fixture.counter, 'utf8');

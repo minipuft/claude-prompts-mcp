@@ -11,13 +11,13 @@
  * | `18-execution-stage.ts` chain render | step working | the rendered step |
  * | `18-execution-stage.ts` `ledgerRenderedRunPrompt` | one-node run step working (P6.156) | `recordedStep` |
  * | `20-gate-review-stage.ts` `ledgerFirstRenderedStep` | step working | `recordedStep` |
- * | `21-formatting-stage.ts` `emitChainTerminalRecord` | run terminal | parsed command |
- * | `prompt-executor.ts` `onRunEnded` | run cancelled | terminal parsed run prompt |
+ * | `run-end-records.ts` `record` | run completed / cancelled | the ended run's prompt |
+ * | `run-end-records.ts` `closeOpenSteps` | step cancelled / failed | the step's latest row |
  * | `step-capture-service.ts` `writeStepRecord` | forwards the next three rows | its caller's |
  * | `step-capture-service.ts` `ledgerCapturedStep` | step completed / input_required | `recordedStep` |
  * | `step-capture-service.ts` `ledgerSubmittedVerdict` | step verdict | `recordedStep` |
  * | `step-capture-service.ts` `ledgerSubmittedReviewAction` | skipped node's BYPASS | `recordedStep` |
- * | `step-record-settlement.ts` `appendCorrection` | step released or held | the step's latest row |
+ * | `step-record-settlement.ts` `appendStepRow` | step released, held or bypassed | the step's latest row |
  *
  * The predicate is the writer's object literal naming `promptId`; the forwarder's spreads its
  * caller's, so the callers are held to it instead. The count is asserted against the
@@ -64,10 +64,9 @@ const SITES: Readonly<Record<string, number>> = {
   'engine/execution/pipeline/prompt-execution-pipeline.ts': 1,
   'engine/execution/pipeline/stages/18-execution-stage.ts': 2,
   'engine/execution/pipeline/stages/20-gate-review-stage.ts': 1,
-  'engine/execution/pipeline/stages/21-formatting-stage.ts': 1,
   'engine/execution/capture/step-capture-service.ts': 4,
   'engine/execution/capture/step-record-settlement.ts': 1,
-  'mcp/tools/prompt-engine/core/prompt-executor.ts': 1,
+  'engine/execution/capture/run-end-records.ts': 2,
 };
 
 const namesPrompt = (literal: string): boolean => /\bpromptId\b/.test(literal);
