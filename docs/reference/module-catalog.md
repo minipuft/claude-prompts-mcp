@@ -23,7 +23,7 @@ exports; near 1, it is a leaf that is cheap to change.
 | `engine-frameworks` | `src/engine/frameworks` | domain | canonical | 0.37 | Loads, validates, selects, and applies reasoning frameworks. | — | — | engine-execution<br>infra-database<br>infra-logging<br>shared-core<br>shared-types<br>shared-utils | cli-shared<br>engine-execution<br>mcp-tools<br>resources<br>runtime |
 | `engine-gates` | `src/engine/gates` | domain | canonical | 0.56 | Selects, enhances, and evaluates quality-gate guidance. | — | — | engine-execution<br>infra-database<br>infra-logging<br>shared-core<br>shared-types<br>shared-utils<br>workflow-ir | cli-shared<br>engine-execution<br>mcp-tools<br>prompts<br>resources<br>runtime<br>skills-sync<br>versioning |
 | `engine-interfaces` | `src/engine/interfaces` | protocol | canonical | — | Contracts exposed by the execution engine to collaborating layers. | — | — | — | — |
-| `infrastructure` | `src/infra` | layer | canonical | 0.41 | Configuration, persistence, transport support, logging, and observability infrastructure. | — | — | — | — |
+| `infrastructure` | `src/infra` | layer | canonical | 0.40 | Configuration, persistence, transport support, logging, and observability infrastructure. | — | — | — | — |
 | `infra-config` | `src/infra/config` | domain | canonical | 0.72 | Loads and resolves server configuration. | — | `index.ts` | infra-logging<br>shared-types<br>shared-utils | infra-http<br>runtime<br>server-source |
 | `infra-database` | `src/infra/database` | domain | canonical | 0.49 | Owns SQLite schema, storage adapters, and resource indexing. | — | `index.ts` | cli-shared<br>infra-logging<br>shared-types<br>shared-utils | engine-execution<br>engine-frameworks<br>engine-gates<br>infra-observability<br>runtime |
 | `infra-hooks` | `src/infra/hooks` | adapter | canonical | 0.40 | Integrates server behavior with supported hook surfaces. | — | `index.ts` | shared-types | infra-observability<br>runtime |
@@ -37,11 +37,11 @@ exports; near 1, it is a leaf that is cheap to change.
 | `mcp-tools` | `src/mcp/tools` | protocol | canonical | 0.98 | Registers and routes the three public MCP tools. | — | `index.ts` | automation<br>chains<br>cli-shared<br>engine-execution<br>engine-frameworks<br>engine-gates<br>formatting<br>mcp-contracts<br>mcp-metadata<br>prompts<br>resources<br>shared-core<br>shared-types<br>shared-utils<br>skills-sync<br>text-references<br>versioning<br>workflow-ir | mcp-http<br>runtime |
 | `application-modules` | `src/modules` | layer | canonical | 0.56 | Feature modules that own prompt, chain, resource, and authoring behavior. | — | — | — | — |
 | `automation` | `src/modules/automation` | domain | canonical | 0.69 | Owns automation-oriented resource and workflow behavior. | — | — | engine-execution<br>hot-reload<br>shared-types<br>shared-utils | mcp-tools<br>prompts<br>resources<br>runtime |
-| `chains` | `src/modules/chains` | domain | canonical | 0.69 | Owns chain sessions, execution records, mutation, and persistence behavior. | — | — | engine-execution<br>shared-types<br>shared-utils<br>text-references | engine-execution<br>mcp-tools |
+| `chains` | `src/modules/chains` | domain | canonical | 0.66 | Owns chain sessions, execution records, mutation, and persistence behavior. | — | — | engine-execution<br>shared-types<br>shared-utils<br>text-references | engine-execution<br>mcp-tools |
 | `formatting` | `src/modules/formatting` | domain | canonical | 0.47 | Owns response styles and output formatting behavior. | — | `index.ts` | shared-types<br>shared-utils | cli-shared<br>mcp-tools<br>resources<br>runtime |
 | `hot-reload` | `src/modules/hot-reload` | domain | canonical | 0.50 | Coordinates file observation and registry refresh behavior. | — | — | shared-types<br>shared-utils | automation<br>prompts<br>runtime |
 | `prompts` | `src/modules/prompts` | domain | canonical | 0.59 | Owns prompt discovery, schema, registry, and lifecycle behavior. | — | `index.ts` | automation<br>engine-execution<br>engine-gates<br>hot-reload<br>shared-types<br>shared-utils<br>text-references<br>workflow-ir | cli-shared<br>mcp-http<br>mcp-tools<br>resources<br>runtime<br>versioning |
-| `resources` | `src/modules/resources` | domain | canonical | 0.60 | Owns resource verification and mutation transactions. | — | `index.ts` | automation<br>engine-frameworks<br>engine-gates<br>formatting<br>prompts<br>shared-types<br>shared-utils | cli-shared<br>mcp-tools<br>runtime<br>skills-sync<br>versioning |
+| `resources` | `src/modules/resources` | domain | canonical | 0.62 | Owns resource verification and mutation transactions. | — | `index.ts` | automation<br>engine-frameworks<br>engine-gates<br>formatting<br>prompts<br>shared-types<br>shared-utils | cli-shared<br>mcp-tools<br>runtime<br>skills-sync<br>versioning |
 | `skills-sync` | `src/modules/skills-sync` | domain | canonical | 0.85 | Exports and synchronizes skills across supported clients. | — | — | cli-shared<br>engine-gates<br>resources<br>shared-types<br>shared-utils | mcp-tools<br>runtime |
 | `text-references` | `src/modules/text-refs` | domain | canonical | 0.29 | Tracks and resolves reusable text argument references. | — | `index.ts` | shared-types<br>shared-utils | chains<br>mcp-tools<br>prompts<br>runtime |
 | `versioning` | `src/modules/versioning` | domain | canonical | 0.35 | Owns version history, comparison, rollback, and resource snapshots. | — | `index.ts` | cli-shared<br>engine-gates<br>prompts<br>resources<br>shared-types<br>shared-utils | cli-shared<br>mcp-tools<br>runtime |
@@ -179,7 +179,7 @@ flowchart LR
   module_cli_shared --> module_shared_types
   module_cli_shared --> module_shared_utils
   module_cli_shared --> module_versioning
-  module_engine_execution -. type .-> module_chains
+  module_engine_execution --> module_chains
   module_engine_execution --> module_engine_frameworks
   module_engine_execution --> module_engine_gates
   module_engine_execution -. type .-> module_infra_database
