@@ -102,7 +102,9 @@ Chains persist across messages. You don't need to feed the entire history back t
 The MCP server recognizes active sessions. If you reply to a chain step, it automatically routes your response to the running session, restoring the execution context.
 
 Resuming a run that already completed returns an "already complete" notice instead of re-opening
-it. Resuming a run parked on its final step without an explicit `chain_id` does not restart it
+it. An answer sent to a run that was cancelled is told so, with the number of steps the run had
+moved past, and nothing in the call is saved. A run that failed on its start call answers with a
+refusal that carries the failure. Resuming a run parked on its final step without an explicit `chain_id` does not restart it
 from step 1 — only an explicit `force_restart` does.
 
 A run is not complete while a gate review on it is outstanding. When the final step's answer fails
@@ -423,7 +425,7 @@ step's review holds it beside its own gates, and its first four steps do not rev
 step is the run's last node when it is reached: a `remainder` that appends nodes moves them to the
 new last node, an investigation step inserted before the final step does not take them, and a step
 whose prompt is itself a chain inside a chain prompt is one step that holds that chain's gates. The
-final step's first render does not list them; its review does. Framework gates still come from each
+final step's first render names them, and so does its review. Framework gates still come from each
 step, and an arrow chain (`>>a --> >>b`) has no chain prompt, so its first step's gates stay on that
 step.
 

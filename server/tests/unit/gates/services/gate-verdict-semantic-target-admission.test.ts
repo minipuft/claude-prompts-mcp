@@ -162,7 +162,10 @@ function fixture(kind: 'gate' | 'detached', polarity: 'PASS' | 'FAIL', body?: st
   context.state.gates.reviewGateIds = ['semantic'];
   context.sessionContext = { sessionId: 'session', isChainExecution: true, currentStep: 1 };
   const checks = jest.fn(
-    async (_gateIds: string[], _agentResponse: string, _scope: unknown, _definitions: unknown) => []
+    async (_gateIds: string[], _agentResponse: string, _scope: unknown, _definitions: unknown) => ({
+      checkResults: [],
+      section: '',
+    })
   );
   const processor = new GateVerdictProcessor(service, logger, undefined, undefined, checks);
   const submit = () =>
