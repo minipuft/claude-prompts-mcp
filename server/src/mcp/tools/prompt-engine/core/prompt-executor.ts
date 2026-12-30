@@ -184,7 +184,7 @@ export class PromptExecutor {
   /** Notification emitter for MCP client notifications */
   private notificationEmitter?: McpNotificationEmitterPort;
 
-  /** Launch workspace scope, shared by the chain stores and the argument history store. */
+  /** Launch workspace scope, for the chain stores. */
   private readonly workspaceScope: StateStoreOptions | undefined;
 
   private convertedPrompts: ConvertedPrompt[] = [];

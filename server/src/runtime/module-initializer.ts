@@ -202,7 +202,7 @@ async function openToolsDatabase(
 /**
  * The startup failure for the tools' database wiring, shared by the open and the wiring step.
  *
- * This wiring owns argument history and version history. A swallow here left the rollback feature
+ * This wiring owns version history. A swallow here left the rollback feature
  * silently inert — `resource_manager` would report no versions rather than report that it could not
  * reach them.
  */

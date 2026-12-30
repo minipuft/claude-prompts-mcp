@@ -918,6 +918,58 @@ describe('Tenant Isolation', () => {
         });
       });
 
+      test('a claim from a new server reads its own workspace answers, never the other', async () => {
+        const blueprint = {
+          parsedCommand: { promptId: 'chain-claimed' },
+          executionPlan: {
+            strategy: 'chain' as const,
+            gates: [],
+            requiresFramework: false,
+            requiresSession: true,
+          },
+        };
+        for (const [sessionId, scope, answer] of [
+          ['claimed-a', scopeA, 'ONLY-A'],
+          ['claimed-b', scopeB, 'ONLY-B'],
+        ] as const) {
+          const session = await store.createSession(
+            sessionId,
+            'chain-claimed#1',
+            2,
+            {},
+            { ...scope, blueprint }
+          );
+          await store.updateSessionState(sessionId, session.state.nodes[0]!.id, answer);
+        }
+        const minted = await store.mintHandoffToken('claimed-a');
+        const claimer = new ChainSessionStore(logger, new TextReferenceStore(logger), {
+          cleanupIntervalMs: 10_000,
+          databasePort: dbManager,
+        });
+        try {
+          await expect(claimer.claimHandoff(minted!.token, scopeB)).resolves.not.toMatchObject({
+            status: 'claimed',
+          });
+          await expect(claimer.claimHandoff(minted!.token, scopeA)).resolves.toMatchObject({
+            status: 'claimed',
+          });
+          expect(claimer.getChainContext('claimed-a')['step_results']).toEqual({ 1: 'ONLY-A' });
+        } finally {
+          await claimer.cleanup();
+        }
+      });
+
+      test('a placeholder is not an earlier answer until the real one replaces it', async () => {
+        const session = await store.createSession('held-place', 'chain-place#1', 2, {}, scopeA);
+        const nodeId = session.state.nodes[0]!.id;
+
+        await store.updateSessionState('held-place', nodeId, 'TEMPLATE', { isPlaceholder: true });
+        expect(store.getChainContext('held-place')['previous_step_results']).toBeUndefined();
+
+        await store.updateSessionState('held-place', nodeId, 'REAL');
+        expect(store.getChainContext('held-place')['previous_step_results']).toEqual({ 1: 'REAL' });
+      });
+
       /**
        * P6.220 (R116). MEASURED 2026-09-28 on `6d442cb5`: after another server claimed a run and
        * this server's next persist evicted it, `buildChainVariables` for the evicted session still

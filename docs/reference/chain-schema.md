@@ -293,8 +293,8 @@ A later step's arguments come from, in this order:
 
 On a typed line the first prompt's default also fills a later argument that has no default of its
 own. Where the later argument has a default, a run value that its type, pattern or length rule
-refuses is not taken. A number, a yes/no, a list or an object sent on to a text argument is written
-out as text.
+refuses is not taken. A number or a yes/no sent on to a text argument is written out as text; a list
+or an object is not sent to a text argument.
 
 In a saved chain, a `chain_args` mapping whose argument nobody typed leaves the step's own value.
 A mapping beats a run value of the same name. A declared chain argument nobody typed otherwise reaches a step as a blank, in place of the step

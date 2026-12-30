@@ -931,8 +931,8 @@ export class ChainSessionStore implements ChainSessionService {
     const registry = this.requireRunRegistry();
     const db = this.resolvedDbEngine;
     const sessions = Array.from(this.activeSessions.values());
-    // An evicted session releases what a removed one does except its argument history, once this
-    // persist returns (R116 amended).
+    // An evicted session releases what a removed one does, once this persist returns (R116
+    // amended).
     const evicted = emptyRunRelease();
     if (!db) {
       // No DB engine wired — fall back to non-transactional save (test contexts).
@@ -2006,6 +2006,7 @@ export class ChainSessionStore implements ChainSessionService {
 
     session.state.lastUpdated = Date.now();
     session.lastActivity = Date.now();
+    this.recordStepAnswer(session, nodeId, stepResult, metadataRecord);
 
     await this.persistMutation(snapshot);
 
@@ -2467,17 +2468,6 @@ export class ChainSessionStore implements ChainSessionService {
     // (`stepN_result`, `previous_step_results` keys) is positional and must not shift.
     const ordinal = ordinalOf(session.state.nodes, nodeId);
 
-    session.stepAnswers = {
-      ...session.stepAnswers,
-      [nodeId]: {
-        content: stepResult,
-        ordinal: ordinal === -1 ? (session.stepAnswers?.[nodeId]?.ordinal ?? 0) : ordinal,
-        isPlaceholder,
-        ...(metadata['outputMapping'] !== undefined
-          ? { outputMapping: metadata['outputMapping'] as Record<string, string> }
-          : {}),
-      },
-    };
     this.textReferenceStore.storeChainStepResult(
       session.sessionId,
       nodeId,
@@ -2485,6 +2475,26 @@ export class ChainSessionStore implements ChainSessionService {
       metadataPayload,
       ordinal === -1 ? undefined : ordinal
     );
+  }
+
+  /** Put a step's answer on the run, where the next save writes it with the step's milestone. */
+  private recordStepAnswer(
+    session: ChainSession,
+    nodeId: string,
+    content: string,
+    metadata: Record<string, unknown>
+  ): void {
+    const ordinal = ordinalOf(session.state.nodes, nodeId);
+    const outputMapping = metadata['outputMapping'] as Record<string, string> | undefined;
+    session.stepAnswers = {
+      ...session.stepAnswers,
+      [nodeId]: {
+        content,
+        ordinal: ordinal === -1 ? (session.stepAnswers?.[nodeId]?.ordinal ?? 0) : ordinal,
+        isPlaceholder: Boolean(metadata['isPlaceholder']),
+        ...(outputMapping !== undefined ? { outputMapping } : {}),
+      },
+    };
   }
 
   /**
@@ -3118,9 +3128,8 @@ export class ChainSessionStore implements ChainSessionService {
 
   /**
    * The side effects of a removal that no snapshot can undo, in the order they always ran:
-   * run-ended callbacks and (unless an eviction keeps it) argument history per session, then
-   * step results per session (keyed by session since R107, so a removal releases exactly the
-   * sessions it removed).
+   * run-ended callbacks per session, then step results per session (keyed by session since R107,
+   * so a removal releases exactly the sessions it removed).
    * Called only after `persistMutation` returns, so a rejected save releases nothing and its
    * retry releases exactly once — or, for a session another server claimed, after the persist
    * that evicted it commits (R116).

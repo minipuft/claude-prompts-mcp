@@ -88,11 +88,11 @@ function runArgumentsOf(
   return { all: args, typed: Object.fromEntries(typed) };
 }
 
-/** A run value as `name` takes it: a number, yes/no, list or object is written out for a text argument. */
+/** A run value as `name` takes it: a number or a yes/no is written out for a text argument. */
 function asDeclaredKind(prompt: ConvertedPrompt, name: string, value: unknown): unknown {
   const declared = prompt.arguments.find((argument) => argument.name === name);
   if (declared === undefined || (declared.type ?? 'string') !== 'string') return value;
-  return typeof value === 'string' ? value : JSON.stringify(value);
+  return typeof value === 'number' || typeof value === 'boolean' ? String(value) : value;
 }
 
 /** Whether the later prompt's own rule for `name` accepts a value taken from the run. */
