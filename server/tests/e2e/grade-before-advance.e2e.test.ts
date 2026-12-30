@@ -218,6 +218,33 @@ const authorFixtures = async (tool: CallTool): Promise<void> => {
   }
 };
 
+/** A gate whose one criterion needs a written judgment bound to the saved answer. */
+const writeJudgedGate = (workspace: string): void => {
+  const dir = path.join(workspace, 'resources', 'gates', 'judged');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    path.join(dir, 'gate.yaml'),
+    [
+      'id: judged',
+      'name: Judged',
+      'description: Judged by report',
+      'type: validation',
+      'enforcement_mode: blocking',
+      'guidance: Judge the answer.',
+      'pass_criteria:',
+      '  - type: semantic_evaluation',
+      '    id: kept',
+      '    target: { kind: step_output }',
+      '    question: Is it kept?',
+      '    evidence_requirements: { min_items: 1 }',
+      '    result: { kind: boolean }',
+      '    acceptance: { kind: equals, value: true }',
+      '    allow_not_applicable: false',
+      '',
+    ].join('\n')
+  );
+};
+
 const reactAnswer = (action: string): string =>
   [
     '## Reasoning',
@@ -327,6 +354,94 @@ const SHELL_RETRY_CASES = [
       expect(corrected.text).not.toContain('FIRST-ANSWER');
       expect(readRun(runtimeRoot, chainId).current).toBe('n2');
       expect(answeredNodes(runtimeRoot, chainId)).toEqual(['n1']);
+    },
+  },
+  {
+    name: 'a correction sent with a PASS after a failed shell check reaches the next step',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      rmSync(retryMarker(runtimeRoot), { force: true });
+      const { chainId, resume } = await startReactShellChain(
+        tool,
+        `"${retryCommand(runtimeRoot)}"`,
+        'gp',
+        'u1'
+      );
+      const bounced = await resume({ user_response: `${FULL_REACT}\n\nFIRST-ANSWER` });
+      expect(bounced.text).toContain('Shell Verification FAILED');
+      writeFileSync(retryMarker(runtimeRoot), 'ready');
+
+      const corrected = await resume({
+        user_response: `${FULL_REACT}\n\nCORRECTED-ANSWER`,
+        gate_verdict: PASS,
+      });
+
+      expect(corrected.isError).toBe(false);
+      expect(corrected.text).toContain('BODY-gp PREV[');
+      expect(corrected.text).toContain('CORRECTED-ANSWER]');
+      expect(corrected.text).not.toContain('FIRST-ANSWER');
+      expect(readRun(runtimeRoot, chainId).current).toBe('n2');
+      expect(answeredNodes(runtimeRoot, chainId)).toEqual(['n1']);
+    },
+  },
+  {
+    name: 'a corrected answer after a failed shell check is the one a judged gate reviews',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      rmSync(retryMarker(runtimeRoot), { force: true });
+      const first = await tool('prompt_engine', {
+        command: [`>>u1 :: verify:"${retryCommand(runtimeRoot)}"`, '>>gp'].join(ARROW),
+        gates: ['judged'],
+      });
+      const chainId = /chain_id[=:] ?"(chain-[A-Za-z0-9_#-]+)"/.exec(first.text)?.[1];
+      if (chainId === undefined) throw new Error(`no chain id in: ${first.text}`);
+      const resume = (args: Record<string, unknown>) =>
+        tool('prompt_engine', { chain_id: chainId, ...args });
+      const bounced = await resume({ user_response: 'FIRST-ANSWER' });
+      expect(bounced.text).toContain('Shell Verification FAILED');
+      writeFileSync(retryMarker(runtimeRoot), 'ready');
+
+      const corrected = await resume({ user_response: 'CORRECTED-ANSWER' });
+
+      expect(corrected.isError).toBe(false);
+      expect(corrected.text).toContain('Gate Review Required');
+      expect(corrected.text).toContain('attempt 1/');
+      expect(readRun(runtimeRoot, chainId).current).toBe('n1');
+      const binding = /"binding":(\{"gate_id":"judged"[^}]*\})/.exec(corrected.text)?.[1];
+      if (binding === undefined) throw new Error(`no binding in: ${corrected.text}`);
+      const bound = JSON.parse(binding) as { target_digest: string };
+
+      // Evidence quotes the corrected text by offset, so a review still bound to the first
+      // answer would refuse this report.
+      const judged = await resume({
+        gate_verdict: {
+          overall: 'PASS',
+          rationale: 'kept',
+          per_gate: [
+            {
+              index: 1,
+              passed: true,
+              rationale: 'kept',
+              evaluation: {
+                binding: bound,
+                observations: [
+                  {
+                    criterion_id: 'kept',
+                    state: 'met',
+                    value: true,
+                    evidence: [
+                      { target_digest: bound.target_digest, start: 0, end: 9, quote: 'CORRECTED' },
+                    ],
+                    rationale: 'kept',
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      });
+
+      expect(judged.isError).toBe(false);
+      expect(judged.text).toContain('BODY-gp PREV[CORRECTED-ANSWER]');
+      expect(readRun(runtimeRoot, chainId).current).toBe('n2');
     },
   },
   {
@@ -710,6 +825,7 @@ describe('Streamable HTTP: an answer is graded before the run advances (P6.274, 
     runtimeRoot = roots.runtimeRoot;
     const workspace = path.join(roots.root, 'workspace');
     mkdirSync(workspace, { recursive: true });
+    writeJudgedGate(workspace);
     const port = await getAvailablePort();
     const baseUrl = `http://127.0.0.1:${port}`;
     const proc = startServerWithHttp(port, {
@@ -897,6 +1013,7 @@ describe('STDIO: an answer is graded before the run advances (P6.303, R170 trans
     runtimeRoot = roots.runtimeRoot;
     const workspace = path.join(roots.root, 'workspace');
     mkdirSync(workspace, { recursive: true });
+    writeJudgedGate(workspace);
     proc = spawn('node', [DIST_ENTRY, '--transport=stdio', '--quiet'], {
       cwd: SERVER_ROOT,
       env: buildServerEnv({

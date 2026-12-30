@@ -239,14 +239,17 @@ export class StepCaptureService {
     if (input.passClearedThisCall) return true;
     const review = this.chainSessionStore.getReview(session.sessionId, nodeId);
     const issued = review?.semanticContext;
-    const shellCheck = session.pendingShellVerification;
-    const shellCanRetry =
-      shellCheck?.nodeId === nodeId && shellCheck.attemptCount < shellCheck.maxAttempts;
     return (
       (issued?.nodeId === nodeId && issued.target === undefined) ||
       this.acceptsCheckRetry(context, review) ||
-      (shellCanRetry && context.getGateVerdict() === undefined)
+      this.acceptsShellRetry(session, nodeId)
     );
+  }
+
+  /** A held inline shell check with attempts left takes a corrected answer, with or without a verdict. */
+  private acceptsShellRetry(session: ChainSession | undefined, nodeId: string): boolean {
+    const check = session?.pendingShellVerification;
+    return check?.nodeId === nodeId && check.attemptCount < check.maxAttempts;
   }
 
   /** An answer-only replacement addresses an active review with tool checks. */
@@ -369,11 +372,13 @@ export class StepCaptureService {
     outputMapping?: Record<string, string>
   ): Promise<void> {
     const originalReview = this.chainSessionStore.getReview(sessionId, target.nodeId);
+    const session = this.chainSessionStore.getSession(sessionId, context.getScopeOptions());
     const review = this.reviewForCapture(
       context,
       originalReview,
       responseContent,
-      this.acceptsCheckRetry(context, originalReview)
+      this.acceptsCheckRetry(context, originalReview) ||
+        this.acceptsShellRetry(session, target.nodeId)
     );
     if (review !== undefined && review !== originalReview) {
       // Invalidate evidence before writing a replacement, even if inline verification stops
@@ -421,7 +426,7 @@ export class StepCaptureService {
     context: PromptRequestContext,
     review: GateReview | undefined,
     response: string,
-    replaceToolAnswer: boolean
+    acceptsReplacement: boolean
   ): GateReview | undefined {
     if (review === undefined) return undefined;
     const issued = review.semanticContext;
@@ -430,7 +435,7 @@ export class StepCaptureService {
       throw new Error('Captured review output requires the server review authority');
     }
     const changesTarget = issued?.target !== undefined && issued.target.content !== response.trim();
-    if (!replaceToolAnswer) {
+    if (!acceptsReplacement) {
       if (changesTarget && hasSemanticReviewRequirements(issued)) {
         throw new Error('A fresh semantic review attempt is required before replacing its target');
       }
