@@ -167,7 +167,10 @@ describe('delegated review client parity over actual MCP transports', () => {
     expect(brief).not.toContain('**Summary**:');
     expect(brief).not.toContain('**Gate Coverage**:');
     expect(text.slice(text.indexOf(BRIEF_END))).toContain('**Summary**:');
-    expect(text.slice(text.indexOf(BRIEF_END))).toContain('**Gate Coverage**:');
+    // A step graded on no gate asks for no coverage.
+    expect(text.slice(text.indexOf(BRIEF_END)).includes('**Gate Coverage**:')).toBe(
+      gateNames.length > 0
+    );
     for (const name of gateNames) expect(brief).toContain(`### ${name}`);
     return brief;
   }

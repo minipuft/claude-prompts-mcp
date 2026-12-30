@@ -463,7 +463,8 @@ describe('ExecutionPlanner — B13 declaredArtifacts', () => {
       steps: [step(1, { files: 'src/a.ts' }), step(2, {}), step(3, { files: 'README.md' })],
     });
 
-    expect(calls.map((call) => call['declaredArtifacts'])).toEqual([
+    // The first call plans the chain itself; the rest plan its steps, in order.
+    expect(calls.slice(1).map((call) => call['declaredArtifacts'])).toEqual([
       ['source'],
       undefined,
       ['readme'],

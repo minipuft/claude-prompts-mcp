@@ -747,7 +747,10 @@ export class InlineGateProcessor {
     const check = shellCheckForNode(typedShellChecks(parsedCommand.namedInlineGates), firstNodeId);
     if (check === undefined) return;
 
-    const pending = armShellCheck(check, shellCheckGoal(parsedCommand, context.mcpRequest.command));
+    const pending = armShellCheck(
+      check,
+      shellCheckGoal(context.parsedCommand, context.mcpRequest.command)
+    );
     context.state.gates.pendingShellVerification = pending;
     context.state.gates.shellVerifyBudget = shellCheckBudget(pending);
     this.logger.info('[InlineGateProcessor] Shell verification gate configured', {

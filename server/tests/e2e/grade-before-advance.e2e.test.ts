@@ -299,7 +299,9 @@ async function startReactShellChain(
   firstStep = 'g1'
 ) {
   const first = await tool('prompt_engine', {
-    command: [`^ReACT >>${firstStep} :: verify:${verification}`, `>>${second}`].join(ARROW),
+    command: [firstStep, second]
+      .map((step, index) => `${index === 0 ? '^ReACT ' : ''}>>${step} :: verify:${verification}`)
+      .join(ARROW),
   });
   expect(first.isError).toBe(false);
   expect(first.text).toContain(`BODY-${firstStep}`);
