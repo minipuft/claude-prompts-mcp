@@ -94,13 +94,13 @@ enumeration `HANDOFF_EVIDENCE_REASONS` (`shared/types/handoff-evidence.ts`) owns
 `CHECK` repeats — for EVERY delegated step and in both evidence modes. NULL means the row
 describes no capture: the step was not delegated, or the row is a render, a terminal, or a
 verdict-time row (below). Its writer is a THIRD row type, distinct from the per-step and
-terminal writers above: the capture-time `completed` row `StepCaptureService` appends when a chain
+terminal writers above: the capture-time step row `StepCaptureService` writes when a chain
 resume captures real step output. Nullable with **no DDL DEFAULT**, for the reason
 `chain_run_nodes.origin` has none.
 
 **A verdict submitted on its own call is a FOURTH row type** (P4.86), also written by
 `StepCaptureService` — `ledgerSubmittedVerdict`. The server's retry prompt asks a client to answer
-a step and submit its verdict on a later call, and in that shape the step's `completed` row is
+a step and submit its verdict on a later call, and in that shape the step's capture row is
 already written, so `captureStep` returns early and no append fired at all: the verdict and its
 per-gate entries reached no record. The verdict now gets its own row for the same step, APPENDED —
 the earlier row is left byte for byte as it was, because this table is append-only per step and
@@ -109,10 +109,15 @@ picture resolves the LATEST record for the step through `MAX(execution_id)` over
 `ExecutionRecordStore.queryLatestPerStep`, surfaced as
 `system_control(action:"execution_history", operation:"steps", session_id)`, groups by node (or
 ordinal) the way `v_execution_history` groups by session. The row's `status` is the step's
-lifecycle as the call leaves it — `completed` when the verdict cleared the review,
-`input_required` (with an `input_required_json` naming the gate and the attempt) when it did not —
-and `gate_verdicts_json` carries the per-gate entries the submission resolved against the gates
-the review advertised. A verdict submitted with NO pending review (the deferred path) carries no
+lifecycle as the call leaves it: `input_required` (with an `input_required_json` naming the gate
+and attempt, or the shell command) while the run holds the step, `completed` otherwise. The row,
+capture or verdict, is written when the answer or verdict is taken, so it is on record even if the
+call never ends, and `StepRecordSettlement` sets its status once every check of the call has run.
+This is the only update the ledger makes. It also turns the `working` row of a held step that was
+already answered, and is shown again, into `input_required`. A call that releases a held step without capturing
+anything appends one `completed` row for it, placed at the moment of the release.
+`gate_verdicts_json` carries the per-gate entries the submission resolved against the gates the
+review advertised. A verdict submitted with NO pending review (the deferred path) carries no
 per-gate entries: the numbered gate list a `[n] PASS` refers to is rendered from
 `pendingReview.gateIds`, so without a review the server never advertised one to index into.
 

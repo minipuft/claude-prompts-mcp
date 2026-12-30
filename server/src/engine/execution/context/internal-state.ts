@@ -142,6 +142,24 @@ export interface PipelineInternalState {
      * re-decides replaces the object, so no reader can observe a half-updated interrupt.
      */
     chainInterrupt?: ChainInterrupt;
+    /**
+     * Step rows of the execution ledger this call wrote with a provisional status. Writer:
+     * `StepCaptureService` (capture and verdict rows). Reader: `StepRecordSettlement`, which the
+     * pipeline runs after its stages: only then is it known whether the run holds the step,
+     * which decides `completed` or `input_required`.
+     */
+    unsettledStepRecords?: ReadonlyArray<{
+      readonly executionId: string;
+      readonly sessionId: string;
+      readonly nodeId: string;
+      readonly capturedAt: number;
+    }>;
+    /**
+     * The step this call's shell check let go (passed or skipped), with the ledger place of that
+     * moment. Writer: the shell-verification stage. Reader: `StepRecordSettlement`, whose row
+     * saying the step is done then sorts before what the call did after the release.
+     */
+    releasedStep?: { readonly nodeId: string; readonly executionId: string };
   };
 
   /**

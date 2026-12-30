@@ -455,7 +455,7 @@ describe('PromptEngine Validation', () => {
       expect(result.content[0].text).toBe(
         '🛑 **Chain Cancelled**: ` chain-demo#1 `\n\n' +
           'Further progression is blocked. Session state and artifacts are retained — remove ' +
-          'them with `system_control(action:"session", operation:"clear")`.'
+          'them with `system_control(action:"session", operation:"clear", session_id:"chain-demo#1")`.'
       );
       expect(result.structuredContent).toEqual({
         run_control: {

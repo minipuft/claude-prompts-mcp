@@ -240,6 +240,7 @@ describe('analytics report with an empty ledger', () => {
             {
               executionId: 'x',
               sessionId: 's',
+              nodeId: 'n1',
               status: 'completed',
               startedAt: 100,
               completedAt: 350,
