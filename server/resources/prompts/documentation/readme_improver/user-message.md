@@ -101,7 +101,7 @@ You've successfully built [outcome]! You now know how to:
 ### Structure Requirements
 
 1. **Title:** "How to [specific goal]" — must be searchable
-2. **Goal statement:** One sentence stating what this achieves
+2. **Goal statement:** One sentence saying when someone wants this. The title already states the goal
 3. **Prerequisites:** What must be true before starting
 4. **Steps:** Numbered, action-oriented, minimal explanation
 5. **Verification:** How to confirm success
@@ -116,19 +116,19 @@ You've successfully built [outcome]! You now know how to:
 
 ### Anti-Patterns (AVOID)
 
-| Don't                     | Why                | Instead                   |
-| ------------------------- | ------------------ | ------------------------- |
-| Explain why steps work    | Not the goal here  | Link to Explanation       |
-| Teach prerequisite skills | That's a Tutorial  | Link to Tutorial          |
-| Cover every option        | That's Reference   | Show one working path     |
-| Include obvious steps     | Wastes reader time | Skip "open terminal" etc. |
+| Don't                            | Why                | Instead                                     |
+| -------------------------------- | ------------------ | ------------------------------------------- |
+| Explain at length why steps work | Not the goal here  | One clause of why, then link to Explanation |
+| Teach prerequisite skills        | That's a Tutorial  | Link to Tutorial                            |
+| Cover every option               | That's Reference   | Show one working path                       |
+| Include obvious steps            | Wastes reader time | Skip "open terminal" etc.                   |
 
 ### Template
 
 ```markdown
 # How to [Specific Goal]
 
-This guide shows you how to [goal]. Use this when [situation].
+Use this when [situation].
 
 ## Prerequisites
 
@@ -257,12 +257,12 @@ code example
 
 ### Anti-Patterns (AVOID)
 
-| Don't                             | Why                      | Instead                  |
-| --------------------------------- | ------------------------ | ------------------------ |
-| Include step-by-step instructions | That's How-to            | Link to How-to           |
-| Document every parameter          | That's Reference         | Link to Reference        |
-| Endless scope creep               | Loses focus              | Use "About X" framing    |
-| Fragment across docs              | Reduces connection power | Consolidate explanations |
+| Don't                         | Why                      | Instead                                                                           |
+| ----------------------------- | ------------------------ | --------------------------------------------------------------------------------- |
+| Give the procedure for a task | That's How-to            | Link to How-to. A worked example the reader follows to see why is not a procedure |
+| Document every parameter      | That's Reference         | Link to Reference                                                                 |
+| Endless scope creep           | Loses focus              | Use "About X" framing                                                             |
+| Fragment across docs          | Reduces connection power | Consolidate explanations                                                          |
 
 ### Template
 
@@ -526,6 +526,30 @@ Please specify a valid document type.
 
 ---
 
+## Voice: Start Where the Reader Is (All Doc Types)
+
+The guidelines above say what a page of each type contains. This section says how the page speaks. A reader keeps reading when the page starts where they are and each sentence gives them something they did not have.
+
+- **Open on what the reader came for.** The first lines show the thing itself: the command, what it returns, or the task. Use the name the reader came looking for, and say what it is the first time it appears.
+- **Say why a feature matters only where the reader would not guess.** When the name or the example already says what a thing does, show the example and go on to what is particular here: what the reader can do with it, and what would surprise them.
+- **Leave unsaid what the reader can already see.** A sentence that repeats the title, reads an example back or explains a word the reader arrived with talks down to them. Cut it, and keep the sentence that corrects what they would otherwise get wrong.
+- **Carry one example through the page** where the doc type has room for it. An example that grows teaches more than a new one in every section.
+- **Be plain where the reader came to act or to look something up.** Steps, commands and reference entries say the thing directly.
+
+Each doc type carries a different share of this:
+
+| Doc type    | Room for the reader's "why"                                                                                                                                                             |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| tutorial    | The opening says what the learner will be able to do. A step may carry one clause of why.                                                                                               |
+| howto       | The goal statement says when someone wants this. Steps stay imperative.                                                                                                                 |
+| reference   | One line per entry says what it is for. No scenario.                                                                                                                                    |
+| explanation | The scenario may be the spine: organise the page around one reader's question, start to end. It may show what to type along the way. A task with a goal of its own still gets a how-to. |
+| readme      | The hook is the reader's problem. Each feature leads with what it lets them do.                                                                                                         |
+
+A project's own voice notes, when given in **Context**, take precedence over this section.
+
+---
+
 ## Prose Hygiene — Removing AI Cadence (All Doc Types)
 
 LLM-drafted prose carries recognizable tells. Readers who notice them discount the whole document. Run this pass on every draft, last, after structure is settled.
@@ -550,7 +574,7 @@ Constructed lines (meter, mirrored clauses, proverb register) are brand devices.
 
 ### Verification
 
-Read the draft aloud (or simulate it). Any sentence you would not say to a colleague across a desk gets rewritten in the words you would actually use.
+Read the draft aloud (or simulate it), each heading together with the lines and the example under it. Any sentence you would not say to a colleague across a desk gets rewritten in the words you would actually use. Any sentence that colleague would answer with "I know" gets cut.
 
 ---
 
@@ -626,9 +650,9 @@ Using the guidelines above for **{{ doc_type }}** documentation:
 
 1. **Analyze** the input content for alignment with Diátaxis principles
 2. **Identify** what quadrant content is misplaced (if refactoring)
-3. **Write/Rewrite** following the structure template exactly
+3. **Write/Rewrite** to the Structure Requirements. The template is the default outline: cover what it covers, and rename, merge or reorder its headings when the page is organised around the reader's situation
 4. **Include** proper cross-links to other documentation types
-5. **Maintain** the appropriate tone for the quadrant
+5. **Maintain** the appropriate tone for the quadrant, with the share of the reader's "why" the Voice section gives it
 6. **Run the Prose Hygiene pass** last: strip AI-cadence tells, enforce the aphorism budget, verify every sentence survives the read-aloud test
 
 Output polished Markdown ready for use.
