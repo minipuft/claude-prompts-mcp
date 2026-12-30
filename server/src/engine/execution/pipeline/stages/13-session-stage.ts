@@ -2,6 +2,7 @@
 import { randomUUID } from 'crypto';
 
 import { resolveShownReview } from '../decisions/gates/review-target.js';
+import { reviewSkippedForSavedAnswer } from '../decisions/gates/skipped-review.js';
 import { BasePipelineStage } from '../stage.js';
 
 import type { Logger } from '#infra/logging/index.js';
@@ -177,7 +178,7 @@ export class SessionManagementStage extends BasePipelineStage {
       await this.createPendingGateReviewIfNeeded(
         context,
         sessionContext,
-        existingSession?.pendingShellVerification?.structuralRetry
+        existingSession?.pendingShellVerification
       );
 
       this.logExit({
@@ -252,11 +253,12 @@ export class SessionManagementStage extends BasePipelineStage {
   private async createPendingGateReviewIfNeeded(
     context: PromptRequestContext,
     sessionContext: SessionContext,
-    structuralRetry?: PendingShellVerificationSnapshot['structuralRetry']
+    check?: PendingShellVerificationSnapshot
   ): Promise<void> {
     if (
       context.state.gates.hasBlockingGates !== true ||
-      sessionContext.pendingReview !== undefined
+      sessionContext.pendingReview !== undefined ||
+      reviewSkippedForSavedAnswer(check, sessionContext.currentNodeId, context.mcpRequest)
     ) {
       return;
     }
@@ -294,7 +296,7 @@ export class SessionManagementStage extends BasePipelineStage {
       context,
       sessionContext,
       gateIds,
-      structuralRetry
+      check?.structuralRetry
     );
 
     context.diagnostics.info(this.name, 'Created PendingGateReview for step gates', {

@@ -3841,12 +3841,13 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
     });
 
     /**
-     * P6.160 / R71. MEASURED 2026-09-27 on `0900e73d`: a `replace` remainder dropping the planned
-     * `n2` (bound to `sv-drop`) ran its `sv_chain` steps with reviews `[sv-drop, sv-block]` — the
-     * joined steps were walked AFTER every parse step, so they accumulated the gate of a step the
-     * run no longer has. The walk now follows the run's node order.
+     * P6.160. MEASURED 2026-09-27 on `0900e73d`: a `replace` remainder dropping the planned
+     * `n2` (bound to `sv-drop`) ran every `sv_chain` step with reviews `[sv-drop, sv-block]`.
+     * R71 (planner) then dropped `sv-drop` with its step. Since 2026-12-30 the gate typed on the
+     * dropped step moves to the last new one, under owner ruling R194: a step's gate stays "until
+     * it is able to be answered/fulfilled". The steps before the last still take nothing.
      */
-    test('P6.160 (b) a replace remainder walks in run order: the dropped step contributes nothing', async () => {
+    test('P6.160 (b) a replace remainder walks in run order: the typed gate of the dropped step reviews the last new one', async () => {
       const run = await start({ command: `>>sv_a${ARROW}>>sv_b :: sv-drop` });
       expect(runState(run.chainId).steps).toEqual(['n1:sv_a:[]', 'n2:sv_b:["sv-drop"]']);
       await run.call({ user_response: 'A out', ...blockingUnknown });
@@ -3876,7 +3877,7 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
       expect(sequence).toEqual([
         { 'r1-a': ['sv-block'] },
         { 'r1-b': ['sv-block'] },
-        { 'r1-c': ['sv-block'] },
+        { 'r1-c': ['sv-block', 'sv-drop'] },
       ]);
     }, 120000);
 

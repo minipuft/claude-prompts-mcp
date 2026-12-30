@@ -386,8 +386,8 @@ export interface PipelineInternalState {
       timeoutMs?: number;
       preset?: 'fast' | 'full' | 'extended';
     };
-    /** A line for each check this call's skip or replacement left with no step; every reply prints them. */
-    droppedCheckNotices?: string[];
+    /** A line for each check or gate this call left with no step; every reply prints them. */
+    droppedNotices?: string[];
     /**
      * Results from shell verification command executions.
      * Accumulated across multiple attempts for diagnostic display.

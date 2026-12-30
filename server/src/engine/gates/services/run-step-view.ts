@@ -134,7 +134,7 @@ export function createRunStepViewProvider(store: ChainSessionService): RunStepVi
     const view: RunStepView = {
       sessionId: session.sessionId,
       nodeIds,
-      nodes: session.state.nodes,
+      nodes: withGatesAsRegistered(session),
       skippedNodeIds,
       currentNodeId: session.state.currentNodeId,
       complete: isRunComplete(session),
@@ -146,6 +146,22 @@ export function createRunStepViewProvider(store: ChainSessionService): RunStepVi
     const currentNodeOrigin = resolveInsertedNodeOrigin(session);
     return currentNodeOrigin === undefined ? view : { ...view, currentNodeOrigin };
   };
+}
+
+/**
+ * The run's nodes, each added step's gates under the ids this process registered them by. A node
+ * keeps the ids the run recorded, and a claimed run whose named gate another run held here has it
+ * under a fresh id (`ChainSession.gateRemap`); a planned step's ids follow in `restoreNamedGates`.
+ */
+function withGatesAsRegistered(session: ChainSession): readonly ChainNode[] {
+  const { gateRemap } = session;
+  return gateRemap === undefined
+    ? session.state.nodes
+    : session.state.nodes.map((node) =>
+        node.inlineGateIds === undefined
+          ? node
+          : { ...node, inlineGateIds: node.inlineGateIds.map((id) => gateRemap[id] ?? id) }
+      );
 }
 
 /**
