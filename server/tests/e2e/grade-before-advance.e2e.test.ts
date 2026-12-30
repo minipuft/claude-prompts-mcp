@@ -745,7 +745,7 @@ const SHELL_RETRY_CASES = [
       await resume({ user_response: 'ORIGINAL' });
       const first = await resume({ gate_verdict: FAIL });
       expect(first.text).toContain('Gate verdict FAIL recorded.');
-      expect(first.text).toContain('The gate review has used 1 of its 2 attempts.');
+      expect(first.text).toContain('The gate review is on attempt 2/2.');
       expect(first.text).not.toContain('Gate Review Required');
       expect(first.text).toContain('Bypass this shell check');
       const last = await resume({ gate_verdict: FAIL });
@@ -1172,7 +1172,7 @@ const MISSING_SECTION_CASES = [
       expect(held.text).toContain('Shell Verification FAILED');
       expect(held.text).toContain('Your PASS did not settle this step.');
       expect(held.text).toContain('required "## Observation" section');
-      expect(held.text).toContain('The gate review has used 1 of its 3 attempts.');
+      expect(held.text).toContain('The gate review is on attempt 2/3.');
       expect(held.text).not.toContain('FAIL recorded');
 
       writeFileSync(marker, 'ready');
