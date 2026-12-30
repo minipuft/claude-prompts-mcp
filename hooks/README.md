@@ -79,6 +79,11 @@ When that projection cannot confirm a review, the server decides how to handle t
 A text-only host can use the final capture instruction as guidance. The server still decides
 whether to accept the answer, hold a review or advance.
 
+A review or shell check that is out of attempts is shown as waiting for `gate_action` `retry`,
+`skip` or `abort`, not for a verdict. A spent check whose step review is still open takes a verdict
+sent alone at the server, and the hooks point to `gate_action` there too. A handed-off step arms the
+delegation block wherever it sits in the chain, the last step included.
+
 Blocking-unknown holds use the server's resolution exits in both hook directives, including
 recovered holds with no issued step. Ordinary reviews retain their gate-verdict directive.
 
@@ -122,16 +127,26 @@ calls, which the server checks. Neither is adopted or resumed by a hook.
 
 Blocks `prompt_engine` calls that violate gate discipline:
 
-| Check             | Trigger                                                                                        | Denial Message                                                                                                                            |
-| ----------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Invalid verdict   | Non-object `gate_verdict`, invalid overall or missing rationale                                | "gate_verdict requires an object with overall PASS or FAIL and a non-empty rationale."                                                    |
-| Pending gate      | `chain_id` carrying NO resolution parameter while a verdict is due                             | "Gate review required: ... submit gate_verdict. If the gate cannot be satisfied, these parameters also resolve it: {exits}."              |
-| Paused on unknown | `chain_id` carrying NO resolution parameter while the run is hard-paused on a blocking unknown | "Chain paused: blocking unknown interrupt. The run issued no step and no gate_verdict clears this hold. Resolve it with one of: {verbs}." |
-| Paused for talk   | Any workflow call on a run this conversation holds paused (owned pause, exact identity)        | The pause directive above: discuss, then resume or abort explicitly.                                                                      |
+| Check             | Trigger                                                                                         | Denial Message                                                                                                                            |
+| ----------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Invalid verdict   | Non-object `gate_verdict`, invalid overall or missing rationale                                 | "gate_verdict requires an object with overall PASS or FAIL and a non-empty rationale."                                                    |
+| Pending gate      | `chain_id` with NO answer in `user_response` and NO resolution parameter while a verdict is due | "Gate review required: ... submit gate_verdict. If the gate cannot be satisfied, these parameters also resolve it: {exits}."              |
+| Out of attempts   | The same bare call on a review or shell check that has used its attempts                        | "Out of attempts: {gates}. Submit gate_action ..."                                                                                        |
+| Paused on unknown | `chain_id` carrying NO resolution parameter while the run is hard-paused on a blocking unknown  | "Chain paused: blocking unknown interrupt. The run issued no step and no gate_verdict clears this hold. Resolve it with one of: {verbs}." |
+| Paused for talk   | Any workflow call on a run this conversation holds paused (owned pause, exact identity)         | The pause directive above: discuss, then resume or abort explicitly.                                                                      |
 
 Run controls always reach the server, which decides them: `gate_action` `pause`, `resume` or
 `abort`, `handoff:true` and `claim_token`. `retry`, `skip` and `accept_alternative` work the run,
 so a paused run denies them. The paused check runs before the pending-gate check.
+
+A call that carries an answer in `user_response` is left to the server on an ordinary review. The
+server asks for exactly that call after a failed shell check, and it holds the run whatever the hook
+allows. A blank answer does not count, and neither does any answer while the run is paused on a
+blocking unknown, which issued no step to answer. Nor does one while the live run shows the hold out
+of attempts: the hook asks for `gate_action`
+retry or skip first. A worker's report ending in a `HANDOFF RESULT` trailer with its `node:` line
+still goes through, since it may belong to an earlier step. A run the hook cannot read is left to the
+server.
 
 The pending-run check accepts every **resolution parameter** the server accepts — `gate_verdict`
 and `gate_action` (retry/skip/abort/pause/resume/accept_alternative) — read from

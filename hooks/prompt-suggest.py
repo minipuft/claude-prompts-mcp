@@ -38,7 +38,7 @@ from cache_manager import (
 )
 from config_loader import is_expanded_output
 from db_reader import load_recoverable_chain_state
-from operators import annotate_prompt_references, detect_operator, has_chain_delimiter
+from operators import annotate_prompt_references, detect_operator, gate_tokens, has_chain_delimiter
 from session_state import (
     UNKNOWN_INTERRUPT_LABEL,
     ChainState,
@@ -138,23 +138,14 @@ def detect_chain_syntax(message: str) -> list[str]:
 def detect_inline_gates(message: str) -> list[str]:
     """
     Detect :: gate syntax in message.
-    Returns list of gate criteria/IDs.
+    Returns one label per gate, in typed order.
 
     Examples:
         :: 'must check security' -> ["must check security"]
         :: security-check -> ["security-check"]
-
-    Note: Always uses semantic extraction (not generated patterns) because
-    we need gate content, not the :: symbol itself.
+        :: verify:"npm test" -> ['verify:"npm test"']
     """
-    # Always use semantic patterns - generated pattern returns operator symbol too
-    quoted_pattern = r'::\s*[\'"]([^\'"]+)[\'"]'
-    id_pattern = r"::\s*([a-zA-Z][a-zA-Z0-9_-]*)\b"
-
-    quoted = re.findall(quoted_pattern, message)
-    ids = re.findall(id_pattern, message)
-
-    return quoted + ids
+    return [label for _, label in gate_tokens(message)]
 
 
 def detect_framework(message: str) -> str | None:
@@ -196,6 +187,9 @@ def parse_inline_args(message: str) -> dict[str, str]:
         >>prompt scope:'global' limit:"10" -> {"scope": "global", "limit": "10"}
     """
     pattern = r'(\w+):["\']([^"\']+)["\']'
+    # A gate's `name:"text"` is not an argument of the prompt.
+    for (start, end), _ in reversed(gate_tokens(message)):
+        message = message[:start] + " " + message[end:]
     matches = re.findall(pattern, message)
     return dict(matches)
 
@@ -506,7 +500,7 @@ def _format_expanded_message(
         if operators.get("repetition"):
             op_parts.append(f"repeat x{operators['repetition'][0]}")
         if operators.get("gate"):
-            gate_list = ", ".join(operators["gate"][:2])
+            gate_list = ", ".join(operators["gate"])
             op_parts.append(f"gates: {gate_list}")
         if operators.get("delegation"):
             op_parts.append("delegation (==> sub-agent)")
@@ -695,13 +689,14 @@ def main():
         step = session_state.get("current_step", 0)
         total = session_state.get("total_steps", 0)
         pending_gate = session_state.get("pending_gate")
+        spent = session_state.get("retries_exhausted")
 
         # Block if: steps remain OR pending gate/verify at final step
         needs_continuation = chain_id and step > 0 and step < total
         needs_review = chain_id and pending_gate and (step > 0 or pending_gate == UNKNOWN_INTERRUPT_LABEL)
-        if needs_continuation or needs_review:
+        if needs_continuation or needs_review or (chain_id and spent):
             # Build imperative directive matching >>syntax pattern
-            if pending_gate:
+            if pending_gate or spent:
                 directive = format_gate_directive(session_state)
             else:
                 directive = (
