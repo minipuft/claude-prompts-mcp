@@ -935,6 +935,7 @@ export class GateVerdictProcessor {
     context.state.gates.perGateVerdicts = projectGateVerdictSummaries({
       reported,
       semantic: adjudicated.semantic ?? [],
+      structuralFailure: structuralFail ? entry.structuralFailure.feedback : undefined,
       review,
       original,
       outcome: advance.outcome,

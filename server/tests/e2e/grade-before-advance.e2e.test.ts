@@ -399,7 +399,7 @@ const SHELL_RETRY_CASES = [
         ...(verdict === undefined ? {} : { gate_verdict: verdict }),
       });
       expect(saved.text).toContain(CORRECTION_SAVED);
-      expect(saved.text).toContain('Structural Verification: PASS');
+      expect(saved.text).toContain('Required sections verified.');
       expect(saved.text).not.toContain('Section "## Action" is too short');
       const passed = await resume({ gate_verdict: GUARD_PASS });
       expect(passed.text).toContain('BODY-gp PREV[');
@@ -740,8 +740,7 @@ const SHELL_RETRY_CASES = [
       const held = await resume({ user_response: SHORT_REACT, gate_verdict: PASS });
       expect(held.text).toContain('Section "## Action" is too short');
       const failed = await resume({ gate_verdict: FAIL });
-      const attempt = /attempt 2\/\d+/i.exec(failed.text)?.[0];
-      expect(attempt).toBeDefined();
+      expect(failed.text).toContain('attempt 2/3');
       const incompleteCorrection = FULL_REACT.split('\n\n## Observation')[0];
 
       const corrected = await resume({

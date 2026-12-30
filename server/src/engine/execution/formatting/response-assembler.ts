@@ -1674,6 +1674,14 @@ export function correctionReceipt(context: PromptRequestContext, isComplete: boo
   if (captured?.replacedResponse !== true) return [];
 
   const lines = [`Saved the corrected answer for step ${captured.ordinal}.`];
+  const grade = context.state.gates.answerGrade;
+  if (
+    context.state.gates.structuralCorrectionSettled === true &&
+    grade?.kind === 'evaluated' &&
+    grade.result.allPassed
+  ) {
+    lines.push('Required sections verified.');
+  }
   const nextStep = context.sessionContext?.currentStep;
   if (!isComplete && nextStep !== undefined && nextStep > captured.ordinal) {
     lines.push(`Answer step ${nextStep} in a separate call.`);
