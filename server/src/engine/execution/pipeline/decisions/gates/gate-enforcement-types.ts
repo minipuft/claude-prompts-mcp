@@ -45,6 +45,7 @@ export interface CreateReviewOptions {
   readonly gateIds: string[];
   readonly instructions: string;
   readonly maxAttempts?: number;
+  readonly retryBudget?: Pick<PendingGateReview, 'attemptCount' | 'maxAttempts' | 'history'>;
   readonly metadata?: Record<string, unknown>;
 }
 
