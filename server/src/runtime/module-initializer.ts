@@ -32,7 +32,6 @@ import type { Logger } from '#infra/logging/index.js';
 import type { PromptAssetManager } from '#modules/prompts/index.js';
 import type { Category, PromptData } from '#modules/prompts/types.js';
 import type { TextReferenceStore } from '#modules/text-refs/index.js';
-import type { PersistedArgumentHistory } from '#modules/text-refs/types.js';
 import type {
   GateSystemSettings,
   ResolvedFrameworkConfig,
@@ -574,30 +573,10 @@ export async function initializeModules(params: ModuleInitParams): Promise<Modul
   // Wire DatabasePort early so sub-handlers have it before first use
   if (toolsDatabase !== undefined) {
     try {
-      const { SqliteStateStore } = await import('#infra/database/stores/sqlite-store.js');
-      // Built here, not in the tracker or in mcp/: `modules-no-infra-static` and
-      // `mcp-no-infra-static` both bar those layers from naming a concrete infra store, so the
-      // composition root is the only place allowed to construct one. It is handed down as the
-      // `StateStore` interface. This replaces the tracker's own
-      // `INSERT ... kv_state ... 'default'`, which made it a second writer to a table
-      // `sqlite-store.ts` owns and pinned all argument history to one shared scope.
-      const argHistoryStore = new SqliteStateStore<PersistedArgumentHistory>(
-        toolsDatabase,
-        {
-          tableName: 'kv_state',
-          key: 'arg_history',
-          defaultState: () => ({
-            version: '1.0.0',
-            lastUpdated: 0,
-            chains: {},
-          }),
-        },
-        logger
-      );
-      // Same launch workspace the tracker and chain stores use, so version_history rows land
+      // Same launch workspace the chain store uses, so version_history rows land
       // under the project that produced them instead of one shared 'default' tenant.
       const versionHistoryScope = workspaceId != null ? { workspaceId } : undefined;
-      mcpToolsManager.setDatabasePort(toolsDatabase, argHistoryStore, versionHistoryScope);
+      mcpToolsManager.setDatabasePort(toolsDatabase, versionHistoryScope);
     } catch (error) {
       throw toolsDatabaseWiringError(serverRoot, error);
     }

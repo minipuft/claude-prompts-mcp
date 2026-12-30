@@ -40,6 +40,26 @@ export function resolveStepInputs({
 
   if (!withheld.has('chain_history')) publishPendingOutputs(context, stepPrompts, stepIndex, run);
 
+  const { mappedFrom, unfilled } = fillMappedNames(context, stepPrompts, stepIndex, withheld);
+
+  return {
+    context,
+    mappedFrom,
+    ...(unfilled.length > 0
+      ? {
+          missingNotice: `**[CONTEXT MISSING]**: This step was to be given ${unfilled.join(', ')}, and there is no such value. Do not assume one.`,
+        }
+      : {}),
+  };
+}
+
+/** Publish each `inputMapping` name into `context`; say where each was read and which got nothing. */
+function fillMappedNames(
+  context: Record<string, unknown>,
+  stepPrompts: readonly ChainStepPrompt[],
+  stepIndex: number,
+  withheld: ReadonlySet<VisibilityItem>
+): { mappedFrom: Record<string, string>; unfilled: string[] } {
   const mappedFrom: Record<string, string> = {};
   const unfilled: string[] = [];
   for (const [name, source] of Object.entries(stepPrompts[stepIndex]?.inputMapping ?? {})) {
@@ -51,23 +71,17 @@ export function resolveStepInputs({
     if (value !== undefined) {
       context[name] = value;
       if (path !== undefined) mappedFrom[name] = path;
-      // A withheld history is empty on purpose. A chain argument gets no line: the run may not hold
-      // one that was typed (a paused run claimed elsewhere, a chain placed second on a typed line),
-      // so "there is no such value" could be untrue. Saving refuses a misspelled name.
-    } else if (!fromChain && !withheld.has('chain_history')) {
+      // A withheld history is empty on purpose. A chain argument is missing only when the step is
+      // left with nothing: its own value or default is something to work from.
+    } else if (fromChain ? isBlank(context[name]) : !withheld.has('chain_history')) {
       unfilled.push(`\`${name}\` from \`${source}\``);
     }
   }
+  return { mappedFrom, unfilled };
+}
 
-  return {
-    context,
-    mappedFrom,
-    ...(unfilled.length > 0
-      ? {
-          missingNotice: `**[CONTEXT MISSING]**: This step was to be given ${unfilled.join(', ')}, and there is no such value. Do not assume one.`,
-        }
-      : {}),
-  };
+function isBlank(value: unknown): boolean {
+  return value === undefined || value === '';
 }
 
 /**

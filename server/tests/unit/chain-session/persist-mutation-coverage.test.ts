@@ -89,7 +89,6 @@ function auditPersists(source: string): { mutators: string[]; violations: string
 const IRREVERSIBLE_METHODS = new Set(['notifyRunEnded', 'notifySessionCleared']);
 const IRREVERSIBLE_CHANNELS: Record<string, ReadonlySet<string> | 'any'> = {
   textReferenceStore: new Set(['storeChainStepResult', 'clearChainStepResults']),
-  argumentHistoryTracker: new Set(['trackExecution', 'clearSession']),
   hookRegistry: 'any',
   notificationEmitter: 'any',
 };

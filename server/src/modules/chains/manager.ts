@@ -13,7 +13,7 @@
 import { randomBytes } from 'node:crypto';
 
 import { DirectChainRunRegistry, type ChainRunRegistry } from './run-registry.js';
-import { ArgumentHistoryTracker, TextReferenceStore } from '../text-refs/index.js';
+import { TextReferenceStore } from '../text-refs/index.js';
 
 import type {
   StepLifecycle,
@@ -234,15 +234,9 @@ const MAX_RUN_HISTORY = 10;
 /** What a removal released, queued until its persist returns (R93): see `releaseRemovedRuns`. */
 interface RunRelease {
   sessionIds: string[];
-  /** `keep` for an eviction (R116 amended): the claim moved the run, not what this workspace's
-   * runs of the chain received (as of 2026-09-28 · flips when argument history is keyed by run). */
-  argumentHistory: 'clear' | 'keep';
 }
 
-const emptyRunRelease = (argumentHistory: 'clear' | 'keep' = 'clear'): RunRelease => ({
-  sessionIds: [],
-  argumentHistory,
-});
+const emptyRunRelease = (): RunRelease => ({ sessionIds: [] });
 
 /**
  * Chain Session Store
@@ -253,7 +247,6 @@ const emptyRunRelease = (argumentHistory: 'clear' | 'keep' = 'clear'): RunReleas
 export class ChainSessionStore implements ChainSessionService {
   private logger: Logger;
   private textReferenceStore: TextReferenceStore;
-  private argumentHistoryTracker?: ArgumentHistoryTracker;
   private activeSessions: Map<string, ChainSession> = new Map();
   private chainSessionMapping: Map<string, Set<string>> = new Map(); // chainId -> sessionIds
   private baseChainMapping: Map<string, string[]> = new Map(); // baseChainId -> ordered runIds
@@ -311,21 +304,15 @@ export class ChainSessionStore implements ChainSessionService {
     logger: Logger,
     textReferenceStore: TextReferenceStore,
     options: ChainSessionStoreOptions,
-    dbEngineOrTracker?: DatabasePort | ArgumentHistoryTracker,
+    dbEngine?: DatabasePort,
     sessionStore?: ChainRunRegistry
   ) {
     this.logger = logger;
     this.textReferenceStore = textReferenceStore;
 
-    // Detect 4th arg type: DatabasePort (DI for tests) or ArgumentHistoryTracker
-    if (dbEngineOrTracker instanceof ArgumentHistoryTracker) {
-      this.argumentHistoryTracker = dbEngineOrTracker;
-    } else if (dbEngineOrTracker !== undefined) {
-      this.injectedDbEngine = dbEngineOrTracker;
-    }
-    // Read by `initialize()` below. Production passes the tracker positionally, so the port has
-    // to travel in the options object rather than in the shared fourth slot.
-    this.injectedDbEngine ??= options.databasePort;
+    // Read by `initialize()` below. A test passes the port positionally; production passes it in
+    // the options object.
+    this.injectedDbEngine = dbEngine ?? options.databasePort;
 
     this.defaultSessionTimeoutMs = options.defaultSessionTimeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS;
     this.reviewSessionTimeoutMs =
@@ -655,7 +642,7 @@ export class ChainSessionStore implements ChainSessionService {
         result.reason === 'ownership-lost' &&
         this.activeSessions.get(sessionId) === held
       ) {
-        const release = emptyRunRelease('keep');
+        const release = emptyRunRelease();
         this.evictClaimedSessions([sessionId], release);
         await this.releaseRemovedRuns(release);
       }
@@ -946,7 +933,7 @@ export class ChainSessionStore implements ChainSessionService {
     const sessions = Array.from(this.activeSessions.values());
     // An evicted session releases what a removed one does except its argument history, once this
     // persist returns (R116 amended).
-    const evicted = emptyRunRelease('keep');
+    const evicted = emptyRunRelease();
     if (!db) {
       // No DB engine wired — fall back to non-transactional save (test contexts).
       this.evictClaimedSessions(await registry.save(sessions, this.runScope), evicted);
@@ -1613,7 +1600,7 @@ export class ChainSessionStore implements ChainSessionService {
    * the in-memory copy here is stale by definition, and keeping it would let this process
    * advance a run whose row it can no longer write. What the session held in this process (step
    * results, named outputs, run-scoped gates) is queued on `release`, which the persist drains
-   * only after it commits (R116); its argument history stays (`release.argumentHistory: 'keep'`).
+   * only after it commits (R116); its step answers went with the run's row.
    */
   private evictClaimedSessions(sessionIds: readonly string[], release: RunRelease): void {
     for (const sessionId of sessionIds) {
@@ -2480,6 +2467,17 @@ export class ChainSessionStore implements ChainSessionService {
     // (`stepN_result`, `previous_step_results` keys) is positional and must not shift.
     const ordinal = ordinalOf(session.state.nodes, nodeId);
 
+    session.stepAnswers = {
+      ...session.stepAnswers,
+      [nodeId]: {
+        content: stepResult,
+        ordinal: ordinal === -1 ? (session.stepAnswers?.[nodeId]?.ordinal ?? 0) : ordinal,
+        isPlaceholder,
+        ...(metadata['outputMapping'] !== undefined
+          ? { outputMapping: metadata['outputMapping'] as Record<string, string> }
+          : {}),
+      },
+    };
     this.textReferenceStore.storeChainStepResult(
       session.sessionId,
       nodeId,
@@ -2487,29 +2485,25 @@ export class ChainSessionStore implements ChainSessionService {
       metadataPayload,
       ordinal === -1 ? undefined : ordinal
     );
+  }
 
-    if (this.argumentHistoryTracker && !isPlaceholder) {
-      try {
-        await this.argumentHistoryTracker.trackExecution({
-          promptId: session.chainId,
-          sessionId: session.sessionId,
-          originalArgs: session.originalArgs || {},
-          nodeId,
-          ...(ordinal === -1 ? {} : { stepNumber: ordinal }),
-          stepResult,
-          metadata: {
-            executionType: 'chain',
-            chainId: session.chainId,
-            ...metadataPayload,
-          },
-        });
-      } catch (error) {
-        this.logger.error('[ChainSessionStore] Failed to track argument history entry', {
-          chainId: session.chainId,
-          nodeId,
-          error,
-        });
-      }
+  /**
+   * Fill the step store from the answers the run carries. A server that claimed or restarted the
+   * run has stored none of them itself; in position order, so a repeated output name ends on the
+   * later step's answer.
+   */
+  private restoreStepAnswers(session: ChainSession): void {
+    const answers = Object.entries(session.stepAnswers ?? {}).sort(
+      ([, a], [, b]) => a.ordinal - b.ordinal
+    );
+    for (const [nodeId, { content, ordinal, isPlaceholder, outputMapping }] of answers) {
+      this.textReferenceStore.storeChainStepResult(
+        session.sessionId,
+        nodeId,
+        content,
+        { isPlaceholder, ...(outputMapping !== undefined ? { outputMapping } : {}) },
+        ordinal
+      );
     }
   }
 
@@ -2524,44 +2518,18 @@ export class ChainSessionStore implements ChainSessionService {
     }
 
     // Get chain variables from text reference manager (single source of truth)
+    this.restoreStepAnswers(session);
     const chainVariables = this.textReferenceStore.buildChainVariables(
       session.sessionId,
       session.chainId
     );
 
-    // Get original arguments + previous results from ArgumentHistoryTracker (with graceful fallback)
-    // No initializer: all three paths below (tracker success, tracker failure, no tracker)
-    // assign it. `= {}` also pinned the type to `{}`, so the annotation is explicit now.
-    let argumentContext: Record<string, unknown>;
-    let reviewContext:
-      | {
-          originalArgs: Record<string, unknown>;
-          previousResults: Record<number, string>;
-          currentStep?: number;
-          totalSteps?: number;
-        }
-      | undefined;
-    if (this.argumentHistoryTracker) {
-      try {
-        reviewContext = this.argumentHistoryTracker.buildReviewContext(
-          sessionId,
-          currentOrdinal(session.state.nodes, session.state.currentNodeId),
-          totalOf(session.state.nodes)
-        );
-        argumentContext = reviewContext.originalArgs;
-      } catch (error) {
-        // Fallback to session's originalArgs if tracker fails
-        this.logger.debug(
-          `Failed to get arguments from ArgumentHistoryTracker, using session originalArgs: ${
-            error instanceof Error ? error.message : String(error)
-          }`
-        );
-        argumentContext = session.originalArgs;
-      }
-    } else {
-      // Fallback to session's originalArgs if tracker not available
-      argumentContext = session.originalArgs;
-    }
+    const argumentContext = session.originalArgs;
+    const previousResults = Object.fromEntries(
+      Object.values(session.stepAnswers ?? {})
+        .filter((answer) => !answer.isPlaceholder && answer.content !== '')
+        .map((answer) => [answer.ordinal, answer.content])
+    );
 
     // Merge with session-specific context
     const contextData: Record<string, any> = {
@@ -2583,8 +2551,8 @@ export class ChainSessionStore implements ChainSessionService {
       original_args: argumentContext,
     };
 
-    if (reviewContext && Object.keys(reviewContext.previousResults).length > 0) {
-      contextData['previous_step_results'] = { ...reviewContext.previousResults };
+    if (Object.keys(previousResults).length > 0) {
+      contextData['previous_step_results'] = previousResults;
     }
 
     // Omitted entirely while empty so a template can branch on presence, matching
@@ -3160,18 +3128,6 @@ export class ChainSessionStore implements ChainSessionService {
   private async releaseRemovedRuns(release: RunRelease): Promise<void> {
     for (const sessionId of release.sessionIds) {
       this.notifyRunEnded(sessionId);
-      if (this.argumentHistoryTracker && release.argumentHistory === 'clear') {
-        try {
-          await this.argumentHistoryTracker.clearSession(sessionId);
-          this.logger.debug(`Cleared argument history for session ${sessionId}`);
-        } catch (error) {
-          this.logger.warn(
-            `Failed to clear argument history for session ${sessionId}: ${
-              error instanceof Error ? error.message : String(error)
-            }`
-          );
-        }
-      }
     }
     for (const sessionId of release.sessionIds) {
       this.textReferenceStore.clearChainStepResults(sessionId);
@@ -3539,10 +3495,9 @@ export type {
 export function createChainSessionStore(
   logger: Logger,
   textReferenceStore: TextReferenceStore,
-  options: ChainSessionStoreOptions = {},
-  argumentHistoryTracker?: ArgumentHistoryTracker
+  options: ChainSessionStoreOptions = {}
 ): ChainSessionStore {
-  return new ChainSessionStore(logger, textReferenceStore, options, argumentHistoryTracker);
+  return new ChainSessionStore(logger, textReferenceStore, options);
 }
 
 /**

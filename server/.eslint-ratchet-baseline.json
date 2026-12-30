@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-30T12:50:29.204Z",
+  "generatedAt": "2026-12-30T14:46:12.581Z",
   "eslintTarget": "src,scripts,eslint-rules",
   "totals": {
-    "errors": 2234,
-    "warnings": 673
+    "errors": 2214,
+    "warnings": 671
   },
   "byRule": {
     "@typescript-eslint/strict-boolean-expressions": {
-      "errors": 1529,
+      "errors": 1517,
       "warnings": 0
     },
     "sonarjs/cognitive-complexity": {
@@ -17,10 +17,10 @@
     },
     "@typescript-eslint/no-non-null-assertion": {
       "errors": 0,
-      "warnings": 68
+      "warnings": 67
     },
     "@typescript-eslint/no-unnecessary-condition": {
-      "errors": 280,
+      "errors": 279,
       "warnings": 0
     },
     "max-params": {
@@ -28,7 +28,7 @@
       "warnings": 7
     },
     "@typescript-eslint/prefer-nullish-coalescing": {
-      "errors": 125,
+      "errors": 124,
       "warnings": 0
     },
     "import-x/order": {
@@ -41,10 +41,10 @@
     },
     "@typescript-eslint/no-unsafe-assignment": {
       "errors": 0,
-      "warnings": 147
+      "warnings": 146
     },
     "@typescript-eslint/no-explicit-any": {
-      "errors": 219,
+      "errors": 213,
       "warnings": 0
     },
     "@typescript-eslint/no-unsafe-member-access": {

@@ -11,8 +11,6 @@
  *   has no `cleanup` method, so the step reached nothing. With the executor gone, nothing called
  *   `LightweightGateSystem.cleanup()` or the store hook either, and both were deleted.
  * - prompt guidance service `shutdown()`: flipped a flag and logged; deleted with its caller.
- * - argument-history tracker `shutdown()`: saved what every mutator had already saved, since
- *   `trackExecution` and `clearSession` each await the save; deleted with its caller.
  * - chain session store `cleanup()`: live, and owned by `Application.shutdown()`.
  *
  * What remains to pin is that no teardown path grows back on the executor or on the services
@@ -24,7 +22,6 @@ import { describe, expect, test } from '@jest/globals';
 import { LightweightGateSystem } from '../../../src/engine/gates/core/index.js';
 import { PromptGuidanceService } from '../../../src/engine/frameworks/prompt-guidance/service.js';
 import { ChainSessionStore } from '../../../src/modules/chains/manager.js';
-import { ArgumentHistoryTracker } from '../../../src/modules/text-refs/argument-history-tracker.js';
 import { PromptExecutor } from '../../../src/mcp/tools/prompt-engine/core/prompt-executor.js';
 
 const TEARDOWN = /^(shutdown|cleanup|dispose|close|destroy)$/;
@@ -49,7 +46,6 @@ describe('PromptExecutor teardown', () => {
   test.each([
     ['LightweightGateSystem', LightweightGateSystem],
     ['PromptGuidanceService', PromptGuidanceService],
-    ['ArgumentHistoryTracker', ArgumentHistoryTracker],
   ])('%s exposes no teardown method', (_name, ctor) => {
     expect(teardownMethodsOf(ctor.prototype)).toEqual([]);
   });
