@@ -69,6 +69,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Documentation prompts no longer carry the API Documentation and Educational Content Clarity gates.** `readme_improver` and `documentation_change` attached both on every run: one asks for endpoints, request parameters and error codes, the other for learning objectives, analogies and practice exercises. `api-documentation` now attaches only where it is named (`gateConfiguration.include` in a prompt, or `:: api-documentation` after a command), and `educational-clarity` still attaches to `education` and `content_processing` prompts. The room they took in the reply now goes to Prose Hygiene, whose criteria had been cut to one line.
 - **The plugin no longer refuses a corrected answer the server asks for.** After a failed check the reply says to resend the answer on its own, and the Claude Code hook answered "submit gate_verdict". The hook now refuses a call on an open review only when it carries neither an answer nor a decision, or when the run is out of attempts, where it asks for `gate_action` first.
 - **At a retry limit the plugin asks for `gate_action` instead of a verdict**, in its reply hint, its refusal, its reminders and its stop message.
 - **A handed-off last step blocks action tools as its reply says.** The delegation hook armed only when a later step remained.

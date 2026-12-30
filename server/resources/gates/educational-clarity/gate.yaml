@@ -16,6 +16,5 @@ retry_config:
 activation:
   prompt_categories:
     - education
-    - documentation
     - content_processing
   explicit_request: false

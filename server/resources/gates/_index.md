@@ -23,9 +23,9 @@ In `gate.yaml`, each [criterion type](../../../docs/guides/gates.md#criterion-ty
 | `pr-performance` | reminder | reminder | medium (advisory) | artifacts: source · explicit only | performance | 388 | Flags performance concerns without blocking. Warns but allows merge. |
 | `workflow-changelog` | reminder | reminder | medium | artifacts: changelog | changelog | 147 | Validates that CHANGELOG.md [Unreleased] section was updated during implementation. Changes should be documented as they happen, not at release. |
 | `workflow-growth` | reminder | reminder | medium | workflow, implementation | growth | 290 | Validates that the task explicitly declares its learning outcome. Every task must state whether it produced novel patterns, confirmed existing ones, or found nothing new. Silence is not acceptable. |
-| `api-documentation` | reminder | reminder | — | artifacts: docs, readme | api-docs | 77 | Ensures API documentation includes all required sections and follows best practices |
+| `api-documentation` | reminder | reminder | — | artifacts: docs, readme · explicit only | api-docs | 77 | Ensures API documentation includes all required sections and follows best practices |
 | `code-quality` | reminder | reminder | — | artifacts: source | code-quality | 91 | Ensures generated code follows best practices and quality standards |
-| `educational-clarity` | reminder | reminder | — | education, documentation, content_processing | education | 139 | Ensures educational content is clear, well-structured, and pedagogically sound |
+| `educational-clarity` | reminder | reminder | — | education, content_processing | education | 139 | Ensures educational content is clear, well-structured, and pedagogically sound |
 | `information-placement` | reminder | reminder | — | artifacts: docs, readme | doc-placement | 215 | Blocks documentation changes that place content in the wrong reader journey or Diátaxis category. |
 | `intent-quality` | reminder | reminder | — | opt-in | intent | 661 | Validates that Intent Declaration is complete, properly formatted for workflow routing, and extracts acceptance criteria when a source spec exists |
 | `product-positioning-fidelity` | reminder | reminder | — | artifacts: docs, readme | positioning | 174 | Blocks public documentation that misstates the boundary between the AI client and Claude Prompts. |
@@ -62,4 +62,4 @@ In `gate.yaml`, each [criterion type](../../../docs/guides/gates.md#criterion-ty
 
 ---
 
-*Generated: 2026-12-29*
+*Generated: 2026-12-30*
