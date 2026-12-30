@@ -320,3 +320,27 @@ export function projectBypassSummaries(
     };
   });
 }
+
+/**
+ * The entry for a shell check an operator skipped. It carries the command and the runs spent,
+ * never a PASS or FAIL: the check did not pass. PURE.
+ */
+export function projectShellCheckBypass(
+  check: {
+    readonly gateId: string;
+    readonly shellVerify: { readonly command: string | string[] };
+    readonly attemptCount: number;
+  },
+  at: number
+): GateVerdictSummary {
+  const { command } = check.shellVerify;
+  return {
+    gateId: check.gateId,
+    verdict: 'BYPASS',
+    disposition: 'bypassed',
+    source: 'gate_action',
+    attempt: check.attemptCount,
+    timestamp: at,
+    rationale: `Operator skipped the shell check \`${typeof command === 'string' ? command : command.join(' ')}\`; it did not pass.`,
+  };
+}

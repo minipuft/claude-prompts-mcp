@@ -495,23 +495,24 @@ describe('execution_history steps', () => {
     expect(out).toContain('- ⏸️ `input_required` step ?');
   });
 
-  test('queries the run scoped to the request and reads history once per distinct session', async () => {
+  test('queries the run scoped to the request and reads the history of one run of the id', async () => {
     const scope = { workspaceId: 'ws' };
     const { store, handler } = build({
       scope,
       latest: [
-        record({ sessionId: 's1', stepNumber: 1 }),
-        record({ sessionId: 's1', stepNumber: 2 }),
-        record({ sessionId: 's2', stepNumber: 1 }),
+        record({ executionId: '1', sessionId: 's1', stepNumber: 1 }),
+        record({ executionId: '2', sessionId: 's2', stepNumber: 1 }),
+        record({ executionId: '3', sessionId: 's2', stepNumber: 2 }),
       ],
     });
 
-    await handler.execute({ operation: 'steps', session_id: 'run-1' });
+    const out = JSON.stringify(await handler.execute({ operation: 'steps', session_id: 'run-1' }));
 
     expect(store.queryLatestPerStep).toHaveBeenCalledWith('run-1', scope);
-    expect(store.queryBySession).toHaveBeenCalledTimes(2);
-    expect(store.queryBySession).toHaveBeenCalledWith('s1', scope);
+    expect(store.queryBySession).toHaveBeenCalledTimes(1);
     expect(store.queryBySession).toHaveBeenCalledWith('s2', scope);
+    expect(out).toContain('1 earlier run(s) had this id too');
+    expect(out).toContain('`s1`');
   });
 
   test('gate facts of another step of the same session are not shown under this step', async () => {

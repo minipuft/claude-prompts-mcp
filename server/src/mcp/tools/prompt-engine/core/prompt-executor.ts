@@ -37,6 +37,7 @@ import type {
 import type { GateSpecification, McpToolRequest } from '#shared/types/execution.js';
 import type { DatabasePort, StateStore, StateStoreOptions } from '#shared/types/persistence.js';
 
+import { recordRunEnds } from '#engine/execution/capture/run-end-records.js';
 import { abortRunControl } from '#engine/execution/formatting/conversation-control-response.js';
 import { ResponseAssembler } from '#engine/execution/formatting/response-assembler.js';
 import { ChainOperatorExecutor } from '#engine/execution/operators/chain-operator-executor.js';
@@ -252,19 +253,7 @@ export class PromptExecutor {
     );
     this.chainSessionStore = this.chainSessionStoreInstance;
     // Abort can be the first call: observe the durable event without building the pipeline.
-    this.chainSessionStore.onRunEnded((sessionId, terminal) => {
-      if (terminal?.status !== 'cancelled') return;
-      this.executionRecordStore?.append({
-        sessionId,
-        chainId: terminal.chainId,
-        ...(terminal.promptId !== undefined ? { promptId: terminal.promptId } : {}),
-        status: 'cancelled',
-        startedAt: terminal.completedAt,
-        completedAt: terminal.completedAt,
-        ...(terminal.scope !== undefined ? { scope: terminal.scope } : {}),
-        ...terminal.telemetry,
-      });
-    });
+    recordRunEnds(this.chainSessionStore, () => this.executionRecordStore);
     const temporaryGateRegistry = createTemporaryGateRegistry(logger, {
       maxMemoryGates: 100,
       defaultExpirationMs: 30 * 60 * 1000,

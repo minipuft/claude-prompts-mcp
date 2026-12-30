@@ -48,6 +48,7 @@ import { SessionManagementStage } from '../../../src/engine/execution/pipeline/s
 import { StepResponseCaptureStage } from '../../../src/engine/execution/pipeline/stages/16-response-capture-stage.js';
 import { StepExecutionStage } from '../../../src/engine/execution/pipeline/stages/18-execution-stage.js';
 import { GateReviewStage } from '../../../src/engine/execution/pipeline/stages/20-gate-review-stage.js';
+import { recordRunEnds } from '../../../src/engine/execution/capture/run-end-records.js';
 import { ResponseFormattingStage } from '../../../src/engine/execution/pipeline/stages/21-formatting-stage.js';
 import { createFrameworkStateStore } from '../../../src/engine/frameworks/framework-state-store.js';
 import { GateVerdictProcessor } from '../../../src/engine/gates/services/gate-verdict-processor.js';
@@ -219,7 +220,6 @@ const buildPipeline = (options: {
       new ResponseFormatter(logger),
       new ResponseAssembler(),
       logger,
-      recordStore,
       sessionStore
     ),
   };
@@ -364,6 +364,7 @@ describe('chain lifecycle events reach their registered consumers', () => {
       cleanupIntervalMs: 60_000,
     });
     // The same late-bind the composition root performs via PromptExecutor.
+    recordRunEnds(sessionStore, () => recordStore);
     sessionStore.setRunAnnouncementChannels({ hookRegistry, notificationEmitter });
 
     pipeline = buildPipeline({

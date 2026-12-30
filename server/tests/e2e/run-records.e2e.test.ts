@@ -8,11 +8,18 @@
  * A second reader then found a retried check reading as done, and an ended run's `Run ended`
  * line showing on a new run that had taken its chain id. A third found a held step shown again
  * reading `working`, and a skipped review writing `completed` under a check that still held.
+ *
+ * What was left that day, about a run that has ended or been cleared: `clear` said the history
+ * was removed; the next run took the cleared id and `steps` listed both; a cancelled run's step
+ * still read `working`; a skipped check left no note; a run finished by a verdict on a detached
+ * step had no `Run ended`; finished steps read `0ms`; `retry` left the old attempt number on the
+ * record; and an answer whose call then failed read `completed`, its check never passed.
  */
 import { afterAll, beforeAll, describe, expect, test } from '@jest/globals';
 
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { createHermeticRoots, type HermeticRoots } from './helpers/child-env.js';
 import { killServer } from './helpers/http-mcp-client.js';
@@ -49,6 +56,25 @@ describe('the records of a run agree with the run', () => {
     const list = await control({ action: 'execution_history', operation: 'list' });
     return list.split('### ').find((part) => part.includes(`\`${chainId}\``)) ?? '';
   };
+  /** The server's own database, for what no reply prints and for the one fault a test forces. */
+  const database = <T>(work: (db: DatabaseSync) => T): T => {
+    const found = readdirSync(roots.root, { recursive: true, encoding: 'utf8' })
+      .filter((file) => path.basename(file) === 'state.db')
+      .map((file) => path.join(roots.root, file));
+    if (found[0] === undefined || !existsSync(found[0])) throw new Error('no state.db');
+    const db = new DatabaseSync(found[0]);
+    try {
+      db.exec('PRAGMA busy_timeout=3000');
+      return work(db);
+    } finally {
+      db.close();
+    }
+  };
+  /** The statuses a run's steps are left at, each step's newest row. */
+  const standing = async (runId: string): Promise<string[]> =>
+    [...(await steps(runId)).matchAll(/^- \S+ `(\w+)` step (\d+)/gm)].map(
+      (match) => `${match[2]} ${match[1]}`
+    );
   const held = async (): Promise<number> =>
     Number(/Held for a review or check: (\d+)/.exec(await control({ action: 'status' }))?.[1]);
 
@@ -192,6 +218,175 @@ describe('the records of a run agree with the run', () => {
 
     await engine({ chain_id: chainId, gate_action: 'abort' });
     expect(await held()).toBe(before);
+  });
+
+  test.each([
+    ['aborted', (chainId: string) => engine({ chain_id: chainId, gate_action: 'abort' })],
+    [
+      'cleared by chain id while unfinished',
+      (chainId: string) => control({ action: 'session', operation: 'clear', session_id: chainId }),
+    ],
+    [
+      'cleared by session id while unfinished',
+      async (chainId: string) => {
+        const sessionId = /Session: `([^`]+)`/.exec(await listed(chainId))?.[1];
+        return control({ action: 'session', operation: 'clear', session_id: sessionId });
+      },
+    ],
+  ])('a run %s leaves no step reading unfinished', async (_how, end) => {
+    const chainId = await start('>>rb --> >>ra');
+    await engine({ chain_id: chainId, user_response: 'one' });
+    expect(await standing(chainId)).toEqual(['1 completed', '2 working']);
+
+    await end(chainId);
+
+    expect(await steps(chainId)).toContain('Run ended: 🚫 `cancelled`');
+    expect(await standing(chainId)).toEqual(['1 completed', '2 cancelled']);
+    // Left for the next case: the run is gone, and its id is free.
+    await control({ action: 'session', operation: 'clear', session_id: chainId });
+  });
+
+  test('clear keeps the step records and says so, and a reused id lists one run', async () => {
+    const chainId = await start('>>ra --> >>ra --> >>rb');
+    await engine({ chain_id: chainId, user_response: 'one' });
+    const cleared = await control({ action: 'session', operation: 'clear', session_id: chainId });
+    expect(cleared).toContain('Its step records stay in `execution_history`');
+    expect(cleared).not.toContain('history have been removed');
+    expect(await standing(chainId)).toEqual(['1 completed', '2 cancelled']);
+    const first = database(
+      (db) =>
+        db
+          .prepare('SELECT session_id FROM execution_records WHERE chain_id = ? LIMIT 1')
+          .get(chainId) as { session_id: string }
+    ).session_id;
+
+    expect(await start('>>ra --> >>ra --> >>rb')).toBe(chainId);
+
+    const newest = await steps(chainId);
+    expect(await standing(chainId)).toEqual(['1 working']);
+    expect(newest).toContain('1 earlier run(s) had this id too');
+    expect(newest).toContain(`\`${first}\``);
+    expect(await standing(first)).toEqual(['1 completed', '2 cancelled']);
+  });
+
+  test('a skipped check is noted in the history, as a skipped review is', async () => {
+    const chainId = await start(`>>ra :: verify:"test -f ${never}" --> >>ra --> >>ra`);
+    await engine({ chain_id: chainId, user_response: 'answer' });
+    await engine({ chain_id: chainId, gate_action: 'skip' });
+
+    const rows = await steps(chainId);
+    expect(await standing(chainId)).toEqual(['1 completed', '2 working']);
+    expect(rows).toContain('BYPASS (after attempt 1)');
+    expect(rows).toContain(`Operator skipped the shell check \`test -f ${never}\``);
+    // One note: the release and the skip are one row.
+    expect((await series(chainId)).match(/`completed` step 1/g)).toHaveLength(1);
+  });
+
+  test('a run finished by a verdict on a detached step says it ended', async () => {
+    const gate = await text('resource_manager', {
+      resource_type: 'gate',
+      action: 'create',
+      id: 'records-gate',
+      name: 'records-gate',
+      description: 'fixture',
+      guidance: 'be kind',
+    });
+    expect(gate).toContain('records-gate');
+    await text('resource_manager', {
+      resource_type: 'prompt',
+      action: 'create',
+      id: 'detached_records',
+      category: 'general',
+      name: 'detached_records',
+      description: 'fixture',
+      user_message_template: 'chain',
+      gate_configuration: { framework_gates: false, exclude: ['content-structure'] },
+      chain_steps: [
+        { promptId: 'ra', stepName: 'First' },
+        { promptId: 'rb', stepName: 'A', await: 'run', inlineGateIds: ['records-gate'] },
+        { promptId: 'ra', stepName: 'C' },
+      ],
+    });
+    const chainId = await start('>>detached_records');
+    const brief = await engine({ chain_id: chainId, user_response: 'first' });
+    const token = /^node:\s*(\S+)\s*$/m.exec(brief)?.[1];
+    const trailer = `HANDOFF RESULT\nnode: ${token}`;
+    await engine({ chain_id: chainId });
+    await engine({ chain_id: chainId, user_response: 'third' });
+    await engine({ chain_id: chainId, user_response: `late\n\n${trailer}` });
+    expect(await steps(chainId)).not.toContain('Run ended');
+
+    const verdict = { overall: 'PASS', rationale: 'kind' };
+    expect(
+      await engine({ chain_id: chainId, gate_verdict: verdict, user_response: trailer })
+    ).toContain('Chain complete');
+
+    expect(await steps(chainId)).toContain('Run ended: ✅ `completed`');
+    expect((await series(chainId)).match(/`completed` chain/g)).toHaveLength(1);
+  });
+
+  test("a finished step's duration is the time since it was shown", async () => {
+    const chainId = await start('>>ra --> >>rb');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await engine({ chain_id: chainId, user_response: 'one' });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await engine({ chain_id: chainId, user_response: 'two' });
+
+    const rows = await series(chainId);
+    for (const step of [1, 2]) {
+      const elapsed = new RegExp(`\`completed\` step ${step} .* (\\d+)ms`).exec(rows)?.[1];
+      expect(Number(elapsed)).toBeGreaterThanOrEqual(400);
+    }
+    // The run's own row marks when it ended; it did no work of its own.
+    expect(rows).toMatch(/`completed` chain · ra · \S+\n/);
+    const analytics = await control({ action: 'analytics' });
+    expect(analytics).not.toContain('**Average Step Duration**: 0ms');
+  });
+
+  test('the record of a held step follows the attempts retry gives back', async () => {
+    const chainId = await start(`>>ra :: 'be brief' --> >>rb`);
+    const failed = { overall: 'FAIL', rationale: 'not brief' };
+    await engine({ chain_id: chainId, user_response: 'one', gate_verdict: failed });
+    await engine({ chain_id: chainId, user_response: 'two', gate_verdict: failed });
+    const attempt = (): number =>
+      database((db) => {
+        const row = db
+          .prepare(
+            `SELECT input_required_json AS hold FROM execution_records
+             WHERE chain_id = ? AND input_required_json IS NOT NULL
+             ORDER BY execution_id DESC LIMIT 1`
+          )
+          .get(chainId) as { hold: string };
+        return (JSON.parse(row.hold) as { attempt: number }).attempt;
+      });
+    expect(attempt()).toBe(2);
+
+    await engine({ chain_id: chainId, gate_action: 'retry' });
+
+    expect(attempt()).toBe(0);
+  });
+
+  test('an answer whose call then failed does not read as done', async () => {
+    const chainId = await start(`>>ra :: verify:"test -f ${never}" --> >>rb`);
+    // The save of the failed check breaks, after the answer and its row were written.
+    const fault = `NEW.state LIKE '%"attemptCount":1%' AND NEW.chain_id = '${chainId}'`;
+    database((db) => {
+      for (const on of ['UPDATE', 'INSERT']) {
+        db.exec(
+          `CREATE TRIGGER fault_${on} BEFORE ${on} ON chain_runs WHEN ${fault}
+           BEGIN SELECT RAISE(ABORT, 'forced fault'); END`
+        );
+      }
+    });
+    try {
+      expect(await engine({ chain_id: chainId, user_response: 'answer' })).toContain(
+        'forced fault'
+      );
+    } finally {
+      database((db) => db.exec('DROP TRIGGER fault_UPDATE; DROP TRIGGER fault_INSERT;'));
+    }
+
+    expect(await standing(chainId)).toEqual(['1 input_required']);
   });
 
   test('a Re-run line holds only what was passed, and runs as printed', async () => {

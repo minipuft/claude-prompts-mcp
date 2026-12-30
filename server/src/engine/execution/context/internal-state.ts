@@ -397,8 +397,16 @@ export interface PipelineInternalState {
      * Formatted feedback from shell verification for downstream stages.
      * Includes bounce-back messages and escalation prompts.
      */
-    /** A shell skip accepted by stage 17, for the reply that follows it. */
-    shellVerificationSkip?: { readonly step?: number; readonly heldForReview: boolean };
+    /**
+     * A shell skip accepted by stage 17, for the reply that follows it and for the ledger:
+     * `bypass` is recorded on `nodeId`, the step the check held (`StepRecordSettlement`).
+     */
+    shellVerificationSkip?: {
+      readonly step?: number;
+      readonly heldForReview: boolean;
+      readonly nodeId?: string;
+      readonly bypass?: GateVerdictSummary;
+    };
     shellVerifyFeedback?: {
       type: 'bounce_back' | 'escalation';
       message: string;

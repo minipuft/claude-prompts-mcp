@@ -21,6 +21,7 @@
  * @see plans/ralph-mode-shell-verification-gates.md for the implementation plan
  */
 
+import { projectShellCheckBypass } from '../../../gates/services/gate-verdict-summary.js';
 import {
   type ShellVerifyExecutor,
   type PendingShellVerification,
@@ -761,6 +762,9 @@ export class ShellVerificationStage extends BasePipelineStage {
         context.state.gates.shellVerificationSkip = {
           step,
           heldForReview: release === 'left-to-review',
+          ...(heldNodeId !== undefined
+            ? { nodeId: heldNodeId, bypass: projectShellCheckBypass(pending, Date.now()) }
+            : {}),
         };
         await this.handToNextStep(context, pending, heldNodeId, false);
         context.diagnostics.warn(this.name, 'User chose to skip shell verification', {

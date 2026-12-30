@@ -137,12 +137,6 @@ describe('ResponseFormattingStage', () => {
   });
 });
 
-/**
- * Tier 3.4 — terminal execution records emitted from the formatting stage.
- *
- * Completion records are emitted here. Cancellation uses the executor's terminal observer;
- * failure uses the pipeline's catch boundary. Historical records keep their original outcomes.
- */
 describe('ResponseFormattingStage — stepsExecuted', () => {
   /** Captures the FormatterExecutionContext the stage builds, which is otherwise unobservable. */
   const capturingFormatter = (): {
@@ -190,7 +184,6 @@ describe('ResponseFormattingStage — stepsExecuted', () => {
       port,
       new ResponseAssembler(),
       createLogger(),
-      null,
       sessionStore
     );
 
@@ -209,122 +202,5 @@ describe('ResponseFormattingStage — stepsExecuted', () => {
 
     // Undefined store means "cannot count", not "counted zero".
     expect(captured[0]!['stepsExecuted']).toBe(3);
-  });
-});
-
-describe('ResponseFormattingStage terminal records', () => {
-  const createRecordStore = (): {
-    store: ExecutionRecordStore;
-    appended: Array<Record<string, unknown>>;
-  } => {
-    const appended: Array<Record<string, unknown>> = [];
-    const store = {
-      append: (input: Record<string, unknown>) => {
-        appended.push(input);
-        return 'exec-id';
-      },
-    } as unknown as ExecutionRecordStore;
-    return { store, appended };
-  };
-
-  const runStage = async (
-    mutate: (context: PromptRequestContext) => void,
-    store?: ExecutionRecordStore,
-    sessions?: ChainSessionService
-  ): Promise<void> => {
-    const stage = new ResponseFormattingStage(
-      new ResponseFormatter(createLogger()),
-      new ResponseAssembler(),
-      createLogger(),
-      store ?? null,
-      sessions ?? null
-    );
-
-    const context = new PromptRequestContext({ command: '>>chain' });
-    context.executionPlan = {
-      strategy: 'chain',
-      gates: [],
-      requiresFramework: false,
-      requiresSession: true,
-      llmValidationEnabled: true,
-      category: 'analysis',
-    } as any;
-    context.sessionContext = {
-      sessionId: 'sess-term',
-      chainId: 'chain-term#1',
-      isChainExecution: true,
-      currentStep: 2,
-      totalSteps: 2,
-    };
-    context.executionResults = { content: 'output' };
-
-    mutate(context);
-    await stage.execute(context);
-  };
-
-  test('still emits completed for an ordinary finished chain', async () => {
-    const { store, appended } = createRecordStore();
-
-    await runStage((context) => {
-      context.state.session.chainComplete = true;
-    }, store);
-
-    expect(appended).toHaveLength(1);
-    expect(appended[0]).toMatchObject({ status: 'completed', completedAt: expect.any(Number) });
-  });
-
-  test('emits nothing for a run still in progress', async () => {
-    const { store, appended } = createRecordStore();
-
-    await runStage(() => undefined, store);
-
-    expect(appended).toEqual([]);
-  });
-
-  test.each(['working', 'completed', 'cancelled', 'failed'] as const)(
-    'completion records respect the scoped run status %s',
-    async (runStatus) => {
-      const { store, appended } = createRecordStore();
-      const scope = { workspaceId: 'ws-format' };
-      const session = {
-        sessionId: 'sess-term',
-        chainId: 'chain-term#1',
-        state: { nodes: [], currentNodeId: null, lastUpdated: 0 },
-        executionOrder: [],
-        startTime: 0,
-        lastActivity: 0,
-        originalArgs: {},
-        runStatus,
-      } satisfies ChainSession;
-      const getSession = jest.fn((id: string, lookup?: { workspaceId?: string }) =>
-        id === 'sess-term' && lookup?.workspaceId === scope.workspaceId ? session : undefined
-      );
-      const getRunTelemetry = jest.fn();
-      await runStage(
-        (context) => {
-          context.state.session.chainComplete = true;
-          jest.spyOn(context, 'getScopeOptions').mockReturnValue(scope);
-        },
-        store,
-        { getSession, getRunTelemetry } as unknown as ChainSessionService
-      );
-
-      expect(getSession).toHaveBeenCalledWith('sess-term', scope);
-      if (runStatus === 'cancelled' || runStatus === 'failed') {
-        expect(appended).toEqual([]);
-        expect(getRunTelemetry).not.toHaveBeenCalled();
-      } else {
-        expect(appended).toHaveLength(1);
-        expect(appended[0]).toMatchObject({ status: 'completed', completedAt: expect.any(Number) });
-      }
-    }
-  );
-
-  test('does not throw when no record store is wired', async () => {
-    await expect(
-      runStage((context) => {
-        context.state.session.chainComplete = true;
-      })
-    ).resolves.toBeUndefined();
   });
 });
