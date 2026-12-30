@@ -7,6 +7,7 @@ Blocks:
 2. Chain resumes carrying NEITHER an answer NOR a pending-run resolution parameter while the run
    is HOLDING. An answer in `user_response` always reaches the server: several server replies ask
    for the corrected answer on its own, and the server holds the run whatever this hook allows.
+   The exception is a run the server itself shows out of attempts, where no answer is checked.
    Two holds reach this check: an ordinary gate review, and the reserved
    `__unknown_interrupt__` synthetic review a blocking unknown raises under
    `budget.pauseOnBlocking`. They are denied with different prose because they accept
@@ -28,6 +29,7 @@ from pathlib import Path
 # Add hooks lib to path
 sys.path.insert(0, str(Path(__file__).parent / "lib"))
 
+from db_reader import read_run_projection
 from session_state import (
     UNKNOWN_INTERRUPT_LABEL,
     ChainState,
@@ -56,6 +58,19 @@ def paused_instruction(state: ChainState | None, chain_id: str) -> str | None:
     if not state or identity is None or identity["chain_id"] != chain_id or not holds_pause_exemption(state, identity):
         return None
     return format_pause_directive(state)
+
+
+def spent_on_the_server(state: ChainState, chain_id: str) -> bool:
+    """Whether the live run itself shows the hold out of attempts, so no answer would be checked.
+
+    A cached reply is not enough to refuse an answer: it can be older than a retry, or name a
+    detached step's review while the run waits on another step's answer.
+    """
+    identity = exact_run_identity(state.get("run_identity"))
+    if identity is None or identity["chain_id"] != chain_id:
+        return False
+    projected = read_run_projection(identity)
+    return bool(projected and projected.get("retries_exhausted"))
 
 
 def parse_hook_input() -> dict:
@@ -160,6 +175,8 @@ def main():
             # A blocking-unknown hold issued no step, so there is nothing an answer could answer.
             answered = isinstance(answer, str) and bool(answer.strip()) and gate != UNKNOWN_INTERRUPT_LABEL
             exhausted = bool(state and state.get("retries_exhausted"))
+            if answered and exhausted and state:
+                answered = not spent_on_the_server(state, chain_id)
             if state and (gate or exhausted) and not answered:
                 if gate == UNKNOWN_INTERRUPT_LABEL:
                     # A blocking-unknown interrupt is NOT a gate review: the run issued no step

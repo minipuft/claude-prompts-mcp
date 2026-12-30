@@ -141,7 +141,9 @@ so a paused run denies them. The paused check runs before the pending-gate check
 A call that carries an answer in `user_response` is left to the server on an ordinary review. The
 server asks for exactly that call after a failed shell check, and it holds the run whatever the hook
 allows. A blank answer does not count, and neither does any answer while the run is paused on a
-blocking unknown, which issued no step to answer.
+blocking unknown, which issued no step to answer. Nor does one while the live run shows the hold out
+of attempts: no answer is checked until `gate_action` retries or skips it. A run the hook cannot
+read is left to the server.
 
 The pending-run check accepts every **resolution parameter** the server accepts — `gate_verdict`
 and `gate_action` (retry/skip/abort/pause/resume/accept_alternative) — read from

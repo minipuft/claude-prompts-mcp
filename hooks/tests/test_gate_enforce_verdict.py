@@ -249,6 +249,19 @@ class TestConversationPause:
         assert self.run_paused(monkeypatch, capsys, tool_input, state=state, **extra) == (0, {})
 
 
+@pytest.mark.parametrize(
+    ("projected", "deny"),
+    [({"retries_exhausted": True}, True), ({"pending_gate": "code-review"}, False), (None, False)],
+    ids=["spent-on-the-server", "reopened-since", "run-unreadable"],
+)
+def test_an_answer_is_refused_only_when_the_live_run_is_out_of_attempts(monkeypatch, capsys, projected, deny):
+    tracked = {"chain_id": CALL["chain_id"], "run_identity": IDENTITY, "retries_exhausted": True}
+    monkeypatch.setattr(hook_mod, "load_session_state", lambda _: dict(tracked))
+    monkeypatch.setattr(hook_mod, "read_run_projection", lambda _: projected)
+    _, result = run_hook(monkeypatch, capsys, CALL)
+    assert (result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny") is deny
+
+
 @pytest.mark.parametrize("tracked_chain", ["chain-other#1", "chain-demo#1"])
 def test_only_the_tracked_chain_is_held(monkeypatch, capsys, tracked_chain):
     tracked = {"chain_id": tracked_chain, "pending_gate": "code-review"}
