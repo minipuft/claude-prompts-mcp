@@ -24,6 +24,12 @@ EXTRACTION_PATTERNS: dict[str, str] = {
     "gateHeader": "\\*\\*(?:Structural \\+ Gate |Structural |Gate )?Review Required\\*\\*",
     "gatesList": "\\*\\*Gates\\*\\*:\\s*(.+?)(?:\n|$)",
     "structuredVerdict": '"overall"\\s*:\\s*"(PASS|FAIL)"',
+    "retriesExhausted": (
+        "(?:^|\\n)(?:## (?:⚠️ )?(?:(?:Review )?Retry Limit"
+        " Reached|Shell Verification FAILED - Maximum Att"
+        "empts Reached)|\\*\\*Review Retry Limit Reached\\*\\"
+        "*)"
+    ),
     "interruptHeader": "\\*\\*Chain Paused[^\\n*]*\\*\\*",
     "interruptVerbs": "Resolve with `chain_id=[^\\n]*plus one of:\\n\\n((?:-\\s*.+\\n?)+)",
 }

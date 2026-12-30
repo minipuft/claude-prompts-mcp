@@ -117,11 +117,7 @@ class TestPendingGateResolution:
         assert abort_out == {}
 
     def test_bare_resume_denies_and_names_exits(self, monkeypatch, capsys):
-        code, out = self.run_pending(
-            monkeypatch,
-            capsys,
-            {"chain_id": "chain-demo#1", "user_response": "step output"},
-        )
+        code, out = self.run_pending(monkeypatch, capsys, {"chain_id": "chain-demo#1"})
         assert code == 0
         reason = out["hookSpecificOutput"]["permissionDecisionReason"]
         assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
@@ -138,11 +134,7 @@ class TestPendingGateResolution:
 
     def test_missing_artifact_fails_open(self, monkeypatch, capsys):
         monkeypatch.setattr(hook_mod, "load_resolution_params", lambda: None)
-        code, out = self.run_pending(
-            monkeypatch,
-            capsys,
-            {"chain_id": "chain-demo#1", "user_response": "step output"},
-        )
+        code, out = self.run_pending(monkeypatch, capsys, {"chain_id": "chain-demo#1"})
         assert code == 0
         assert out.get("hookSpecificOutput", {}).get("permissionDecision") != "deny"
 
@@ -153,6 +145,23 @@ class TestPendingGateResolution:
         flagged = {p["name"] for p in contract["parameters"] if p.get("resolvesPendingRun") is True}
         assert flagged, "contract flags no resolution parameters"
         assert hook_mod.load_resolution_params() == flagged
+
+    def test_an_answer_sent_alone_reaches_the_server(self, monkeypatch, capsys):
+        """After a failed check the server asks for exactly this call, and it holds the run itself."""
+        assert self.run_pending(monkeypatch, capsys, {"chain_id": "chain-demo#1", "user_response": "x"}) == (0, {})
+
+    @pytest.mark.parametrize("blank", ["", "  \n", None])
+    def test_a_blank_answer_is_no_answer(self, monkeypatch, capsys, blank):
+        _, out = self.run_pending(monkeypatch, capsys, {"chain_id": "chain-demo#1", "user_response": blank})
+        assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    def test_a_spent_hold_asks_for_gate_action_and_never_a_verdict(self, monkeypatch, capsys):
+        spent = {"pending_gate": "code-review", "retries_exhausted": True}
+        monkeypatch.setattr(hook_mod, "load_session_state", lambda _sid: dict(spent))
+        _, out = run_hook(monkeypatch, capsys, {"chain_id": "chain-demo#1"})
+        reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+        assert reason.startswith("Out of attempts: code-review.")
+        assert "Submit gate_verdict" not in reason and 'gate_action "retry", "skip" or "abort"' in reason
 
 
 class TestRetiredStringVerdict:
@@ -241,20 +250,52 @@ class TestConversationPause:
 
 
 @pytest.mark.parametrize(
-    "projected, deny",
-    [
-        (None, False),
-        ({"pending_gate": None, "capture_required": True}, False),
-        ({"pending_gate": "confirmed-review"}, True),
-    ],
+    ("projected", "deny"),
+    [({"retries_exhausted": True}, True), ({"pending_gate": "code-review"}, False), (None, False)],
+    ids=["spent-on-the-server", "reopened-since", "run-unreadable"],
 )
-def test_only_bound_live_review_can_hold_step_output(monkeypatch, capsys, projected, deny):
-    tracked = {"chain_id": CALL["chain_id"], "run_identity": IDENTITY, "pending_gate": "stale"}
-    monkeypatch.setattr(hook_mod, "load_session_state", lambda _: tracked)
-    seen = []
-    monkeypatch.setattr(hook_mod, "read_run_projection", lambda run: seen.append(run) or projected)
+def test_an_answer_is_refused_only_when_the_live_run_is_out_of_attempts(monkeypatch, capsys, projected, deny):
+    tracked = {"chain_id": CALL["chain_id"], "run_identity": IDENTITY, "retries_exhausted": True}
+    monkeypatch.setattr(hook_mod, "load_session_state", lambda _: dict(tracked))
+    monkeypatch.setattr(hook_mod, "read_run_projection", lambda _: projected)
     _, result = run_hook(monkeypatch, capsys, CALL)
-    assert seen == [IDENTITY]
     assert (result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny") is deny
-    assert run_hook(monkeypatch, capsys, {**CALL, "chain_id": "chain-other#1"}) == (0, {})
-    assert seen == [IDENTITY]
+
+
+def test_a_bare_call_after_a_retry_is_not_told_it_is_out_of_attempts(monkeypatch, capsys):
+    tracked = {"chain_id": CALL["chain_id"], "run_identity": IDENTITY, "retries_exhausted": True}
+    monkeypatch.setattr(hook_mod, "load_session_state", lambda _: dict(tracked))
+    monkeypatch.setattr(hook_mod, "read_run_projection", lambda _: {"pending_gate": None})
+    _, result = run_hook(monkeypatch, capsys, {"chain_id": CALL["chain_id"]})
+    assert result == {}
+
+
+def test_a_hold_spent_without_the_saved_state_knowing_is_still_refused(monkeypatch, capsys):
+    tracked = {"chain_id": CALL["chain_id"], "run_identity": IDENTITY, "pending_gate": "code-review"}
+    monkeypatch.setattr(hook_mod, "load_session_state", lambda _: dict(tracked))
+    monkeypatch.setattr(hook_mod, "read_run_projection", lambda _: {"retries_exhausted": True})
+    _, result = run_hook(monkeypatch, capsys, {"chain_id": CALL["chain_id"]})
+    assert result["hookSpecificOutput"]["permissionDecisionReason"].startswith("Out of attempts")
+
+
+@pytest.mark.parametrize(
+    ("answer", "deny"),
+    [("done\n\nHANDOFF RESULT\nnode: audit\n", False), ("notes on the HANDOFF RESULT format", True)],
+    ids=["worker-report", "mere-mention"],
+)
+def test_a_worker_report_reaches_the_server_while_the_current_step_is_spent(monkeypatch, capsys, answer, deny):
+    tracked = {"chain_id": CALL["chain_id"], "run_identity": IDENTITY, "pending_gate": "code-review"}
+    monkeypatch.setattr(hook_mod, "load_session_state", lambda _: dict(tracked))
+    monkeypatch.setattr(hook_mod, "read_run_projection", lambda _: {"retries_exhausted": True})
+    _, result = run_hook(monkeypatch, capsys, {"chain_id": CALL["chain_id"], "user_response": answer})
+    assert (result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny") is deny
+
+
+@pytest.mark.parametrize("tracked_chain", ["chain-other#1", "chain-demo#1"])
+def test_only_the_tracked_chain_is_held(monkeypatch, capsys, tracked_chain):
+    tracked = {"chain_id": tracked_chain, "pending_gate": "code-review"}
+    monkeypatch.setattr(hook_mod, "load_session_state", lambda _: dict(tracked))
+    _, result = run_hook(monkeypatch, capsys, {"chain_id": "chain-demo#1"})
+    assert (result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny") is (
+        tracked_chain == "chain-demo#1"
+    )

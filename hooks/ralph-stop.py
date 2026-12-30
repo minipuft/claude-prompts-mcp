@@ -34,6 +34,7 @@ from session_state import (
     ChainState,
     RunIdentity,
     exact_run_identity,
+    format_exhausted_exits,
     format_pause_directive,
     holds_pause_exemption,
 )
@@ -458,6 +459,8 @@ def chain_block_reason(chain_state: ChainState) -> str:
     step = chain_state.get("current_step", 0)
     total = chain_state.get("total_steps", 0)
     resume = f'  prompt_engine(chain_id="{chain_id}")'
+    if chain_state.get("retries_exhausted"):
+        return f'Chain {chain_id}: {format_exhausted_exits(chain_state.get("pending_gate"))}\n  chain_id="{chain_id}"'
     if chain_state.get("pending_gate"):
         return (
             f"Chain {chain_id} has a pending gate review (step {step}/{total}).\n\n"
