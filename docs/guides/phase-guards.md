@@ -237,7 +237,7 @@ When a gate review is already open for the graded step, the structural findings 
 
 With no gate review open, the phase guard opens its own review with the structural feedback (`maxRetries + 1` attempts).
 
-A PASS on its own accepts the saved answer. A changed answer sent alone or with a verdict that the review accepts replaces the saved text and receives a new structural grade. Sending the correction alone leaves it ready for a verdict. If a correction submitted with PASS still fails the structural checks, the reply shows what is missing and spends one review attempt. The same review budget carries across a failed inline shell check.
+A PASS on its own accepts the saved answer. A changed answer sent alone or with a verdict that the review accepts replaces the saved text and receives a new structural grade. Sending the correction alone leaves it ready for a verdict. If an answer submitted with PASS still fails the structural checks, the reply shows what is missing and spends one review attempt, including when the same text is submitted again. The same review budget carries across a failed inline shell check.
 
 ### Composition Matrix
 

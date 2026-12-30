@@ -357,13 +357,14 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     nodeId: string | null
   ): boolean {
     const check = session.pendingShellVerification;
+    const answer = context.mcpRequest.user_response?.trim() ?? '';
     if (
-      check === undefined ||
-      check.nodeId !== nodeId ||
+      nodeId === null ||
+      check?.nodeId !== nodeId ||
       check.attemptCount < check.maxAttempts ||
       context.mcpRequest.gate_action !== undefined ||
       context.getGateVerdict() === undefined ||
-      !context.mcpRequest.user_response?.trim()
+      answer.length === 0
     ) {
       return false;
     }
@@ -382,14 +383,14 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     ordinal: number
   ): Extract<AnswerGrade, { kind: 'evaluated' }> | undefined {
     const nodeId = session.state.currentNodeId;
-    const response = context.mcpRequest.user_response?.trim();
+    const response = context.mcpRequest.user_response?.trim() ?? '';
     const review = nodeId === null ? undefined : session.reviews?.[nodeId];
     const saved = context.state.session.chainContext?.['step_results'] as
       Record<number, string> | undefined;
     if (
       nodeId === null ||
-      !response ||
-      response === saved?.[ordinal] ||
+      response.length === 0 ||
+      (response === saved?.[ordinal] && context.getGateVerdict() === undefined) ||
       review?.phase !== 'awaiting-verdict' ||
       !hasStructuralFinding(review) ||
       context.mcpRequest.gate_action !== undefined

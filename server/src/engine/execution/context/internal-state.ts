@@ -358,6 +358,8 @@ export interface PipelineInternalState {
      * Formatted feedback from shell verification for downstream stages.
      * Includes bounce-back messages and escalation prompts.
      */
+    /** A shell skip accepted by stage 17, for the reply that follows it. */
+    shellVerificationSkip?: { readonly step?: number; readonly heldForReview: boolean };
     shellVerifyFeedback?: {
       type: 'bounce_back' | 'escalation';
       message: string;

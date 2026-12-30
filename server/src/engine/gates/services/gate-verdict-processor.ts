@@ -878,7 +878,6 @@ export class GateVerdictProcessor {
       hasStructuralFinding(review);
     const event =
       structuralFail &&
-      adjudicated.event.type === 'verdict' &&
       adjudicated.event.verdict.verdict === 'PASS' &&
       !(review.checkResults ?? []).some((result) => !result.passed)
         ? {
