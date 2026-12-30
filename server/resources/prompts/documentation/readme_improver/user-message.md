@@ -101,7 +101,7 @@ You've successfully built [outcome]! You now know how to:
 ### Structure Requirements
 
 1. **Title:** "How to [specific goal]" — must be searchable
-2. **Goal statement:** One sentence stating what this achieves
+2. **Goal statement:** One sentence saying when someone wants this. The title already states the goal
 3. **Prerequisites:** What must be true before starting
 4. **Steps:** Numbered, action-oriented, minimal explanation
 5. **Verification:** How to confirm success
@@ -128,7 +128,7 @@ You've successfully built [outcome]! You now know how to:
 ```markdown
 # How to [Specific Goal]
 
-This guide shows you how to [goal]. Use this when [situation].
+Use this when [situation].
 
 ## Prerequisites
 
@@ -526,12 +526,13 @@ Please specify a valid document type.
 
 ---
 
-## Voice: Start From the Reader's Situation (All Doc Types)
+## Voice: Start Where the Reader Is (All Doc Types)
 
-The guidelines above say what a page of each type contains. This section says how the page speaks. A reader keeps reading when the page starts where they are and each feature arrives as the answer to something they need.
+The guidelines above say what a page of each type contains. This section says how the page speaks. A reader keeps reading when the page starts where they are and each sentence gives them something they did not have.
 
-- **Open on the situation.** The first lines name what the reader has just done or needs now, in their words. Product vocabulary comes after.
-- **Introduce a feature by the need it answers.** Say what the reader could not do a moment ago, then what does it. One sentence is enough, and the mechanics follow.
+- **Open on what the reader came for.** The first lines show the thing itself: the command, what it returns, or the task. Use the name the reader came looking for, and say what it is the first time it appears.
+- **Say why a feature matters only where the reader would not guess.** When the name or the example already says what a thing does, show the example and go on to what is particular here: what the reader can do with it, and what would surprise them.
+- **Leave unsaid what the reader can already see.** A sentence that repeats the title, reads an example back or explains a word the reader arrived with talks down to them. Cut it, and keep the sentence that corrects what they would otherwise get wrong.
 - **Carry one example through the page** where the doc type has room for it. An example that grows teaches more than a new one in every section.
 - **Be plain where the reader came to act or to look something up.** Steps, commands and reference entries say the thing directly.
 
@@ -573,7 +574,7 @@ Constructed lines (meter, mirrored clauses, proverb register) are brand devices.
 
 ### Verification
 
-Read the draft aloud (or simulate it). Any sentence you would not say to a colleague across a desk gets rewritten in the words you would actually use.
+Read the draft aloud (or simulate it), each heading together with the lines and the example under it. Any sentence you would not say to a colleague across a desk gets rewritten in the words you would actually use. Any sentence that colleague would answer with "I know" gets cut.
 
 ---
 
