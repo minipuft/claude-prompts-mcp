@@ -47,7 +47,7 @@ Do the first two steps before you leave. A run that was never paused is lost whe
 1. **Say this in the client you are leaving:**
 
    ```text
-   Pause the chain. Then give me its recovery token and the last answer, so I can pick it up in a new session.
+   Pause the chain. Then give me its recovery token and every answer so far, so I can pick it up in a new session.
    ```
 
    ```text
@@ -55,15 +55,15 @@ Do the first two steps before you leave. A run that was never paused is lost whe
    ```
 
 2. **Copy both somewhere you can reach later.** The token looks like `hnd_…`, and without it a new
-   server cannot find the run. The last answer has to come with you, because the server does not
-   show it to the next client. For the release-note chain, that answer is the bullet. You can close
-   the client now.
+   server cannot find the run. The answers have to come with you, because the server does not show
+   them to the next client. For the release-note chain, there is one: the bullet. You can close the
+   client now.
 
 3. **Say this where you want to go on,** with your own token and answer:
 
    ```text
    Claim the paused chain with this token: hnd_…
-   The last answer was: - Search results now load 50 at a time.
+   The answer to step 1 was: - Search results now load 50 at a time.
    ```
 
    ```text
@@ -100,14 +100,15 @@ prompt_engine(chain_id:"chain-release_note#1", gate_action:"abort")
 
 ## Troubleshooting
 
-| You see                                         | What it means                                                         | What to do                                                   |
-| ----------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `This call was refused and nothing changed`     | The run is paused                                                     | Resume it, then send the answer again                        |
-| `is a control call: send it with chain_id only` | An answer was sent together with the pause or resume                  | Send the pause or resume alone, then the answer              |
-| `Claim Refused` and `no run carries this token` | The token was used, replaced by a newer one, or belongs elsewhere     | Use the newest token, from the folder the run was paused in  |
-| `Control Not Applied`                           | The run has ended, or it was paused on a server that has since closed | Claim it if you have its token. If not, send the chain again |
-| Nothing where the last answer should be         | The step has a gate, and was shown together with its review           | Give Claude the last answer, as in step 3 of moving a run    |
-| `No stored execution blueprint found`           | This server does not hold the run                                     | Claim it if you have its token. If not, send the chain again |
+| You see                                         | What it means                                                                            | What to do                                                                                   |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `This call was refused and nothing changed`     | The run is paused                                                                        | Resume it, then send the answer again                                                        |
+| `is a control call: send it with chain_id only` | An answer was sent together with the pause or resume                                     | Send the pause or resume alone, then the answer                                              |
+| `Claim Refused` and `no run carries this token` | The token was used, replaced by a newer one, or is from a folder with another name       | Use the newest token, and start in the folder the run was paused in, or one of the same name |
+| `Control Not Applied`                           | The run has ended, or it was paused on a server that has since closed                    | Claim it if you have its token. If not, send the chain again                                 |
+| Nothing where the last answer should be         | The step has a gate, and was shown together with its review                              | Give Claude the last answer, as in step 3 of moving a run                                    |
+| Nothing where an earlier answer should be       | The run was moved, and the prompt asks for that answer by name, as in `{{step2_result}}` | Tell Claude to use the answer you brought where the prompt is empty                          |
+| `No stored execution blueprint found`           | This server does not hold the run                                                        | Claim it if you have its token. If not, send the chain again                                 |
 
 ## See also
 

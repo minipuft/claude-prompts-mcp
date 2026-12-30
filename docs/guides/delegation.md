@@ -177,7 +177,13 @@ Claude then writes the post with the agent's report in front of it.
 | Claude wrote the step itself                                          | The client did not start an agent                                 | Ask Claude to use a sub-agent for that step, or use a client that has them                     |
 
 If you have to close the client while an agent still owes its result,
-[pause the run first](pause-or-move-a-run.md#close-the-client-or-move-to-another-one).
+[pause the run first](pause-or-move-a-run.md#close-the-client-or-move-to-another-one), and take the
+bullet with you. The post in `release_checked` asks for it by name, and after the move that place in
+its prompt is empty. If the post is not written yet, say this where you go on:
+
+```text
+Resume the chain and write the post. Use the bullet I gave you where its prompt is empty.
+```
 
 ## See also
 
