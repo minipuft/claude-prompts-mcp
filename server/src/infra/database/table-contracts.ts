@@ -463,13 +463,13 @@ export const TABLE_CONTRACTS: readonly TableContract[] = [
       'decode to a lifecycle outside StepLifecycle, so these rows must not survive a bump. ' +
       'P2 (v21) added steps_planned, gates_fired, gate_retries, unknowns_opened and ' +
       'unknowns_closed. These are populated ONLY on terminal rows, by the two terminal-record ' +
-      'writers (21-formatting-stage.ts, prompt-execution-pipeline.ts), and are NULL on per-step ' +
+      'writers (run-end-records.ts, prompt-execution-pipeline.ts), and are NULL on per-step ' +
       '`working` rows. That is intentional partial population BY ROW TYPE — not the value-dead ' +
       'pattern F2 named: a writer binds a real number on every row where the fact exists. They ' +
       'are record-only (master decision D4): no consumer scores, weights, or routes on them. ' +
       'P3 (v22) added node_id: bound by the two per-step writers (18-execution-stage, ' +
       '20-gate-review-stage) and bound NULL explicitly by the two run-level terminal writers ' +
-      '(21-formatting-stage, prompt-execution-pipeline), which describe a run rather than a node. ' +
+      '(run-end-records, prompt-execution-pipeline), which describe a run rather than a node. ' +
       'P4 (v23) added nodes_inserted and nodes_skipped on the same terminal-rows-only terms: ' +
       'they ride the same getRunTelemetry object both terminal writers spread, so neither ' +
       'writer can bind the v21 group and miss these. They are the surviving audit of adaptive ' +

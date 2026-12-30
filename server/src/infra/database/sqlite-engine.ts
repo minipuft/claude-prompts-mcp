@@ -358,13 +358,13 @@ import {
  *
  * `node_id` on `execution_records` records WHICH node produced a record without renumbering the
  * append-only log; `step_number` stays the ordinal-at-write. It is nullable because run-level
- * terminal records (`21-formatting-stage.ts`, `prompt-execution-pipeline.ts`) describe a run, not
+ * terminal records (`run-end-records.ts`, `prompt-execution-pipeline.ts`) describe a run, not
  * a node, and bind it NULL explicitly.
  *
  * v21: adds five nullable INTEGER columns to `execution_records` — `steps_planned`,
  * `gates_fired`, `gate_retries`, `unknowns_opened`, `unknowns_closed`. They are run-level
  * facts, so they are bound ONLY on terminal records (the `completed`/`cancelled` path in
- * `21-formatting-stage.ts` and the `failed` path in `prompt-execution-pipeline.ts`) and are
+ * `run-end-records.ts` and the `failed` path in `prompt-execution-pipeline.ts`) and are
  * left NULL on per-step `working` rows. That partial population is intentional by row type,
  * not the value-dead pattern `workspace_id` exhibited: every column has a writer that binds a
  * real number, on the rows where the number exists.

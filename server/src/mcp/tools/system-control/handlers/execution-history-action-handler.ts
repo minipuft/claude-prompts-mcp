@@ -15,24 +15,37 @@ import {
 import { formatAttempt } from '#shared/utils/attempt-number.js';
 
 /**
- * The record of how the run ended, for the newest run among those a chain id has named: ids are
- * used again after `clear` or a restart. A `failed` run-level record is a call that failed, and
- * the run may go on, so only completion and cancellation count.
+ * The record of how one run ended. A `failed` run-level record is a call that failed, and the run
+ * may go on, so only completion and cancellation count.
  */
-function endOfNewestRun(
-  latest: readonly ExecutionRecord[],
-  historical: readonly ExecutionRecord[]
-): ExecutionRecord | undefined {
-  const newest = latest.reduce((a, b) => (b.executionId > a.executionId ? b : a));
+function endOfRun(historical: readonly ExecutionRecord[]): ExecutionRecord | undefined {
   return historical
     .filter(
       (record) =>
-        record.sessionId === newest.sessionId &&
         record.nodeId === undefined &&
         record.stepNumber === undefined &&
         (record.status === 'completed' || record.status === 'cancelled')
     )
     .at(-1);
+}
+
+/**
+ * The rows of one run among those a chain id has named (ids are used again after `clear` or a
+ * restart), the newest by what it last recorded, and the session ids of the others. A session id
+ * names one run already. PURE.
+ */
+function newestRun(latest: readonly ExecutionRecord[]): {
+  readonly sessionId: string;
+  readonly records: readonly ExecutionRecord[];
+  readonly others: readonly string[];
+} {
+  const newest = latest.reduce((a, b) => (b.executionId > a.executionId ? b : a));
+  const { sessionId } = newest;
+  return {
+    sessionId,
+    records: latest.filter((record) => record.sessionId === sessionId),
+    others: [...new Set(latest.map((record) => record.sessionId))].filter((id) => id !== sessionId),
+  };
 }
 
 /**
@@ -85,20 +98,25 @@ export class ExecutionHistoryActionHandler extends ActionHandler {
       );
     }
 
-    const records = store.queryLatestPerStep(runId, this.context.requestScope);
-    if (records.length === 0) {
+    const found = store.queryLatestPerStep(runId, this.context.requestScope);
+    if (found.length === 0) {
       return this.createMinimalSystemResponse(
         `📭 **No Step Records**\n\nNo step of \`${runId}\` has been recorded for this scope.`,
         'execution_history_steps'
       );
     }
 
+    const { sessionId, records, others } = newestRun(found);
     const lines = [`📜 **Steps of \`${runId}\`** (latest record per step)`, ''];
-    const historical = [...new Set(records.map((record) => record.sessionId))].flatMap(
-      (sessionId) => store.queryBySession(sessionId, this.context.requestScope)
-    );
+    if (others.length > 0) {
+      lines.push(
+        `${others.length} earlier run(s) had this id too. This is the newest; ask for another by its session id: ${others.map((id) => `\`${id}\``).join(', ')}.`,
+        ''
+      );
+    }
+    const historical = store.queryBySession(sessionId, this.context.requestScope);
     const latestGates = latestGateFacts(historical);
-    const ended = endOfNewestRun(records, historical);
+    const ended = endOfRun(historical);
     if (ended !== undefined) {
       lines.push(`Run ended: ${statusIcon(ended.status)} \`${ended.status}\``, '');
     }
@@ -185,11 +203,14 @@ function formatSessionRecords(sessionId: string, records: readonly ExecutionReco
 function formatRecordLines(record: ExecutionRecord): string[] {
   const step = record.stepNumber !== undefined ? `step ${record.stepNumber}` : 'chain';
   const prompt = record.promptId !== undefined ? ` · ${record.promptId}` : '';
+  // A run's own row marks a moment, not a stretch of work.
   const elapsed =
-    record.completedAt !== undefined ? ` · ${record.completedAt - record.startedAt}ms` : '';
+    record.completedAt !== undefined && record.stepNumber !== undefined
+      ? ` · ${record.completedAt - record.startedAt}ms`
+      : '';
   const error = record.errorMessage !== undefined ? ` · ⚠️ ${record.errorMessage}` : '';
   return [
-    `- \`${record.status}\` ${step}${prompt} · ${new Date(record.startedAt).toISOString()}${elapsed}${error}`,
+    `- \`${record.status}\` ${step}${prompt} · ${new Date(record.recordedAt).toISOString()}${elapsed}${error}`,
     ...formatGateVerdictLines(record),
   ];
 }

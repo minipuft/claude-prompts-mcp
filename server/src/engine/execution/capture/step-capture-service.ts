@@ -679,8 +679,10 @@ export class StepCaptureService {
     const session = this.chainSessionStore.getSession(sessionId, context.getScopeOptions());
     const hold = session === undefined ? undefined : holdBeforeChecks(session, nodeId);
     const capturedAt = record.startedAt ?? Date.now();
+    const shownAt = this.executionRecordStore.shownAt(sessionId, nodeId, record.scope);
     const executionId = this.executionRecordStore.append({
       ...record,
+      startedAt: shownAt ?? capturedAt,
       ...stepOutcome(hold, capturedAt),
     });
     context.state.session.unsettledStepRecords = [

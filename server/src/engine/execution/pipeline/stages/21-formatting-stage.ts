@@ -6,12 +6,7 @@ import {
 import { BasePipelineStage } from '../stage.js';
 
 import type { Logger } from '#infra/logging/index.js';
-import type { ExecutionRecordStore } from '#modules/chains/execution-record-store.js';
-import type {
-  ChainRunStatus,
-  FormatterExecutionContext,
-  StepLifecycle,
-} from '#shared/types/chain-execution.js';
+import type { FormatterExecutionContext } from '#shared/types/chain-execution.js';
 import type { ChainSessionService } from '#shared/types/chain-session.js';
 import type { ResponseFormatterPort } from '#shared/types/index.js';
 import type { PromptRequestContext } from '../../context/index.js';
@@ -38,49 +33,10 @@ export class ResponseFormattingStage extends BasePipelineStage {
     private readonly responseFormatter: ResponseFormatterPort,
     private readonly responseAssembler: ResponseAssembler,
     logger: Logger,
-    private readonly executionRecordStore: ExecutionRecordStore | null = null,
-    /**
-     * Read-only source of the run-level telemetry stamped onto terminal records.
-     * Optional, matching the store above: where it is absent the record is still
-     * written, just without the telemetry fields.
-     */
+    /** Read-only source of the run's executed steps. Optional: without it, the position. */
     private readonly chainSessionStore: ChainSessionService | null = null
   ) {
     super(logger);
-  }
-
-  private emitChainTerminalRecord(context: PromptRequestContext): void {
-    if (this.executionRecordStore === null) return;
-    const session = context.sessionContext;
-    if (session === undefined) return;
-
-    const runStatus = this.chainSessionStore?.getSession(
-      session.sessionId,
-      context.getScopeOptions()
-    )?.runStatus;
-    const status = resolveTerminalStatus(context, runStatus);
-    if (status === undefined) return;
-
-    const completedAt = Date.now();
-    const telemetry = this.chainSessionStore?.getRunTelemetry(
-      session.sessionId,
-      context.getScopeOptions()
-    );
-    this.executionRecordStore.append({
-      sessionId: session.sessionId,
-      chainId: session.chainId,
-      // `nodeId` deliberately omitted: this record describes the RUN reaching a terminal
-      // status, not a node. `buildAppendParams` binds the column NULL for it. The prompt is the
-      // run's own — the parsed command's, the one the run id names (R66).
-      ...(context.parsedCommand?.promptId !== undefined
-        ? { promptId: context.parsedCommand.promptId }
-        : {}),
-      status,
-      startedAt: completedAt,
-      completedAt,
-      scope: context.getScopeOptions(),
-      ...(telemetry ?? {}),
-    });
   }
 
   async execute(context: PromptRequestContext): Promise<void> {
@@ -149,8 +105,6 @@ export class ResponseFormattingStage extends BasePipelineStage {
       }
 
       context.setResponse(response);
-
-      this.emitChainTerminalRecord(context);
 
       context.diagnostics.info(this.name, 'Response formatted', {
         executionType: formatterContext.executionType,
@@ -240,23 +194,4 @@ export class ResponseFormattingStage extends BasePipelineStage {
 
     return formatterContext;
   }
-}
-
-/**
- * Which terminal record, if any, this run has earned.
- *
- * Completion is recorded here; cancellation is recorded by the executor's durable terminal
- * observer, and failure by the pipeline's catch boundary.
- *
- * Returns undefined for a run still in progress, which is not a terminal state and must
- * not produce a record.
- */
-function resolveTerminalStatus(
-  context: PromptRequestContext,
-  runStatus?: ChainRunStatus
-): StepLifecycle | undefined {
-  // Completion can precede its latch; a known unsuccessful terminal outcome cannot become success.
-  if (runStatus === 'cancelled' || runStatus === 'failed') return undefined;
-  if (context.state.session.chainComplete) return 'completed';
-  return undefined;
 }

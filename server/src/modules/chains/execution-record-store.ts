@@ -25,7 +25,7 @@ import type { HandoffEvidenceReason } from '#shared/types/handoff-evidence.js';
 import type { Logger } from '#shared/types/index.js';
 import type { DatabasePort, StateStoreOptions } from '#shared/types/persistence.js';
 
-import { nextExecutionId } from '#shared/utils/execution-record-id.js';
+import { mintedAt, nextExecutionId } from '#shared/utils/execution-record-id.js';
 import { resolveContinuityScopeId } from '#shared/utils/request-identity-scope.js';
 
 interface ExecutionRecordRow {
@@ -219,6 +219,21 @@ export class ExecutionRecordStore {
   }
 
   /**
+   * When step `nodeId` of a session was first handed to the client: the start of its oldest row.
+   * A step's later rows start there too, so their duration is the step's, not the write's.
+   */
+  shownAt(sessionId: string, nodeId: string, scope?: StateStoreOptions): number | undefined {
+    const rows = this.db.query<{ started_at: number }>(
+      `SELECT started_at FROM execution_records
+       WHERE session_id = ? AND node_id = ? AND tenant_id = ?
+       ORDER BY execution_id ASC
+       LIMIT 1`,
+      [sessionId, nodeId, resolveContinuityScopeId(scope)]
+    );
+    return rows[0]?.started_at;
+  }
+
+  /**
    * Return the most recent records for the resolved scope, newest first.
    *
    * Ordering is by `execution_id` rather than by `started_at` because ULIDs are
@@ -298,6 +313,7 @@ export class ExecutionRecordStore {
       evidence: parseJson<EvidencePayload>(row.evidence_json),
       gateVerdicts: parseJsonArray<GateVerdictSummary>(row.gate_verdicts_json),
       errorMessage: row.error_message ?? undefined,
+      recordedAt: mintedAt(row.execution_id),
       startedAt: row.started_at,
       completedAt: row.completed_at ?? undefined,
       organizationId: row.organization_id ?? undefined,

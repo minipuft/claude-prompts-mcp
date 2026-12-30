@@ -197,6 +197,7 @@ function fixture(
   const append = jest.fn<ExecutionRecordStore['append']>(() => 'record');
   const capture = new StepCaptureService(service, logger, {
     append,
+    shownAt: () => undefined,
   } as unknown as ExecutionRecordStore);
   const submit = () =>
     kind === 'detached'

@@ -14,6 +14,9 @@ import {
 import { attemptInHand, formatAttempt } from '#shared/utils/attempt-number.js';
 import { currentOrdinal, ordinalOf, totalOf } from '#shared/utils/node-order.js';
 
+/** `clear` removes what a run needs to go on. The ledger is append-only and is not part of that. */
+const RECORDS_KEPT = 'Its step records stay in `execution_history`.';
+
 export class SessionActionHandler extends ActionHandler {
   async execute(args: any): Promise<ToolResponse> {
     const operation = args.operation || 'list';
@@ -148,7 +151,7 @@ export class SessionActionHandler extends ActionHandler {
         );
       }
       return this.createMinimalSystemResponse(
-        `✅ **Session Cleared**: \`${sessionId}\`\n\nAll state and artifacts for this session have been removed.`,
+        `✅ **Session Cleared**: \`${sessionId}\`\n\nRun state and artifacts for this session have been removed. ${RECORDS_KEPT}`,
         'session_clear'
       );
     }
@@ -159,7 +162,7 @@ export class SessionActionHandler extends ActionHandler {
       await manager.clearSessionsForChain(sessionId, this.requestScope);
       return this.createMinimalSystemResponse(
         `✅ **Chain Sessions Cleared**: \`${sessionId}\`\n\n` +
-          `${matchingChain.length} session(s) and their history have been removed.`,
+          `Run state for ${matchingChain.length} session(s) has been removed. ${RECORDS_KEPT}`,
         'session_clear'
       );
     }

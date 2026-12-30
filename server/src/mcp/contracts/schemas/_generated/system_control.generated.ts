@@ -397,7 +397,7 @@ export const system_controlCommands: ToolCommand[] = [
   },
   {
     id: 'session:clear',
-    summary: 'Clear a specific session or chain history.',
+    summary: "Remove a run's state by session or chain id; its records stay in execution_history.",
     parameters: ['action', 'operation', 'session_id'],
     status: 'working',
   },

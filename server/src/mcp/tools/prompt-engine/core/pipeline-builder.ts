@@ -485,7 +485,6 @@ export class PipelineBuilder {
       deps.responseFormatter,
       responseAssembler,
       deps.logger,
-      deps.executionRecordStore,
       deps.chainSessionStore
     );
     // A run's temporary gates live as long as the run (R47): the pipeline hands a call's gates

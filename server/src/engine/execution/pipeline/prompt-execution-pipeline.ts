@@ -346,14 +346,16 @@ export class PromptExecutionPipeline {
 
     try {
       let earlyExitStage: string | undefined;
+      let callFailed = true;
       try {
         earlyExitStage = await this.runStages(context, stageMetrics);
+        callFailed = false;
       } finally {
         // Throw or not (P6.111): a throw does not end the run, so a stage failing after stage 13
         // created or resumed it must still hand it this call's gates, or they go as unowned.
         this.adoptCallGatesIntoRun(context);
         // After every check of this call, and on a throw too: a captured answer keeps its row.
-        this.stepRecords?.settle(context);
+        this.stepRecords?.settle(context, { failed: callFailed });
       }
       await this.completeFinishedRun(context);
 

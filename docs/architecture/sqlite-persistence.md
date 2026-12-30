@@ -55,7 +55,7 @@ reader will pick them up — that is how this table produced value-dead columns 
 
 `execution_records` gained five run-telemetry columns at v21 — `steps_planned`, `gates_fired`,
 `gate_retries`, `unknowns_opened`, `unknowns_closed`. They are populated **only on terminal rows**,
-by the two terminal-record writers (`21-formatting-stage.ts`, `prompt-execution-pipeline.ts`), and
+by the two terminal-record writers (`run-end-records.ts`, `prompt-execution-pipeline.ts`), and
 are NULL on per-step `working` rows. Read that partial population as intentional-by-row-type, not
 as either precedent already documented here: unlike `workspace_id` these have a writer that binds a
 real value, and unlike `gate_verdicts_json` that writer runs. They are record-only — nothing scores

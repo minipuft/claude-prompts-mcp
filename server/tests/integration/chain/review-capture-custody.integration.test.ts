@@ -212,7 +212,7 @@ function asPipelineRuns(f: ReviewFixture, stage: StepResponseCaptureStage) {
       try {
         await stage.execute(context);
       } finally {
-        settlement.settle(context);
+        settlement.settle(context, { failed: false });
       }
     },
   };
