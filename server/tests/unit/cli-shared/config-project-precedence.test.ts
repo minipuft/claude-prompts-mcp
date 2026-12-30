@@ -21,11 +21,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { CONFIG_JSONC_TEMPLATE } from '../../../src/cli-shared/_generated/config-template.js';
+import { setConfigValueRecorded } from '../../../src/cli-shared/config-checkpoint.js';
 import {
   readConfig,
   resetConfig,
   resolveConfigPath,
-  setConfigValue,
   validateConfig,
 } from '../../../src/cli-shared/config-operations.js';
 import { resolveTenantId } from '../../../src/cli-shared/version-history-scope.js';
@@ -152,35 +152,48 @@ describe('cpm follows the server order for a project config', () => {
   });
 
   describe('writing', () => {
-    it('sets a value in the project config and leaves the workspace config byte-identical', () => {
+    // The three `set` cases call `setConfigValueRecorded`, the function `cpm config set`, `cpm
+    // enable` and `cpm disable` call. These trees hold no `state.db`, so the write lands and no
+    // version is recorded (`recorded: false`); `config-checkpoint.test.ts` owns the recorded path.
+    it('sets a value in the project config and leaves the workspace config byte-identical', async () => {
       writeFileSync(projectJsonc(), PROJECT_CONFIG, 'utf8');
 
-      const result = setConfigValue(workspace, 'logging.level', 'warn');
+      const result = await setConfigValueRecorded(workspace, 'logging.level', 'warn');
 
-      expect(result).toMatchObject({ success: true, previousValue: 'debug', newValue: 'warn' });
+      expect(result).toMatchObject({
+        success: true,
+        previousValue: 'debug',
+        newValue: 'warn',
+        recorded: false,
+      });
       expect(readFileSync(projectJsonc(), 'utf8')).toBe(
         PROJECT_CONFIG.replace('"debug"', '"warn"')
       );
       expect(readFileSync(workspaceJsonc(), 'utf8')).toBe(WORKSPACE_CONFIG);
     });
 
-    it('sets a value in the workspace config when the project folder is gone (control)', () => {
+    it('sets a value in the workspace config when the project folder is gone (control)', async () => {
       writeFileSync(projectJsonc(), PROJECT_CONFIG, 'utf8');
       removeProjectFolder();
 
-      const result = setConfigValue(workspace, 'logging.level', 'warn');
+      const result = await setConfigValueRecorded(workspace, 'logging.level', 'warn');
 
-      expect(result).toMatchObject({ success: true, previousValue: 'info', newValue: 'warn' });
+      expect(result).toMatchObject({
+        success: true,
+        previousValue: 'info',
+        newValue: 'warn',
+        recorded: false,
+      });
       expect(readFileSync(workspaceJsonc(), 'utf8')).toBe(
         WORKSPACE_CONFIG.replace('"info"', '"warn"')
       );
     });
 
-    it('refuses a set while the project folder holds both names, touching neither', () => {
+    it('refuses a set while the project folder holds both names, touching neither', async () => {
       writeFileSync(projectJsonc(), PROJECT_CONFIG, 'utf8');
       writeFileSync(projectJson(), '{}\n', 'utf8');
 
-      const result = setConfigValue(workspace, 'logging.level', 'warn');
+      const result = await setConfigValueRecorded(workspace, 'logging.level', 'warn');
 
       expect(result.success).toBe(false);
       expect(readFileSync(projectJsonc(), 'utf8')).toBe(PROJECT_CONFIG);

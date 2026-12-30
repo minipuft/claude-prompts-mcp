@@ -143,7 +143,7 @@ async function readConfigTree(configPath: string): Promise<LoadedTree | null> {
  * Checkpoint one write to `configPath`: bridge the prior bytes, write, record what was produced.
  *
  * THE ONE ENTRY POINT. Every surface that changes the config file goes through here — `cpm config
- * set`, `cpm config reset`, `cpm enable`/`cpm disable` (which call `setConfigValue`), and the two
+ * set`, `cpm config reset`, `cpm enable`/`cpm disable` (the same recorded set), and the two
  * `system_control` persist paths (`persistGateConfig`, `persistFrameworkConfig`), which write the
  * workspace config file through `writeConfigKeyAtomic` exactly as the CLI does. A write that does
  * not come through here is a write no `cpm config history` can show.

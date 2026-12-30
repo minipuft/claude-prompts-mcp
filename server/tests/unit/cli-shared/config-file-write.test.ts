@@ -24,6 +24,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { CONFIG_JSONC_TEMPLATE } from '../../../src/cli-shared/_generated/config-template.js';
+import { setConfigValueRecorded } from '../../../src/cli-shared/config-checkpoint.js';
 import { isolateResourceLocations } from '../../helpers/resource-locations.js';
 import {
   applyConfigChange,
@@ -33,7 +34,6 @@ import {
   readConfigFile,
   resetConfig,
   resolveConfigPath,
-  setConfigValue,
   setConfigValueAtPath,
   validateConfigDocument,
 } from '../../../src/cli-shared/config-operations.js';
@@ -279,13 +279,14 @@ describe('config file write path', () => {
       expectRefusal(result.error);
     });
 
-    it('refuses a set, leaving both files alone', () => {
+    // Through `setConfigValueRecorded`, the workspace-addressed set `cpm config set` calls.
+    it('refuses a set, leaving both files alone', async () => {
       const before = [
         readFileSync(join(tempDir, 'config.jsonc'), 'utf8'),
         readFileSync(configPath, 'utf8'),
       ];
 
-      const result = setConfigValue(tempDir, 'gates.enabled', 'true');
+      const result = await setConfigValueRecorded(tempDir, 'gates.enabled', 'true');
       expect(result.success).toBe(false);
       expectRefusal(result.message);
 

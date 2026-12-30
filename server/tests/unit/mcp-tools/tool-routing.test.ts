@@ -3,7 +3,7 @@ import { describe, expect, test } from '@jest/globals';
 import {
   detectToolRoutingCommand,
   type RoutedToolCall,
-} from '../../../src/mcp/tools/prompt-engine/utils/tool-routing.js';
+} from '../../../src/engine/execution/pipeline/routing/tool-routing.js';
 
 /**
  * Routes a command and asserts it required routing, narrowing the result to `RoutedToolCall` so

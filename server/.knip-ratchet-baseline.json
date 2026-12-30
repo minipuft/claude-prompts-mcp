@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-30T02:39:24.860Z",
+  "generatedAt": "2026-12-30T02:45:05.398Z",
   "totals": {
-    "findings": 997
+    "findings": 996
   },
   "byCategory": {
     "binaries": 8,
@@ -12,7 +12,7 @@
     "devDependencies": 0,
     "duplicates": 0,
     "enumMembers": 0,
-    "exports": 397,
+    "exports": 396,
     "files": 4,
     "namespaceMembers": 0,
     "optionalPeerDependencies": 0,

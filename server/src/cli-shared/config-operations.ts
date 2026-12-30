@@ -231,14 +231,12 @@ export function getConfigValue(config: Record<string, unknown>, key: string): un
 
 // ── Set value with validation + atomic write ─────────────────────────────────
 
-export function setConfigValue(workspace: string, key: string, value: string): ConfigSetResult {
-  return setConfigValueAtPath(resolveConfigPath(workspace), key, value);
-}
-
 /**
- * Same as {@link setConfigValue}, addressed by config FILE rather than by workspace. The MCP
- * writer holds a path (the loader resolved it, possibly from `MCP_CONFIG_PATH`), not a workspace,
- * so this is the seam the two surfaces share instead of each walking the document itself.
+ * Set one dotted key in the config FILE at `configPath`. Addressed by file rather than by
+ * workspace because the MCP writer holds a path (the loader resolved it, possibly from
+ * `MCP_CONFIG_PATH`), not a workspace. `cpm` resolves its workspace to a path first
+ * (`setConfigValueRecorded`), so this is the seam the two surfaces share instead of each walking
+ * the document itself.
  */
 export function setConfigValueAtPath(
   configPath: string,
