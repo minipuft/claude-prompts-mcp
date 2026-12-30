@@ -17,9 +17,10 @@ import type {
 import type { PromptRequestContext, ParsedCommand, SessionContext } from '../../context/index.js';
 import type { ExecutionPlan } from '../../types.js';
 
+import { unreportedDetachedNodeIds } from '#shared/types/chain-execution.js';
 import { isRunComplete } from '#shared/types/chain-session.js';
 import { formatChainId, nextRunNumber, stripRunNumber } from '#shared/utils/chain-id-codec.js';
-import { currentOrdinal, mintSequentialIds, totalOf } from '#shared/utils/node-order.js';
+import { currentOrdinal, mintSequentialIds, ordinalOf, totalOf } from '#shared/utils/node-order.js';
 
 /**
  * Pipeline Stage 13: Session Management
@@ -212,15 +213,18 @@ export class SessionManagementStage extends BasePipelineStage {
    *
    * Names the chain and the final status so a driver can tell "your run is done" apart from
    * "your chain_id was wrong" — the two were indistinguishable when the old path answered with
-   * a fresh gate review. A cancelled run is not called complete: it says so, counts only the
-   * steps it moved past (a detached step still waiting on its worker is one), and says this call
-   * saved nothing. A failed run never shows this reply: only a failed start call writes that
+   * a fresh gate review. A cancelled run is not called complete: it says so, counts the
+   * steps it moved past (a detached one whose worker is still out is named, not counted), and says this call saved nothing. A failed run never shows this reply: only a failed start call writes that
    * status, and the pipeline answers it with its own refusal (`reportPreviousFailure`).
    */
   private buildEndedRunResponse(session: ChainSession): ToolResponse {
     const totalSteps = totalOf(session.state.nodes);
     const cancelled = session.runStatus === 'cancelled';
-    const stepsPassed = cancelled ? session.executionOrder.length : totalSteps;
+    const { nodes, stepStates } = session.state;
+    const unreported = cancelled ? unreportedDetachedNodeIds(nodes, stepStates) : [];
+    const stepsPassed = cancelled
+      ? session.executionOrder.filter((nodeId) => !unreported.includes(nodeId)).length
+      : totalSteps;
     const restart = 'To run the chain again, send its command without chain_id.';
     const lines = [
       cancelled
@@ -230,6 +234,9 @@ export class SessionManagementStage extends BasePipelineStage {
       `Chain: ${session.chainId}`,
       `Status: ${session.runStatus}`,
       `Steps: ${stepsPassed}/${totalSteps}`,
+      ...unreported.map(
+        (nodeId) => `Step ${ordinalOf(nodes, nodeId)} was handed off and its worker never reported.`
+      ),
       ``,
       cancelled
         ? `This run takes no more answers. ${restart}`

@@ -73,5 +73,12 @@ describe('the lines that say how an answer is graded', () => {
   test('a reply that asks for no answer announces no check', () => {
     expect(stepCheckLine(armed(0, 5, { chainComplete: true }))).toEqual([]);
     expect(stepCheckLine(armed(0, 5, { phase: 'exhausted' }))).toEqual([]);
+    const saved = (savedResult: string): PromptRequestContext =>
+      ({
+        ...armed(0, 5),
+        executionResults: { metadata: { savedResult } },
+      }) as unknown as PromptRequestContext;
+    expect(stepCheckLine(saved('unjudged'))).toEqual([]);
+    expect(stepCheckLine(saved('correction-due'))).toHaveLength(1);
   });
 });

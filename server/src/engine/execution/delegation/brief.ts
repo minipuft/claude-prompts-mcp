@@ -256,6 +256,11 @@ export interface DelegatedStepPayloadInputs {
   /** Already-rendered worker-facing sections — what belongs to the worker on THIS render path. */
   readonly workerLines: readonly string[];
   readonly gateGuidanceEnabled: boolean;
+  /**
+   * The step's verdict is refused on the call that carries the worker's result. The open review
+   * decides it (its `submission`); a step rendered with no review open takes both on one call.
+   */
+  readonly verdictAfterResult: boolean;
 }
 
 /**
@@ -302,6 +307,7 @@ export function buildDelegatedStepLines(inputs: DelegatedStepPayloadInputs): rea
       gateGuidanceEnabled: inputs.gateGuidanceEnabled,
       nodeToken,
       mode: step.await === 'run' ? 'detached' : 'blocking',
+      verdictAfterResult: inputs.verdictAfterResult,
     }),
   ];
 }

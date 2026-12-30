@@ -433,6 +433,7 @@ export class PipelineBuilder {
       verifyActiveStateStore,
       deps.chainSessionStore,
       gateVerdictProcessor,
+      gateEnhancementService,
       deps.logger
     );
 

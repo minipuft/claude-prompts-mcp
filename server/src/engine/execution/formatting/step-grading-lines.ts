@@ -15,34 +15,50 @@ import type { PromptRequestContext } from '../context/index.js';
 import type { NamedReminder } from '../pipeline/decisions/gates/describe-review-for-render.js';
 
 /**
- * The `Next:` line of a reply that asks for a verdict, then the reminder ids it covers.
- *
- * A semantic review's resume is one line here: the review call to action above carries its
- * instructions and full resume fence, and a reply renders them once. The fallback offers the object
- * form, the only shape `gate_verdict` accepts and the object a semantic report extends
- * (`per_gate[i].evaluation`). An open review lists its reminders beside its own form, so only a
- * step's first render names them here.
+ * The verdict a `Next:` line asks for, whoever answers the step, and the line naming the reminder
+ * ids it covers. An open review lists its reminders beside its own form, so only a step's first
+ * render names them here.
  */
-export function verdictRequestLines(context: PromptRequestContext, chainId: string): string[] {
+export function requestedVerdict(context: PromptRequestContext): {
+  readonly form: string;
+  readonly reminderLines: readonly string[];
+} {
   const review = context.sessionContext?.pendingReview;
   const underReview = context.hasPendingReview();
   const reminders = underReview ? [] : renderedReminders(context);
   const asksReminders = underReview
     ? Object.values(review?.gateTiers ?? {}).includes('reminder')
     : reminders.length > 0;
+  return {
+    form: inlineVerdictForm(asksReminders),
+    reminderLines: reminders.length > 0 ? [reminderIdLine(reminders)] : [],
+  };
+}
+
+/**
+ * The `Next:` line of a reply that asks for a verdict, then the reminder ids it covers.
+ *
+ * A semantic review's resume is one line here: the review call to action above carries its
+ * instructions and full resume fence, and a reply renders them once. The fallback offers the object
+ * form, the only shape `gate_verdict` accepts and the object a semantic report extends
+ * (`per_gate[i].evaluation`).
+ */
+export function verdictRequestLines(context: PromptRequestContext, chainId: string): string[] {
+  const { form, reminderLines } = requestedVerdict(context);
   const next =
-    semanticResumePointer(review, chainId) ??
-    `Next: chain_id="${chainId}", user_response="<your step output>", gate_verdict=${inlineVerdictForm(asksReminders)}`;
-  return reminders.length > 0 ? [next, reminderIdLine(reminders)] : [next];
+    semanticResumePointer(context.sessionContext?.pendingReview, chainId) ??
+    `Next: chain_id="${chainId}", user_response="<your step output>", gate_verdict=${form}`;
+  return [next, ...reminderLines];
 }
 
 /**
  * The check that runs on the answer this reply asks for, so no step is graded unannounced. A
- * finished run and a review out of attempts ask for no answer.
+ * finished run, a review out of attempts and a saved result owing only its verdict ask for no answer.
  */
 export function stepCheckLine(context: PromptRequestContext): string[] {
   const asksNoAnswer =
     context.state.session.chainComplete === true ||
+    context.executionResults?.metadata?.['savedResult'] === 'unjudged' ||
     context.sessionContext?.pendingReview?.phase === 'exhausted';
   const check = asksNoAnswer ? undefined : context.state.gates.pendingShellVerification;
   if (check === undefined || check.attemptCount > 0) return [];

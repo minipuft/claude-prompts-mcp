@@ -11,8 +11,12 @@ import {
   renderPausedMintRefusal,
   renderPausedRefusal,
 } from './conversation-control-response.js';
-import { stepCheckLine, verdictRequestLines } from './step-grading-lines.js';
-import { declaresFrameworkSections } from '../../frameworks/declared-sections.js';
+import { buildSavedResultLines } from './saved-result-line.js';
+import { requestedVerdict, stepCheckLine, verdictRequestLines } from './step-grading-lines.js';
+import {
+  declaresFrameworkSections,
+  renderRequiredSections,
+} from '../../frameworks/declared-sections.js';
 import { JUDGE_OUTPUT_PLACEHOLDER } from '../../gates/core/review-utils.js';
 import { liveNodeIds } from '../../gates/services/run-step-view.js';
 import { formatGateShellVerifySection } from '../../gates/shell/shell-verify-message-formatter.js';
@@ -508,10 +512,11 @@ export class ResponseAssembler {
     // `nextStepDelegated`-only response carries the one-line advisory, not a handoff, so it
     // falls through to the normal resume/gate-review lines below.
     const currentStepDelegated = this.isCurrentStepDelegated(context);
+    const savedResultLines = buildSavedResultLines(context, chainIdentifier);
 
     if (currentStepDelegated) {
       // Handoff takes priority — gate enforcement passes to sub-agent
-      lines.push(this.buildHandoffFooterLine(context, chainIdentifier));
+      lines.push(...this.buildHandoffFooterLines(context, chainIdentifier));
     } else if (isUnknownInterruptPending(sessionContext.pendingReview)) {
       // A hard-paused blocking unknown holds the run WITHOUT issuing a step, so the gate-review
       // line below would be wrong twice in one sentence: there is no step output to report, and
@@ -523,6 +528,8 @@ export class ResponseAssembler {
       );
     } else if (reviewExhausted) {
       lines.push(exhaustedReviewMoves(chainIdentifier));
+    } else if (savedResultLines !== undefined) {
+      lines.push(...savedResultLines);
     } else if (isComplete || awaitingFinalVerdict || savedReviewOffersVerdict(context)) {
       // The open review already gives the verdict form. A correction or a shell skip on that
       // review leaves the saved answer in place, so asking for another answer would be misleading.
@@ -616,10 +623,22 @@ export class ResponseAssembler {
     return identityContext?.clientProfile ?? identityContext?.identity.clientProfile;
   }
 
-  private buildHandoffFooterLine(context: PromptRequestContext, chainIdentifier: string): string {
+  private buildHandoffFooterLines(
+    context: PromptRequestContext,
+    chainIdentifier: string
+  ): string[] {
     const delegationProfile = this.resolveClientProfile(context)?.delegationProfile;
     const prefix = getHandoffFooterInstruction(delegationProfile);
-    return `Next: ${prefix} (see instructions above), then: chain_id="${chainIdentifier}", user_response="<sub-agent result>"`;
+    // A detached step's instructions say not to wait, so its resume line carries no result.
+    if (context.executionResults?.metadata?.['currentStepDetached'] === true) {
+      return [
+        `Next: ${prefix} (see instructions above), then, without waiting for it: chain_id="${chainIdentifier}"`,
+      ];
+    }
+    const resume = `Next: ${prefix} (see instructions above), then: chain_id="${chainIdentifier}", user_response="<sub-agent result>"`;
+    if (!this.renderAsksVerdict(context)) return [resume];
+    const { form, reminderLines } = requestedVerdict(context);
+    return [`${resume}, gate_verdict=${form}`, ...reminderLines];
   }
 
   /** A pause, resume or control refusal: `conversation-control-response.ts` renders it (T2.3). */
@@ -1205,25 +1224,11 @@ export class ResponseAssembler {
    * Renders the declared-header vocabulary for the framework active on this single-prompt
    * execution, or `null` when there is nothing to declare — no provider wired, no session (an
    * ungated single prompt never reaches stage 19), no framework resolves, or the framework
-   * declares no guarded phases. Mirrors `buildResponseFormatSection`'s "Required Sections" block
-   * in `chain-operator-executor.ts` verbatim rather than reimplementing the format, so the two
-   * declaration surfaces cannot drift from each other.
+   * declares no guarded phases.
    */
   private buildDeclaredSectionsBlock(context: PromptRequestContext): string | null {
-    const declaredSections = this.resolveDeclaredSections(context);
-    if (declaredSections.length === 0) {
-      return null;
-    }
-
-    const lines: string[] = [
-      '**Required Sections** — emit these headers verbatim; they are graded structurally:',
-    ];
-    for (const section of declaredSections) {
-      const qualifier = section.required ? 'required' : 'optional';
-      const criteria = section.criteria.length > 0 ? `; ${section.criteria.join('; ')}` : '';
-      lines.push(`- \`${section.header}\` (${qualifier}${criteria})`);
-    }
-    return lines.join('\n');
+    const block = renderRequiredSections(this.resolveDeclaredSections(context));
+    return block === '' ? null : block;
   }
 
   /**

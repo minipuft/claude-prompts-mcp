@@ -62,6 +62,45 @@ describe('DelegationRenderer', () => {
     expect(blocking).not.toContain('Do NOT wait');
   });
 
+  test('a step judged after its result is saved is not told to send both', () => {
+    const renderer = new DelegationRenderer();
+    const gated = { ...basePayload, gateCount: 1, hasGates: true };
+    for (const gateGuidanceEnabled of [true, false]) {
+      const hints = { gateGuidanceEnabled, frameworkInjectionEnabled: false };
+      const after = renderer.renderCurrentStepHandoff(
+        { ...gated, verdictAfterResult: true },
+        hints
+      );
+      expect(after).toContain('in user_response alone, with no gate_verdict');
+      expect(after).not.toContain('along with your ratified gate_verdict');
+    }
+  });
+
+  test.each([
+    'task_tool_v1',
+    'spawn_agent_v1',
+    'gemini_subagent_v1',
+    'opencode_agent_v1',
+    'cursor_agent_v1',
+    'neutral_v1',
+  ] as const)(
+    '%s: no line of a detached handoff asks for the result first',
+    (delegationProfile) => {
+      const clientProfile = {
+        clientFamily: 'unknown' as const,
+        clientId: 'any',
+        clientVersion: 'test',
+        delegationProfile,
+      };
+      const render = (mode: 'blocking' | 'detached') =>
+        new DelegationRenderer().renderCurrentStepHandoff({ ...basePayload, clientProfile, mode });
+      const asksFirst = /before resuming|and then resume the chain|to continue the chain/;
+      expect(render('detached')).not.toMatch(asksFirst);
+      // Control: the same probe finds the wait in the blocking handoff of every host.
+      expect(render('blocking')).toMatch(asksFirst);
+    }
+  );
+
   test('includes model from strategy in tool call', () => {
     const renderer = new DelegationRenderer();
     const result = renderer.renderCurrentStepHandoff({ ...basePayload, subagentModel: 'heavy' });
@@ -293,7 +332,7 @@ describe('additional delegation strategies', () => {
 
   test('CodexStrategy includes fallback guidance when spawn_agent is unavailable', () => {
     const strategy = new CodexStrategy();
-    const result = strategy.formatConstraints();
+    const result = strategy.formatConstraints('blocking');
     expect(result).toContain('FALLBACK');
     expect(result).toContain('spawn_agent is unavailable');
   });

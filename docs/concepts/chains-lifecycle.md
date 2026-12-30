@@ -103,7 +103,7 @@ The MCP server recognizes active sessions. If you reply to a chain step, it auto
 
 Resuming a run that already completed returns an "already complete" notice instead of re-opening
 it. An answer sent to a run that was cancelled is told so, with the number of steps the run had
-moved past, and nothing in the call is saved. A run that failed on its start call answers with a
+moved past and any handed-off step whose worker never reported (not counted), and nothing in the call is saved. A run that failed on its start call answers with a
 refusal that carries the failure. Resuming a run parked on its final step without an explicit `chain_id` does not restart it
 from step 1 — only an explicit `force_restart` does.
 
@@ -623,6 +623,8 @@ INSTRUCTIONS that point the parent at the delimited block as the sub-agent's pro
   when an answer shows such a block as an example. The one to return is the one under
   `### Result Contract`, which closes the brief.
 
+- **Required Sections** — the section headers the result is graded on, when the step's framework
+  declares any.
 - **`### Quality Gates`** — the step's own gate text. The heading is load-bearing: Python hooks
   key on it. Omitted when the step declares no gates.
 - **Visibility** — the template content and Chain History both follow the
@@ -654,9 +656,18 @@ INSTRUCTIONS that point the parent at the delimited block as the sub-agent's pro
 The initial gated brief uses the current request's resolved client identity, just as a normal
 delegated brief does. A resolved Codex profile receives native `spawn_agent` guidance on both paths; its
 [model tier hints remain advisory](../reference/chain-schema.md#codex-model-selection).
-Review retries deliberately abbreviate the task to Review Context and feedback. They do not
-emit another EXECUTION BRIEF, repeat the authored worker system instructions, or request a new
-worker dispatch.
+The handoff instructions say how to send the result back. For most gates it travels with your
+`gate_verdict` on one call. A gate judged by quoted evidence refuses the two together, so there the
+instructions ask for the result alone, and the reply to it carries the report to fill in.
+
+Once the worker's result is saved, no reply carries a second EXECUTION BRIEF or handoff instructions.
+A reply that shows the step again opens by saying the result is saved and naming a call the server
+accepts next: the verdict; the whole corrected result, after a failed typed check, missing sections
+or a failed review; or `gate_action: "retry"` or `"skip"`, once that check has no attempts left. It
+says whether the corrected result goes alone or with its verdict. `Next:` asks for the same call; a
+last step waiting only for its verdict has no `Next:` line, and a review at its retry limit lists its
+own moves instead. Review retries also leave out
+the step's authored system message, and abbreviate the task to Review Context and feedback.
 
 #### Worker response format
 
@@ -689,9 +700,8 @@ node: step-review
 in the brief the delegated step renders for itself.
 
 The worker carries no `mcp__` tools by design, and the chain resume token is meant to stay with
-the parent. The brief's own sections do not add it, but a step's template can: by naming
-`{{chain_id}}`, or by quoting a detached step that has not reported, whose stand-in text names the
-chain. Chain state flows brief → worker (per visibility), and the worker's result and proposed review
+the parent. The brief's own sections do not add it, but a step's template can, by naming
+`{{chain_id}}`. Chain state flows brief → worker (per visibility), and the worker's result and proposed review
 flow worker → parent → `user_response`, which the parent submits. Delegation is advisory — the
 server renders the brief and handoff instructions but cannot verify that a client actually
 spawned a sub-agent to run it.
@@ -764,7 +774,7 @@ with its node token in the `HANDOFF RESULT` block. The handoff instructions diff
 
 1. Spawn the worker **in the background** — Claude Code's handoff renders
    `run_in_background: true` for a detached step (and `false` for a blocking one).
-2. Resume **at once** with `chain_id` and no `user_response`. The run moves past the detached step
+2. Resume **at once** with `chain_id` and no `user_response`, as the reply's `Next:` line shows. The run moves past the detached step
    and renders the next one. If the response that carried the brief also asks for a
    `gate_verdict` (a gate review holding the run), send the verdict on that same call: the review
    decides the advance, exactly as it does for any step, and the detached step is still owed its

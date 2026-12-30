@@ -107,3 +107,20 @@ export function resolveDeclaredSections(
       criteria: declareCriteria(step.guards),
     }));
 }
+
+/**
+ * The declared headers as text for whoever writes the answer: the parent in the response format, a
+ * delegated step's worker inside its brief. Emitting the vocabulary (not a fill-in skeleton) is what
+ * makes the phase guard satisfiable. Empty when nothing is declared.
+ */
+export function renderRequiredSections(declaredSections: readonly DeclaredSection[]): string {
+  if (declaredSections.length === 0) return '';
+  return [
+    '**Required Sections** — emit these headers verbatim; they are graded structurally:',
+    ...declaredSections.map((section) => {
+      const qualifier = section.required ? 'required' : 'optional';
+      const criteria = section.criteria.length > 0 ? `; ${section.criteria.join('; ')}` : '';
+      return `- \`${section.header}\` (${qualifier}${criteria})`;
+    }),
+  ].join('\n');
+}
