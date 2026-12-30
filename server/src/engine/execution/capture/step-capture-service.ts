@@ -172,16 +172,17 @@ export class StepCaptureService {
       return undefined;
     }
 
-    if (this.keepsAnswerForExhaustedShell(context, session, target, captureResponse)) {
-      return undefined;
-    }
-
-    // A review at its retry limit still takes a step's first answer, which `skip` needs; it
-    // never takes a replacement.
     const existingState = this.chainSessionStore.getStepState(sessionId, target.nodeId);
     const hasSavedAnswer = existingState?.state === 'completed' && !existingState.isPlaceholder;
-    if (hasSavedAnswer && !this.canReplaceCompletedResponse(context, session, target, input)) {
-      this.acknowledgeKeptAnswer(context, session, target, captureResponse);
+    if (
+      this.refusesCorrection(
+        context,
+        session,
+        target,
+        { ...input, userResponse: captureResponse },
+        hasSavedAnswer
+      )
+    ) {
       return undefined;
     }
 
@@ -228,6 +229,24 @@ export class StepCaptureService {
       }
       throw error;
     }
+  }
+
+  private refusesCorrection(
+    context: PromptRequestContext,
+    session: ChainSession,
+    target: StepTarget,
+    input: StepCaptureInput,
+    hasSavedAnswer: boolean
+  ): boolean {
+    if (this.keepsAnswerForExhaustedShell(context, session, target, input.userResponse))
+      return true;
+
+    // An exhausted review can keep its first answer for skip and refuses replacements.
+    if (!hasSavedAnswer || this.canReplaceCompletedResponse(context, session, target, input)) {
+      return false;
+    }
+    this.acknowledgeKeptAnswer(context, session, target, input.userResponse);
+    return true;
   }
 
   private keepsAnswerForExhaustedShell(

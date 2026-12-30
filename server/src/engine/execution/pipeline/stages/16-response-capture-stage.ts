@@ -1337,10 +1337,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
   }
 
   private buildErrorResponse(message: string): ToolResponse {
-    return {
-      content: [{ type: 'text', text: message }],
-      isError: true,
-    };
+    return { content: [{ type: 'text', text: message }], isError: true };
   }
 
   /**
