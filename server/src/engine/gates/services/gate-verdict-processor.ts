@@ -860,7 +860,7 @@ export class GateVerdictProcessor {
 
     const adjudicated = this.adjudicateReviewEvent(
       review,
-      this.markUnanswered(entry, review.nodeId, session)
+      this.withAnswerState(entry, review.nodeId, session)
     );
     if (adjudicated.kind === 'refused') return adjudicated;
     const { event } = adjudicated;
@@ -871,11 +871,17 @@ export class GateVerdictProcessor {
     const enforcement = await this.resolveFailEnforcement(context, review, failedGateIds);
     const advance = this.applyReviewAttemptIntent(
       context,
+      entry,
       advanceReview(adjudicated.review, event, enforcement)
     );
-    // Validate structured indexes and renewal authority before any freshly graded review write.
-    // A renewed review is persisted below once; the original stays available to failed capture.
-    if (review !== found && advance.renewAttempt !== true) {
+    // Detached grading reads the saved result. An ordinary combined submission graded its
+    // proposed answer, which is not captured on a refusal: its results are recorded only while
+    // the node holds no other answer they could be taken for.
+    if (
+      advance.outcome === 'refused' &&
+      review !== found &&
+      (review.kind === 'detached' || !this.holdsAnswer(review.nodeId, session))
+    ) {
       await this.chainSessionStore.setReview(session.sessionId, review);
     }
     if (advance.outcome === 'refused') {
@@ -1016,9 +1022,14 @@ export class GateVerdictProcessor {
     };
   }
 
-  /** Apply lifecycle intent through the existing authority before announcing or persisting it. */
+  /**
+   * Apply lifecycle intent through the existing authority before announcing or persisting it.
+   * A verdict that brings its own answer leaves the new attempt without a target, so capture
+   * stores that answer; any other event keeps the saved answer available to recheck.
+   */
   private applyReviewAttemptIntent(
     context: PromptRequestContext,
+    entry: ReviewEntry,
     advance: ReturnType<typeof advanceReview>
   ): ReturnType<typeof advanceReview> {
     if (advance.renewAttempt !== true || advance.review === null) return advance;
@@ -1029,16 +1040,15 @@ export class GateVerdictProcessor {
       }
       return advance;
     }
-    return { ...advance, review: authority.renewReviewAttempt(advance.review) };
+    const bringsAnswer = entry.event.type === 'verdict' && entry.answerless === false;
+    return { ...advance, review: authority.renewReviewAttempt(advance.review, !bringsAnswer) };
   }
 
-  /** The entry's event, flagged `unanswered` when neither the call nor the node holds an answer. */
-  private markUnanswered(entry: ReviewEntry, nodeId: string, session: ChainSession): ReviewEvent {
+  /** A verdict without an answer depends on the reviewed node's stored capture and evidence. */
+  private withAnswerState(entry: ReviewEntry, nodeId: string, session: ChainSession): ReviewEvent {
     const { event } = entry;
-    return event.type === 'verdict' &&
-      entry.answerless === true &&
-      !this.holdsAnswer(nodeId, session)
-      ? { ...event, unanswered: true }
+    return event.type === 'verdict' && entry.answerless === true
+      ? { ...event, answerless: true, unanswered: !this.holdsAnswer(nodeId, session) }
       : event;
   }
 

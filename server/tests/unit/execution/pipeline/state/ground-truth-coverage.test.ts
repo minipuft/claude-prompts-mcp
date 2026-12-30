@@ -166,10 +166,9 @@ function stageFixture(
     () => undefined,
     { shellVerifyExecutor: shell }
   );
-  const context = new PromptRequestContext(
-    { command: '>>draft', ...(options.body !== undefined ? { user_response: options.body } : {}) },
-    logger
-  );
+  const body = options.body ?? 'Actual output';
+  const context = new PromptRequestContext({ command: '>>draft', user_response: body }, logger);
+  if (body !== '') context.state.session.capturedStep = { nodeId: 'n1', ordinal: 1 };
   context.parsedCommand = {
     commandType: 'chain',
     promptId: 'draft',
@@ -437,20 +436,12 @@ describe('GateReviewStage frozen coverage caller', () => {
       const fixture = stageFixture(kind);
       const issued = fixture.review.semanticContext;
       await fixture.stage.execute(fixture.context);
-      if (kind === 'tool') {
-        expect(fixture.store.clearReview).toHaveBeenCalledTimes(1);
-        expect(fixture.context.executionResults?.metadata?.gateReview).toMatchObject({
-          autoCleared: true,
-        });
-        expect(fixture.renderStep).not.toHaveBeenCalled();
-      } else {
-        expect(fixture.store.clearReview).not.toHaveBeenCalled();
-        expect(fixture.renderStep).toHaveBeenCalledTimes(1);
-        expect(fixture.store.setPendingGateReview.mock.calls[0]?.[1]?.semanticContext).toBe(issued);
-        expect(fixture.context.executionResults?.metadata?.gateReview).not.toHaveProperty(
-          'autoCleared'
-        );
-      }
+      expect(fixture.store.clearReview).not.toHaveBeenCalled();
+      expect(fixture.renderStep).toHaveBeenCalledTimes(1);
+      const written = fixture.store.setPendingGateReview.mock.calls[0]?.[1];
+      expect(written?.semanticContext).toBe(issued);
+      const expected = { tool: [true], mixed: [true], semantic: [false], reminder: [] };
+      expect(written?.checkResults?.map(({ passed }) => passed) ?? []).toEqual(expected[kind]);
     }
   );
 
@@ -462,10 +453,11 @@ describe('GateReviewStage frozen coverage caller', () => {
     expect(fixture.context.sessionContext?.pendingReview?.checkResults?.[0]?.passed).toBe(false);
   });
 
-  test('legacy tool-only review without issued context preserves auto-clear', async () => {
+  test('legacy tool-only review without issued context records a passing result', async () => {
     const fixture = stageFixture('tool', false, true);
     await fixture.stage.execute(fixture.context);
-    expect(fixture.store.clearReview).toHaveBeenCalledTimes(1);
+    expect(fixture.store.clearReview).not.toHaveBeenCalled();
+    expect(fixture.run.reviews?.['n1']?.checkResults).toMatchObject([{ passed: true }]);
   });
 });
 
@@ -582,11 +574,8 @@ describe('ordinary frozen tool evidence caller and legacy response I/O', () => {
       });
       await f.stage.execute(f.context);
       expect(executed).toHaveBeenCalledTimes(1);
-      if (passed) expect(f.store.clearReview).toHaveBeenCalledTimes(1);
-      else {
-        expect(f.store.clearReview).not.toHaveBeenCalled();
-        expect(f.run.reviews?.['n1']?.checkResults).toMatchObject([{ passed: false }]);
-      }
+      expect(f.store.clearReview).not.toHaveBeenCalled();
+      expect(f.run.reviews?.['n1']?.checkResults).toMatchObject([{ passed }]);
     }
   );
 
@@ -656,7 +645,7 @@ describe('ordinary frozen tool evidence caller and legacy response I/O', () => {
   );
 
   test.each(['', 'Payload 😀'])(
-    'legacy ordinary response %j maps only tool I/O and preserves carrier',
+    'legacy ordinary response %j reaches the check only after capture',
     async (body) => {
       const root = await mkdtemp(path.join(tmpdir(), 'stage-response-'));
       try {
@@ -684,17 +673,21 @@ describe('ordinary frozen tool evidence caller and legacy response I/O', () => {
         const executed = jest.spyOn(executor, 'execute');
         const f = stageFixture('tool', false, true, { live: [gate], shell: executor, body });
         await f.stage.execute(f.context);
+        expect(f.context.mcpRequest.user_response).toBe(body);
+        if (body === '') {
+          expect(executed).not.toHaveBeenCalled();
+          expect(f.store.clearReview).not.toHaveBeenCalled();
+          return;
+        }
         expect(executed).toHaveBeenCalledTimes(1);
-        expect(executed.mock.calls[0][0].stdin).toBe(body === '' ? undefined : body);
-        expect(executed.mock.calls[0][0].env?.[key]).toBe(body === '' ? undefined : body);
+        expect(executed.mock.calls[0][0].stdin).toBe(body);
+        expect(executed.mock.calls[0][0].env?.[key]).toBe(body);
         const result = (await executed.mock.results[0].value) as Awaited<
           ReturnType<ShellVerifyExecutor['execute']>
         >;
-        expect(JSON.parse(result.stdout)).toEqual(
-          body === '' ? { stdin: '', hasEnv: false } : { stdin: body, hasEnv: true, body }
-        );
-        expect(f.context.mcpRequest.user_response).toBe(body);
-        expect(f.store.clearReview).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(result.stdout)).toEqual({ stdin: body, hasEnv: true, body });
+        expect(f.store.clearReview).not.toHaveBeenCalled();
+        expect(f.run.reviews?.['n1']?.checkResults).toMatchObject([{ passed: true }]);
       } finally {
         await rm(root, { recursive: true, force: true });
       }

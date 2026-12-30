@@ -1,5 +1,6 @@
 // @lifecycle canonical - Grades a gate review's check-tier gates against one output.
 import { physicalReviewDefinitionIndex } from '../../execution/pipeline/decisions/gates/frozen-review-definitions.js';
+import { requiredToolReviewGateIds } from '../../execution/pipeline/decisions/gates/ground-truth-coverage.js';
 import { selectToolReviewGateIds } from '../../execution/pipeline/decisions/gates/structural-review-composition.js';
 
 import type {
@@ -31,6 +32,22 @@ export interface GradeReviewOptions {
   readonly onInconsistentAuthority: 'throw' | 'skip';
 }
 
+/** A new reply must belong to the review. An explicit recheck can use its bound answer. */
+export function resolveReviewCheckAnswer(
+  review: GateReview,
+  captured: { readonly nodeId: string; readonly content: string | undefined } | undefined,
+  recheck: boolean
+): string | undefined {
+  if (review.phase !== 'awaiting-verdict') return undefined;
+  if (captured?.nodeId === review.nodeId) {
+    return review.semanticContext?.target?.content ?? captured.content;
+  }
+  if (recheck && captured === undefined && requiredToolReviewGateIds(review).length > 0) {
+    return review.semanticContext?.target?.content;
+  }
+  return undefined;
+}
+
 /**
  * Run the review's check-tier gates (`shell_verify`, `script_tool`) against `output` and record
  * what they produced on the review. One grader for both verdict paths: a detached review grades
@@ -45,7 +62,7 @@ export async function gradeReviewChecks(
   scope: () => StateStoreOptions | undefined,
   options: GradeReviewOptions = { onInconsistentAuthority: 'throw' }
 ): Promise<GateReview> {
-  if (runner === undefined) return review;
+  if (runner === undefined || review.phase !== 'awaiting-verdict') return review;
   let issued: GateReviewSemanticContext['definitions'] | undefined;
   try {
     issued = physicalReviewDefinitionIndex(review);

@@ -3,10 +3,9 @@
  * The ground truth of a gate review: every `shell_verify` and `script_tool` criterion its gates
  * declare, run and flattened into what the verdict processor and the review render need.
  *
- * One implementation, two callers. `GateReviewStage` runs it for the current step's review with
- * this call's reply; a detached node's review runs it when its verdict arrives, with
- * the node's RECORDED output (`PendingGateReview.reviewedOutput`), never the text of the call
- * that answers it. Both runners report an unrunnable check as failed — never a skip.
+ * The review stage runs it on the captured answer to the reviewed step. The verdict processor
+ * can run it when an answer arrives with its verdict or when a detached node's verdict arrives
+ * for its recorded output. Both runners report an unrunnable check as failed.
  */
 import {
   formatGateScriptToolSection,

@@ -1,29 +1,36 @@
-// @lifecycle canonical - Decides whether ground-truth verification clears a gate review.
+// @lifecycle canonical - Reports which gate review requirements tool verification covers.
 /**
  * Ground-truth coverage decision.
  *
- * "Has this pending gate review already been satisfied by running something?" is
- * gate-verdict domain work — it decides a gate is cleared — so it belongs beside the
- * other gate-enforcement decisions rather than inside the stage that renders reviews.
- *
- * It is a **function, not a method on `GateEnforcementAuthority`**, and deliberately so.
- * The authority is stateful (it caches an enforcement decision and holds the session
- * store) and reaches stages as an optional `context.gateEnforcement`. This decision is
- * stateless and is needed on a path that must work whether or not an authority instance
- * was wired: routing it through the instance would mean a pending review silently fails
- * to auto-clear wherever the port is unset. Per the layer model a stateless decision is a
- * pure utility, and `architecture.md` imports pure functions directly rather than
- * injecting them.
+ * Tool coverage describes the check results on a review. The verdict lifecycle owns
+ * closing the review and advancing the run.
  */
 
 import { readSemanticReviewCriteria } from './semantic-review-context.js';
+import { selectToolReviewGateIds } from './structural-review-composition.js';
 
+import type { GateReview } from '#shared/types/chain-execution.js';
 import type { GroundTruthCoverage, GroundTruthCoverageInput } from './gate-enforcement-types.js';
 
+/** The tier declares which evidence a review requires. */
+export function requiredToolReviewGateIds(review: GateReview): string[] {
+  return selectToolReviewGateIds(review).filter((gateId) => review.gateTiers?.[gateId] === 'check');
+}
+
+/** Results may still describe the previous answer while a renewed attempt waits for capture. */
+export function missingReviewCheckEvidence(review: GateReview): string[] {
+  const required = requiredToolReviewGateIds(review);
+  if (review.semanticContext !== undefined && review.semanticContext.target === undefined) {
+    return required;
+  }
+  const results = review.checkResults ?? [];
+  return required.filter((gateId) => !results.some((result) => result.gateId === gateId));
+}
+
 /**
- * Decide whether ground-truth verification alone clears a pending review.
+ * Decide whether ground-truth verification covers all of a pending review's requirements.
  *
- * Clears only when this request actually ran verifications, every one passed, and the
+ * Covers all requirements when this request actually ran verifications, every one passed, and the
  * gates verified here plus any an earlier stage verified cover every gate the review is
  * waiting on. Partial coverage falls through to normal review: a gate with no
  * ground-truth criteria has been checked by nothing, and a passing sibling does not speak

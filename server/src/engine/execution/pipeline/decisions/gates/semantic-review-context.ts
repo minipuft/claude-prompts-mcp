@@ -132,6 +132,12 @@ export function readSemanticReviewCriteria(
   return semantic;
 }
 
+export function hasSemanticReviewRequirements(context: GateReviewSemanticContext): boolean {
+  return Object.values(context.definitions).some(
+    (snapshot) => readSemanticReviewCriteria(snapshot).length > 0
+  );
+}
+
 /** Capture intent after a successful renewal: the graded body cannot bind its next attempt. */
 export function projectRenewedSemanticCapture(input: {
   readonly review: GateReview;
@@ -333,9 +339,7 @@ function resolveSemanticTargetAdmission(input: {
   if (!input.verdictPresent || issued === undefined) return { kind: 'admitted' };
   let required: boolean;
   try {
-    required = Object.values(issued.definitions).some(
-      (snapshot) => readSemanticReviewCriteria(snapshot).length > 0
-    );
+    required = hasSemanticReviewRequirements(issued);
   } catch {
     return {
       kind: 'refused',

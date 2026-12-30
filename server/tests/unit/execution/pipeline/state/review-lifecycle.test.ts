@@ -222,6 +222,17 @@ describe('advanceReview', () => {
     expect(advanceReview(failing, PASS, 'blocking')).not.toHaveProperty('renewAttempt');
   });
 
+  test('a blocking FAIL keeps the results graded on its own answer and drops them when sent alone', () => {
+    const graded = review({ checkResults: [{ gateId: 'g1', passed: true, summary: 'exit 0' }] });
+
+    const withAnswer = advanceReview(graded, FAIL, 'blocking');
+    const alone = advanceReview(graded, { ...FAIL, answerless: true }, 'blocking');
+
+    expect(withAnswer.review).toMatchObject({ checkResults: graded.checkResults });
+    expect(alone.review).not.toBeNull();
+    expect(alone.review).not.toHaveProperty('checkResults');
+  });
+
   test('a blocking FAIL charges exactly one attempt and records it in the history', () => {
     const before = review({ attemptCount: 1 });
     const next = advanceReview(before, FAIL, 'blocking');

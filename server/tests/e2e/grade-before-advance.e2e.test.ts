@@ -182,6 +182,15 @@ const authorFixtures = async (tool: CallTool): Promise<void> => {
       user_message_template: `BODY-${id}`,
     });
   }
+  await author({
+    resource_type: 'prompt',
+    action: 'create',
+    id: 'gp',
+    category: 'general',
+    name: 'gp',
+    description: 'e2e gated step quoting the previous answer',
+    user_message_template: 'BODY-gp PREV[{{previous_step_result}}]',
+  });
   for (const id of ['u1', 'u2', 'u3']) {
     await author({
       resource_type: 'prompt',
@@ -213,9 +222,15 @@ const FULL_REACT = reactAnswer(
 const retryMarker = (runtimeRoot: string): string => path.join(runtimeRoot, 'shell-retry-ready');
 const retryCommand = (runtimeRoot: string): string => `test -f ${retryMarker(runtimeRoot)}`;
 
-async function startReactShellChain(tool: CallTool, verification: string) {
+/** A PASS that also accepts the structural review's one gate. */
+const GUARD_PASS = {
+  ...PASS,
+  per_gate: [{ index: 1, passed: true, rationale: '__phase_guard__: Action expanded' }],
+};
+
+async function startReactShellChain(tool: CallTool, verification: string, second = 'g2') {
   const first = await tool('prompt_engine', {
-    command: [`^ReACT >>g1 :: verify:${verification}`, '>>g2'].join(ARROW),
+    command: [`^ReACT >>g1 :: verify:${verification}`, `>>${second}`].join(ARROW),
   });
   expect(first.isError).toBe(false);
   expect(first.text).toContain('BODY-g1');
@@ -380,6 +395,42 @@ const SHELL_RETRY_CASES = [
       expect(readRun(runtimeRoot, chainId)).toEqual({ current: 'n2', reviews: {} });
     },
   },
+  {
+    name: 'a correction sent to a structural review is checked again and handed to the next step',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const { chainId, resume } = await startReactShellChain(tool, '"true"', 'gp');
+      const rejected = await resume({ user_response: SHORT_REACT, gate_verdict: PASS });
+      expect(rejected.text).toContain(STRUCTURAL);
+
+      const corrected = await resume({ user_response: FULL_REACT, gate_verdict: GUARD_PASS });
+
+      expect(corrected.text).toContain(SHELL_PASS);
+      expect(corrected.text).toContain('BODY-gp PREV[');
+      expect(corrected.text).toContain('capitalise the first letter of a name');
+      expect(readRun(runtimeRoot, chainId)).toEqual({ current: 'n2', reviews: {} });
+    },
+  },
+  {
+    name: 'a correction sent to a structural review stays held when the command fails on it',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      writeFileSync(retryMarker(runtimeRoot), 'ready');
+      const { chainId, resume } = await startReactShellChain(
+        tool,
+        `"${retryCommand(runtimeRoot)}"`,
+        'gp'
+      );
+      const rejected = await resume({ user_response: SHORT_REACT, gate_verdict: PASS });
+      expect(rejected.text).toContain(SHELL_PASS);
+      expect(rejected.text).toContain(STRUCTURAL);
+      rmSync(retryMarker(runtimeRoot), { force: true });
+
+      const corrected = await resume({ user_response: FULL_REACT, gate_verdict: GUARD_PASS });
+
+      expect(corrected.text).toContain('**Exit Code:** 1');
+      expect(corrected.text).not.toContain('BODY-gp');
+      expect(readRun(runtimeRoot, chainId).current).toBe('n1');
+    },
+  },
 ];
 
 /** The recorded retry sends an expanded ReACT section and a verdict for its structural review. */
@@ -402,10 +453,7 @@ async function verifyStructuralRetry(tool: CallTool, runtimeRoot: string): Promi
   const retry = await tool('prompt_engine', {
     chain_id: chainId,
     user_response: FULL_REACT,
-    gate_verdict: {
-      ...PASS,
-      per_gate: [{ index: 1, passed: true, rationale: '__phase_guard__: Action expanded' }],
-    },
+    gate_verdict: GUARD_PASS,
   });
   expect(retry.isError).toBe(false);
   expect({
@@ -419,7 +467,8 @@ async function verifyStructuralRetry(tool: CallTool, runtimeRoot: string): Promi
     retryShowsReviewStep: true,
     retryReportsComplete: false,
   });
-  expect(retry.text).not.toContain(SHELL_PASS);
+  // The correction replaced the saved answer, so the command graded it as it did the first one.
+  expect(retry.text).toContain(SHELL_PASS);
   expect(readRunStatus(runtimeRoot, chainId)).toBe('working');
 
   const final = await tool('prompt_engine', {

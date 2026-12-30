@@ -128,13 +128,14 @@ instead of running the step ungated.
 
 Shell verification uses actual command execution for validation—exit code 0 = PASS, non-zero = FAIL.
 
-The command runs on the call that answers the step, against the answer it carries. Send
-`user_response` alone and the reply shows the result under `Shell Verification Results` and asks
-for the verdict; send `user_response` and `gate_verdict` in one call and the command runs before
-the verdict lands, so a `PASS` over a failing command is refused and the run stays on the step.
-A verdict sent alone is judged on the result recorded when the answer was captured. Before
-2026-10-21 the one-call form opened the review without running anything, and a `PASS` cleared a
-`shell_verify` gate that had never run.
+The first reply for a step presents its task and gate instructions. Shell and script checks
+wait for that step's answer, including when the previous answer opened the step.
+
+Send `user_response` alone to see the result under `Shell Verification Results`, then submit
+`gate_verdict`. The review keeps the result for that verdict, including when every check passes.
+For a review without semantic criteria you can send the answer and verdict together. The check
+runs on the submitted answer before the verdict lands. A failed check holds the step and the
+server refuses `PASS`.
 
 An inline `:: verify:"command"` check works the same way on a chain step: the command runs on the
 call that answers the step, and a `PASS` sent with the answer grades the step once. A passing command
@@ -599,13 +600,26 @@ runs return a non-applied refusal. Start a fresh run with the chain command or `
 
 ## Verdicts and reminders
 
-The review template includes recorded check results. A gate's tier alone does not prove that
-a check ran. The server refuses a `PASS` that contradicts a recorded failure and names the gate.
+The review template includes the check results recorded for the saved answer. A blocking FAIL
+sent alone discards them, so the template that follows shows none until the check runs again. A
+gate's tier alone does not prove that a check ran. The server refuses a verdict-only `PASS` when a required tool check has no recorded
+result or recorded a failure. It names the gate that needs attention.
 
 ```
 Gate verdict refused: <gate-id[, gate-id...]> recorded a failing check (<summary[; summary...]>).
-Fix the cause and resubmit; the check re-runs on the next review.
+Fix the cause, then resubmit the step's answer.
 ```
+
+For a tool check held in a chain review, send a corrected `user_response` to check the replacement
+answer. A corrected answer sent alone to a review with both tool and semantic criteria also
+issues a fresh semantic binding. Use that binding when you submit the new report.
+
+For a held tool check without semantic criteria, you can resume with `chain_id` alone to rerun
+the check on the saved answer after fixing an external cause. This also works after a blocking
+FAIL or after the retry action reopens an exhausted review. An answer sent together with a FAIL
+replaces the saved one. Its check result is kept and fills the next verdict template, and the
+reply to that call carries no separate `Shell Verification Results` section. Submit a new answer first if an inline `verify:` check is
+holding the step.
 
 Use `per_gate` for indexed checks and [semantic reports](../reference/mcp-tools.md#bound-semantic-report-acceptance).
 Attest reminders once for the whole review through `reminders`. For a reminder-only review
@@ -670,6 +684,11 @@ Gates can be combined with other operators:
 # Multiple gate types
 >>implement :: verify:"npm test" :: code-quality :: "follows DRY principle"
 ```
+
+In an arrow chain, a gate reference such as `:: code-quality` applies to the step it follows.
+Write the reference after each step you want checked, or pass the registered gate in the
+`prompt_engine` `gates` list to check every step. The Claude Code plugin sends the typed command
+with its gates in place.
 
 ## Assertion + Gate Composition
 

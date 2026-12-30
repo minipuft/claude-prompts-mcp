@@ -25,9 +25,12 @@
  * A fresh verdict attempt is requested by `renewAttempt`, never issued here. Ordinary retries
  * request renewal immediately; detached retries wait until replacement output arrives. The
  * returned review keeps its frozen definitions and old pins until the caller applies the intent.
+ * A FAIL sent alone drops old tool results; one sent with its answer keeps that answer's results.
  *
  * Pure: never mutates the review it is given; the caller persists what it returns.
  */
+
+import { missingReviewCheckEvidence } from './ground-truth-coverage.js';
 
 import type {
   GateReview,
@@ -47,6 +50,8 @@ export type ReviewEvent =
       readonly type: 'verdict';
       readonly verdict: ParsedVerdict;
       readonly at: number;
+      /** This verdict relies on stored check results because it brings no answer to grade. */
+      readonly answerless?: boolean;
       /** Neither the call nor the graded node carries an answer (R26). */
       readonly unanswered?: boolean;
     }
@@ -54,7 +59,7 @@ export type ReviewEvent =
   | { readonly type: 'gate_action'; readonly action: GateAction; readonly at: number };
 
 /** Why an event was not applied. Nothing is charged or changed. */
-type ReviewRefusal = 'phase' | 'failing-check';
+export type ReviewRefusal = 'phase' | 'failing-check' | 'missing-check';
 
 /**
  * The review after an event, and what the event did. `review: null` means the review is over and
@@ -125,7 +130,7 @@ export function advanceReview(
 
 function applyVerdict(
   review: GateReview,
-  { verdict, at, unanswered }: Extract<ReviewEvent, { type: 'verdict' }>,
+  { verdict, at, answerless, unanswered }: Extract<ReviewEvent, { type: 'verdict' }>,
   enforcement: EnforcementMode
 ): ReviewAdvance {
   if (verdict.verdict === 'PASS' && (review.checkResults ?? []).some((result) => !result.passed)) {
@@ -133,6 +138,9 @@ function applyVerdict(
   }
   const attempt = review.attemptCount + 1;
   if (verdict.verdict === 'PASS') {
+    if (answerless === true && missingReviewCheckEvidence(review).length > 0) {
+      return refuse(review, 'missing-check');
+    }
     return { outcome: 'passed', review: null, attempt };
   }
   if (enforcement !== 'blocking' && unanswered !== true) {
@@ -155,9 +163,13 @@ function applyVerdict(
   if (attempt >= review.maxAttempts) {
     return { outcome: 'exhausted', review: { ...charged, phase: 'exhausted' }, attempt };
   }
+  // Results graded on the answer this verdict brought describe the answer capture stores on
+  // the same call, so they stay. A verdict sent alone opens an attempt with none recorded.
+  const { checkResults: _stale, ...withoutResults } = charged;
+  const renewed = answerless === true ? withoutResults : charged;
   return {
     outcome: 'failed',
-    review: { ...charged, phase: awaitingAnswer(review) },
+    review: { ...renewed, phase: awaitingAnswer(review) },
     attempt,
     ...(review.kind === 'detached' ? {} : { renewAttempt: true as const }),
   };
@@ -167,8 +179,9 @@ function applyAction(review: GateReview, action: GateAction, at: number): Review
   if (action === 'skip') {
     return { outcome: 'cleared', review: null, attempt: review.attemptCount };
   }
+  const { checkResults: _stale, ...kept } = review;
   const reset: GateReview = {
-    ...review,
+    ...kept,
     attemptCount: 0,
     history: [
       ...(review.history ?? []),

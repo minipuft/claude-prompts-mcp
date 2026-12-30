@@ -529,8 +529,6 @@ def _format_expanded_message(
 def format_directive(
     command: str,
     required_args: list[str],
-    operators: dict[str, list[str]],
-    arguments: dict[str, str] | None = None,
     prompt_info: PromptInfo | None = None,
 ) -> str:
     """
@@ -542,25 +540,14 @@ def format_directive(
     Design: ~40 tokens base, scales with params. One blocking instruction.
 
     Args:
-        command: The full command string; the server reads inline `key:"value"` arguments from it
+        command: The full command string, including inline arguments and step-local gates
         required_args: Required args not yet provided
-        operators: Detected operators dict
-        arguments: Prompt arguments with types (from format_arguments)
         prompt_info: Prompt metadata from cache (for chain workflow context)
 
     Returns:
         Structured directive that Claude will execute immediately
     """
-    lines = ["<CALL-TOOL>"]
-
-    # Build compact param line: prompt_engine | command:"..." | gates:[...]
-    parts = ["prompt_engine"]
-    parts.append(f'command:"{command}"')
-
-    if operators.get("gate"):
-        parts.append(f"gates:{json.dumps(operators['gate'])}")
-
-    lines.append(" | ".join(parts))
+    lines = ["<CALL-TOOL>", f'prompt_engine | command:"{command}"']
 
     # Chain context (compact, only if chain)
     if prompt_info and prompt_info.get("is_chain"):
@@ -682,7 +669,7 @@ def main():
         # Pass prompt_info for chain workflow visibility
         expanded = is_expanded_output()
         system_message = format_user_message(command, parsed_args, operators, arguments, expanded, prompt_info)
-        directive = format_directive(command, required_args, operators, arguments, prompt_info)
+        directive = format_directive(command, required_args, prompt_info)
 
         # `additionalContext` carries the resolution line on every host, because
         # it is injected into the conversation rather than carried as a hook

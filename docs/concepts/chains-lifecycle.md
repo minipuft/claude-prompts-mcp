@@ -237,8 +237,9 @@ and that node is not always the one the run stands on. Each open review of a run
 node, so a detached step's review and the current step's review never share a slot.
 
 - **A chain step's review** opens when the step renders with gates, and grades the answer that comes
-  back for that step. Send the answer and its `gate_verdict` on one call, or the answer first and
-  the verdict on the next.
+  back for that step. Send the answer first and the `gate_verdict` on the next call to use the
+  recorded check results. A review without semantic criteria also accepts the answer and verdict
+  together.
 - **A structural review** opens when an answer is missing its framework's required sections. The
   capture may already have moved the run onto the next step. The review still grades the step
   that produced the answer. A `gate_verdict` on the next call answers that review, and the run
