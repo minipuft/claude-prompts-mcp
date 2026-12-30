@@ -704,9 +704,14 @@ step, those of the one before it to the step before. A step holds any number of 
 few new steps the first one takes the rest. A gate the replaced step's own prompt includes leaves
 with that prompt.
 
-A registered gate in the `gates` list reaches every step you add, in either mode. A gate in that
-list whose `target_step_id` names a replaced step grades no new one, and the reply says so on a
-`Gate dropped:` line.
+A registered gate in the `gates` list, sent as `"my-gate"` or `{"id": "my-gate"}`, reaches every
+step you add, in either mode. A gate written out in that list with its own criteria or guidance and
+aimed at a replaced step, by `target_step_id`, `target_step_number` or `apply_to_steps`, does not
+move, and the reply says so on a `Gate dropped:` line. `apply_to_steps` counts positions in the run, so it still grades a new step that stands at one
+of them.
+
+To aim a gate at a step you added, name its id in `target_step_id` on a later call, or list the gate
+in the step's `inlineGateIds` when you add it.
 
 ## Assertion + Gate Composition
 

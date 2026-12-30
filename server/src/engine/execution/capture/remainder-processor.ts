@@ -55,6 +55,8 @@ export type RemainderApplication =
       readonly mode: RemainderMode;
       readonly unknownId: string;
       readonly nodes: readonly ChainNode[];
+      /** Each step whose own id was already used in the run, and the id it got instead. */
+      readonly renamed: ReadonlyArray<{ readonly asked: string; readonly given: string }>;
     }
   | { readonly kind: 'refused'; readonly message: string };
 
@@ -143,7 +145,11 @@ export class RemainderProcessor {
     this.logger.debug(
       `[Remainder] Applied ${submission.mode} of ${outcome.nodes.length} node(s) to session ${sessionId} for unknown ${unknownId}`
     );
-    return { kind: 'applied', mode: outcome.mode, unknownId, nodes: outcome.nodes };
+    const renamed = outcome.nodes.flatMap(({ id }, index) => {
+      const asked = added[index]?.id;
+      return asked === undefined || asked === id ? [] : [{ asked, given: id }];
+    });
+    return { kind: 'applied', mode: outcome.mode, unknownId, nodes: outcome.nodes, renamed };
   }
 
   /**
@@ -300,7 +306,8 @@ export const REMAINDER_REFUSED_NODE_FIELDS: Readonly<Record<string, string>> = {
   retries: 'no synthesized step reads a retry count',
   inlineGateCriteria:
     'raw `::` tokens are resolved at parse time, which a contributed node has already passed; ' +
-    'bind the gate with the `gates` parameter and its target_step_id',
+    'name a registered gate in `inlineGateIds`, or bind one on a later call with the `gates` ' +
+    'parameter and its target_step_id',
   await:
     'a contributed node always blocks; declare `await: run` on a planned step so the run ' +
     'knows before it starts which nodes it does not wait on',

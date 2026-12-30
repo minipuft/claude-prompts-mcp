@@ -561,10 +561,11 @@ describe('P6.124: every source carrying a request gate checks its target', () =>
     return context.response?.content.map((part) => ('text' in part ? part.text : '')).join('\n');
   }
 
-  /** Stage 04 able to resume one run, whose stored blueprint is `blueprint`. */
+  /** Stage 04 able to resume one run: its stored blueprint, and the nodes it holds now. */
   const resumingStage = (
     blueprint: ParsedCommand,
-    port: WorkflowIrPort = workflowIrPort
+    port: WorkflowIrPort = workflowIrPort,
+    nodes: ReadonlyArray<{ id: string; origin?: string }> = []
   ): CommandParsingStage => {
     const store = {
       getSessionBlueprint: () => undefined,
@@ -573,6 +574,7 @@ describe('P6.124: every source carrying a request gate checks its target', () =>
         chainId,
         blueprint: { parsedCommand: blueprint, executionPlan: { steps: [] } },
       }),
+      getSession: () => ({ state: { nodes } }),
     } as unknown as ChainSessionService;
     return new CommandParsingStage(
       new UnifiedCommandParser(logger),
@@ -637,6 +639,18 @@ describe('P6.124: every source carrying a request gate checks its target', () =>
     const oneNode = resumingStage(await parse({ command: '>>sv_a' }));
     expect(await resume(n1, oneNode)).toBeUndefined();
     expect(await resume(declared, oneNode)).toContain('[gate-target-missing] node "b"');
+  });
+
+  test('a resume accepts a step a remainder added, and no investigation step', async () => {
+    const run = resumingStage(await parse({ command: '>>sv_chain' }), workflowIrPort, [
+      { id: 'a' },
+      { id: 'inv-u1', origin: 'inserted' },
+      { id: 'added', origin: 'remainder' },
+    ]);
+    const aimedAt = (target_step_id: string) =>
+      resume([{ name: 'tgt', criteria: ['TGT'], target_step_id }], run);
+    expect(await aimedAt('added')).toBeUndefined();
+    expect(await aimedAt('inv-u1')).toContain('[gate-target-missing] node "inv-u1"');
   });
 
   // P6.133 / R58: a run a chain-prompt node expanded resumes in the address space its start call

@@ -990,7 +990,9 @@ describe('composition-root blocking-unknown capture and resume', () => {
     }
   );
 
-  test('the answering remainder drops target-step gates before ordinary grading of an investigation', async () => {
+  // The replaced step's gate used to go with it (the planner's R71). It moves to the new step by the
+  // maker's choice of 2026-12-30, which the owner has not ruled on. The investigation stays ungraded.
+  test('the answering remainder moves target-step gates to the new step and leaves the investigation ungraded', async () => {
     await gateSwitch(true);
     const started = await promptEngine({
       workflow: {
@@ -1012,12 +1014,13 @@ describe('composition-root blocking-unknown capture and resume', () => {
       remainder: { mode: 'replace', nodes: [{ id: 'replacement', promptId: 'cr_a' }] },
     });
     expect(answered.isError).toBe(false);
-    expect(answered.text).not.toContain('GUIDANCE-cr-block');
-    expect(
-      Object.values(store().getSession(session.sessionId)?.reviews ?? {}).some((value) =>
-        value.gateIds.includes('cr-block')
-      )
-    ).toBe(false);
+    const after = store().getSession(session.sessionId);
+    expect(after?.state.currentNodeId).toBe('replacement');
+    expect(after?.reviews?.['inv-capture-gap']).toBeUndefined();
+    expect(after?.state.nodes.find((node) => node.id === 'replacement')?.inlineGateIds).toEqual([
+      'cr-block',
+    ]);
+    expect(answered.text).toContain('GUIDANCE-cr-block');
     expect(
       store()
         .getSession(session.sessionId)

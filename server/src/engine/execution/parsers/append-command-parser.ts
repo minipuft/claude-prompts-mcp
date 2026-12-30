@@ -22,7 +22,7 @@
  * `05-inline-gate-stage` skips on `isBlueprintRestored` and no per-node criteria resolution runs
  * at all. Accepting the token would record it and fire nothing. The structured spelling refuses
  * the same field, from `REMAINDER_REFUSED_NODE_FIELDS`, so the two spellings still say one thing.
- * Bind the gate with the `gates` parameter and its `target_step_id` instead.
+ * Bind the gate on a later call with the `gates` parameter and its `target_step_id` instead.
  *
  * Pure: no I/O, no logger, no registry. Prompt existence and required arguments are NOT checked
  * here — `validateWorkflowIR`, reached through `RemainderProcessor`, owns both, and checking them
@@ -107,7 +107,7 @@ export function parseAppendCommand(command: string): AppendCommandParse {
         'append refused: a raw "::" gate token is resolved against the gate registry at parse ' +
         'time, and an appended step joins a run that is resuming — no per-step criteria ' +
         'resolution runs there, so the token would be recorded and fire nothing. Bind the gate ' +
-        'with the `gates` parameter and its target_step_id instead.',
+        'on a later call with the `gates` parameter and its target_step_id instead.',
     };
   }
 
