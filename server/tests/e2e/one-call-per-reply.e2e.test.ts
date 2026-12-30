@@ -85,7 +85,7 @@ function callsAskedFor(text: string): Map<string, string[]> {
 const fieldsNamed = (sentence: string): string =>
   FIELDS.filter((field) =>
     new RegExp(`\\b${field}\\b`).test(
-      sentence.replace(/with no `gate_verdict`|\(no gate_verdict\)/g, '')
+      sentence.replace(/with no `gate_verdict`|\(no gate_verdict\)|without a gate_verdict/g, '')
     )
   ).join('+');
 
@@ -198,6 +198,10 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
       );
     await author('oc_say', {});
     await author('oc_after', {});
+    // A step no gate grades: a verdict on it is refused, and the refusal has to name the call.
+    await author('oc_bare', {
+      gate_configuration: { exclude: ['content-structure'], framework_gates: false },
+    });
     await author('oc_far', {
       chain_steps: [
         { promptId: 'oc_say', stepName: 'Far', subagentModel: 'standard', await: 'run' },
@@ -267,6 +271,7 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
     for (const fields of callsAskedFor(reply).keys()) {
       if (fields === 'gate_action') {
         moves.push(
+          [UNASKED, () => ({ gate_verdict: { overall: 'FAIL', rationale: 'poor' } })],
           ['retry', () => ({ gate_action: 'retry' })],
           ['skip', () => ({ gate_action: 'skip' })]
         );
@@ -315,6 +320,13 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
     ['a command gate over sections', '>>oc_say :: oc_check --> oc_after', undefined, 0],
     ['a judged gate', '>>oc_say :: oc_judged --> oc_after', undefined, 0],
     ['a typed check', `>>oc_say ${CHECK} --> oc_after`, undefined, 0],
+    ['a typed check on a step with no gate', `>>oc_bare ${CHECK} --> oc_after`, undefined, 0],
+    [
+      'the same, attempts left',
+      `>>oc_bare ${CHECK.replace('max:1', 'max:2')} --> oc_after`,
+      undefined,
+      0,
+    ],
     [
       'a typed sentence and a typed check',
       `>>oc_say :: "${SENTENCE}" ${CHECK} --> oc_after`,
@@ -351,7 +363,7 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
         }
         const at = trail.join(' > ') || 'start';
         if (reply.refused && trail.at(-1) === UNASKED) {
-          const named = fieldsNamed(/\bSend (.*)$/m.exec(reply.text)?.[1] ?? '');
+          const named = fieldsNamed(/\b[Ss]end (.*)$/m.exec(reply.text)?.[1] ?? '');
           if (named !== before) faults.push(`${at}: names ${named}, not ${before}: ${reply.text}`);
           return;
         }
