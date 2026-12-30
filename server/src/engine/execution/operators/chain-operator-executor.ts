@@ -278,7 +278,7 @@ export class ChainOperatorExecutor {
       promptId: '__gate_review__',
       promptName: 'Quality Gate Validation',
       content: reviewContent,
-      ...handoff.report,
+      savedResult: handoff.savedResult,
       // What this review told the model, for the node it reviewed (P4.115). A gated step's review
       // IS that step's render — stage 18 skips it — so without these the reviewed node recorded no
       // declaration and stage 19 graded it against the run's union instead of its own headers.
@@ -650,7 +650,7 @@ export class ChainOperatorExecutor {
       nextStepDelegated: nextStep?.delegated === true || undefined,
       ...(isCurrentDelegated ? { currentStepDelegated: true } : {}),
       ...(isCurrentDelegated && step.await === 'run' ? { currentStepDetached: true } : {}),
-      ...handoff.report,
+      savedResult: handoff.savedResult,
       ...(asksVerdict ? { asksVerdict: true } : {}),
       // What this render actually told the model. Reported rather than re-derived: the
       // verification stage may only block on a header the prompt named, and asking phases.yaml

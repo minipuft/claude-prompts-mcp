@@ -127,7 +127,7 @@ describe('what a render says about its handoff', () => {
       review: { ...open, ...review },
     });
     expect(handoff.workerOwed).toBe(workerOwed);
-    expect(handoff.report.savedResult).toBe(savedResult);
+    expect(handoff.savedResult).toBe(savedResult);
     expect(handoff.notice !== '').toBe(says);
   });
 });

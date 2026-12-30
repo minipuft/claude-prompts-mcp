@@ -94,8 +94,8 @@ export interface ResolvedHandoff {
   readonly workerOwed: boolean;
   /** The sentence that stands where the handoff was; empty when there is none. */
   readonly notice: string;
-  /** What the render reports for the footer's `Next:` line. */
-  readonly report: { readonly savedResult?: SavedResultStanding };
+  /** Where the saved result stands, for the footer's `Next:` line; absent when that says nothing. */
+  readonly savedResult?: SavedResultStanding;
 }
 
 /**
@@ -118,17 +118,17 @@ export function resolveHandoff(
     readonly review: OpenReviewFacts | undefined;
   }
 ): ResolvedHandoff {
-  if (step?.delegated !== true) return { workerOwed: false, notice: '', report: {} };
+  if (step?.delegated !== true) return { workerOwed: false, notice: '' };
   if (!facts.answered) {
-    return { workerOwed: facts.review?.attempted !== true, notice: '', report: {} };
+    return { workerOwed: facts.review?.attempted !== true, notice: '' };
   }
-  if (facts.review?.exhausted === true) return { workerOwed: false, notice: '', report: {} };
+  if (facts.review?.exhausted === true) return { workerOwed: false, notice: '' };
   const standing = resolveSavedResultStanding({ ...facts, nodeId: step.nodeId });
   return {
     workerOwed: false,
     notice: savedResultNotice(step, standing, facts.review?.oneAtATime),
     // A detached step's verdict is routed by the trailer its review shows, so no `Next:` here.
-    report: step.await === 'run' ? {} : { savedResult: standing },
+    savedResult: step.await === 'run' ? undefined : standing,
   };
 }
 
