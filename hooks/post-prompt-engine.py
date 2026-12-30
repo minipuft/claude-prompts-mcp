@@ -242,12 +242,14 @@ def main():
         if projected and state.get("pending_gate") != UNKNOWN_INTERRUPT_LABEL:
             state["pending_gate"] = projected.get("pending_gate")
             state["capture_required"] = projected.get("capture_required", False)
+            if projected.get("retries_exhausted"):
+                state["retries_exhausted"] = True
 
     # Save state for this session
     save_session_state(session_id, state)
 
     # Detect delegation: RESPONSE (not command prose) contains a delegation CTA
-    # and the chain has remaining steps. The server only renders these markers
+    # for a step of the run, the last one included. The server only renders these markers
     # (strategy.ts formatToolCall/getHandoffFooterInstruction) when the next step
     # is actually delegated — a command that merely mentions "==>" in prose must
     # not arm enforcement.
@@ -259,7 +261,7 @@ def main():
     subagent_match = re.search(r'subagent_type:\s*"([^"]+)"', content)
     has_delegation_cta = bool(subagent_match) or "Handoff via Task tool" in content
 
-    if has_delegation_cta and 0 < step < total and not pending_gate and not state.get("capture_required"):
+    if has_delegation_cta and 0 < step <= total and not pending_gate and not state.get("capture_required"):
         state["pending_delegation"] = True
         # Fallback mirrors CLAUDE_CODE_DEFAULT_AGENT_TYPE (server/src/engine/execution/delegation/
         # strategy.ts). The Claude strategy always emits subagent_type, so this only fires for a
@@ -270,7 +272,7 @@ def main():
         state["delegation_mode"] = "detached" if "run_in_background: true" in content else "blocking"
         save_session_state(session_id, state)
 
-    if pending_gate or state.get("capture_required"):
+    if pending_gate or state.get("capture_required") or state.get("retries_exhausted"):
         directive = format_gate_directive(state)
 
         hook_response = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": directive}}

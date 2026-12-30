@@ -95,6 +95,24 @@ def detect_all_operators(message: str) -> dict[str, list[str]]:
     return {op_id: matches for op_id in OPERATORS if (matches := detect_operator(message, op_id))}
 
 
+def gate_tokens(message: str) -> list[tuple[tuple[int, int], str]]:
+    """Each unquoted `::` gate as `(span, label)`, by the registry pattern the server parses with.
+
+    A named gate is labelled by its name, a shell check by its command, anything else by its text.
+    """
+    if "gate" not in OPERATORS:
+        return []
+    tokens = []
+    for match in OPERATORS["gate"]["pattern"].finditer(message):
+        start = match.start(1)
+        if _inside_quotes(message, start):
+            continue
+        _, name, named_text, quoted, bare = match.groups()
+        label = f'verify:"{named_text}"' if name == "verify" else name or quoted or bare
+        tokens.append(((start, match.end()), label))
+    return tokens
+
+
 def get_delimiter_symbols() -> list[str]:
     """Get symbols that separate chain steps, from SSOT registry.
 
