@@ -1,5 +1,8 @@
 // @lifecycle canonical - Executes chain operator steps within the pipeline.
-import { declaresFrameworkSections } from '../../frameworks/declared-sections.js';
+import {
+  declaresFrameworkSections,
+  renderDeclaredSections,
+} from '../../frameworks/declared-sections.js';
 import { hasFrameworkGuidance } from '../../frameworks/utils/framework-detection.js';
 import {
   buildDelegatedStepLines,
@@ -1162,15 +1165,7 @@ export class ChainOperatorExecutor {
     // source `19-phase-guard-verification-stage` grades this response against. Emitting the
     // vocabulary (not a fill-in skeleton) is what makes the guard satisfiable.
     if (declaredSections.length > 0) {
-      lines.push(
-        '**Required Sections** — emit these headers verbatim; they are graded structurally:'
-      );
-      for (const section of declaredSections) {
-        const qualifier = section.required ? 'required' : 'optional';
-        const criteria = section.criteria.length > 0 ? `; ${section.criteria.join('; ')}` : '';
-        lines.push(`- \`${section.header}\` (${qualifier}${criteria})`);
-      }
-      lines.push('');
+      lines.push(...renderDeclaredSections(declaredSections), '');
     }
 
     if (request.coverage === 'per-gate') {

@@ -4,13 +4,17 @@
  * `PhaseGuardVerificationStage.getPhasesWithGuards` (Tier 1 of
  * plans/phase-guard-declaration-contract-2026-08-15.md).
  *
- * Ground truth measured at HEAD 2026-08-17: CAGEERF declares `## Context`, `## Analysis`,
- * `## Goals`, `## Execution` as required and `## Evaluation`, `## Refinement` as not required.
+ * The fixture has CAGEERF's six headers. Its minimum lengths are the fixture's own: the shipped
+ * framework sets none (pinned at the end of this file).
  */
+
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 
 import { describe, expect, jest, test } from '@jest/globals';
 
 import {
+  renderDeclaredSections,
   resolveDeclaredSections,
   resolveGuardedProcessingSteps,
 } from '../../../src/engine/frameworks/declared-sections.js';
@@ -37,7 +41,7 @@ function createProvider(guide?: FrameworkGuide): FrameworkGuideProvider {
   });
 }
 
-/** The four required + two non-required CAGEERF phases, matching phases.yaml at HEAD. */
+/** CAGEERF's four required and two optional headers, with minimum lengths added for the test. */
 const cageerfSteps = [
   {
     id: 'context_establishment',
@@ -189,5 +193,34 @@ describe('resolveGuardedProcessingSteps', () => {
 
     expect(steps).toHaveLength(1);
     expect(steps[0]?.id).toBe('both');
+  });
+});
+
+describe('renderDeclaredSections', () => {
+  test('states each rule beside its header, and that an optional one applies when included', () => {
+    const provider = createProvider(createMockGuide(cageerfSteps.slice(3)));
+
+    expect(renderDeclaredSections(resolveDeclaredSections(provider, 'cageerf'))).toEqual([
+      '**Required Sections** — emit these headers verbatim; they are graded structurally:',
+      '- `## Execution` (required; at least 100 characters)',
+      '- `## Evaluation` (optional; if included, at least 20 characters)',
+      '- `## Refinement` (optional)',
+    ]);
+  });
+
+  test('prints nothing when nothing is declared', () => {
+    expect(renderDeclaredSections([])).toEqual([]);
+  });
+});
+
+describe('shipped CAGEERF', () => {
+  test("sets no minimum section length, by the owner's ruling of 2026-12-30", () => {
+    const phases = (id: string): string =>
+      readFileSync(path.join(process.cwd(), 'resources', 'frameworks', id, 'phases.yaml'), 'utf8');
+
+    expect(phases('cageerf')).toContain('section_header: "## Context"');
+    expect(phases('cageerf')).not.toContain('min_length');
+    // The same read finds the minimums of a framework that keeps them.
+    expect(phases('react')).toContain('min_length');
   });
 });

@@ -8,7 +8,7 @@
 
 Before emitting the implementation table (step 4, Plan-Table), verify EVERY file path the design references against the actual filesystem. This catches plan-author drift — wrong paths, wrong line numbers, shim files mistaken for real implementations, fields assumed to exist that don't.
 
-Your response MUST contain four CAGEERF-aligned sections. The phase-guard verification stage **enforces** their presence, minimum length, and freedom from placeholder terms (`TODO`, `TBD`, `placeholder`, `to be determined`, `will be added`). Missing or under-filled sections fail the gate and block advancement to step 4. (CAGEERF "phases" are the framework's own axis — distinct from initiative phases and from this chain's steps.)
+Your response MUST contain four CAGEERF-aligned sections. The phase-guard verification stage **enforces** their presence and freedom from placeholder terms (`TODO`, `TBD`, `placeholder`, `to be determined`, `will be added`). Missing sections fail the gate and block advancement to step 4. (CAGEERF "phases" are the framework's own axis — distinct from initiative phases and from this chain's steps.)
 
 The header text below is the `section_header` declared in `resources/frameworks/cageerf/phases.yaml`, and the section splitter matches it literally. Do NOT emit the framework phase _ids_ (`context_establishment`, `systematic_analysis`, `goal_definition`) as headers — the splitter finds no sections and the guard fails on a response that looks complete. Emit ONLY the headers in the first column.
 
@@ -115,11 +115,11 @@ revised_paths_block: |
 
 ## Why this structure works
 
-The CAGEERF phase guards, evaluated by the phase-guard verification stage, deterministically check that the `## Context`, `## Analysis`, `## Goals`, and `## Execution` sections are present, over minimum length, and free of placeholder terms. Missing or stub responses fail the gate and force a retry.
+The CAGEERF phase guards, evaluated by the phase-guard verification stage, deterministically check that the `## Context`, `## Analysis`, `## Goals`, and `## Execution` sections are present and free of placeholder terms. Missing or stub responses fail the gate and force a retry.
 
 Pasting raw tool output under `## Analysis` does three things:
 
-1. **Satisfies the phase guard** (real bash outputs easily exceed the minimum and contain no `TODO`/`TBD`)
+1. **Satisfies the phase guard** (real bash output contains no `TODO`/`TBD`)
 2. **Makes claims auditable** — every cell in the `verified_paths` block under `## Goals` has matching evidence one section above
 3. **Resists fabrication** — to fake a `line_count`, the agent would also have to fake the `wc -l` output, which is visually checkable in seconds
 

@@ -38,7 +38,6 @@ processingSteps:
     section_header: "## Context" # Required for phase guard detection
     guards: # Optional — defines structural rules
       required: true # Section must exist
-      min_length: 100 # Minimum character count
       forbidden_terms: # Terms that must NOT appear
         - "TODO"
         - "TBD"
@@ -104,9 +103,13 @@ evaluation and declarability per criterion:
 | `contains_any`    | yes                    | An unguessable keyword list — discovering it by trial costs a retry         |
 | `contains_all`    | yes                    | Same                                                                        |
 | `max_length`      | yes                    | An unstated ceiling is invisible until breached and cannot be fixed in-turn |
-| `min_length`      | no (evaluated only)    | Retry feedback already names the exact threshold — not worth the token cost |
+| `min_length`      | yes                    | A minimum first named in the refusal is a rule no answer could have met     |
 | `forbidden_terms` | **never**              | Declaring what is rejected hands over the evasion target                    |
 | `matches_pattern` | **never**              | Same                                                                        |
+
+An optional section's line reads `(optional; if included, at least 50 characters)`: its rules apply
+only when the answer contains the section. CAGEERF sets no minimum length. ReACT, 5W1H, SCAMPER and
+FOCUS do.
 
 `required` is not in this table: it addresses _which_ header must be present, not what its content
 must satisfy, so it is not a criterion. The two negative criteria carry `declare?: never` in their

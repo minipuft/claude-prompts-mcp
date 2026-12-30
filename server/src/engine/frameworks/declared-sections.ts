@@ -34,8 +34,8 @@ export interface DeclaredSection {
   phaseId: string;
   /**
    * Prompt-time declarations for this phase's content criteria, from the criteria registry.
-   * Empty when the phase configures only criteria that are deliberately undeclared, or only
-   * negative ones — which are structurally undeclarable (`criteria.ts`).
+   * Empty when the phase configures none, or only negative ones, which are structurally
+   * undeclarable (`criteria.ts`).
    */
   criteria: string[];
 }
@@ -106,4 +106,22 @@ export function resolveDeclaredSections(
       phaseId: step.id,
       criteria: declareCriteria(step.guards),
     }));
+}
+
+/**
+ * The "Required Sections" block both declaration surfaces print, one line per section. An optional
+ * section's criteria are graded only when the section is present, so its line says so. Empty when
+ * nothing is declared.
+ */
+export function renderDeclaredSections(sections: readonly DeclaredSection[]): string[] {
+  if (sections.length === 0) return [];
+  return [
+    '**Required Sections** — emit these headers verbatim; they are graded structurally:',
+    ...sections.map((section) => {
+      const criteria = section.criteria.join('; ');
+      const qualifier = section.required ? 'required' : 'optional';
+      const condition = section.required ? '' : 'if included, ';
+      return `- \`${section.header}\` (${qualifier}${criteria === '' ? '' : `; ${condition}${criteria}`})`;
+    }),
+  ];
 }
