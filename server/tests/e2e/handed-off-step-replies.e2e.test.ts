@@ -2,7 +2,8 @@
 /**
  * The handoff instructions and the review below them are written by different parts of the server.
  * These tests do what the handoff says, then what the reply to the saved result says, for each kind
- * of gate, and fail when the server refuses it. A judged step's report is read, not filled in. A new kind of gate is one more row in `GATES`.
+ * of gate, and fail when the server refuses it. A judged step's report is sent as the failing form the
+ * reply prints; no passing one is filled in. A new kind of gate is one more row in `GATES`.
  *
  * MEASURED on `05da2c0a3` (2026-12-30): a step judged by quoted evidence was told to send its
  * result "along with your ratified gate_verdict" and, lower down, "without a verdict"; sending
@@ -62,7 +63,20 @@ const headersIn = (text: string): string[] =>
   [...text.matchAll(/^- `(## [^`]+)` \(/gm)].map((match) => match[1] ?? '');
 const nextOf = (text: string): string =>
   text.split('\n').find((line) => line.startsWith('Next:')) ?? '';
-const workerResult = (node: string): string => `GOOD work.\n\nHANDOFF RESULT\nnode: ${node}`;
+const workerResult = (node: string, work = 'GOOD work.'): string =>
+  `${work}\n\nHANDOFF RESULT\nnode: ${node}`;
+/** The first sentence of a reply about a saved result. */
+const savedLineOf = (text: string): string =>
+  text.split('\n').find((line) => /^The sub-agent's result for step \d+ is saved/.test(line)) ?? '';
+/** The verdict form a reply prints, sent back as a FAIL. */
+const failingForm = (text: string): Record<string, unknown> => {
+  const form = /gate_verdict=(\{\n[^]*?\n\})/.exec(text)?.[1];
+  if (form === undefined) throw new Error(`no verdict form in: ${text.slice(0, 400)}`);
+  return JSON.parse(form.replaceAll('true|false', 'false').replace('"PASS|FAIL"', '"FAIL"'));
+};
+const FRAMED = ['Context', 'Analysis', 'Goals', 'Execution', 'Evaluation', 'Refinement']
+  .map((name) => `## ${name}\n\n${'GOOD and said plainly, at some length, here. '.repeat(6)}`)
+  .join('\n\n');
 
 describe('Streamable HTTP: replies about a handed-off step', () => {
   let teardown: Array<() => void | Promise<void>> = [];
@@ -109,6 +123,9 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
       return text;
     };
     await author(call, 'hr_say', {});
+    await author(call, 'hr_after', {
+      user_message_template: 'After it: {{previous_step_output}}',
+    });
     return call;
   }
 
@@ -255,7 +272,7 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
 
   test('a typed check with no attempts left is answered with one of the two moves it names', async () => {
     const call = await connect();
-    for (const gate of ['', 'hr_reminder']) {
+    for (const gate of ['', 'hr_reminder', 'hr_check']) {
       for (const action of ['retry', 'skip']) {
         writeFileSync(marker, '');
         const typed = gate === '' ? '' : ` :: ${gate}`;
@@ -287,7 +304,94 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
           action,
           expect.stringContaining(gate === '' ? 'Progress 3/3' : 'review that result'),
         ]);
+        if (gate === '') continue;
+        // Obeying the `Next:` line of that reply: the verdict alone moves the run on.
+        expect(nextOf(reply)).not.toContain('user_response');
+        const passed = await call({ chain_id, gate_verdict: PASS });
+        expect([gate, action, passed.includes('Progress 3/3')]).toEqual([gate, action, true]);
       }
+    }
+  }, 180000);
+
+  /** Run to step 2, handed off with `gate`, and save `result` for it. */
+  const saveResult = async (call: Call, command: string, result: string) => {
+    const chain_id = chainIdOf(await call({ command }));
+    await call({ chain_id, user_response: FRAMED });
+    return { chain_id, saved: await call({ chain_id, user_response: workerResult('n2', result) }) };
+  };
+
+  test('after a FAIL and a correction, the reply asks for nothing the review would drop', async () => {
+    const call = await connect();
+    for (const gate of Object.keys(GATES)) {
+      const command = `>>hr_say ==> hr_say :: ${gate} --> hr_after`;
+      const { chain_id, saved } = await saveResult(call, command, 'GOOD but poor.');
+      const failed = await call({ chain_id, gate_verdict: failingForm(saved) });
+      expect([gate, savedLineOf(failed)]).toEqual([gate, expect.stringContaining('did not pass')]);
+      const first = { chain_id, user_response: workerResult('n2', 'GOOD FIRST-FIX.') };
+      const corrected = await call(first);
+
+      const asked = savedLineOf(corrected);
+      expect([gate, asked]).toEqual([gate, expect.not.stringContaining('did not pass')]);
+      expect(nextOf(corrected)).toContain('gate_verdict=');
+      expect(nextOf(corrected).includes('user_response')).toBe(asked.includes('user_response'));
+      expect([gate, asked.includes('user_response')]).toEqual([gate, gate !== 'hr_judged']);
+      if (gate === 'hr_judged') continue;
+      // Obeying it with a second correction: that one, not the first, reaches the next step.
+      expect(asked).toContain('in the same call');
+      const second = { chain_id, user_response: workerResult('n2', 'GOOD SECOND-FIX.') };
+      const moved = await call({ ...second, gate_verdict: PASS });
+      expect([gate, moved]).toEqual([gate, expect.stringContaining('After it: GOOD SECOND-FIX.')]);
+    }
+  }, 180000);
+
+  test('a result with missing sections is corrected the way its first sentence says', async () => {
+    const call = await connect();
+    await author(call, 'hr_framed', {
+      gate_configuration: { exclude: ['content-structure', 'framework-compliance'] },
+    });
+    for (const gate of Object.keys(GATES)) {
+      const command = `^CAGEERF >>hr_say ==> hr_framed :: ${gate} --> hr_after`;
+      const { chain_id, saved } = await saveResult(call, command, 'GOOD but short.');
+      const asked = savedLineOf(saved);
+      expect([gate, asked]).toEqual([gate, expect.stringContaining('lists missing sections')]);
+      const fixed = { chain_id, user_response: workerResult('n2', FRAMED) };
+      if (gate !== 'hr_judged') {
+        expect(asked).toContain('in the same call');
+        const moved = await call({ ...fixed, gate_verdict: PASS });
+        expect([gate, moved]).toEqual([gate, expect.stringContaining('After it: ## Context')]);
+        continue;
+      }
+      // A judged step takes the report first, then the corrected result alone.
+      expect(asked).not.toContain('user_response');
+      expect(nextOf(saved)).not.toContain('user_response');
+      const failed = await call({ chain_id, gate_verdict: failingForm(saved) });
+      expect(savedLineOf(failed)).toContain('with no gate_verdict');
+      const kept = await call(fixed);
+      expect(kept).toMatch(/output under review:\n`+\n## Context/);
+      expect(savedLineOf(kept)).not.toContain('user_response');
+    }
+  }, 180000);
+
+  test('a review reopened with retry asks for a call it accepts, for every kind of gate', async () => {
+    const call = await connect();
+    for (const gate of ['hr_reminder', 'hr_check']) {
+      const command = `>>hr_say ==> hr_say :: ${gate} --> hr_after`;
+      const { chain_id } = await saveResult(call, command, 'GOOD but poor.');
+      const poor = { chain_id, user_response: workerResult('n2', 'GOOD but poor.') };
+      let reply = '';
+      for (let i = 0; i < 5 && !reply.includes('Retry Limit Reached'); i++) {
+        reply = await call({ ...poor, gate_verdict: { overall: 'FAIL', rationale: 'poor' } });
+      }
+      const reopened = await call({ chain_id, gate_action: 'retry' });
+      expect(nextOf(reopened)).toContain('gate_verdict=');
+      expect(nextOf(reopened).includes('user_response')).toBe(
+        savedLineOf(reopened).includes('user_response')
+      );
+      const next = nextOf(reopened).includes('user_response')
+        ? { user_response: workerResult('n2', 'GOOD at last.') }
+        : {};
+      const moved = await call({ chain_id, ...next, gate_verdict: PASS });
+      expect([gate, moved.includes('Progress 3/3')]).toEqual([gate, true]);
     }
   }, 180000);
 
@@ -313,7 +417,7 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
 
     const held = await call({ chain_id: chainIdOf(render), user_response: workerResult('n2') });
     expect(held).toContain('Structural Review Required');
-    expect(held).toContain('result for step 2 is saved, but it does not pass its section check.');
+    expect(held).toContain('result for step 2 is saved, but its review lists missing sections.');
     expect(nextOf(held)).toContain('user_response="<whole corrected sub-agent result>"');
     expect(held).not.toContain('HANDOFF:');
     expect(held).not.toContain('EXECUTION BRIEF');

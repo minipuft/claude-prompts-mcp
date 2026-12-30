@@ -14,15 +14,38 @@ import { UNANSWERED_STEPS } from '#shared/utils/constants.js';
 
 /**
  * Where a saved result stands. A failed typed check comes first: the answer it checks is due again
- * before any verdict on it counts.
+ * before any verdict on it counts. The rest follow what the open review accepts now, which is not
+ * the same as whether an attempt was used: a correction already sent is an answer to judge.
  *
  * - `check-failed`: a corrected result, sent alone, runs the check again.
  * - `check-spent`: the check has no attempts left, so only a `gate_action` moves it.
- * - `sections-missing` / `review-failed`: a corrected result, with the verdict on it.
+ * - `correction-due`: the review was failed or reopened and holds no answer it can pass.
+ * - `sections-missing`: the review lists sections the result lacked when it was graded.
+ * - `review-open`: a verdict moves it, and so does a corrected result with its verdict.
  * - `unjudged`: the verdict is all that is owed.
  */
 export type SavedResultStanding =
-  'check-failed' | 'check-spent' | 'sections-missing' | 'review-failed' | 'unjudged';
+  | 'check-failed'
+  | 'check-spent'
+  | 'correction-due'
+  | 'sections-missing'
+  | 'review-open'
+  | 'unjudged';
+
+/** What the review open on a step takes next, as far as this module reads it. */
+export interface OpenReviewFacts {
+  /** Only `gate_action` moves it, and its own text names the moves. */
+  readonly exhausted: boolean;
+  /** An attempt was used. */
+  readonly attempted: boolean;
+  /** It holds no answer a verdict could pass: none was sent since it failed, or none was checked. */
+  readonly answerDue: boolean;
+  /** It takes a result and a verdict on separate calls only. */
+  readonly oneAtATime: boolean;
+  /** A check recorded on the answer it holds is failing, so a PASS sent alone is refused. */
+  readonly checkFailing: boolean;
+  readonly sectionsMissing: boolean;
+}
 
 /** The run's typed check, as far as this module reads it. */
 export type PendingCheckFacts = Pick<
@@ -34,16 +57,19 @@ export type PendingCheckFacts = Pick<
 export function resolveSavedResultStanding(facts: {
   readonly nodeId: string | undefined;
   readonly pendingCheck: PendingCheckFacts | undefined;
-  readonly sectionsMissing: boolean;
-  readonly reviewFailed: boolean;
+  readonly review: OpenReviewFacts | undefined;
 }): SavedResultStanding {
-  const { nodeId, pendingCheck } = facts;
+  const { nodeId, pendingCheck, review } = facts;
   // A check names the node it holds only once that node's answer failed it.
   if (pendingCheck?.nodeId !== undefined && pendingCheck.nodeId === nodeId) {
     return pendingCheck.attemptCount >= pendingCheck.maxAttempts ? 'check-spent' : 'check-failed';
   }
-  if (facts.sectionsMissing) return 'sections-missing';
-  return facts.reviewFailed ? 'review-failed' : 'unjudged';
+  if (review === undefined) return 'unjudged';
+  if (review.answerDue) return 'correction-due';
+  // Once an attempt is used the sections named may be those of an earlier result, not this one.
+  if (review.sectionsMissing && !review.attempted) return 'sections-missing';
+  const takesBoth = !review.oneAtATime && (review.attempted || review.checkFailing);
+  return takesBoth ? 'review-open' : 'unjudged';
 }
 
 /** Whether the run holds only the server's placeholder for this step's answer. */
@@ -89,18 +115,18 @@ export function resolveHandoff(
   facts: {
     readonly answered: boolean;
     readonly pendingCheck: PendingCheckFacts | undefined;
-    readonly sectionsMissing: boolean;
-    readonly reviewFailed: boolean;
-    readonly reviewExhausted: boolean;
+    readonly review: OpenReviewFacts | undefined;
   }
 ): ResolvedHandoff {
   if (step?.delegated !== true) return { workerOwed: false, notice: '', report: {} };
-  if (!facts.answered) return { workerOwed: !facts.reviewFailed, notice: '', report: {} };
-  if (facts.reviewExhausted) return { workerOwed: false, notice: '', report: {} };
+  if (!facts.answered) {
+    return { workerOwed: facts.review?.attempted !== true, notice: '', report: {} };
+  }
+  if (facts.review?.exhausted === true) return { workerOwed: false, notice: '', report: {} };
   const standing = resolveSavedResultStanding({ ...facts, nodeId: step.nodeId });
   return {
     workerOwed: false,
-    notice: savedResultNotice(step, standing),
+    notice: savedResultNotice(step, standing, facts.review?.oneAtATime),
     // A detached step's verdict is routed by the trailer its review shows, so no `Next:` here.
     report: step.await === 'run' ? {} : { savedResult: standing },
   };
@@ -109,20 +135,27 @@ export function resolveHandoff(
 /** The sentence that stands where the handoff was. */
 export function savedResultNotice(
   step: { readonly nodeId?: string; readonly stepNumber: number },
-  standing: SavedResultStanding
+  standing: SavedResultStanding,
+  oneAtATime = false
 ): string {
   const saved = `The sub-agent's result for step ${step.stepNumber} is saved`;
   const again = 'Do not hand the step off again;';
-  const corrected = `send the whole corrected result in user_response, ending with its HANDOFF RESULT block (\`node: ${handoffNodeToken(step)}\`)`;
+  const whole = `the whole corrected result in user_response, ending with its HANDOFF RESULT block (\`node: ${handoffNodeToken(step)}\`)`;
+  const alone = 'with no gate_verdict';
+  const together = 'with your gate_verdict on it in the same call';
   switch (standing) {
     case 'check-failed':
-      return `${saved}, but a check on it has not passed. ${again} ${corrected}, with no gate_verdict.`;
+      return `${saved}, but a check on it has not passed. ${again} send ${whole}, ${alone}.`;
     case 'check-spent':
-      return `${saved}, but a check on it has not passed and has no attempts left. ${again} send gate_action="retry" to have a corrected result checked, or gate_action="skip" to go on without the check.`;
+      return `${saved}, but a check on it has not passed and has no attempts left. ${again} send gate_action="retry" to have a corrected result checked, or gate_action="skip" to go on with the saved one.`;
+    case 'correction-due':
+      return `${saved}, but its review did not pass. ${again} send ${whole}, ${oneAtATime ? alone : together}.`;
     case 'sections-missing':
-      return `${saved}, but it does not pass its section check. ${again} ${corrected}.`;
-    case 'review-failed':
-      return `${saved}, but its review did not pass. ${again} ${corrected}.`;
+      return oneAtATime
+        ? `${saved}, but its review lists missing sections. ${again} review that result first. A corrected result is a separate call, after a FAIL.`
+        : `${saved}, but its review lists missing sections. ${again} send ${whole}, ${together}.`;
+    case 'review-open':
+      return `${saved} and its review is still open. ${again} send your gate_verdict on it, or ${whole}, ${together}.`;
     case 'unjudged':
       return `${saved}. ${again} review that result.`;
   }
@@ -138,9 +171,11 @@ export function savedResultNext(standing: SavedResultStanding, chainId: string):
       return `${resume}, ${corrected}`;
     case 'check-spent':
       return `${resume}, gate_action="retry" | gate_action="skip"`;
+    case 'correction-due':
     case 'sections-missing':
-    case 'review-failed':
       return `${resume}, ${corrected}, ${verdict}`;
+    case 'review-open':
+      return `${resume}, ${verdict} (to replace the saved result, add ${corrected})`;
     case 'unjudged':
       return `${resume}, ${verdict}`;
   }

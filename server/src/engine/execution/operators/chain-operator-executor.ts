@@ -13,11 +13,11 @@ import { handoffNodeToken } from '../delegation/handoff-contract.js';
 import { hasSavedAnswer, isUnanswered, resolveHandoff } from '../delegation/saved-result.js';
 import { withResponseStyle } from '../formatting/response-style.js';
 import {
+  describeOpenReview,
   describeReviewForRender,
   renderReviewSupplements,
   renderFallbackGateGuidance,
 } from '../pipeline/decisions/gates/describe-review-for-render.js';
-import { hasStructuralFinding } from '../pipeline/decisions/gates/structural-review-composition.js';
 import { isFrameworkInjected } from '../pipeline/decisions/injection/index.js';
 import { decideVisibility } from '../pipeline/decisions/visibility/index.js';
 
@@ -1216,13 +1216,10 @@ export class ChainOperatorExecutor {
     chainContext: Record<string, unknown>,
     input: ChainStepExecutionInput
   ): ResolvedHandoff {
-    const review = isGateReviewInput(input) ? input.review : undefined;
     return resolveHandoff(step, {
       answered: hasSavedAnswer(chainContext, step?.stepNumber),
       pendingCheck: input.pendingCheck,
-      sectionsMissing: hasStructuralFinding(review),
-      reviewFailed: review !== undefined && describeReviewForRender(review).isRetry,
-      reviewExhausted: review?.phase === 'exhausted',
+      review: isGateReviewInput(input) ? describeOpenReview(input.review) : undefined,
     });
   }
 

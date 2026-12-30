@@ -16,7 +16,9 @@
  * Pure: reads the review it is given, writes nothing.
  */
 
+import { missingReviewCheckEvidence } from './ground-truth-coverage.js';
 import { projectFrozenReview } from './semantic-review-context.js';
+import { hasStructuralFinding } from './structural-review-composition.js';
 import {
   composeJudgeReviewPrompt,
   JUDGE_OUTPUT_PLACEHOLDER,
@@ -33,6 +35,7 @@ import type {
 import type { FrozenReviewProjection } from './semantic-review-context.js';
 import type { GateTier } from '../../../../gates/core/gate-tier.js';
 import type { JudgeReviewMetadata } from '../../../../gates/core/review-utils.js';
+import type { OpenReviewFacts } from '../../../delegation/saved-result.js';
 
 /** What a gate review's render reads off the review. */
 export interface ReviewRenderFacts {
@@ -86,6 +89,27 @@ export function describeReviewForRender(review: GateReview): ReviewRenderFacts {
     ...(review.attemptCount >= review.maxAttempts
       ? { exhausted: { maxAttempts: review.maxAttempts, failedGates: review.gateIds.join(', ') } }
       : {}),
+  };
+}
+
+/**
+ * What `review` takes next about an answer the run already saved. Capture and the review lifecycle
+ * decide by the same fields: `semanticContext.target` is the answer a review holds, and a PASS
+ * sent alone needs a recorded result for every check. PURE.
+ */
+export function describeOpenReview(review: GateReview): OpenReviewFacts {
+  const issued = review.semanticContext;
+  return {
+    exhausted: review.phase === 'exhausted',
+    attempted: review.attemptCount > 0,
+    answerDue:
+      review.phase === 'awaiting-replacement' ||
+      (issued !== undefined && issued.target === undefined) ||
+      missingReviewCheckEvidence(review).length > 0,
+    oneAtATime:
+      review.kind === 'detached' || projectFrozenReview(review).submission !== 'verdict-only',
+    checkFailing: (review.checkResults ?? []).some((result) => !result.passed),
+    sectionsMissing: hasStructuralFinding(review),
   };
 }
 

@@ -8,13 +8,18 @@ import {
   savedResultNotice,
 } from '../../../src/engine/execution/delegation/saved-result.js';
 
-import type { SavedResultStanding } from '../../../src/engine/execution/delegation/saved-result.js';
+import type {
+  OpenReviewFacts,
+  SavedResultStanding,
+} from '../../../src/engine/execution/delegation/saved-result.js';
 
-const facts = {
-  nodeId: 'n2',
-  pendingCheck: undefined,
+const open: OpenReviewFacts = {
+  exhausted: false,
+  attempted: false,
+  answerDue: false,
+  oneAtATime: false,
+  checkFailing: false,
   sectionsMissing: false,
-  reviewFailed: false,
 };
 const check = (nodeId: string | undefined, attemptCount: number) => ({
   nodeId,
@@ -23,79 +28,104 @@ const check = (nodeId: string | undefined, attemptCount: number) => ({
 });
 
 describe('where a saved result stands', () => {
-  test.each<
-    [string, Partial<Parameters<typeof resolveSavedResultStanding>[0]>, SavedResultStanding]
-  >([
-    ['nothing else is owed', {}, 'unjudged'],
-    ['its check failed', { pendingCheck: check('n2', 1) }, 'check-failed'],
-    ['its check has no attempts left', { pendingCheck: check('n2', 2) }, 'check-spent'],
-    ['the check waits for an answer', { pendingCheck: check(undefined, 0) }, 'unjudged'],
-    ['the check holds another step', { pendingCheck: check('n1', 2) }, 'unjudged'],
-    ['sections are missing', { sectionsMissing: true, reviewFailed: true }, 'sections-missing'],
-    ['a review failed', { reviewFailed: true }, 'review-failed'],
+  test.each<[string, Partial<OpenReviewFacts> | undefined, SavedResultStanding]>([
+    ['no review is open', undefined, 'unjudged'],
+    ['its first review', {}, 'unjudged'],
     [
-      'a failed check comes before the rest',
-      { pendingCheck: check('n2', 1), sectionsMissing: true, reviewFailed: true },
-      'check-failed',
+      'a review was failed and holds no new answer',
+      { attempted: true, answerDue: true },
+      'correction-due',
     ],
-  ])('%s', (_, given, standing) => {
-    expect(resolveSavedResultStanding({ ...facts, ...given })).toBe(standing);
+    ['a correction was sent after the FAIL', { attempted: true }, 'review-open'],
+    ['the same, for a judged step', { attempted: true, oneAtATime: true }, 'unjudged'],
+    ['its check gate fails', { checkFailing: true }, 'review-open'],
+    ['sections are missing', { sectionsMissing: true }, 'sections-missing'],
+    [
+      'sections were missing, then corrected',
+      { attempted: true, sectionsMissing: true },
+      'review-open',
+    ],
+    [
+      'sections were missing, then failed',
+      { attempted: true, answerDue: true, sectionsMissing: true },
+      'correction-due',
+    ],
+  ])('%s', (_, review, standing) => {
+    const facts = review === undefined ? undefined : { ...open, ...review };
+    expect(
+      resolveSavedResultStanding({ nodeId: 'n2', pendingCheck: undefined, review: facts })
+    ).toBe(standing);
   });
 
-  test.each<[SavedResultStanding, boolean, boolean]>([
-    ['check-failed', true, false],
-    ['check-spent', false, true],
-    ['sections-missing', true, false],
-    ['review-failed', true, false],
-    ['unjudged', false, false],
-  ])('%s: the notice and the Next line agree', (standing, asksResult, asksAction) => {
-    const notice = savedResultNotice({ nodeId: 'n2', stepNumber: 2 }, standing);
+  test.each<[string, ReturnType<typeof check>, SavedResultStanding]>([
+    ['its check failed', check('n2', 1), 'check-failed'],
+    ['its check has no attempts left', check('n2', 2), 'check-spent'],
+    ['the check waits for an answer', check(undefined, 0), 'correction-due'],
+    ['the check holds another step', check('n1', 2), 'correction-due'],
+  ])('%s, before anything the review says', (_, pendingCheck, standing) => {
+    const review = { ...open, attempted: true, answerDue: true, sectionsMissing: true };
+    expect(resolveSavedResultStanding({ nodeId: 'n2', pendingCheck, review })).toBe(standing);
+  });
+
+  test.each<[SavedResultStanding, boolean, boolean, boolean]>([
+    ['check-failed', true, false, false],
+    ['check-spent', false, false, true],
+    ['correction-due', true, true, false],
+    ['sections-missing', true, true, false],
+    ['review-open', true, true, false],
+    ['unjudged', false, true, false],
+  ])('%s: the notice and the Next line agree', (standing, result, verdict, action) => {
+    const step = { nodeId: 'n2', stepNumber: 2 };
+    const notice = savedResultNotice(step, standing);
     const next = savedResultNext(standing, 'chain-x#1');
     expect(notice).toContain('Do not hand the step off again');
     for (const text of [notice, next]) {
-      expect(text.includes('user_response')).toBe(asksResult);
-      expect(text.includes('gate_action="retry"')).toBe(asksAction);
+      expect(text.includes('user_response')).toBe(result);
+      expect(text.includes('gate_action="retry"')).toBe(action);
     }
-    expect(notice.includes('node: n2')).toBe(asksResult);
+    expect(next.includes('gate_verdict')).toBe(verdict);
+    // A result that counts only beside its verdict is asked for in one call.
+    expect(notice.includes('gate_verdict on it in the same call')).toBe(result && verdict);
+    expect(notice.includes('node: n2')).toBe(result);
+  });
+
+  test.each<[SavedResultStanding, boolean]>([
+    ['correction-due', true],
+    ['sections-missing', false],
+    ['unjudged', false],
+  ])('%s: a judged step is never asked for both on one call', (standing, result) => {
+    const notice = savedResultNotice({ nodeId: 'n2', stepNumber: 2 }, standing, true);
+    expect(notice.includes('user_response')).toBe(result);
+    expect(notice).not.toContain('in the same call');
   });
 });
 
 describe('what a render says about its handoff', () => {
   const step = { delegated: true, nodeId: 'n2', stepNumber: 2 };
-  const saved = {
-    answered: true,
-    pendingCheck: undefined,
-    sectionsMissing: false,
-    reviewFailed: false,
-    reviewExhausted: false,
-  };
+  type Row = [
+    string,
+    Parameters<typeof resolveHandoff>[0],
+    boolean,
+    Partial<OpenReviewFacts>,
+    boolean,
+    SavedResultStanding | undefined,
+    boolean,
+  ];
 
-  test.each<
-    [
-      string,
-      Parameters<typeof resolveHandoff>[0],
-      Partial<typeof saved>,
-      boolean,
-      SavedResultStanding | undefined,
-      boolean,
-    ]
-  >([
-    ['no step', undefined, {}, false, undefined, false],
-    ['a step the client answers', { stepNumber: 2 }, {}, false, undefined, false],
-    ['no answer yet', step, { answered: false }, true, undefined, false],
-    [
-      'no answer, failed review',
-      step,
-      { answered: false, reviewFailed: true },
-      false,
-      undefined,
-      false,
-    ],
-    ['a saved answer', step, {}, false, 'unjudged', true],
-    ['an exhausted review', step, { reviewExhausted: true }, false, undefined, false],
-    ['a detached step', { ...step, await: 'run' }, {}, false, undefined, true],
-  ])('%s', (_, given, facts, workerOwed, savedResult, says) => {
-    const handoff = resolveHandoff(given, { ...saved, ...facts });
+  test.each<Row>([
+    ['no step', undefined, true, {}, false, undefined, false],
+    ['a step the client answers', { stepNumber: 2 }, true, {}, false, undefined, false],
+    ['no answer yet', step, false, {}, true, undefined, false],
+    ['no answer, failed review', step, false, { attempted: true }, false, undefined, false],
+    ['a saved answer', step, true, {}, false, 'unjudged', true],
+    ['an exhausted review', step, true, { exhausted: true }, false, undefined, false],
+    ['a detached step', { ...step, await: 'run' }, true, {}, false, undefined, true],
+  ])('%s', (_, given, answered, review, workerOwed, savedResult, says) => {
+    const handoff = resolveHandoff(given, {
+      answered,
+      pendingCheck: undefined,
+      review: { ...open, ...review },
+    });
     expect(handoff.workerOwed).toBe(workerOwed);
     expect(handoff.report.savedResult).toBe(savedResult);
     expect(handoff.notice !== '').toBe(says);

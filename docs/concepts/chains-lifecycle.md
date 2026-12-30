@@ -659,9 +659,12 @@ The handoff instructions say how to send the result back. For most gates it trav
 instructions ask for the result alone, and the reply to it carries the report to fill in.
 
 Once the worker's result is saved, no reply carries a second EXECUTION BRIEF or handoff instructions.
-Its first sentence and its `Next:` line name what is owed on the saved result: the verdict; the whole
-corrected result, after a failed typed check, missing sections or a failed review; or
-`gate_action: "retry"` or `"skip"`, once that check has no attempts left. Review retries also leave out
+A reply that shows the step again opens by saying the result is saved and naming a call the server
+accepts next: the verdict; the whole corrected result, after a failed typed check, missing sections
+or a failed review; or `gate_action: "retry"` or `"skip"`, once that check has no attempts left. It
+says when a corrected result and its verdict belong in one call. `Next:` asks for the same call; a
+last step waiting only for its verdict has no `Next:` line, and a review at its retry limit lists its
+own moves instead. Review retries also leave out
 the step's authored system message, and abbreviate the task to Review Context and feedback.
 
 #### Worker response format

@@ -21,7 +21,8 @@ export function buildSavedResultLine(
     return savedResultNext(standing, chainIdentifier);
   }
   const { currentStep, totalSteps, pendingReview } = context.sessionContext ?? {};
-  if (standing === 'unjudged' && currentStep === totalSteps) return undefined;
+  const verdictWouldDo = standing === 'unjudged' || standing === 'review-open';
+  if (verdictWouldDo && currentStep === totalSteps) return undefined;
   return (
     semanticResumePointer(pendingReview, chainIdentifier) ??
     savedResultNext(standing, chainIdentifier)
