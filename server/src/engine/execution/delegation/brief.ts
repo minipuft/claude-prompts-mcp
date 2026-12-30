@@ -313,3 +313,22 @@ export function buildDelegatedStepLines(inputs: DelegatedStepPayloadInputs): rea
     }),
   ];
 }
+
+/** Whether a render hands its step to a worker: not at all, still to do, or done and saved. */
+export type HandoffState = 'none' | 'owed' | 'saved';
+
+/**
+ * What the parent does once the worker's result is saved, in place of a second handoff: judge it on
+ * a review, or send a corrected one when a check on it has not passed. Empty in every other state.
+ */
+export function savedResultNotice(
+  handoff: HandoffState,
+  step: DelegatedStepFacts | undefined,
+  next: 'review' | 'correction'
+): string {
+  if (handoff !== 'saved' || step === undefined) return '';
+  const saved = `The sub-agent's result for step ${step.stepNumber} is saved`;
+  return next === 'review'
+    ? `${saved}. Do not hand the step off again; review that result.`
+    : `${saved}, but a check on it has not passed. Do not hand the step off again; send the whole corrected result in user_response, ending with its HANDOFF RESULT block (\`node: ${handoffNodeToken(step)}\`).`;
+}

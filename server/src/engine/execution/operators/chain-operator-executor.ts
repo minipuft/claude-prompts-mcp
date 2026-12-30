@@ -6,6 +6,7 @@ import {
 import { hasFrameworkGuidance } from '../../frameworks/utils/framework-detection.js';
 import {
   buildDelegatedStepLines,
+  savedResultNotice,
   templatePlacedOutput,
   withoutHandoffEnvelope,
 } from '../delegation/brief.js';
@@ -34,7 +35,7 @@ import type {
   NormalStepInput,
 } from './types.js';
 import type { DeclaredSection } from '../../frameworks/declared-sections.js';
-import type { BriefHistoryEntry, TemplateRender } from '../delegation/brief.js';
+import type { BriefHistoryEntry, HandoffState, TemplateRender } from '../delegation/brief.js';
 import type { ReviewRenderFacts } from '../pipeline/decisions/gates/describe-review-for-render.js';
 import type { InjectionState } from '../pipeline/decisions/injection/types.js';
 import type { VisibilityDecision } from '../pipeline/decisions/visibility/index.js';
@@ -149,11 +150,9 @@ export class ChainOperatorExecutor {
     const convertedPrompt =
       targetStep?.convertedPrompt ??
       this.convertedPrompts.find((p) => p.id === targetStep?.promptId);
-    const firstDelegatedReview = targetStep?.delegated === true && !isRetry;
-    const resultSaved =
-      firstDelegatedReview && this.hasSavedAnswer(chainContext, targetStep.stepNumber);
+    const handoff = this.resolveHandoffState(targetStep, chainContext, isRetry);
     // Whether this review still has to hand its step to a worker (see `reviewBriefLines`).
-    const workerOwed = firstDelegatedReview && !resultSaved;
+    const workerOwed = handoff === 'owed';
     const systemMessage = this.reviewSystemMessage(targetStep, chainContext, isRetry, workerOwed);
     const systemMessageLines = (systemMessage ?? '') === '' ? [] : [`> ${systemMessage}`];
 
@@ -265,9 +264,7 @@ export class ChainOperatorExecutor {
         : null;
 
     const contentParts = [
-      resultSaved
-        ? `The sub-agent's result for step ${targetStep.stepNumber} is saved. Do not hand the step off again; review that result.`
-        : '',
+      savedResultNotice(handoff, targetStep, 'review'),
       ...(reviewBriefLines ?? [frameworkGuidance, ...systemMessageLines, reviewPrompt]),
       gateGuidance,
       supplementalSections.join('\n\n'),
@@ -602,14 +599,9 @@ export class ChainOperatorExecutor {
     const asksVerdict = stepGateInstructions.trim() !== '';
     // A delegated step renders again with its result saved only while a shell check still fails on
     // it: the reply asks for a corrected result, never for a second worker on the same step.
-    const resultSaved =
-      step.delegated === true && this.hasSavedAnswer(chainContext, step.stepNumber);
-    const isCurrentDelegated = step.delegated === true && !resultSaved;
-    if (resultSaved) {
-      lines.unshift(
-        `The sub-agent's result for step ${stepNumber} is saved, but a check on it has not passed. Do not hand the step off again; send the whole corrected result in user_response, ending with its HANDOFF RESULT block (\`node: ${handoffNodeToken(step)}\`).`
-      );
-    }
+    const handoff = this.resolveHandoffState(step, chainContext);
+    const isCurrentDelegated = handoff === 'owed';
+    lines.unshift(savedResultNotice(handoff, step, 'correction'));
     if (asksVerdict && !isCurrentDelegated) {
       lines.push(stepGateInstructions);
     }
@@ -1214,11 +1206,20 @@ export class ChainOperatorExecutor {
     return lines.join('\n');
   }
 
-  /** Whether the run holds the step's own answer, not the server's placeholder for one. */
-  private hasSavedAnswer(chainContext: Record<string, unknown>, stepNumber: number): boolean {
+  /**
+   * Whether this render still hands the step to a worker. `saved` needs the run to hold the step's
+   * own answer, not the server's placeholder for one. A review retry never hands a step off.
+   */
+  private resolveHandoffState(
+    step: ChainStepPrompt | undefined,
+    chainContext: Record<string, unknown>,
+    isRetry = false
+  ): HandoffState {
+    if (step?.delegated !== true || isRetry) return 'none';
     const unanswered = (Reflect.get(chainContext, UNANSWERED_STEPS) ?? []) as readonly number[];
     const results = chainContext['step_results'] as Record<string, string> | undefined;
-    return results?.[String(stepNumber)] !== undefined && !unanswered.includes(stepNumber);
+    const answered = results?.[String(step.stepNumber)] !== undefined;
+    return answered && !unanswered.includes(step.stepNumber) ? 'saved' : 'owed';
   }
 
   private isInlineGateId(gateId: string): boolean {
