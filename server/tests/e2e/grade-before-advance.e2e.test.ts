@@ -216,6 +216,29 @@ const authorFixtures = async (tool: CallTool): Promise<void> => {
       gate_configuration: UNGATED,
     });
   }
+  await author({
+    resource_type: 'gate',
+    action: 'create',
+    id: 'detached-reminder',
+    name: 'Detached reminder',
+    description: 'Detached review fixture',
+    guidance: 'Review the worker output.',
+  });
+  await author({
+    resource_type: 'prompt',
+    action: 'create',
+    id: 'drfixchain',
+    category: 'general',
+    name: 'Detached correction chain',
+    description: 'Detached review and inline check fixture',
+    user_message_template: 'Chain',
+    gate_configuration: UNGATED,
+    chain_steps: [
+      { promptId: 'u1', stepName: 'First' },
+      { promptId: 'u2', stepName: 'A', await: 'run', inlineGateIds: ['detached-reminder'] },
+      { promptId: 'u3', stepName: 'C' },
+    ],
+  });
 };
 
 /** What the `says-good` tool gate runs on the answer it is given. */
@@ -396,31 +419,6 @@ const SHELL_RETRY_CASES = [
   {
     name: 'an exhausted current shell check does not refuse a detached verdict',
     check: async (tool: CallTool, runtimeRoot: string) => {
-      const gate = await tool('resource_manager', {
-        resource_type: 'gate',
-        action: 'create',
-        id: 'detached-reminder',
-        name: 'Detached reminder',
-        description: 'Detached review fixture',
-        guidance: 'Review the worker output.',
-      });
-      expect(gate.isError).toBe(false);
-      const chain = await tool('resource_manager', {
-        resource_type: 'prompt',
-        action: 'create',
-        id: 'drfixchain',
-        category: 'general',
-        name: 'Detached correction chain',
-        description: 'Detached review and inline check fixture',
-        user_message_template: 'Chain',
-        gate_configuration: UNGATED,
-        chain_steps: [
-          { promptId: 'u1', stepName: 'First' },
-          { promptId: 'u2', stepName: 'A', await: 'run', inlineGateIds: ['detached-reminder'] },
-          { promptId: 'u3', stepName: 'C' },
-        ],
-      });
-      expect(chain.isError).toBe(false);
       const marker = retryMarker(runtimeRoot);
       writeFileSync(marker, 'ready');
       const command = `>>drfixchain :: verify:"${retryCommand(runtimeRoot)}" max:1`;
