@@ -234,7 +234,11 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     const targetAdmission = this.verdictProcessor.admitSemanticTargetResponse(context, session, {
       currentStepAtStart,
       evidenceMode: this.resolveEvidenceMode(),
-      trailerNodeId: this.resolveVerdictTrailer(context, currentNodeIdAtStart, currentStepAtStart),
+      trailerNodeId: resolveVerdictTrailerNode(
+        context.mcpRequest.user_response ?? '',
+        this.resolveResumeStep(context, currentNodeIdAtStart, currentStepAtStart),
+        context.parsedCommand?.steps
+      ),
     });
     if (targetAdmission.kind === 'refused') {
       context.setResponse(this.buildErrorResponse(targetAdmission.message));
@@ -300,7 +304,11 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       reviewSession,
       sessionContext,
       context.mcpRequest.user_response?.trim(),
-      this.resolveVerdictTrailer(context, currentNodeIdAtStart, currentStepAtStart),
+      resolveVerdictTrailerNode(
+        context.mcpRequest.user_response ?? '',
+        this.resolveResumeStep(context, currentNodeIdAtStart, currentStepAtStart),
+        context.parsedCommand?.steps
+      ),
       correction?.failure
     );
     if (verdictResult.earlyExit) {
@@ -438,18 +446,6 @@ export class StepResponseCaptureStage extends BasePipelineStage {
   private stepReviewOf(session: ChainSession): GateReview | undefined {
     const target = addressedReview(session);
     return target.kind === 'review' ? session.reviews?.[target.nodeId] : undefined;
-  }
-
-  private resolveVerdictTrailer(
-    context: PromptRequestContext,
-    nodeId: string | null,
-    ordinal: number
-  ): string | undefined {
-    return resolveVerdictTrailerNode(
-      context.mcpRequest.user_response ?? '',
-      this.resolveResumeStep(context, nodeId, ordinal),
-      context.parsedCommand?.steps
-    );
   }
 
   /**
