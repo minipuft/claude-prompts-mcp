@@ -1,4 +1,5 @@
-// @lifecycle canonical - The footer's `Next:` line for a handed-off step whose result is saved.
+// @lifecycle canonical - The footer's `Next:` lines for a handed-off step whose result is saved.
+import { requestedVerdict } from './step-grading-lines.js';
 import { savedResultNext } from '../delegation/saved-result.js';
 import { semanticResumePointer } from '../pipeline/decisions/gates/describe-review-for-render.js';
 
@@ -10,21 +11,18 @@ import type { SavedResultStanding } from '../delegation/saved-result.js';
  * the verdict is what is owed, and a run's last step owing only its verdict carries none, as the
  * footer does for any final step. Undefined when no saved result is being reported.
  */
-export function buildSavedResultLine(
+export function buildSavedResultLines(
   context: PromptRequestContext,
   chainIdentifier: string
-): string | undefined {
+): readonly string[] | undefined {
   const standing = context.executionResults?.metadata?.['savedResult'] as
     SavedResultStanding | undefined;
   if (standing === undefined) return undefined;
-  if (standing === 'check-failed' || standing === 'check-spent') {
-    return savedResultNext(standing, chainIdentifier);
-  }
+  const { form, reminderLines } = requestedVerdict(context);
+  const next = savedResultNext(standing, chainIdentifier, form);
+  if (standing === 'check-failed' || standing === 'check-spent') return [next];
   const { currentStep, totalSteps, pendingReview } = context.sessionContext ?? {};
   const verdictWouldDo = standing === 'unjudged' || standing === 'review-open';
   if (verdictWouldDo && currentStep === totalSteps) return undefined;
-  return (
-    semanticResumePointer(pendingReview, chainIdentifier) ??
-    savedResultNext(standing, chainIdentifier)
-  );
+  return [semanticResumePointer(pendingReview, chainIdentifier) ?? next, ...reminderLines];
 }

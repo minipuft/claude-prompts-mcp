@@ -37,7 +37,6 @@ describe('GateGuidanceRenderer (loader integration)', () => {
       guidance: '- Alpha instructions',
       activation: {},
     });
-    (loader.isGateActive as jest.Mock).mockReturnValue(true);
 
     const renderer = new GateGuidanceRenderer(logger as any, {
       gatesConfigProvider: () => undefined,
@@ -50,7 +49,6 @@ describe('GateGuidanceRenderer (loader integration)', () => {
     });
 
     expect(loader.loadGate).toHaveBeenCalledWith('gate.alpha');
-    expect(loader.isGateActive).toHaveBeenCalled();
     expect(guidance).toContain('Alpha Gate');
   });
 
@@ -79,7 +77,6 @@ describe('GateGuidanceRenderer (loader integration)', () => {
 
       return null;
     });
-    (loader.isGateActive as jest.Mock).mockReturnValue(true);
 
     const renderer = new GateGuidanceRenderer(logger as any, {
       gatesConfigProvider: () => undefined,
@@ -112,7 +109,6 @@ describe('GateGuidanceRenderer (loader integration)', () => {
         '- ReACT: Show reasoning/acting phases clearly',
       activation: { framework_context: ['CAGEERF', 'ReACT'] },
     });
-    (loader.isGateActive as jest.Mock).mockReturnValue(true);
 
     const renderer = new GateGuidanceRenderer(logger as any, {
       gatesConfigProvider: () => undefined,
@@ -142,7 +138,6 @@ describe('GateGuidanceRenderer (loader integration)', () => {
       description: 'Custom guidance',
       guidance: '- Ensure custom output guidelines.',
     });
-    (loader.isGateActive as jest.Mock).mockReturnValue(true);
 
     const renderer = new GateGuidanceRenderer(logger as any, {
       gatesConfigProvider: () => undefined,
@@ -158,34 +153,6 @@ describe('GateGuidanceRenderer (loader integration)', () => {
     expect(loader.loadGate).toHaveBeenCalledWith('custom_quality_gate');
     expect(guidance).toContain('Custom Quality Gate');
     expect(guidance).toContain('Ensure custom output guidelines');
-  });
-
-  test('renders explicit-request gates when context marks them explicit', async () => {
-    const loader = createMockLoader();
-    (loader.loadGate as jest.Mock).mockResolvedValue({
-      id: 'code-quality',
-      name: 'Code Quality Gate',
-      type: 'validation',
-      guidance: '- Ensure code passes linting.',
-      activation: { explicit_request: true },
-    });
-    (loader.isGateActive as jest.Mock).mockImplementation((_gate, ctx) =>
-      Boolean(ctx.explicitRequest)
-    );
-
-    const renderer = new GateGuidanceRenderer(logger as any, {
-      gatesConfigProvider: () => undefined,
-      frameworkIdentifierProvider: () => undefined,
-      gateLoader: loader as any,
-    });
-
-    const guidance = await renderer.renderGuidance(['code-quality'], {
-      framework: 'CAGEERF',
-      explicitGateIds: ['code-quality'],
-    });
-
-    expect(guidance).toContain('Code Quality Gate');
-    expect(guidance).toContain('Ensure code passes linting.');
   });
 
   /**
@@ -224,7 +191,6 @@ describe('GateGuidanceRenderer (loader integration)', () => {
         }
         return null;
       }) as any);
-      (loader.isGateActive as jest.Mock).mockReturnValue(true);
       return loader;
     }
 
@@ -269,10 +235,9 @@ describe('GateGuidanceRenderer (loader integration)', () => {
 /**
  * Row 0.4 (gate-checks-and-reminders): the renderer partitions loaded gates by
  * `deriveGateTier` — a check gets one line naming what it runs, a reminder gets its guidance,
- * subject to `gates.harnessCovers` suppression (ruling B2) and `gates.reminderTokenBudget`
- * degradation (ruling B10, degrade never drop).
+ * subject to `gates.reminderTokenBudget` degradation (ruling B10, degrade never drop).
  */
-describe('GateGuidanceRenderer tier partition, harnessCovers, and reminder budget', () => {
+describe('GateGuidanceRenderer tier partition and reminder budget', () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
@@ -283,7 +248,6 @@ describe('GateGuidanceRenderer tier partition, harnessCovers, and reminder budge
     (loader.loadGate as jest.Mock).mockImplementation((async (gateId: string) => {
       return gates[gateId] ?? null;
     }) as any);
-    (loader.isGateActive as jest.Mock).mockReturnValue(true);
     return loader;
   };
 
@@ -298,72 +262,6 @@ describe('GateGuidanceRenderer tier partition, harnessCovers, and reminder budge
     guidance: `- ${id} guidance body.`,
     activation: {},
     ...overrides,
-  });
-
-  describe('harnessCovers suppresses reminders by subject', () => {
-    const gates = {
-      'sec-reminder': reminderGate('sec-reminder', {
-        name: 'Security Reminder',
-        subject: 'security',
-        guidance: '- Check for injection.',
-      }),
-    };
-
-    test('a reminder whose subject is covered by the harness is absent entirely', async () => {
-      const renderer = new GateGuidanceRenderer(logger as any, {
-        frameworkIdentifierProvider: () => undefined,
-        gateLoader: loaderFor(gates) as any,
-        gatesConfigProvider: () => ({ harnessCovers: ['security'] }),
-      });
-
-      const guidance = await renderer.renderGuidance(['sec-reminder'], {});
-
-      // MUTATION KILLED: deleting the `gate.subject && harnessCovers.includes(gate.subject)`
-      // suppression branch in `renderGuidance` makes THIS line go red —
-      // `expect(guidance).toBe('')` instead receives the full `### Security Reminder` section.
-      // Confirmed by removing the branch, re-running this file (red), and restoring it.
-      expect(guidance).toBe('');
-    });
-
-    test('the same reminder renders when harnessCovers is empty', async () => {
-      const renderer = new GateGuidanceRenderer(logger as any, {
-        frameworkIdentifierProvider: () => undefined,
-        gateLoader: loaderFor(gates) as any,
-        gatesConfigProvider: () => ({ harnessCovers: [] }),
-      });
-
-      const guidance = await renderer.renderGuidance(['sec-reminder'], {});
-
-      expect(guidance).toContain('### Reminders');
-      expect(guidance).toContain('Security Reminder');
-      expect(guidance).toContain('Check for injection.');
-    });
-
-    test('config outranks the prompt author: an explicitly requested reminder is still suppressed', async () => {
-      const renderer = new GateGuidanceRenderer(logger as any, {
-        frameworkIdentifierProvider: () => undefined,
-        gateLoader: loaderFor(gates) as any,
-        gatesConfigProvider: () => ({ harnessCovers: ['security'] }),
-      });
-
-      const guidance = await renderer.renderGuidance(['sec-reminder'], {
-        explicitGateIds: ['sec-reminder'],
-      });
-
-      expect(guidance).toBe('');
-    });
-
-    test('a reminder with no subject is never suppressed', async () => {
-      const renderer = new GateGuidanceRenderer(logger as any, {
-        frameworkIdentifierProvider: () => undefined,
-        gateLoader: loaderFor({ plain: reminderGate('plain') }) as any,
-        gatesConfigProvider: () => ({ harnessCovers: ['security', 'plain'] }),
-      });
-
-      const guidance = await renderer.renderGuidance(['plain'], { criteriaExecution: 'pipeline' });
-
-      expect(guidance).toContain('plain guidance body.');
-    });
   });
 
   describe('checks render as one line naming what they run, never their guidance', () => {
@@ -382,7 +280,7 @@ describe('GateGuidanceRenderer tier partition, harnessCovers, and reminder budge
             activation: {},
           },
         }) as any,
-        gatesConfigProvider: () => ({ harnessCovers: [], reminderTokenBudget: 800 }),
+        gatesConfigProvider: () => ({ reminderTokenBudget: 800 }),
       });
 
       const guidance = await renderer.renderGuidance(['suite-check'], {});
@@ -391,29 +289,6 @@ describe('GateGuidanceRenderer tier partition, harnessCovers, and reminder budge
       expect(guidance).toContain('- **Test Suite** — check: runs `npm test`');
       expect(guidance).not.toContain('SECRET GUIDANCE BODY');
       expect(guidance).not.toContain('### Reminders');
-    });
-
-    test('a check is not suppressed even when its subject is in harnessCovers', async () => {
-      const renderer = new GateGuidanceRenderer(logger as any, {
-        frameworkIdentifierProvider: () => undefined,
-        gateLoader: loaderFor({
-          'tool-check': {
-            id: 'tool-check',
-            name: 'Lint Tool',
-            type: 'validation',
-            description: 'Runs the lint tool',
-            subject: 'testing',
-            guidance: '- lint guidance',
-            pass_criteria: [{ type: 'script_tool', script_tool_id: 'lint-runner' }],
-            activation: {},
-          },
-        }) as any,
-        gatesConfigProvider: () => ({ harnessCovers: ['testing'] }),
-      });
-
-      const guidance = await renderer.renderGuidance(['tool-check'], {});
-
-      expect(guidance).toContain('- **Lint Tool** — check: runs tool `lint-runner`');
     });
 
     test("a mixed gate's check renders under Checks, its rubric under Evaluations", async () => {
@@ -434,7 +309,7 @@ describe('GateGuidanceRenderer tier partition, harnessCovers, and reminder budge
           },
           rem: reminderGate('rem'),
         }) as any,
-        gatesConfigProvider: () => ({ harnessCovers: [], reminderTokenBudget: 800 }),
+        gatesConfigProvider: () => ({ reminderTokenBudget: 800 }),
       });
 
       const guidance = await renderer.renderGuidance(['rem', 'sem-mixed'], {
@@ -558,7 +433,6 @@ describe('GateGuidanceRenderer tier partition, harnessCovers, and reminder budge
       const guidance = await renderer.renderGuidance(['critical'], {});
 
       // Default budget 800 tokens comfortably fits one ~55-token reminder, and the default
-      // harnessCovers of [] suppresses nothing.
       expect(guidance).toContain('ccc');
     });
   });
@@ -609,73 +483,39 @@ describe('GateGuidanceRenderer tier partition, harnessCovers, and reminder budge
 });
 
 /**
- * B13, the render half. The renderer re-runs activation per gate, so an artifact-scoped gate the
- * resolver selected at rank 20 would be dropped here if the render context did not carry the same
- * artifact list — the gate would attach to the run and render nothing, which is the silent
- * failure shape B13 exists to remove.
+ * MEASURED 2026-12-30 on `b4aeaa28b`: `>>pinc`, a `general` prompt whose `include` names
+ * `code-quality` (`prompt_categories: [development]`), was graded on that gate and never shown it:
+ * the resolver accepts an included gate whatever its category, and the renderer asked activation a
+ * second time and dropped it. `GateSetResolver` is the one owner of which gates apply, so whatever
+ * reaches the renderer is printed.
  */
-describe('GateGuidanceRenderer — B13 artifacts reach the activation check', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-  });
-
-  const artifactGate = {
-    id: 'test-coverage',
-    name: 'Test Coverage Gate',
-    type: 'guidance',
-    description: '',
-    guidance: '- Cover the new branch',
-    activation: { artifacts: ['test'] },
-  };
-
-  test('the declared artifacts are forwarded onto the activation context, and the gate renders', async () => {
+describe('GateGuidanceRenderer prints every gate it is handed', () => {
+  test('a gate whose own activation would not match is rendered, and activation is not asked', async () => {
     const loader = createMockLoader();
-    (loader.loadGate as jest.Mock).mockResolvedValue(artifactGate as never);
-    (loader.isGateActive as jest.Mock).mockImplementation((_gate: unknown, context: any) =>
-      (context.artifacts ?? []).includes('test')
-    );
-
+    (loader.loadGate as jest.Mock).mockResolvedValue({
+      id: 'code-quality',
+      name: 'Code Quality Gate',
+      type: 'validation',
+      guidance: '- Ensure code passes linting.',
+      activation: { prompt_categories: ['development'] },
+    } as never);
+    (loader.isGateActive as jest.Mock).mockReturnValue(false);
     const renderer = new GateGuidanceRenderer(logger as any, {
       gatesConfigProvider: () => undefined,
       frameworkIdentifierProvider: () => undefined,
       gateLoader: loader as any,
     });
-    const guidance = await renderer.renderGuidance(['test-coverage'], {
-      category: 'development',
-      artifacts: ['test', 'readme'],
-    });
 
-    expect((loader.isGateActive as jest.Mock).mock.calls[0]?.[1]).toMatchObject({
-      promptCategory: 'development',
-      artifacts: ['test', 'readme'],
-    });
-    expect(guidance).toContain('Test Coverage Gate');
-  });
+    const guidance = await renderer.renderGuidance(['code-quality'], { category: 'general' });
 
-  test('positive control: the same gate with no artifacts in the render context renders nothing', async () => {
-    const loader = createMockLoader();
-    (loader.loadGate as jest.Mock).mockResolvedValue(artifactGate as never);
-    (loader.isGateActive as jest.Mock).mockImplementation((_gate: unknown, context: any) =>
-      (context.artifacts ?? []).includes('test')
-    );
-
-    const renderer = new GateGuidanceRenderer(logger as any, {
-      gatesConfigProvider: () => undefined,
-      frameworkIdentifierProvider: () => undefined,
-      gateLoader: loader as any,
-    });
-    const guidance = await renderer.renderGuidance(['test-coverage'], {
-      category: 'development',
-    });
-
-    expect((loader.isGateActive as jest.Mock).mock.calls[0]?.[1]).not.toHaveProperty('artifacts');
-    expect(guidance).not.toContain('Test Coverage Gate');
+    expect(guidance).toContain('- Ensure code passes linting.');
+    expect(loader.isGateActive).not.toHaveBeenCalled();
   });
 });
 
 /**
  * Row 0C1.12: the renderer's construction contract, load-failure handling, semantic-evaluation
- * section, frozen-definition path and inline-gate recognition. Drives the public methods against a
+ * section, frozen-definition path and auto-generated inline gates. Drives the public methods against a
  * fake `GateDefinitionProvider` and asserts the rendered text.
  */
 describe('GateGuidanceRenderer — construction, failure isolation, evaluations, frozen and inline gates', () => {
@@ -683,7 +523,7 @@ describe('GateGuidanceRenderer — construction, failure isolation, evaluations,
     jest.clearAllMocks();
   });
 
-  const loaderFor = (gates: Record<string, unknown>, active = true) => {
+  const loaderFor = (gates: Record<string, unknown>) => {
     const loader = {
       ...createMockLoader(),
       listAvailableGateDefinitions: jest.fn(),
@@ -691,7 +531,6 @@ describe('GateGuidanceRenderer — construction, failure isolation, evaluations,
     (loader.loadGate as jest.Mock).mockImplementation((async (gateId: string) => {
       return gates[gateId] ?? null;
     }) as any);
-    (loader.isGateActive as jest.Mock).mockReturnValue(active);
     return loader;
   };
 
@@ -752,20 +591,6 @@ describe('GateGuidanceRenderer — construction, failure isolation, evaluations,
       });
 
       expect(await renderer.renderGuidance(['plain'], {})).toContain('plain guidance body.');
-    });
-
-    test('a supplied temporary gate registry is announced at construction; absence is silent about it', () => {
-      const registry = { getTemporaryGate: jest.fn() };
-      rendererFor(loaderFor({}), { temporaryGateRegistry: registry });
-      expect(logger.debug).toHaveBeenCalledWith(
-        '[GATE GUIDANCE RENDERER] Temporary gate registry enabled'
-      );
-
-      logger.debug.mockClear();
-      rendererFor(loaderFor({}));
-      expect(logger.debug).not.toHaveBeenCalledWith(
-        '[GATE GUIDANCE RENDERER] Temporary gate registry enabled'
-      );
     });
   });
 
@@ -834,14 +659,6 @@ describe('GateGuidanceRenderer — construction, failure isolation, evaluations,
         boom
       );
     });
-
-    test('a gate that fails activation renders nothing', async () => {
-      const guidance = await rendererFor(
-        loaderFor({ plain: reminder('plain') }, false)
-      ).renderGuidance(['plain'], {});
-
-      expect(guidance).toBe('');
-    });
   });
 
   describe('Evaluations section', () => {
@@ -866,10 +683,10 @@ describe('GateGuidanceRenderer — construction, failure isolation, evaluations,
       expect(guidance).not.toContain('undefined');
     });
 
-    test('evaluations keep full guidance when harnessCovers matches and the budget is zero', async () => {
+    test('evaluations keep full guidance when the budget is zero', async () => {
       const guidance = await rendererFor(
         loaderFor({ sem: semanticGate('sem', { subject: 'security' }) }),
-        { gatesConfigProvider: () => ({ harnessCovers: ['security'], reminderTokenBudget: 0 }) }
+        { gatesConfigProvider: () => ({ reminderTokenBudget: 0 }) }
       ).renderGuidance(['sem'], {});
 
       expect(guidance).toContain('RUBRIC FOR sem');
@@ -916,8 +733,8 @@ describe('GateGuidanceRenderer — construction, failure isolation, evaluations,
   });
 
   describe('frozen definitions', () => {
-    test('issued definitions render without consulting the loader or activation', async () => {
-      const loader = loaderFor({ sem: semanticGate('sem', { guidance: 'LIVE RUBRIC' }) }, false);
+    test('issued definitions render without consulting the loader', async () => {
+      const loader = loaderFor({ sem: semanticGate('sem', { guidance: 'LIVE RUBRIC' }) });
       const frozen = [semanticGate('sem', { guidance: 'FROZEN RUBRIC' })] as any;
 
       const guidance = await rendererFor(loader).renderGuidance(['sem'], {}, frozen);
@@ -925,7 +742,6 @@ describe('GateGuidanceRenderer — construction, failure isolation, evaluations,
       expect(guidance).toContain('FROZEN RUBRIC');
       expect(guidance).not.toContain('LIVE RUBRIC');
       expect(loader.loadGate).not.toHaveBeenCalled();
-      expect(loader.isGateActive).not.toHaveBeenCalled();
     });
 
     test('an id absent from the frozen set is skipped, not loaded live', async () => {
@@ -939,68 +755,7 @@ describe('GateGuidanceRenderer — construction, failure isolation, evaluations,
     });
   });
 
-  describe('inline gate recognition bypasses activation', () => {
-    const inactiveRender = async (id: string, gate: Record<string, unknown>, extra = {}) => {
-      const loader = loaderFor({ [id]: gate }, false);
-      const guidance = await rendererFor(loader, extra).renderGuidance([id], {});
-      return { guidance, loader };
-    };
-
-    test('positive control: an ordinary inactive gate renders nothing', async () => {
-      const { guidance, loader } = await inactiveRender('ordinary', reminder('ordinary'));
-
-      expect(guidance).toBe('');
-      expect(loader.isGateActive).toHaveBeenCalled();
-    });
-
-    test('a temp_-prefixed id renders although the loader reports it inactive', async () => {
-      const { guidance, loader } = await inactiveRender('temp_abc', reminder('temp_abc'));
-
-      expect(guidance).toContain('temp_abc guidance body.');
-      expect(loader.isGateActive).not.toHaveBeenCalled();
-    });
-
-    test('an id known to the temporary registry renders although inactive', async () => {
-      const registry = {
-        getTemporaryGate: jest.fn((id: string) => (id === 'custom' ? {} : undefined)),
-      };
-      const { guidance, loader } = await inactiveRender('custom', reminder('custom'), {
-        temporaryGateRegistry: registry,
-      });
-
-      expect(registry.getTemporaryGate).toHaveBeenCalledWith('custom');
-      expect(guidance).toContain('custom guidance body.');
-      expect(loader.isGateActive).not.toHaveBeenCalled();
-    });
-
-    test('an id the registry does not know stays subject to activation', async () => {
-      const registry = { getTemporaryGate: jest.fn(() => undefined) };
-      const { guidance } = await inactiveRender('custom', reminder('custom'), {
-        temporaryGateRegistry: registry,
-      });
-
-      expect(guidance).toBe('');
-    });
-
-    test.each(['My Inline Quality Check', 'INLINE GATE for tone'])(
-      'a gate named %s counts as inline by name',
-      async (name) => {
-        const { guidance, loader } = await inactiveRender('named', reminder('named', { name }));
-
-        expect(guidance).toContain(`### ${name}`);
-        expect(loader.isGateActive).not.toHaveBeenCalled();
-      }
-    );
-
-    test('a gate with no name is not mistaken for an inline gate', async () => {
-      const { guidance } = await inactiveRender(
-        'nameless',
-        reminder('nameless', { name: undefined })
-      );
-
-      expect(guidance).toBe('');
-    });
-
+  describe('auto-generated inline gates', () => {
     test.each(['Inline Quality Criteria', 'Inline Validation Criteria'])(
       'the auto-generated %s gate renders its guidance without a heading',
       async (name) => {

@@ -70,7 +70,7 @@ requirements, not whether a check ran or a model judgment is correct.
 
 The tier decides how a gate renders and enforces: checks contribute one line naming what runs and
 are recorded by the engine, and a `PASS` verdict walking past a recorded failure is refused by
-gate id; reminders render full guidance, subject to `harnessCovers` suppression and the token
+gate id; reminders render full guidance, subject to `harnessCovers` and the token
 budget below. See [Gates Guide § Verdicts and reminders](../guides/gates.md#verdicts-and-reminders)
 for the enforcement side, and the generated
 [`resources/gates/_index.md`](../../server/resources/gates/_index.md) for a `Tier` column per gate
@@ -83,10 +83,12 @@ a gate's reminder is about. It is optional — a reminder with no `subject` name
 and can never be suppressed.
 
 `subject` exists for one downstream use: an installation's `gates.harnessCovers` list (below)
-suppresses a reminder whose `subject` appears in it, on the theory that the installation's own
-rules or hooks already cover that topic. Checks (`shell_verify` / `script_tool`) are never
-suppressed by `subject`, regardless of what it names — a check states a runtime fact, not a
-reminder an installation could already be giving some other way.
+leaves out a reminder whose `subject` appears in it, on the theory that the installation's own
+rules or hooks already cover that topic. The reminder is not applied at all: its text is not
+shown, no verdict is asked for it and no review opens on it, even when a call names the gate.
+Checks (`shell_verify` / `script_tool`) are never suppressed by `subject`, regardless of what it
+names — a check states a runtime fact, not a reminder an installation could already be giving some
+other way.
 
 The generated gate index (`resources/gates/_index.md`) carries a `Subject` column so an operator
 can copy the exact spelling into `harnessCovers` rather than guessing at it.
@@ -157,6 +159,9 @@ classified into a kind by the same path table `activation.artifacts` reads again
 declaring neither `produces` nor `fromArgument`, or whose argument carries no paths, simply
 declares nothing — every artifact-scoped gate stays off for that run, since "declared nothing"
 and "declared some other kind" must stay distinguishable.
+
+In a chain, each step's paths are read from that step's own arguments. A gate they switch on is
+shown on that step and grades that step only.
 
 ### No Activation Block
 
@@ -233,7 +238,7 @@ about:
 
 | Key                         | Type       | Default | Description                                                                                                                                                                           |
 | --------------------------- | ---------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gates.harnessCovers`       | `string[]` | `[]`    | Reminder subjects this installation's harness already covers (its own rules or hooks). A reminder gate whose `subject` is listed is not rendered; checks are never suppressed.        |
+| `gates.harnessCovers`       | `string[]` | `[]`    | Reminder subjects this installation's harness already covers (its own rules or hooks). A reminder on a listed `subject` is neither shown nor graded; checks are never suppressed.     |
 | `gates.reminderTokenBudget` | `integer`  | `800`   | Estimated tokens of reminder guidance rendered per dispatch. Reminders over the budget render as one line each, in priority order; nothing is dropped. Checks are outside the budget. |
 
 Copy exact subject spellings from the `Subject` column of

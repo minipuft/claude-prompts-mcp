@@ -163,8 +163,8 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
       const commands: Record<string, string> = {
         first: `>>${gate}_first`,
         later: `>>${gate}_later`,
-        // A typed check holds the run until it passes, so the step is reached by another road.
-        checked: `>>hr_say ==> hr_say :: ${gate} :: verify:"test -f ${marker}" --> hr_say`,
+        // The check typed on step one holds the run until it passes, so its release opens step two.
+        checked: `>>hr_say :: verify:"test -f ${marker}" ==> hr_say :: ${gate} --> hr_say`,
       };
       for (const [place, command] of Object.entries(commands)) {
         const open = async (): Promise<string> => {
@@ -181,6 +181,25 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
           gate,
           place,
           !alone,
+        ]);
+        // A reminder gate's verdict takes ids, so the handoff asks for them and names each one
+        // once: under `Next:`, or in the review's own form when the step opens on its review.
+        const reminded = gate === 'hr_reminder';
+        expect([gate, place, nextOf(render).includes('"reminders"')]).toEqual([
+          gate,
+          place,
+          reminded,
+        ]);
+        const inReview = render.includes('**Gate Review Required**');
+        expect([gate, place, /^Reminders: .*`hr_reminder`/m.test(render)]).toEqual([
+          gate,
+          place,
+          reminded && !inReview,
+        ]);
+        expect([gate, place, /^- `hr_reminder`: /m.test(render)]).toEqual([
+          gate,
+          place,
+          reminded && inReview,
         ]);
 
         const node = place === 'checked' ? 'n2' : 'handed';
@@ -201,7 +220,7 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
     const call = await connect();
     writeFileSync(marker, '');
     const start = await call({
-      command: `>>hr_say --> hr_say :: hr_judged :: verify:"test -f ${marker}" --> hr_say`,
+      command: `>>hr_say :: verify:"test -f ${marker}" --> hr_say :: hr_judged --> hr_say`,
     });
     const chain_id = chainIdOf(start);
     const render = await call({ chain_id, user_response: 'Said.' });
@@ -232,6 +251,7 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
         true,
         expect.not.stringContaining('user_response'),
       ]);
+      expect(nextOf(review).includes('"reminders"')).toBe(gate === 'hr_reminder');
       // Obeying that line moves the run on. A judged step's line points at a report to fill in.
       if (gate !== 'hr_judged') {
         const moved = await call({ chain_id: chainIdOf(render), gate_verdict: PASS });
@@ -249,7 +269,9 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
         command: `>>hr_say ==> hr_say${typed} :: verify:"test -f ${marker}" --> hr_say`,
       });
       const chain_id = chainIdOf(start);
-      expect(await call({ chain_id, user_response: 'Said.' })).toContain('HANDOFF:');
+      const render = await call({ chain_id, user_response: 'Said.' });
+      expect(render).toContain('HANDOFF:');
+      expect(render).toContain(`Check: \`test -f ${marker}\` runs on`);
       rmSync(marker);
       expect(await call({ chain_id, user_response: workerResult('n2') })).toContain('FAILED');
 
@@ -263,6 +285,8 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
       writeFileSync(marker, '');
       const corrected = await call({ chain_id, user_response: workerResult('n2') });
       expect([gate, corrected.includes(CHECK_NOT_PASSED)]).toEqual([gate, false]);
+      // It passed, and what is owed now is a verdict or the next step: nothing for it to run on.
+      expect([gate, corrected.includes('Check: `')]).toEqual([gate, false]);
       expect([gate, corrected.includes(gate === '' ? 'Progress 3/3' : 'gate_verdict={')]).toEqual([
         gate,
         true,

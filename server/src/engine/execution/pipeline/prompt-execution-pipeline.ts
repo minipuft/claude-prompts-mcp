@@ -249,6 +249,22 @@ export class PromptExecutionPipeline {
   }
 
   /**
+   * Say which `:: verify:` checks this call left with no step. Here because a stage that sets a
+   * response early, as a failing check or a refusal does, skips the footer, and the call after
+   * this one no longer knows.
+   */
+  private reportDroppedChecks(context: PromptRequestContext): void {
+    const notices = context.state.gates.droppedCheckNotices ?? [];
+    const response = context.response;
+    const [first, ...rest] = response?.content ?? [];
+    if (notices.length === 0 || response === undefined || first?.type !== 'text') return;
+    context.setResponse({
+      ...response,
+      content: [{ ...first, text: [first.text, ...notices].join('\n') }, ...rest],
+    });
+  }
+
+  /**
    * The ONE point a run adopts the temporary gates its calls register (R47): after the stage
    * loop, whether it completed or threw (P6.111), where the session exists even on the call that
    * created it (stage 13 runs after the stages that register gates), and before
@@ -342,6 +358,7 @@ export class PromptExecutionPipeline {
         commandStatus = 'error';
         commandError = this.extractResponseError(context.response);
       }
+      this.reportDroppedChecks(context);
 
       this.logCompletion(earlyExitStage, pipelineStart, stageMetrics);
       this.finishRootSpan(rootSpan, {

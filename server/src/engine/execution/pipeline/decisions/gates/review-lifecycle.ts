@@ -54,6 +54,8 @@ export type ReviewEvent =
       readonly answerless?: boolean;
       /** Neither the call nor the graded node carries an answer (R26). */
       readonly unanswered?: boolean;
+      /** The gates a FAIL leaves failing, recorded with the attempt it spends. */
+      readonly failedGateIds?: readonly string[];
     }
   | { readonly type: 'replacement-report'; readonly output: string }
   | { readonly type: 'gate_action'; readonly action: GateAction; readonly at: number };
@@ -130,7 +132,7 @@ export function advanceReview(
 
 function applyVerdict(
   review: GateReview,
-  { verdict, at, answerless, unanswered }: Extract<ReviewEvent, { type: 'verdict' }>,
+  { verdict, at, answerless, unanswered, failedGateIds }: Extract<ReviewEvent, { type: 'verdict' }>,
   enforcement: EnforcementMode
 ): ReviewAdvance {
   if (verdict.verdict === 'PASS' && (review.checkResults ?? []).some((result) => !result.passed)) {
@@ -157,6 +159,7 @@ function applyVerdict(
         status: 'fail',
         reasoning: verdict.rationale,
         reviewer: verdict.source,
+        ...(failedGateIds !== undefined ? { failedGateIds } : {}),
       } satisfies GateReviewHistoryEntry,
     ],
   };

@@ -728,14 +728,14 @@ prompt_engine(command:">>bugfix :: verify:'npm test' :full loop:true")
 
 **How it works:**
 
-1. The command runs after the step accepts an answer. The call that renders the prompt has no accepted answer to check. On a chain, every step's answer is checked and each step gets its own attempt budget (`max:N` bounds each step); the chain completes only when the last step's check passes.
+1. The command runs after the step accepts an answer. The call that renders the prompt has no accepted answer to check, even when that call carries a `user_response`. On an arrow chain the check belongs to the step it is typed after: that step's reply names it on a `Check:` line, and no other step runs it. Typed on a prompt that is itself a chain, it checks each of that prompt's steps, each with its own attempt budget (`max:N` bounds each step).
 2. A chain step is held while its check is pending: the run stays on that step until the check passes or a `gate_action` moves it.
    A `gate_verdict` sent in the same call as the answer grades the step once: when the check passes, the step advances in that call and the reply shows the result under `Shell Verification Results`; when it fails, the reply shows the failure and the step stays held. A resumed gate review may ask for another verdict.
    While shell attempts remain and any open review accepts corrections, send the whole corrected `user_response` on its own to save it and rerun the command. If the gate review is exhausted, answer it first with `gate_action`. Where the review accepts a combined call, the same answer can carry a verdict. The reply names the step that saved it. A gate needing a written judgment takes the correction on its own and opens a fresh review attempt on the new text without spending an attempt.
    A passing check can still leave a missing-sections review open. Its counter survives a shell failure. A changed answer submitted with a `PASS` spends one review attempt if it still misses the required sections.
 3. If the check fails with attempts remaining and the review accepts a correction, the reply asks for a corrected answer.
 4. If FAIL + max reached → escalation (user chooses `retry`/`skip` via `gate_action`; `abort` stops the whole run at any time). The exhausted reply asks for a `gate_action`. `retry` reopens the check for a corrected answer. `skip` confirms that the shell check was skipped and says when the step still awaits its gate review. A replacement sent with a verdict for that step is refused while the check is exhausted. A verdict for a detached step still goes to that step’s review.
-5. When a step has both an exhausted gate review and a pending check, a `retry` or `skip` action answers the review only. After a review skip, the check still holds the step. If it has attempts left, a corrected answer reruns it. If it is exhausted, send `retry` to reset the shell check or `skip` to bypass it.
+5. When a step has both an exhausted gate review and a pending check, a `retry` or `skip` action answers the review only. After a review skip, the check still holds the step. If it has attempts left, a corrected answer reruns it. If it is exhausted, send `retry` to reset the shell check or `skip` to bypass it. Skipping the review and then the check opens the review again, and a `PASS` moves the run on.
 6. With `loop:true` → Stop hook blocks completion until tests pass
 
 **Presets:**
@@ -2174,6 +2174,9 @@ prompt_engine(
 #    (never rendered); the run proceeds past it.
 ```
 
+A `:: verify:` check typed on the skipped step does not run. The reply names it on a
+`Check dropped:` line.
+
 - **Caps**: 1 insertion per unknown id, 3 insertions per run. A capped or non-qualifying
   observation still applies to the ledger — it just mutates nothing in the node list. The per-id
   cap counts steps inserted since the unknown's current discovery: a re-opened unknown's step from
@@ -2293,6 +2296,9 @@ rewriting the tail repeatedly cannot buy back spent budget. One accepted remaind
 counted per declaration like the insertion cap: a remainder accepted before the unknown was
 resolved does not count once it is re-opened, even while that remainder is still ahead of the run
 (each remainder node records the step it was accepted on). And a per-run ceiling.
+
+A `replace` that removes a step with a `:: verify:` check moves the check to the new steps; see
+[A Check Belongs to Its Step](../guides/ralph-loops.md#a-check-belongs-to-its-step).
 
 An accepted remainder updates progress to count the full plan immediately. An append without
 an answer keeps the current investigation and previously captured work.

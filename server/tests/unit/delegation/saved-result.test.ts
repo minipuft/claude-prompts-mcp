@@ -77,7 +77,7 @@ describe('where a saved result stands', () => {
   ])('%s: the notice and the Next line agree', (standing, result, verdict, action) => {
     const step = { nodeId: 'n2', stepNumber: 2 };
     const notice = savedResultNotice(step, standing);
-    const next = savedResultNext(standing, 'chain-x#1');
+    const next = savedResultNext(standing, 'chain-x#1', '{"overall": "PASS|FAIL"}');
     expect(notice).toContain('Do not hand the step off again');
     for (const text of [notice, next]) {
       expect(text.includes('user_response')).toBe(result);

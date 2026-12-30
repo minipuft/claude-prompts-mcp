@@ -57,6 +57,7 @@ const createMockSessionService = (): ChainSessionService =>
     getPendingShellVerification: jest.fn().mockReturnValue(undefined),
     clearPendingShellVerification: jest.fn().mockResolvedValue(undefined),
     getSession: jest.fn().mockReturnValue(undefined),
+    isStepComplete: jest.fn().mockReturnValue(false),
     // The store's namespace is unscoped here, so a run's stored scope is its continuity alone.
     getConversationControlScope: (continuityScopeId: string) => ({
       organizationId: null,
@@ -504,7 +505,8 @@ describe('ShellVerificationStage', () => {
     });
   });
 
-  // P6.52 / R32: a chain-level check grades every step's answer, not only the first held one.
+  // A check grades each step it was typed on: every step of a chain prompt, one step of an arrow
+  // chain. A command that lists no check (these first cases) keeps the saved one.
   describe('the check stands again for the next step (P6.52)', () => {
     const passingRun = (standsOn: string | null) => {
       const sessionService = createMockSessionService();
@@ -561,6 +563,49 @@ describe('ShellVerificationStage', () => {
         expect.objectContaining({ attemptCount: 0 })
       );
       expect(stateManager.releaseRunState).not.toHaveBeenCalled();
+    });
+
+    const typedOn = (gateId: string, command: string, ...nodeIds: string[]) => ({
+      gateId,
+      criteria: [],
+      nodeIds,
+      shellVerify: { command },
+    });
+    const withChecks = (context: PromptRequestContext, ...checks: unknown[]) => {
+      context.parsedCommand = {
+        promptId: 'chain',
+        namedInlineGates: checks,
+      } as unknown as PromptRequestContext['parsedCommand'];
+    };
+
+    test('a check typed on step one is cleared once the run stands on step two', async () => {
+      const { stage, context, sessionService, stateManager } = passingRun('node-2');
+      withChecks(context, typedOn('shell-verify-inline', 'npm test', 'node-1'));
+
+      await stage.execute(context);
+
+      expect(sessionService.clearPendingShellVerification).toHaveBeenCalled();
+      expect(sessionService.setPendingShellVerification).not.toHaveBeenCalled();
+      expect(stateManager.releaseRunState).toHaveBeenCalledWith('chain-test#1', 'test-session');
+    });
+
+    test('step two is armed with the check typed on it, not the one step one passed', async () => {
+      const { stage, context, sessionService } = passingRun('node-2');
+      withChecks(
+        context,
+        typedOn('shell-verify-inline', 'npm test', 'node-1'),
+        typedOn('shell-verify-second', 'npm run lint', 'node-2')
+      );
+
+      await stage.execute(context);
+
+      const saves = (sessionService.setPendingShellVerification as jest.Mock).mock.calls;
+      expect(saves).toHaveLength(1);
+      expect(saves[0]?.[1]).toMatchObject({
+        gateId: 'shell-verify-second',
+        shellVerify: { command: 'npm run lint' },
+        attemptCount: 0,
+      });
     });
 
     test('control: the pass that completes the run leaves the check cleared', async () => {

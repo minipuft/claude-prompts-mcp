@@ -161,11 +161,15 @@ export function savedResultNotice(
   }
 }
 
-/** The `Next:` line that asks for the same thing. */
-export function savedResultNext(standing: SavedResultStanding, chainId: string): string {
+/** The `Next:` line that asks for the same thing; `form` is the verdict object the step takes. */
+export function savedResultNext(
+  standing: SavedResultStanding,
+  chainId: string,
+  form: string
+): string {
   const resume = `Next: chain_id="${chainId}"`;
   const corrected = 'user_response="<whole corrected sub-agent result>"';
-  const verdict = 'gate_verdict={"overall": "PASS|FAIL", "rationale": "<why>"}';
+  const verdict = `gate_verdict=${form}`;
   switch (standing) {
     case 'check-failed':
       return `${resume}, ${corrected}`;

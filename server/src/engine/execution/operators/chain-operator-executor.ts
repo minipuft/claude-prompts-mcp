@@ -651,7 +651,7 @@ export class ChainOperatorExecutor {
       ...(isCurrentDelegated ? { currentStepDelegated: true } : {}),
       ...(isCurrentDelegated && step.await === 'run' ? { currentStepDetached: true } : {}),
       savedResult: handoff.savedResult,
-      ...(asksVerdict ? { asksVerdict: true } : {}),
+      ...(asksVerdict ? { asksVerdict: true, reminders: step.reminders ?? [] } : {}),
       // What this render actually told the model. Reported rather than re-derived: the
       // verification stage may only block on a header the prompt named, and asking phases.yaml
       // after the fact cannot answer that — it is the same source the guard already reads.

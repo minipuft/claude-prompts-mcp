@@ -5,6 +5,7 @@ import type { ScriptReferenceResolverPort } from '#shared/utils/jsonUtils.js';
 import type { DeclaredSection } from '../../frameworks/declared-sections.js';
 import type { FrameworkExecutionContext } from '../../frameworks/types/index.js';
 import type { PendingCheckFacts, SavedResultStanding } from '../delegation/saved-result.js';
+import type { NamedReminder } from '../pipeline/decisions/gates/describe-review-for-render.js';
 import type { PromptReferenceResolver } from '../reference/index.js';
 import type { ConvertedPrompt, ExecutionModifiers, ExecutionPlan } from '../types.js';
 
@@ -32,6 +33,8 @@ export interface ChainStepPrompt {
   inlineGateIds?: string[];
   convertedPrompt?: ConvertedPrompt; // Optional - looked up if not provided
   metadata?: Record<string, unknown>; // For storing step-specific data like gate instructions
+  /** The reminder gates among those instructions, written with them by gate enhancement. */
+  reminders?: readonly NamedReminder[];
   executionPlan?: ExecutionPlan;
   frameworkContext?: FrameworkExecutionContext;
   /** The authored `stepName`, which a later step's `steps.<name>.result` reads this one by. */
@@ -185,6 +188,8 @@ export interface ChainStepRenderResult {
    * verdict (R171). Read by the footer, whose `Next:` line then names `gate_verdict` too.
    */
   asksVerdict?: boolean;
+  /** The reminder gates that verdict attests, so the footer can give the ids `reminders` takes. */
+  reminders?: readonly NamedReminder[];
   /**
    * Phase-guard section headers this render actually declared to the model, verbatim. Recorded
    * into the run so `19-phase-guard-verification-stage` can tell a header the prompt asked for

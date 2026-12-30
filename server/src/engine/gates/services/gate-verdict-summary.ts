@@ -131,6 +131,35 @@ export function failedReviewGateIds(
   ];
 }
 
+/** `event`, a FAIL carrying the gates it leaves failing so the attempt it spends records them. */
+export function withGatesLeftFailing(
+  event: ReviewEvent,
+  review: Pick<GateReview, 'gateIds'>,
+  reported: readonly GateVerdictSummary[],
+  failedGateIds: readonly string[]
+): ReviewEvent {
+  return event.type === 'verdict' && event.verdict.verdict === 'FAIL'
+    ? { ...event, failedGateIds: gatesLeftFailing(review, reported, failedGateIds) }
+    : event;
+}
+
+/**
+ * The gates a FAIL leaves failing, for the reader who is told what spent the attempts. The ones it
+ * named or the engine recorded, when there are any. An overall FAIL that names none leaves every
+ * gate it did not pass: a reminder the same verdict attested is not among them.
+ */
+function gatesLeftFailing(
+  review: Pick<GateReview, 'gateIds'>,
+  reported: readonly GateVerdictSummary[],
+  failedGateIds: readonly string[]
+): readonly string[] {
+  if (failedGateIds.length > 0) return failedGateIds;
+  const passed = new Set(
+    reported.filter((claim) => claim.verdict === 'PASS').map((claim) => claim.gateId)
+  );
+  return review.gateIds.filter((gateId) => !passed.has(gateId));
+}
+
 /** Only accepted transitions publish summaries; original claims never replace canonical facts. */
 export function projectGateVerdictSummaries(input: {
   readonly reported: readonly GateVerdictSummary[];
