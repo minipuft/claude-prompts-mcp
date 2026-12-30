@@ -166,15 +166,18 @@ export class StepCaptureService {
     const hasUserResponseForCapture = captureResponse !== undefined;
 
     const target = resolveCaptureTarget(session, currentStepAtStart, hasUserResponseForCapture);
-    if (target === undefined || session.reviews?.[target.nodeId]?.phase === 'exhausted') {
+    if (target === undefined) {
       return undefined;
     }
 
+    // A review at its retry limit still takes a step's first answer, which `skip` needs; it
+    // never takes a replacement.
+    const exhausted = session.reviews?.[target.nodeId]?.phase === 'exhausted';
     const existingState = this.chainSessionStore.getStepState(sessionId, target.nodeId);
     if (
       existingState?.state === 'completed' &&
       !existingState.isPlaceholder &&
-      !this.canReplaceCompletedResponse(context, sessionId, target.nodeId, input)
+      (exhausted || !this.canReplaceCompletedResponse(context, sessionId, target.nodeId, input))
     ) {
       return undefined;
     }

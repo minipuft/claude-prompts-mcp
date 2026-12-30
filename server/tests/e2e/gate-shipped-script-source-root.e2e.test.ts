@@ -293,9 +293,10 @@ describe.each(['stdio', 'http'] as const)('shipped tool checks over %s (P4.140)'
   test('uses the verdict already submitted with a FAIL without grading twice', async () => {
     const { start, checkedAnswers } = await startFixture();
     const resume = await start({ command: `>>sv_first :: ${GATE_ID} --> sv_final` });
-    await resume({ user_response: 'answer sent with FAIL', ...FAIL });
+    const failed = await resume({ user_response: 'answer sent with FAIL', ...FAIL });
     expect(readFileSync(checkedAnswers, 'utf8')).toBe('answer sent with FAIL\n');
-    expect(await resume(PASS)).toContain('missing check results');
+    expect(failed).toContain('"passed": true, "rationale": "Shipped Script');
+    expect(failed).toContain('<recorded: sh ');
     expect(await resume({ user_response: 'replacement after FAIL' })).toContain(
       'Shipped Script — PASSED'
     );
@@ -310,10 +311,8 @@ describe.each(['stdio', 'http'] as const)('shipped tool checks over %s (P4.140)'
     const resume = await start({ command: `>>sv_first :: ${GATE_ID} --> sv_final` });
     expect(await resume({ user_response: 'older answer' })).toContain('Shipped Script — PASSED');
     await resume({ user_response: 'newer answer', ...FAIL });
-    expect(await resume(PASS)).toContain('missing check results');
-    expect(await resume()).toContain('Shipped Script — PASSED');
-    expect(readFileSync(checkedAnswers, 'utf8')).toBe('older answer\nnewer answer\nnewer answer\n');
     expect(await resume(PASS)).toContain('SV-FINAL-BODY newer answer');
+    expect(readFileSync(checkedAnswers, 'utf8')).toBe('older answer\nnewer answer\n');
   }, 120000);
 
   test('a newer answer sent with a FAIL is the one a later skip hands on', async () => {
@@ -370,23 +369,17 @@ describe.each(['stdio', 'http'] as const)('shipped tool checks over %s (P4.140)'
     120000
   );
 
-  test('exhaustion before the first answer keeps the step unanswered until retry', async () => {
+  test('a first answer sent at the retry limit is kept and checked once the review reopens', async () => {
     const { start, checkedAnswers } = await startFixture();
     const resume = await start({ command: `>>sv_first :: ${GATE_ID} --> sv_final` });
     await resume(FAIL);
     expect(await resume(FAIL)).toContain('Retry Limit Reached');
-    expect(await resume({ user_response: 'answer before reopening' })).toContain(
-      'Retry Limit Reached'
-    );
+    expect(await resume({ user_response: 'answer at the limit' })).toContain('Retry Limit Reached');
     await resume({ gate_action: 'retry' });
-    await resume();
-    expect(await resume(PASS)).toContain('has no answer yet');
     expect(readFileSync(checkedAnswers, 'utf8')).toBe('');
-    expect(await resume({ user_response: 'answer after reopening' })).toContain(
-      'Shipped Script — PASSED'
-    );
-    expect(await resume(PASS)).toContain('SV-FINAL-BODY answer after reopening');
-    expect(readFileSync(checkedAnswers, 'utf8')).toBe('answer after reopening\n');
+    expect(await resume()).toContain('Shipped Script — PASSED');
+    expect(await resume(PASS)).toContain('SV-FINAL-BODY answer at the limit');
+    expect(readFileSync(checkedAnswers, 'utf8')).toBe('answer at the limit\n');
   }, 120000);
 
   test.each([false, true])(

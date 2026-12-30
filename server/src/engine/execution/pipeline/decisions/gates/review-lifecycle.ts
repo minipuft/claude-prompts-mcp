@@ -25,7 +25,7 @@
  * A fresh verdict attempt is requested by `renewAttempt`, never issued here. Ordinary retries
  * request renewal immediately; detached retries wait until replacement output arrives. The
  * returned review keeps its frozen definitions and old pins until the caller applies the intent.
- * Old tool results are dropped when the next attempt is opened.
+ * A FAIL sent alone drops old tool results; one sent with its answer keeps that answer's results.
  *
  * Pure: never mutates the review it is given; the caller persists what it returns.
  */
@@ -163,7 +163,10 @@ function applyVerdict(
   if (attempt >= review.maxAttempts) {
     return { outcome: 'exhausted', review: { ...charged, phase: 'exhausted' }, attempt };
   }
-  const { checkResults: _stale, ...renewed } = charged;
+  // Results graded on the answer this verdict brought describe the answer capture stores on
+  // the same call, so they stay. A verdict sent alone opens an attempt with none recorded.
+  const { checkResults: _stale, ...withoutResults } = charged;
+  const renewed = answerless === true ? withoutResults : charged;
   return {
     outcome: 'failed',
     review: { ...renewed, phase: awaitingAnswer(review) },
