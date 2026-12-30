@@ -101,7 +101,7 @@ This design means:
 | **3-Tool Architecture**      | Token economy: fewer tools = less context overhead              |
 | **resource_manager Routing** | Single entry point fans out to specialized managers             |
 | **SQLite State**             | WAL mode for concurrent access, single state.db file            |
-| **Optional Frameworks**      | Disabled by default for performance                             |
+| **Optional Frameworks**      | On by default; `frameworks.enabled: false` turns injection off  |
 | **Hot Reload**               | Prompt/gate/style changes without server restart                |
 | **Pipeline-First**           | Every request flows through the same staged pipeline            |
 | **Contracts as SSOT**        | Tool descriptions and Zod schemas generated from JSON contracts |
@@ -253,8 +253,8 @@ Four-phase startup:
 
 The `SSE streams` above are `text/event-stream` framing _within_ Streamable HTTP. There is no separate
 **HTTP+SSE transport**: the TypeScript SDK ships no `SSEServerTransport`, and `--transport` accepts
-`stdio`, `streamable-http` or `both`. The value `sse` is refused at startup, naming the transport
-to use instead; any other unrecognised value logs an error and starts on STDIO.
+`stdio`, `streamable-http` or `both`. Any other value, `sse` included, exits at startup with an error
+naming those three.
 
 **Streamable HTTP** (`--transport=streamable-http`):
 
@@ -557,9 +557,9 @@ Assertions (structural, deterministic) and LLM quality gates (subjective) check 
 
 | Gate Type                                    | Stage | Checks                                                         | Nature        |
 | -------------------------------------------- | ----- | -------------------------------------------------------------- | ------------- |
-| Assertion gates (`__assertion_structural__`) | 09b   | Structure — are required sections present, minimum length met? | Deterministic |
-| Shell verification (`:: verify:`)            | 08b   | Command output — does shell command pass?                      | Deterministic |
-| LLM quality gates                            | 08    | Content quality — depth of analysis, actionability?            | Subjective    |
+| Assertion gates (`__assertion_structural__`) | 19    | Structure — are required sections present, minimum length met? | Deterministic |
+| Shell verification (`:: verify:`)            | 17    | Command output — does shell command pass?                      | Deterministic |
+| LLM quality gates                            | 16    | Content quality — depth of analysis, actionability?            | Subjective    |
 
 **The review entity**: a gate review is a record of one node's output. `GateReview`
 (`shared/types/chain-execution.ts`) carries `nodeId` (the node whose answer it grades), `kind`
@@ -633,7 +633,7 @@ present (e.g., retry cycle), the summary is not prepended again.
 review screen). Stage 20 re-reads the review from the chain session store before rendering, so
 the record in `ChainSession.reviews` is the authoritative source.
 
-**Escalation source tracking**: When retry limits are exceeded, `context.state.gates.escalationSource` indicates whether the escalation originated from `'gate-review'` (Stage 08) or `'shell-verify'` (Stage 08b). Both stages write to the shared `retryLimitExceeded` / `awaitingUserChoice` flags sequentially.
+**Escalation source tracking**: When retry limits are exceeded, `context.state.gates.escalationSource` indicates whether the escalation originated from `'gate-review'` (Stage 16) or `'shell-verify'` (Stage 17). Both stages write to the shared `retryLimitExceeded` / `awaitingUserChoice` flags sequentially.
 
 ---
 
@@ -643,29 +643,29 @@ Pipeline stages are thin orchestrators (~60-210 lines). Domain logic lives in se
 
 #### Gate Domain (`engine/gates/`)
 
-| Service                  | Location          | Purpose                                                            | Stage                 |
-| ------------------------ | ----------------- | ------------------------------------------------------------------ | --------------------- |
-| `GateEnhancementService` | `gates/services/` | Gate selection, framework coordination, prompt enhancement         | 05 GateEnhancement    |
-| `TemporaryGateRegistrar` | `gates/services/` | Inline/temp gate normalization and registration                    | 05 GateEnhancement    |
-| `GateMetricsRecorder`    | `gates/services/` | Gate usage analytics                                               | 05 GateEnhancement    |
-| `GateVerdictProcessor`   | `gates/services/` | Verdict parsing, gate action handling, deferred verdicts           | 08 ResponseCapture    |
-| `InlineGateProcessor`    | `gates/services/` | `::` criteria parsing, shell-verify extraction, temp gate creation | 02 InlineGate         |
-| `GateShellVerifyRunner`  | `gates/services/` | Shell command execution for `:: verify:` gates                     | 08b ShellVerification |
-| `JudgeResourceCollector` | `gates/judge/`    | Collect styles/frameworks/gates for judge selection                | 06a JudgeSelection    |
-| `JudgeMenuFormatter`     | `gates/judge/`    | Format resource menus for two-phase judge flow                     | 06a JudgeSelection    |
+| Service                  | Location          | Purpose                                                            | Stage                   |
+| ------------------------ | ----------------- | ------------------------------------------------------------------ | ----------------------- |
+| `GateEnhancementService` | `gates/services/` | Gate selection, framework coordination, prompt enhancement         | 11 GateEnhancement      |
+| `TemporaryGateRegistrar` | `gates/services/` | Inline/temp gate normalization and registration                    | 11 GateEnhancement      |
+| `GateMetricsRecorder`    | `gates/services/` | Gate usage analytics                                               | 11 GateEnhancement      |
+| `GateVerdictProcessor`   | `gates/services/` | Verdict parsing, gate action handling, deferred verdicts           | 16 StepResponseCapture  |
+| `InlineGateProcessor`    | `gates/services/` | `::` criteria parsing, shell-verify extraction, temp gate creation | 05 InlineGateExtraction |
+| `GateShellVerifyRunner`  | `gates/services/` | Shell command execution for `:: verify:` gates                     | 17 ShellVerification    |
+| `JudgeResourceCollector` | `gates/judge/`    | Collect styles/frameworks/gates for judge selection                | 10 JudgeSelection       |
+| `JudgeMenuFormatter`     | `gates/judge/`    | Format resource menus for two-phase judge flow                     | 10 JudgeSelection       |
 
 #### Execution Domain (`engine/execution/`)
 
-| Service                  | Location                | Purpose                                                                                                            | Stage                 |
-| ------------------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------- |
-| `ChainBlueprintResolver` | `execution/parsers/`    | Restore chain session blueprints for response-only mode                                                            | 01 CommandParsing     |
-| `SymbolicCommandBuilder` | `execution/parsers/`    | Build ParsedCommand from symbolic operator parse results                                                           | 01 CommandParsing     |
-| `StepCaptureService`     | `execution/capture/`    | Step result capture, placeholder generation                                                                        | 08 ResponseCapture    |
-| `ResponseAssembler`      | `execution/formatting/` | Response formatting, chain footer building, usage CTA, gate validation info                                        | 10 ResponseFormatting |
-| `ChainOperatorExecutor`  | `execution/operators/`  | Chain step rendering, delegation CTA building                                                                      | 09 StepExecution      |
-| `handoff-contract.ts`    | `execution/delegation/` | Delegated node token derivation, `HANDOFF RESULT` trailer parsing, and the evidence decision a resume must satisfy | 08 ResponseCapture    |
+| Service                  | Location                | Purpose                                                                                                            | Stage                  |
+| ------------------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------- |
+| `ChainBlueprintResolver` | `execution/parsers/`    | Restore chain session blueprints for response-only mode                                                            | 04 CommandParsing      |
+| `SymbolicCommandBuilder` | `execution/parsers/`    | Build ParsedCommand from symbolic operator parse results                                                           | 04 CommandParsing      |
+| `StepCaptureService`     | `execution/capture/`    | Step result capture, placeholder generation                                                                        | 16 StepResponseCapture |
+| `ResponseAssembler`      | `execution/formatting/` | Response formatting, chain footer building, usage CTA, gate validation info                                        | 21 ResponseFormatting  |
+| `ChainOperatorExecutor`  | `execution/operators/`  | Chain step rendering, delegation CTA building                                                                      | 18 StepExecution       |
+| `handoff-contract.ts`    | `execution/delegation/` | Delegated node token derivation, `HANDOFF RESULT` trailer parsing, and the evidence decision a resume must satisfy | 16 StepResponseCapture |
 
-**Enforcement layering.** `handoff-contract.ts` is the one module that derives a delegated node's token, parses a worker's `HANDOFF RESULT` trailer, and decides whether a resume satisfies the configured `execution.delegation.evidence` mode; `StepCaptureService` and the ResponseCapture stage both call it rather than re-deriving any of the three. The stage refuses the resume when that decision is `missing` under `required`, and either way `execution_records.handoff_evidence` records which of the four reasons the resume carried. Client-side hooks — Claude Code's `delegation-enforce.py` — only tighten on top of this, denying a spawn call that is not pinned to the foreground; they never substitute for the server's own check.
+**Enforcement layering.** `handoff-contract.ts` is the one module that derives a delegated node's token, parses a worker's `HANDOFF RESULT` trailer, and decides whether a resume satisfies the configured `execution.delegation.evidence` mode; `StepCaptureService` and the StepResponseCapture stage both call it rather than re-deriving any of the three. The stage refuses the resume when that decision is `missing` under `required`, and either way `execution_records.handoff_evidence` records which of the four reasons the resume carried. Client-side hooks — Claude Code's `delegation-enforce.py` — only tighten on top of this, denying a spawn call that is not pinned to the foreground; they never substitute for the server's own check.
 
 #### See Also
 

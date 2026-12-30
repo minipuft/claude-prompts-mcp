@@ -12,5 +12,6 @@
   "ignore": [
     "src/mcp/contracts/schemas/_generated/**",
     "tests/integration/scripts/fixtures/**"
-  ]
+  ],
+  "ignoreDependencies": ["jest-environment-node"]
 }

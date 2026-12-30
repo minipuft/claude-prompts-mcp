@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -59,6 +59,33 @@ describe('validate-readme local media', () => {
     );
 
     expect(errors).not.toContain('internal link');
+  });
+});
+
+describe('validate-readme docs page links', () => {
+  test('rejects a dead relative link on a docs page, naming the page, and accepts a live one', () => {
+    const docs = mkdtempSync(path.join(tmpdir(), 'validate-readme-docs-'));
+    mkdirSync(path.join(docs, 'guides'));
+    writeFileSync(path.join(docs, 'guides', 'live.md'), '# Live\n');
+    writeFileSync(
+      path.join(docs, 'guides', 'page.md'),
+      '[here](./live.md#section) and [gone](./gone.md)\n'
+    );
+
+    try {
+      const result = spawnSync(
+        process.execPath,
+        [VALIDATOR, '--mode=block', `--docs-dir=${docs}`],
+        { encoding: 'utf8' }
+      );
+
+      if (result.error) throw result.error;
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('page.md:1: link: internal link "./gone.md"');
+      expect(result.stderr).toContain('1 charter violation(s)');
+    } finally {
+      rmSync(docs, { recursive: true, force: true });
+    }
   });
 });
 

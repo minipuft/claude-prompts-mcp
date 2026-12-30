@@ -212,6 +212,6 @@ TypeScript-first schema validation. v4.3.5 (July 2025)
 
 ## Related
 
-- [Chains Reference](chains.md) — Schema, session management, troubleshooting
+- [Chain Schema](../reference/chain-schema.md) — `chainSteps` configuration
 - [Gates Guide](gates.md) — Gate configuration and validation
-- [Prompt Authoring](prompt-authoring-guide.md) — Creating prompts
+- [Build Your First Prompt](../tutorials/build-first-prompt.md) — Creating prompts

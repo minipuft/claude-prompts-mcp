@@ -22,6 +22,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { createSafeConfigWriter } from '../../../src/mcp/tools/config-utils.js';
+import { isolateResourceLocations } from '../../helpers/resource-locations.js';
 import type { ConfigManager, Logger } from '../../../src/shared/types/index.js';
 
 const COMMENTED_CONFIG = `// Production config — the comments are the handover notes.
@@ -49,6 +50,9 @@ describe('SafeConfigWriter', () => {
   let tempDir: string;
   let reloads: number;
   let configManager: ConfigManager;
+
+  // A write records a config version in whatever `state.db` the location variables name.
+  isolateResourceLocations();
 
   beforeEach(() => {
     tempDir = mkdtempSync(join(tmpdir(), 'cpm-safe-writer-'));

@@ -30,7 +30,7 @@ _I have a specific problem to solve._
 - **[Gates](guides/gates.md)**: Quality validation with criteria, shell verification, and canonical gates.
 - **[Phase Guards](guides/phase-guards.md)**: Deterministic structural validation of LLM output against framework phases.
 - **[Injection Control](guides/injection-control.md)**: Configure frequency, targets, and modifiers for framework, gate, and style injection.
-- **[Judge Mode](guides/judge-mode.md)**: Context-isolated gate evaluation to prevent self-evaluation bias.
+- **[Judge Mode](guides/judge-mode.md)**: Route a gate review to a separate reviewer context.
 - **[Ralph Loops](guides/ralph-loops.md)**: Autonomous verification loops until tests pass.
 - **[Script Tools](guides/script-tools.md)**: Run Python scripts inside prompts.
 - **[Client Integration](guides/client-integration.md)**: Configure per-client MCP installation with `--client` presets.

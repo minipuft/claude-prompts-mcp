@@ -171,6 +171,7 @@ Required Sections (emit these headers verbatim; they are graded structurally):
 Continue: chain_id="chain-release_note#1", user_response="<your output>"
 ```
 
+You do not type the `Continue` line: it is the server's instruction to Claude.
 Claude answers under the required headers, with the bullet under `## Execution`,
 reviews it against the gates, and sends the answer and its verdict back with the
 `Continue` line's `chain_id`. The server replies `Execution complete`, so a bullet

@@ -78,6 +78,11 @@ _AMBIENT_LOCATION_VARS = (
     "MCP_CONFIG_PATH",
     "CLAUDE_PLUGIN_DATA",
     "CLAUDE_PROJECT_DIR",
+    # A plugin host's install folder: workspace.py resolves hook state beneath it.
+    "CLAUDE_PLUGIN_ROOT",
+    "PLUGIN_ROOT",
+    "GEMINI_EXTENSION_PATH",
+    "extensionPath",
 )
 
 

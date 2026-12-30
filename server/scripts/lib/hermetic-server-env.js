@@ -77,18 +77,31 @@ const SCRUBBED_KEYS = Object.freeze([
   'MCP_RESOURCES_PATH',
   'MCP_RUNTIME_ROOT',
   'MCP_CONFIG_PATH',
+  // A Claude Code session sets these for a plugin's processes; the server reads both as folders.
+  'CLAUDE_PLUGIN_DATA',
+  'CLAUDE_PROJECT_DIR',
 ]);
 
 /**
  * The directories this process would call its own — every spelling a supplied `HOME` must not be.
  *
- * Both are read, not one: `$HOME` is what the child's `process.env['HOME']` lookups would find,
- * and `os.homedir()` is what its `os.homedir()` calls would find. They disagree exactly when
- * someone has already set `HOME` to something, which is the case a presence check would pass.
+ * All three are read: `$HOME` is what the child's `process.env['HOME']` lookups would find,
+ * `os.homedir()` is what its `os.homedir()` calls would find, and the password database still
+ * names the account's home when `HOME` has been moved, as jest moves it for every test file
+ * (`tests/helpers/profile-guard.cjs`).
  */
 function ownHomeDirectories() {
-  const candidates = [process.env['HOME'], os.homedir()];
+  const candidates = [process.env['HOME'], os.homedir(), accountHomeDirectory()];
   return candidates.filter((entry) => typeof entry === 'string' && entry.length > 0);
+}
+
+/** The home the password database gives this user; `undefined` for a uid with no entry. */
+function accountHomeDirectory() {
+  try {
+    return os.userInfo().homedir;
+  } catch {
+    return undefined;
+  }
 }
 
 /** `parent` is `child` or contains it. */
