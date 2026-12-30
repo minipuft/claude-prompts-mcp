@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 // validate-readme.js — enforce docs/portfolio/readme-charter.md rules on README.md, check that the
 // prompt ids named by commands on the pages where ids must be real resolve to shipped prompts, and
-// check that relative links on the README and every docs page name a file that exists
+// check that on the README and every docs page each relative link names a file that exists and
+// each code fence closes where it looks closed
 // Usage: node server/scripts/validate-readme.js [--mode=block|warn] [--path=README.md] [--docs-dir=docs]
 // Scope: the charter checks and the shipped-prompt count read README.md only. The prompt-operand
 //   check reads README.md, every `*.md` under docs/tutorials/, and docs/reference/mcp-tools.md;
 //   the guides keep illustrative ids and are out of scope. The tutorial pages are measured from
-//   disk, so a new tutorial is covered the day it is added. The relative-link check also reads
-//   every `*.md` under docs/ (`--docs-dir=<dir>` reads that folder in its place). `--path=<file>`
-//   runs every check on that one file and no other page.
+//   disk, so a new tutorial is covered the day it is added. The relative-link check and the
+//   fence check also read every `*.md` under docs/ (`--docs-dir=<dir>` reads that folder in its
+//   place). `--path=<file>` runs every check on that one file and no other page.
 // Exit: 0 = clean (or warn-only mode), 1 = block-mode violations, 2 = invalid args
 
 import { execFileSync } from 'node:child_process';
@@ -233,6 +234,66 @@ function checkReaderFacingTerminology(lines) {
   return violations;
 }
 
+const FENCE_LINE = /^\s*(`{3,}|~{3,})(.*)$/;
+
+/**
+ * How each line of a page stands to its code fences: 'text', 'fence' (a line that opens or closes
+ * one) or 'code' (a line inside one), and the fences that close later than they look.
+ *
+ * A fence closes only on a line of the same mark, at least as long as its opener, with nothing
+ * after it (CommonMark §4.5). Inside a four-backtick fence a three-backtick line is code.
+ *
+ * WHY one reader: two checks here used to flip between code and text on every fence line. From
+ * 2026-02-02 to 2026-12-30 docs/reference/mcp-tools.md opened a fence with four backticks and
+ * closed it with three. GitHub rendered the 41 lines up to the next four-backtick line as one
+ * block of code, and from that line to the end of the page the operand check took code for text
+ * and text for code, and passed.
+ *
+ * `suspect` holds a fence that never closes, and a fence that holds an odd number of other fence
+ * lines of its own mark. A block that shows Markdown on purpose holds whole fences, an even number.
+ */
+function readFences(lines) {
+  const kinds = new Array(lines.length).fill('text');
+  const suspect = [];
+  let open = null;
+  lines.forEach((line, index) => {
+    const found = line.match(FENCE_LINE);
+    const mark = found ? found[1] : '';
+    if (open === null) {
+      // The info string of a backtick fence holds no backtick: "```a```" is inline code.
+      if (!found || (mark[0] === '`' && found[2].includes('`'))) return;
+      open = { line: index + 1, mark, inner: [] };
+      kinds[index] = 'fence';
+      return;
+    }
+    kinds[index] = 'code';
+    if (!found || mark[0] !== open.mark[0]) return;
+    if (mark.length >= open.mark.length && found[2].trim() === '') {
+      kinds[index] = 'fence';
+      if (open.inner.length % 2 === 1) suspect.push({ ...open, closedAt: index + 1 });
+      open = null;
+      return;
+    }
+    open.inner.push(index + 1);
+  });
+  if (open !== null) suspect.push({ ...open, closedAt: null });
+  return { kinds, suspect };
+}
+
+/** A fence that swallows the lines after it: the page renders them as one block of code. */
+function checkFences(lines) {
+  return readFences(lines).suspect.map((fence) => ({
+    line: fence.line,
+    category: 'fence',
+    detail:
+      fence.closedAt === null
+        ? `the code fence opened here with ${fence.mark} never closes, so the rest of the page renders as code`
+        : `the code fence opened here with ${fence.mark} closes at line ${fence.closedAt} and holds ` +
+          `${fence.inner.length} other fence line(s) (${fence.inner.join(', ')}), so everything between ` +
+          'renders as one block of code. Open and close a block with the same number of marks',
+  }));
+}
+
 function checkInternalLinks(lines, pageDir) {
   const violations = [];
   for (let i = 0; i < lines.length; i++) {
@@ -328,14 +389,9 @@ function checkClaimCoverage(lines) {
   const codeSpans = lines.map((line) =>
     [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1]).join(' ')
   );
-  let inFence = false;
-  for (let i = 0; i < lines.length; i++) {
-    if (/^\s*```/.test(lines[i])) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) codeSpans[i] = lines[i];
-  }
+  readFences(lines).kinds.forEach((kind, i) => {
+    if (kind === 'code') codeSpans[i] = lines[i];
+  });
 
   const advertised = new Set();
   for (const code of codeSpans) {
@@ -453,7 +509,6 @@ function checkShippedPromptCount(lines) {
  */
 const PROMPT_OPERAND = /(?:>>|-->|==>)\s*([a-zA-Z][a-zA-Z0-9_/-]*)/g;
 const ILLUSTRATIVE_PROMPTS = /<!--\s*illustrative-prompts:\s*([^>]*?)\s*-->/;
-const FENCE = /^\s*(```|~~~)/;
 const HEADING = /^#{1,6}\s/;
 
 /** Mirror of normalizePromptId in src/shared/utils/resource-ids.ts — scripts cannot import src. */
@@ -521,13 +576,11 @@ function codeSegments(line, inFence) {
 function scanPromptOperands(lines) {
   const operands = [];
   const declarations = [];
-  let inFence = false;
+  const { kinds } = readFences(lines);
   let section = 0;
   lines.forEach((line, index) => {
-    if (FENCE.test(line)) {
-      inFence = !inFence;
-      return;
-    }
+    if (kinds[index] === 'fence') return;
+    const inFence = kinds[index] === 'code';
     if (!inFence && HEADING.test(line)) section += 1;
     const marker = inFence ? null : line.match(ILLUSTRATIVE_PROMPTS);
     for (const raw of marker ? marker[1].split(/\s+/).filter(Boolean) : []) {
@@ -593,14 +646,15 @@ function operandPages(readme, singleFile) {
   return [readme, ...markdownFilesUnder(TUTORIALS_DIR), TOOLS_REFERENCE];
 }
 
-/** Dead relative links on each of `pages`, labelled by the page that holds them. */
-function checkPageLinks(pages) {
-  return pages.flatMap((page) =>
-    checkInternalLinks(fs.readFileSync(page, 'utf8').split('\n'), path.dirname(page)).map((v) => ({
+/** Dead relative links and swallowing fences on each of `pages`, labelled by the page that holds them. */
+function checkDocsPages(pages) {
+  return pages.flatMap((page) => {
+    const lines = fs.readFileSync(page, 'utf8').split('\n');
+    return [...checkInternalLinks(lines, path.dirname(page)), ...checkFences(lines)].map((v) => ({
       ...v,
       file: path.relative(REPO_ROOT, page),
-    }))
-  );
+    }));
+  });
 }
 
 function main() {
@@ -635,12 +689,13 @@ function main() {
     ...checkDiataxisMarkers(lines),
     ...checkReaderFacingTerminology(lines),
     ...checkInternalLinks(lines, readmeDir),
+    ...checkFences(lines),
     ...checkClaimCoverage(lines),
     ...checkShippedPromptCount(lines),
   ].map((v) => ({ ...v, file: 'README.md' }));
 
   const docPages = singleFile ? [] : markdownFilesUnder(docsDir);
-  violations.push(...checkPageLinks(docPages));
+  violations.push(...checkDocsPages(docPages));
 
   let operandCount = 0;
   let declaredCount = 0;
@@ -657,7 +712,7 @@ function main() {
     process.stdout.write(
       `README.md: charter checks passed (${lines.length} lines); prompt operands: ` +
         `${pages.length} page(s), ${operandCount} operand(s), ${declaredCount} declared illustrative prompt(s); ` +
-        `links: ${docPages.length} docs page(s)\n`
+        `links and fences: ${docPages.length} docs page(s)\n`
     );
     process.exit(0);
   }
