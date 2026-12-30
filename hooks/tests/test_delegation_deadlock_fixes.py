@@ -214,6 +214,7 @@ class TestSpentHoldAsksForGateAction:
             "## ⚠️ Retry Limit Reached",
             "## Shell Verification FAILED - Maximum Attempts Reached",
             "**Review Retry Limit Reached**",
+            "## Review Retry Limit Reached",
         ],
     )
     def test_each_spent_heading_replaces_the_verdict_instruction(self, patch_workspace, monkeypatch, capsys, heading):
@@ -231,6 +232,8 @@ class TestSpentHoldAsksForGateAction:
         reminder = format_chain_reminder({**state, "pending_gate": "code-review"}, mode=mode)
 
         assert "Out of attempts" in reminder and 'gate_action "retry"' in reminder
+        checked = format_chain_reminder({**state, "pending_shell_verify": "npm test"}, mode=mode)
+        assert "npm test" not in checked and "Out of attempts" in checked
         assert "gate_verdict" not in reminder
 
     def test_the_live_runs_spent_mark_is_copied_after_a_reply(self, patch_workspace, monkeypatch, capsys):

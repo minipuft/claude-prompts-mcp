@@ -270,6 +270,14 @@ def test_a_bare_call_after_a_retry_is_not_told_it_is_out_of_attempts(monkeypatch
     assert result == {}
 
 
+def test_a_hold_spent_without_the_saved_state_knowing_is_still_refused(monkeypatch, capsys):
+    tracked = {"chain_id": CALL["chain_id"], "run_identity": IDENTITY, "pending_gate": "code-review"}
+    monkeypatch.setattr(hook_mod, "load_session_state", lambda _: dict(tracked))
+    monkeypatch.setattr(hook_mod, "read_run_projection", lambda _: {"retries_exhausted": True})
+    _, result = run_hook(monkeypatch, capsys, {"chain_id": CALL["chain_id"]})
+    assert result["hookSpecificOutput"]["permissionDecisionReason"].startswith("Out of attempts")
+
+
 @pytest.mark.parametrize("tracked_chain", ["chain-other#1", "chain-demo#1"])
 def test_only_the_tracked_chain_is_held(monkeypatch, capsys, tracked_chain):
     tracked = {"chain_id": tracked_chain, "pending_gate": "code-review"}

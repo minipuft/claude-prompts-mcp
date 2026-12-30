@@ -366,6 +366,11 @@ class TestConversationPauseDirective:
         _, recovered = run_stdout_hook(compact_mod, monkeypatch, capsys, state)
         assert 'gate_action "retry"' in recovered and "gate_verdict" not in recovered
 
+    def test_the_next_message_hook_orders_no_bare_call_on_a_spent_run(self, suggest, monkeypatch, capsys):
+        state = {"chain_id": "chain-demo#1", "current_step": 1, "total_steps": 3, "retries_exhausted": True}
+        _, out = run_stdout_hook(suggest, monkeypatch, capsys, state)
+        assert "Continue active chain" not in out and "Out of attempts" in out
+
     def test_gate_enforce_paused_deny_is_the_shared_directive(self, monkeypatch, capsys):
         monkeypatch.setattr(hook_mod, "load_session_state", lambda _sid: dict(OWNED))
         _, out = run_hook(monkeypatch, capsys, {"chain_id": "chain-demo#1", "user_response": "x"})

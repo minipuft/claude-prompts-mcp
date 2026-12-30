@@ -174,8 +174,9 @@ def main():
             # A blocking-unknown hold issued no step, so there is nothing an answer could answer.
             answered = isinstance(answer, str) and bool(answer.strip()) and gate != UNKNOWN_INTERRUPT_LABEL
             exhausted = bool(state and state.get("retries_exhausted"))
-            live = live_hold(state, chain_id) if exhausted and state else None
-            if live is not None and gate != UNKNOWN_INTERRUPT_LABEL:
+            live = live_hold(state, chain_id) if state else None
+            spent = bool(live and live.get("retries_exhausted"))
+            if live is not None and gate != UNKNOWN_INTERRUPT_LABEL and (exhausted or spent):
                 gate, exhausted = live.get("pending_gate"), bool(live.get("retries_exhausted"))
                 answered = answered and not exhausted
             if state and (gate or exhausted) and not answered:

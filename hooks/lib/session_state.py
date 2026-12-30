@@ -480,7 +480,8 @@ def format_chain_reminder(state: ChainState, mode: str = "full") -> str:
     step = state["current_step"]
     total = state["total_steps"]
     gate = state.get("pending_gate")
-    verify_cmd = state.get("pending_shell_verify")
+    # A spent check does not run again until a retry, so no reminder says it will validate.
+    verify_cmd = None if state.get("retries_exhausted") else state.get("pending_shell_verify")
     verify_attempts = state.get("shell_verify_attempts", 1)
 
     if mode == "inline":

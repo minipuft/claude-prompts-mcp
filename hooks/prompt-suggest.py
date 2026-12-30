@@ -689,13 +689,14 @@ def main():
         step = session_state.get("current_step", 0)
         total = session_state.get("total_steps", 0)
         pending_gate = session_state.get("pending_gate")
+        spent = session_state.get("retries_exhausted")
 
         # Block if: steps remain OR pending gate/verify at final step
         needs_continuation = chain_id and step > 0 and step < total
         needs_review = chain_id and pending_gate and (step > 0 or pending_gate == UNKNOWN_INTERRUPT_LABEL)
-        if needs_continuation or needs_review:
+        if needs_continuation or needs_review or (chain_id and spent):
             # Build imperative directive matching >>syntax pattern
-            if pending_gate:
+            if pending_gate or spent:
                 directive = format_gate_directive(session_state)
             else:
                 directive = (

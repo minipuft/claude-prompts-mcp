@@ -81,7 +81,7 @@ whether to accept the answer, hold a review or advance.
 
 A review or shell check that is out of attempts is shown as waiting for `gate_action` `retry`,
 `skip` or `abort`, not for a verdict. A spent check whose step review is still open takes a verdict
-at the server, and the hooks point to `gate_action` there too. A handed-off step arms the
+sent alone at the server, and the hooks point to `gate_action` there too. A handed-off step arms the
 delegation block wherever it sits in the chain, the last step included.
 
 Blocking-unknown holds use the server's resolution exits in both hook directives, including

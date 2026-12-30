@@ -847,6 +847,17 @@ def test_a_check_is_spent_when_it_has_used_its_attempts(attempts, spent):
     assert db_reader._is_spent({"attemptCount": attempts, "maxAttempts": 2}) is spent
 
 
+@pytest.mark.parametrize("fallback", [False, True], ids=["view", "session-table"])
+def test_a_stored_spent_check_is_read_as_spent(state_db, fallback):
+    check = {"shellVerify": {"command": "npm test"}, "attemptCount": 2, "maxAttempts": 2}
+    _insert_session(state_db, str(LIVE_PID), _chain_session_state(current=1, total=2, pending_shell_verification=check))
+    if fallback:
+        state_db.execute("DROP VIEW v_execution_status")
+        state_db.commit()
+
+    assert db_reader.load_active_chain_state("chain-demo").get("retries_exhausted") is True
+
+
 class TestLoaderReturnedShape:
     """PIN (P6.20, R193, as of 2026-10-04 · flips when the hook module API is meant to change).
 
