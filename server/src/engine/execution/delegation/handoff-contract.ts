@@ -64,6 +64,19 @@ export function handoffNodeToken(step: HandoffTokenStep): string {
   return step.nodeId ?? `n${step.stepNumber}`;
 }
 
+/** A verdict trailer that names another node supplies its address. */
+export function resolveVerdictTrailerNode(
+  reply: string,
+  current: HandoffTokenStep | undefined,
+  steps: readonly HandoffTokenStep[] | undefined
+): string | undefined {
+  const named = parseHandoffTrailer(reply).node;
+  if (named === null || (current !== undefined && handoffNodeToken(current) === named)) {
+    return undefined;
+  }
+  return steps?.find((step) => handoffNodeToken(step) === named)?.nodeId ?? named;
+}
+
 /** The three trailer fields a worker's reply may carry, each null when absent. */
 export interface ParsedHandoffTrailer {
   readonly node: string | null;

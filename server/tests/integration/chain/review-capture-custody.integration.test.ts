@@ -843,21 +843,53 @@ describe('issued review capture and cold custody (real SQLite)', () => {
     }
   });
 
-  test('unchanged completed output without renewed authority keeps the ordinary early return', async () => {
+  test('a reminder saves a changed answer and leaves identical replays and unheld answers alone', async () => {
     const f = await reviewFixture();
     try {
       await openReview(f);
       await reviewStage(f).execute(reviewContext(f, REVIEW_OUTPUT));
-      await reviewStage(f).execute(reviewContext(f, 'Unsolicited overwrite with bound review'));
-      expect(f.store.getChainContext('review-session')['step_results']?.[1]).toBe(REVIEW_OUTPUT);
+      await reviewStage(f).execute(reviewContext(f, REVIEW_OUTPUT));
       expect(f.records.queryBySession('review-session', REVIEW_SCOPE)).toHaveLength(1);
+
+      // Corrections under an open reminder are intentionally accepted (Twos, December 30).
+      const replacement = 'Corrected reminder answer';
+      const correction = reviewContext(f, replacement);
+      await reviewStage(f).execute(correction);
+      expect(correction.state.session.capturedStep?.replacedResponse).toBe(true);
+      expect(f.store.getChainContext('review-session')['step_results']?.[1]).toBe(replacement);
+      expect(f.store.getReview('review-session', 'reviewed-node')?.attemptCount).toBe(0);
+      expect(f.records.queryBySession('review-session', REVIEW_SCOPE)).toHaveLength(2);
+
       await f.store.clearReview('review-session', 'reviewed-node');
-      await reviewStage(f).execute(reviewContext(f, 'Unsolicited overwrite'));
-      expect(f.store.getChainContext('review-session')['step_results']?.[1]).toBe(REVIEW_OUTPUT);
-      // Nothing was captured again. The second row releases the step the cleared review held.
+      await reviewStage(f).execute(reviewContext(f, 'Unsolicited overwrite without a review'));
+      expect(f.store.getChainContext('review-session')['step_results']?.[1]).toBe(replacement);
+      // Nothing was captured again. The third row releases the step the cleared review held.
       const rows = f.records.queryBySession('review-session', REVIEW_SCOPE);
-      expect(rows.map((row) => row.status)).toEqual(['input_required', 'completed']);
-      expect(rows[1]?.substate).toBeUndefined();
+      expect(rows.map((row) => row.status)).toEqual([
+        'input_required',
+        'input_required',
+        'completed',
+      ]);
+      expect(rows[2]?.substate).toBeUndefined();
+    } finally {
+      await f.close();
+    }
+  });
+
+  test('a bound semantic review keeps its answer when an answer-only replacement has no retry authority', async () => {
+    const f = await reviewFixture();
+    try {
+      await draftReview(f, await openReview(f));
+      await reviewStage(f).execute(reviewContext(f, REVIEW_OUTPUT));
+      const bound = f.store.getReview('review-session', 'reviewed-node')?.semanticContext;
+      expect(bound?.target?.content).toBe(REVIEW_OUTPUT);
+
+      const replacement = reviewContext(f, 'Unsolicited overwrite with bound review');
+      await reviewStage(f).execute(replacement);
+      expect(replacement.state.session.keptAnswerOrdinal).toBe(1);
+      expect(f.store.getChainContext('review-session')['step_results']?.[1]).toBe(REVIEW_OUTPUT);
+      expect(f.store.getReview('review-session', 'reviewed-node')?.semanticContext).toEqual(bound);
+      expect(f.records.queryBySession('review-session', REVIEW_SCOPE)).toHaveLength(1);
     } finally {
       await f.close();
     }
