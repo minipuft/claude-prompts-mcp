@@ -109,12 +109,14 @@ picture resolves the LATEST record for the step through `MAX(execution_id)` over
 `ExecutionRecordStore.queryLatestPerStep`, surfaced as
 `system_control(action:"execution_history", operation:"steps", session_id)`, groups by node (or
 ordinal) the way `v_execution_history` groups by session. The row's `status` is the step's
-lifecycle as the call leaves it, decided after every check of the call has run
-(`StepRecordSettlement`): `input_required` (with an `input_required_json` naming the gate and
-attempt, or the shell command) while the run holds the step, `completed` otherwise. The capture row
-is settled the same way, and a call that releases a held step without capturing anything appends
-one `completed` row for it — and `gate_verdicts_json` carries the per-gate entries the submission resolved against the gates
-the review advertised. A verdict submitted with NO pending review (the deferred path) carries no
+lifecycle as the call leaves it: `input_required` (with an `input_required_json` naming the gate
+and attempt, or the shell command) while the run holds the step, `completed` otherwise. The row,
+capture or verdict, is written when the answer or verdict is taken, so it is on record even if the
+call never ends, and `StepRecordSettlement` sets its status once every check of the call has run.
+This is the only update the ledger makes. A call that releases a held step without capturing
+anything appends one `completed` row for it, placed at the moment of the release.
+`gate_verdicts_json` carries the per-gate entries the submission resolved against the gates the
+review advertised. A verdict submitted with NO pending review (the deferred path) carries no
 per-gate entries: the numbered gate list a `[n] PASS` refers to is rendered from
 `pendingReview.gateIds`, so without a review the server never advertised one to index into.
 

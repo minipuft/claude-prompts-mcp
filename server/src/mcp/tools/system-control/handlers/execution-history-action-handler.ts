@@ -15,6 +15,27 @@ import {
 import { formatAttempt } from '#shared/utils/attempt-number.js';
 
 /**
+ * The record of how the run ended, for the newest run among those a chain id has named: ids are
+ * used again after `clear` or a restart. A `failed` run-level record is a call that failed, and
+ * the run may go on, so only completion and cancellation count.
+ */
+function endOfNewestRun(
+  latest: readonly ExecutionRecord[],
+  historical: readonly ExecutionRecord[]
+): ExecutionRecord | undefined {
+  const newest = latest.reduce((a, b) => (b.executionId > a.executionId ? b : a));
+  return historical
+    .filter(
+      (record) =>
+        record.sessionId === newest.sessionId &&
+        record.nodeId === undefined &&
+        record.stepNumber === undefined &&
+        (record.status === 'completed' || record.status === 'cancelled')
+    )
+    .at(-1);
+}
+
+/**
  * Reader for `execution_records`, the append-only chain execution ledger.
  *
  * The ledger is written by pipeline stages 18 and 21. The `v_execution_status` view cannot
@@ -77,10 +98,8 @@ export class ExecutionHistoryActionHandler extends ActionHandler {
       (sessionId) => store.queryBySession(sessionId, this.context.requestScope)
     );
     const latestGates = latestGateFacts(historical);
-    const ended = historical
-      .filter((record) => record.nodeId === undefined && record.stepNumber === undefined)
-      .at(-1);
-    if (ended !== undefined && TERMINAL_STATUSES.has(ended.status)) {
+    const ended = endOfNewestRun(records, historical);
+    if (ended !== undefined) {
       lines.push(`Run ended: ${statusIcon(ended.status)} \`${ended.status}\``, '');
     }
     for (const record of records) {

@@ -5,6 +5,8 @@
  * run and a finished one read `🟢 Active`, the finished one at "Step 3/2"; the `session clear`
  * printed after an abort was refused as printed; `session inspect` did not take the chain id its
  * own list shows; and a `Re-run:` line spelled `"undefined"` for every argument nobody passed.
+ * A second reader then found a retried check reading as done, and an ended run's `Run ended`
+ * line showing on a new run that had taken its chain id.
  */
 import { afterAll, beforeAll, describe, expect, test } from '@jest/globals';
 
@@ -19,6 +21,8 @@ describe('the records of a run agree with the run', () => {
   let roots: HermeticRoots;
   let client: ReturnType<typeof stdioClient>;
   let marker: string;
+  /** A file nothing writes: the check on it keeps failing. */
+  let never: string;
 
   const text = async (name: string, args: Record<string, unknown>): Promise<string> =>
     ((await client.call(name, args)).content ?? []).map((part) => part.text ?? '').join('\n');
@@ -39,16 +43,25 @@ describe('the records of a run agree with the run', () => {
     return chainId;
   };
 
+  /** `execution_history list`, newest first, cut to the run `chainId` names. */
+  const series = async (chainId: string): Promise<string> => {
+    const list = await control({ action: 'execution_history', operation: 'list' });
+    return list.split('### ').find((part) => part.includes(`\`${chainId}\``)) ?? '';
+  };
+  const held = async (): Promise<number> =>
+    Number(/Held for a review or check: (\d+)/.exec(await control({ action: 'status' }))?.[1]);
+
   beforeAll(async () => {
     roots = createHermeticRoots('run-records-e2e');
     const workspace = path.join(roots.root, 'workspace');
     mkdirSync(workspace, { recursive: true });
     marker = path.join(roots.root, 'ready');
+    never = path.join(roots.root, 'never');
     client = stdioClient({
       HOME: roots.home,
       MCP_WORKSPACE: workspace,
       MCP_RUNTIME_ROOT: roots.runtimeRoot,
-      MCP_SHELL_VERIFY_ALLOWLIST: `test -f ${marker}`,
+      MCP_SHELL_VERIFY_ALLOWLIST: `test -f ${marker}\ntest -f ${never}`,
     });
     for (const id of ['ra', 'rb']) {
       const made = await text('resource_manager', {
@@ -76,8 +89,7 @@ describe('the records of a run agree with the run', () => {
 
     expect(await steps(chainId)).toContain('`input_required` step 1');
     expect(await steps(chainId)).not.toContain('`completed` step 1');
-    const series = await control({ action: 'execution_history', operation: 'list' });
-    expect(series).not.toContain('`completed` step 1');
+    expect(await series(chainId)).not.toContain('`completed` step 1');
     const status = await control({ action: 'status' });
     expect(status).toContain('- Completed: 0');
     expect(status).toContain('- Held for a review or check: 1');
@@ -104,6 +116,25 @@ describe('the records of a run agree with the run', () => {
     expect(finished).toContain('Step 2/2');
   });
 
+  test('a retried check still holds its step, and a skip records the release in order', async () => {
+    const chainId = await start(`>>ra :: verify:"test -f ${never}" max:2 --> >>rb`);
+    await engine({ chain_id: chainId, user_response: 'first' });
+    await engine({ chain_id: chainId, user_response: 'second' });
+    expect(await engine({ chain_id: chainId, gate_action: 'retry' })).toContain('Attempts Reset');
+
+    expect(await steps(chainId)).toContain('`input_required` step 1');
+    expect(await steps(chainId)).not.toContain('`completed` step 1');
+    expect(await listed(chainId)).toContain('Held: shell check not passed');
+
+    await engine({ chain_id: chainId, gate_action: 'skip' });
+    const released = await series(chainId);
+    // Newest first: step 2 was rendered after step 1 was let go.
+    expect(released.indexOf('`working` step 2')).toBeGreaterThanOrEqual(0);
+    expect(released.indexOf('`completed` step 1')).toBeGreaterThan(
+      released.indexOf('`working` step 2')
+    );
+  });
+
   test('a cancelled run is listed as cancelled, and its printed cleanup runs', async () => {
     const chainId = await start('>>ra --> >>rb');
     expect(await listed(chainId)).toContain('🟢 Active');
@@ -121,6 +152,21 @@ describe('the records of a run agree with the run', () => {
     expect(await control(args)).toContain('Cleared');
     const after = await control({ action: 'session', operation: 'list' });
     expect(after).not.toContain(`\`${chainId}\``);
+
+    // The next run takes the cleared run's chain id, and has not ended.
+    expect(await start('>>ra --> >>rb')).toBe(chainId);
+    expect(await listed(chainId)).toContain('🟢 Active');
+    expect(await steps(chainId)).not.toContain('Run ended');
+  });
+
+  test('a cancelled run is no longer counted as held', async () => {
+    const before = await held();
+    const chainId = await start(`>>ra :: verify:"test -f ${never}" --> >>rb`);
+    await engine({ chain_id: chainId, user_response: 'answer' });
+    expect(await held()).toBe(before + 1);
+
+    await engine({ chain_id: chainId, gate_action: 'abort' });
+    expect(await held()).toBe(before);
   });
 
   test('a Re-run line holds only what was passed, and runs as printed', async () => {

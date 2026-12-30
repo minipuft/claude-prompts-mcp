@@ -1747,11 +1747,14 @@ system_control(action:"execution_history", operation:"list", limit:10)
 system_control(action:"execution_history", operation:"steps", session_id:"chain-quick_decision#1")
 ```
 
-A step's records are appended, never rewritten: `working` when it renders, then one row for each
-call that answers it, grades it or releases it. That row says what the call left behind:
+A step's records are appended: `working` when it renders, then one row for each call that answers
+it, grades it or releases it. A row is written when the call takes the answer or verdict, its
+status is settled before the call returns, and no later call changes it. It says what the call left
+behind:
 `input_required` while the run holds the step for a review, a missing section or a shell check,
 and `completed` once nothing does. `list` shows that whole series; `steps` shows each step's
-latest row, and says when the whole run ended. `status` and `analytics` count each step once, by
+latest row, and marks a run that completed or was cancelled with `Run ended` (a run finished by a
+verdict on a detached step has no such line). `status` and `analytics` count each step once, by
 its latest row, and report held steps apart from completed ones.
 
 Distinct from `session`, which reports the runs whose state this server still **retains**: chain

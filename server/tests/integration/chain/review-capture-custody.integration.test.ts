@@ -822,6 +822,27 @@ describe('issued review capture and cold custody (real SQLite)', () => {
     }
   });
 
+  test('an answer is on record as soon as it is taken, before the call settles its row', async () => {
+    const f = await reviewFixture();
+    try {
+      await openReview(f);
+      // The stage alone, as a process that dies before the pipeline ends would leave it.
+      await new StepResponseCaptureStage(
+        new GateVerdictProcessor(f.store, f.logger),
+        new StepCaptureService(f.store, f.logger, f.records),
+        f.store,
+        new UnknownObservationProcessor(f.store, f.logger),
+        f.logger
+      ).execute(reviewContext(f, REVIEW_OUTPUT));
+
+      expect(
+        f.records.queryBySession('review-session', REVIEW_SCOPE).map((row) => row.status)
+      ).toEqual(['input_required']);
+    } finally {
+      await f.close();
+    }
+  });
+
   test('unchanged completed output without renewed authority keeps the ordinary early return', async () => {
     const f = await reviewFixture();
     try {
@@ -833,7 +854,10 @@ describe('issued review capture and cold custody (real SQLite)', () => {
       await f.store.clearReview('review-session', 'reviewed-node');
       await reviewStage(f).execute(reviewContext(f, 'Unsolicited overwrite'));
       expect(f.store.getChainContext('review-session')['step_results']?.[1]).toBe(REVIEW_OUTPUT);
-      expect(f.records.queryBySession('review-session', REVIEW_SCOPE)).toHaveLength(1);
+      // Nothing was captured again. The second row releases the step the cleared review held.
+      const rows = f.records.queryBySession('review-session', REVIEW_SCOPE);
+      expect(rows.map((row) => row.status)).toEqual(['input_required', 'completed']);
+      expect(rows[1]?.substate).toBeUndefined();
     } finally {
       await f.close();
     }

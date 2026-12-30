@@ -15,6 +15,7 @@ import { ResourceTemplate } from '@modelcontextprotocol/server';
 
 import { ResourceNotFoundError, RESOURCE_URI_PATTERNS } from '../types.js';
 
+import type { ChainState } from '#shared/types/chain-execution.js';
 import type {
   SessionHoldFacts,
   SessionPauseFacts,
@@ -29,7 +30,6 @@ import {
   isConversationPaused,
   runStandingOf,
 } from '#shared/types/chain-session.js';
-import type { ChainState } from '#shared/types/chain-execution.js';
 import { isChainId } from '#shared/utils/chain-id-codec.js';
 import { currentOrdinal, totalOf } from '#shared/utils/node-order.js';
 

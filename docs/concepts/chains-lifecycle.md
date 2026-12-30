@@ -326,7 +326,8 @@ can complete without a verdict. Concretely:
   first response onward rather than undercounting by one.
 
 Completed single prompts and chains offer Re-run to start fresh. The line carries the arguments
-and gates the run was started with and runs as printed. They do not request Continue,
+and the inline gates and checks written in the command, and runs as printed; gates passed in the
+`gates` list are not on it. They do not request Continue,
 another step output, or a gate verdict. A genuine pending review still shows its accepted next
 action, including on a final step that has not completed.
 

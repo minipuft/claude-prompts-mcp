@@ -536,6 +536,22 @@ describe('delegation handoff evidence at resume (Tier 2 row 2.7)', () => {
       )
       .all(sessionId) as Array<{ step_number: number | null; handoff_evidence: string | null }>;
 
+  /** The run's capture and verdict rows (render-time `working` rows left out), oldest first. */
+  const recordRows = (sessionId: string): Array<[number | null, string | null, string]> =>
+    (
+      db
+        .prepare(
+          `SELECT step_number, node_id, status FROM execution_records
+           WHERE session_id = ? AND step_number IS NOT NULL AND status != 'working'
+           ORDER BY execution_id ASC`
+        )
+        .all(sessionId) as Array<{
+        step_number: number | null;
+        node_id: string | null;
+        status: string;
+      }>
+    ).map((row) => [row.step_number, row.node_id, row.status]);
+
   // These cases add real identity resolution, resource loading, FrameworkManager/CAGEERF and
   // phase guards to the lifecycle harness. Parsing/planning/gate-selection adapters provide
   // fixture inputs; they never populate client identity or manufacture authored instructions.
@@ -898,6 +914,8 @@ describe('delegation handoff evidence at resume (Tier 2 row 2.7)', () => {
       expect(capturedRows(sessionId)).toEqual([
         { step_number: 1, handoff_evidence: null },
         { step_number: 2, handoff_evidence: 'ok' },
+        // Step 1's review was answered on this call: the row that lets step 1 go.
+        { step_number: 1, handoff_evidence: null },
       ]);
     });
 
@@ -989,22 +1007,6 @@ describe('delegation handoff evidence at resume (Tier 2 row 2.7)', () => {
       expect(onlySession().state.currentNodeId).toBe(DELEGATED_NODE_ID);
       expect(sessionStore.isStepComplete(sessionId, DELEGATED_NODE_ID)).toBe(false);
     });
-
-    /** The run's capture and verdict rows (render-time `working` rows left out), oldest first. */
-    const recordRows = (sessionId: string): Array<[number | null, string | null, string]> =>
-      (
-        db
-          .prepare(
-            `SELECT step_number, node_id, status FROM execution_records
-             WHERE session_id = ? AND step_number IS NOT NULL AND status != 'working'
-             ORDER BY execution_id ASC`
-          )
-          .all(sessionId) as Array<{
-          step_number: number | null;
-          node_id: string | null;
-          status: string;
-        }>
-      ).map((row) => [row.step_number, row.node_id, row.status]);
 
     test("P6.36 (a): a verdict alone on step 1's review records step 1, never the delegated node", async () => {
       const { pipeline, chainId, sessionId } = await resumeStep1With('step 1 output');
@@ -1128,7 +1130,10 @@ describe('delegation handoff evidence at resume (Tier 2 row 2.7)', () => {
       expect(text(reply)).not.toContain('Chain complete');
       expect(onlySession().state.currentNodeId).toBe(DELEGATED_NODE_ID);
       expect(sessionStore.isStepComplete(sessionId, DELEGATED_NODE_ID)).toBe(false);
-      expect(capturedRows(sessionId)).toEqual([{ step_number: 1, handoff_evidence: null }]);
+      // The FAIL is on record for the delegated node as held: nothing has answered it.
+      expect(recordRows(sessionId).filter(([, node]) => node === DELEGATED_NODE_ID)).toEqual([
+        [2, DELEGATED_NODE_ID, 'input_required'],
+      ]);
     });
 
     test('CONTROL at the delegated step: the same FAIL sent with the answer finishes the chain', async () => {

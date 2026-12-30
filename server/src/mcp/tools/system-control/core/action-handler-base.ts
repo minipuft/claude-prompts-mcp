@@ -17,6 +17,7 @@ import {
   isGateBypass,
   isLegacyUnverifiedAcceptance,
 } from '#engine/gates/services/gate-verdict-summary.js';
+import { isEndedStanding, runStandingOf } from '#shared/types/chain-session.js';
 
 export interface GateOutcomeTally {
   passed: number;
@@ -129,7 +130,10 @@ function latestPerStep(records: readonly ExecutionRecord[]): ExecutionRecord[] {
 }
 
 /** Pure fold over an already-scoped page of records — the whole derivation, in one place. */
-function foldLedger(records: readonly ExecutionRecord[]): LedgerTally {
+function foldLedger(
+  records: readonly ExecutionRecord[],
+  isOpenRun: (record: ExecutionRecord) => boolean
+): LedgerTally {
   const tally: LedgerTally = {
     records: records.length,
     steps: 0,
@@ -148,7 +152,10 @@ function foldLedger(records: readonly ExecutionRecord[]): LedgerTally {
   const steps = latestPerStep(records);
   tally.steps = steps.length;
   tally.completed = steps.filter((record) => record.status === 'completed').length;
-  tally.held = steps.filter((record) => record.status === 'input_required').length;
+  // A run that was cancelled or cleared holds nothing: there is no call left to release it.
+  tally.held = steps.filter(
+    (record) => record.status === 'input_required' && isOpenRun(record)
+  ).length;
 
   for (const record of records) {
     if (record.status === 'failed') tally.failed += 1;
@@ -222,7 +229,19 @@ export abstract class ActionHandler {
    */
   protected tallyLedger(): LedgerTally {
     const records = this.context.executionRecordStore?.queryRecent(undefined, this.requestScope);
-    return foldLedger(records ?? []);
+    return foldLedger(records ?? [], (record) => this.isOpenRun(record));
+  }
+
+  /** Whether the run that wrote `record` is still kept and not ended. Reads without promoting it. */
+  private isOpenRun(record: ExecutionRecord): boolean {
+    const store = this.context.chainSessionStore;
+    if (store === undefined || record.chainId === undefined) return true;
+    const run = store.getSessionByChainIdentifier(record.chainId, {
+      ...this.requestScope,
+      includeDormant: true,
+      promoteDormant: false,
+    });
+    return run?.sessionId === record.sessionId && !isEndedStanding(runStandingOf(run));
   }
 
   protected formatUptime(uptime: number): string {

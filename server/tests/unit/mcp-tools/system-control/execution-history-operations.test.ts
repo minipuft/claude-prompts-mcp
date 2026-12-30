@@ -115,6 +115,22 @@ describe('execution_history empty states', () => {
   });
 });
 
+describe('execution_history steps: whether the run ended', () => {
+  const step = record({ executionId: '1', status: 'input_required' });
+  const runRow = (status: ExecutionRecord['status']): ExecutionRecord =>
+    record({ executionId: '2', nodeId: undefined, stepNumber: undefined, status });
+  const stepsWith = (history: ExecutionRecord[]): Promise<string> =>
+    text({ operation: 'steps', session_id: 'sess-1' }, { latest: [step], history });
+
+  test('a cancellation of the run is named', async () => {
+    expect(await stepsWith([step, runRow('cancelled')])).toContain('Run ended: 🚫 `cancelled`');
+  });
+
+  test('a call that failed is not the end of the run, which may go on', async () => {
+    expect(await stepsWith([step, runRow('failed')])).not.toContain('Run ended');
+  });
+});
+
 describe('execution_history list', () => {
   test('passes a numeric limit and the request scope to the store, and drops a non-numeric limit', async () => {
     const scope = { workspaceId: 'ws' };

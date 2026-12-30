@@ -128,6 +128,9 @@ const DEFAULT_RECENT_LIMIT = 50;
 /** Ceiling for `queryRecent`, so a caller cannot request the entire ledger in one call. */
 const MAX_RECENT_LIMIT = 500;
 
+/** A place in the ledger's order, taken now for a row that will be appended later. */
+export const reserveExecutionId = (): string => ulid();
+
 /** Coerce an untrusted limit into `[1, MAX_RECENT_LIMIT]`; non-finite input falls back to default. */
 function clampRecentLimit(limit: number): number {
   if (!Number.isFinite(limit)) return DEFAULT_RECENT_LIMIT;
@@ -145,8 +148,8 @@ export class ExecutionRecordStore {
    * executionId. Best-effort: failures are logged at warn level but do not throw
    * — emission must never break pipeline execution.
    *
-   * `reservedId` is one taken from {@link watermark} earlier in the call, for a row whose status
-   * is only known later: the row keeps the place in the order its fact happened at.
+   * `reservedId` is one from {@link reserveExecutionId}, taken earlier in the call for a fact
+   * that is only written later: the row keeps the place in the order the fact happened at.
    */
   append(input: ExecutionRecordAppendInput, reservedId?: string): string {
     const executionId = reservedId ?? ulid();
@@ -173,6 +176,34 @@ export class ExecutionRecordStore {
 
     return executionId;
   }
+  /**
+   * Set the status of a row this call wrote. A step's row goes in when its answer is taken, before
+   * the call's checks have judged it, so it is on record even if the call never ends; this is the
+   * one change made to it. Best-effort, like `append`.
+   */
+  settleOutcome(
+    executionId: string,
+    outcome: Pick<ExecutionRecordAppendInput, 'status' | 'inputRequired' | 'completedAt'>
+  ): void {
+    try {
+      this.db.run(
+        `UPDATE execution_records
+         SET status = ?, input_required_json = ?, completed_at = ?
+         WHERE execution_id = ?`,
+        [
+          outcome.status,
+          outcome.inputRequired !== undefined ? JSON.stringify(outcome.inputRequired) : null,
+          outcome.completedAt ?? null,
+          executionId,
+        ]
+      );
+    } catch (error) {
+      this.logger.warn(
+        `[ExecutionRecordStore] Failed to settle record ${executionId}: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+  }
+
   /**
    * An id from the same monotonic factory `append` uses, never inserted: every record appended
    * after this call sorts above it, every record appended before sorts below, even within one

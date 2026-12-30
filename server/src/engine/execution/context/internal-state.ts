@@ -1,5 +1,4 @@
 // @lifecycle canonical - Defines internal execution context state contracts.
-import type { ExecutionRecordAppendInput } from '#modules/chains/execution-record-store.js';
 import type { GateReview } from '#shared/types/chain-execution.js';
 import type {
   ConfirmationRequired,
@@ -142,15 +141,23 @@ export interface PipelineInternalState {
      */
     chainInterrupt?: ChainInterrupt;
     /**
-     * Step rows of the execution ledger this call still owes, each with the id that fixes its
-     * place in the ledger. Writer: `StepCaptureService` (capture and verdict rows). Reader:
-     * `StepRecordSettlement`, which the pipeline runs after its stages: only then is it known
-     * whether the run holds the step, which decides `completed` or `input_required`.
+     * Step rows of the execution ledger this call wrote with a provisional status. Writer:
+     * `StepCaptureService` (capture and verdict rows). Reader: `StepRecordSettlement`, which the
+     * pipeline runs after its stages: only then is it known whether the run holds the step,
+     * which decides `completed` or `input_required`.
      */
     unsettledStepRecords?: ReadonlyArray<{
       readonly executionId: string;
-      readonly record: ExecutionRecordAppendInput;
+      readonly sessionId: string;
+      readonly nodeId: string;
+      readonly capturedAt: number;
     }>;
+    /**
+     * The step this call's shell check let go (passed or skipped), with the ledger place of that
+     * moment. Writer: the shell-verification stage. Reader: `StepRecordSettlement`, whose row
+     * saying the step is done then sorts before what the call did after the release.
+     */
+    releasedStep?: { readonly nodeId: string; readonly executionId: string };
   };
 
   /**

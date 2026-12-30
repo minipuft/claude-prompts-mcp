@@ -498,7 +498,9 @@ export function runStandingOf(
   if (isConversationPaused(run)) return 'paused';
   if (isRunComplete(run)) return 'completed';
   const check = run.pendingShellVerification;
-  if (check?.nodeId !== undefined && check.attemptCount > 0) return 'check-failed';
+  // A check that names a step grades that step's answer and has not passed it; `retry` resets the
+  // attempts and keeps the name. One only armed for a later answer names none.
+  if (check?.nodeId !== undefined) return 'check-failed';
   if (Object.keys(run.reviews ?? {}).length > 0) return 'awaiting-review';
   return isRunHeldOpen(run) ? 'awaiting-worker' : 'active';
 }

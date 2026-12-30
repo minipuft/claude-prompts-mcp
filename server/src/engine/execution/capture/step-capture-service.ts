@@ -12,7 +12,7 @@ import type {
   ExecutionRecordAppendInput,
   ExecutionRecordStore,
 } from '#modules/chains/execution-record-store.js';
-import type { GateReview } from '#shared/types/chain-execution.js';
+import type { GateReview, InputRequiredReason } from '#shared/types/chain-execution.js';
 import type {
   ChainSession,
   ChainSessionService,
@@ -559,16 +559,14 @@ export class StepCaptureService {
     const gateVerdicts = context.state.gates.perGateVerdicts;
 
     const capturedAt = Date.now();
-    this.queueStepRecord(context, {
+    this.writeStepRecord(context, {
       sessionId,
       chainId,
       stepNumber: target.ordinal,
       nodeId: target.nodeId,
       ...(promptId !== undefined ? { promptId } : {}),
-      status: 'completed',
       substate: { respondedAt: capturedAt },
       startedAt: capturedAt,
-      completedAt: capturedAt,
       ...(handoffEvidence !== undefined ? { handoffEvidence } : {}),
       ...(gateVerdicts !== undefined ? { gateVerdicts } : {}),
       scope: context.getScopeOptions(),
@@ -576,14 +574,28 @@ export class StepCaptureService {
   }
 
   /**
-   * Hold a step row back until the call's checks have run ({@link StepRecordSettlement}), with
-   * the id that keeps its place in the ledger. `status` as queued is provisional.
+   * Write a step's row now, with what is known now, and leave its status to be settled at the end
+   * of the call ({@link StepRecordSettlement}): the checks that decide it have not all run.
    */
-  private queueStepRecord(context: PromptRequestContext, record: ExecutionRecordAppendInput): void {
+  private writeStepRecord(
+    context: PromptRequestContext,
+    record: Omit<ExecutionRecordAppendInput, 'status' | 'inputRequired' | 'completedAt'> & {
+      readonly nodeId: string;
+    }
+  ): void {
     if (this.executionRecordStore === null) return;
+
+    const { sessionId, nodeId } = record;
+    const session = this.chainSessionStore.getSession(sessionId, context.getScopeOptions());
+    const hold = session === undefined ? undefined : holdBeforeChecks(session, nodeId);
+    const capturedAt = record.startedAt ?? Date.now();
+    const executionId = this.executionRecordStore.append({
+      ...record,
+      ...stepOutcome(hold, capturedAt),
+    });
     context.state.session.unsettledStepRecords = [
       ...(context.state.session.unsettledStepRecords ?? []),
-      { executionId: this.executionRecordStore.watermark(), record },
+      { executionId, sessionId, nodeId, capturedAt },
     ];
   }
 
@@ -680,16 +692,14 @@ export class StepCaptureService {
     const gateVerdicts = context.state.gates.perGateVerdicts;
     const submittedAt = Date.now();
 
-    this.queueStepRecord(context, {
+    this.writeStepRecord(context, {
       sessionId,
       chainId: session.chainId,
       stepNumber: target.ordinal,
       nodeId: target.nodeId,
       ...(promptId !== undefined ? { promptId } : {}),
-      status: 'completed',
       substate: { respondedAt: submittedAt },
       startedAt: submittedAt,
-      completedAt: submittedAt,
       ...(gateVerdicts !== undefined ? { gateVerdicts } : {}),
       scope: context.getScopeOptions(),
     });
@@ -898,6 +908,52 @@ export function reviewHolding(session: ChainSession, nodeId: string): GateReview
     (review) =>
       review.kind !== 'detached' && ordinalOf(session.state.nodes, review.nodeId) < position
   );
+}
+
+/**
+ * Whether the run holds step `nodeId`: an open review of it (or of an earlier step, which holds
+ * the advance — {@link reviewHolding}), or a shell check that names it and has not passed (a
+ * check names the step whose answer it grades; one only armed for a later answer names none). PURE.
+ */
+export function holdOn(session: ChainSession, nodeId: string): InputRequiredReason | undefined {
+  const review = session.reviews?.[nodeId] ?? reviewHolding(session, nodeId);
+  if (review !== undefined) {
+    const gateId = review.gateIds[0];
+    return gateId === undefined
+      ? { kind: 'awaiting_response' }
+      : { kind: 'gate_review', gateId, attempt: review.attemptCount };
+  }
+  const check = session.pendingShellVerification;
+  return check?.nodeId === nodeId ? shellHold(check.shellVerify.command) : undefined;
+}
+
+/**
+ * What holds step `nodeId` when its answer has just been taken: also a check armed and not yet
+ * naming a step, which is about to grade this answer. PURE.
+ */
+function holdBeforeChecks(session: ChainSession, nodeId: string): InputRequiredReason | undefined {
+  const check = session.pendingShellVerification;
+  return (
+    holdOn(session, nodeId) ??
+    (check !== undefined && check.nodeId === undefined
+      ? shellHold(check.shellVerify.command)
+      : undefined)
+  );
+}
+
+const shellHold = (command: string | string[]): InputRequiredReason => ({
+  kind: 'shell_verification',
+  commands: [typeof command === 'string' ? command : command.join(' ')],
+});
+
+/** The status half of a step's row, from what holds the step. PURE. */
+export function stepOutcome(
+  hold: InputRequiredReason | undefined,
+  at: number
+): Pick<ExecutionRecordAppendInput, 'status' | 'inputRequired' | 'completedAt'> {
+  return hold === undefined
+    ? { status: 'completed', completedAt: at }
+    : { status: 'input_required', inputRequired: hold };
 }
 
 /**
