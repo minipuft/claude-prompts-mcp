@@ -299,6 +299,13 @@ export interface PipelineInternalState {
       readonly at: number;
       readonly review: GateReview;
     };
+    /**
+     * What the reviewed step's checks printed when this call's verdict was graded. Writer:
+     * `GateVerdictProcessor`, which runs them before the verdict lands. Reader: `GateReviewStage`,
+     * which does not run them again on that answer and shows this in the review it renders for
+     * `nodeId`.
+     */
+    verdictCheckOutput?: { readonly nodeId: string; readonly section: string };
     /** Parsed verdict detection metadata from gate review processing */
     verdictDetection?: {
       verdict: 'PASS' | 'FAIL';

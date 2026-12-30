@@ -1096,6 +1096,32 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
     expect(text).not.toContain('Review Required');
   });
 
+  test.each([
+    ['cancelled', 'was cancelled'],
+    ['failed', 'failed'],
+  ] as const)(
+    'an answer sent to a %s run is not told the run is complete',
+    async (status, said) => {
+      const { chainId } = await driveToFinalStep();
+      const { sessionId } = onlySession();
+      if (status === 'cancelled') await sessionStore.cancelChain(sessionId);
+      else await sessionStore.transitionRunStatus(sessionId, 'failed');
+
+      const text = textOf(
+        await pipeline.execute({ chain_id: chainId, user_response: 'a late answer' } as any)
+      );
+
+      expect(text).toContain(`Chain run ${said}. Nothing in this call was saved.`);
+      expect(text).toContain(`Status: ${status}`);
+      // One of the two steps was answered before the run stopped.
+      expect(text).toContain('Steps: 1/2');
+      expect(text).not.toContain('complete');
+      // force_restart beside this chain_id is refused, so the reply does not suggest it.
+      expect(text).toContain('send its command without chain_id');
+      expect(onlySession().runStatus).toBe(status);
+    }
+  );
+
   /**
    * P4.115: a step held by a blocking gate is never rendered by stage 18, so its gate review is
    * the only render it gets — and nothing recorded what that review declared. Stage 19 then

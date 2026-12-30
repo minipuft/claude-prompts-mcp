@@ -170,7 +170,8 @@ describe('Streamable HTTP: a failing shell verification on the last step holds t
     expect(completions(aborted)).toBe(1);
 
     const after = await call({ user_response: 'after' });
-    expect(after.text).toContain('Chain run already complete');
+    expect(after.text).toContain('Chain run was cancelled. Nothing in this call was saved.');
+    expect(after.text).not.toContain('complete');
     expect(after.text).toContain('Status: cancelled');
     expect(completions(after)).toBe(0);
   }, 180000);

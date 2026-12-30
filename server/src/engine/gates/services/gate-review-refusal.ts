@@ -22,11 +22,16 @@ import { ordinalOf } from '#shared/utils/node-order.js';
  *   that runs a gate's `shell_verify` / `script_tool` criteria writes `checkResults`, and a model
  *   PASS over a recorded exit code is an unnoticed contradiction. `gate_action: skip` is the
  *   operator's override, behind exhaustion; a FAIL is the submitter agreeing with the check.
+ *   `checkOutput` is what the checks printed when this call ran them, shown under the sentence.
  * - `missing-check` — a verdict sent alone requires a recorded result for every tool check.
  * - `phase` — the review is not waiting for this kind of call: an exhausted review answers only
  *   review-owned `gate_action` (`retry`/`skip`). Run-level abort bypasses review handling.
  */
-export function describeRefusal(reason: ReviewRefusal, review: GateReview): string {
+export function describeRefusal(
+  reason: ReviewRefusal,
+  review: GateReview,
+  checkOutput = ''
+): string {
   if (reason === 'missing-check') {
     const missing = missingReviewCheckEvidence(review).join(', ');
     return `❌ Gate verdict refused: missing check results for ${missing}. Resubmit the step's answer for verification before sending PASS.`;
@@ -39,7 +44,7 @@ export function describeRefusal(reason: ReviewRefusal, review: GateReview): stri
       review.kind === 'detached'
         ? 'Submit FAIL to request a replacement worker result.'
         : "Fix the cause, then resubmit the step's answer.";
-    return `❌ Gate verdict refused: ${gateIds} recorded a failing check (${summaries}). ${recovery}`;
+    return `❌ Gate verdict refused: ${gateIds} recorded a failing check (${summaries}). ${recovery}${checkOutput === '' ? '' : `\n\n${checkOutput}`}`;
   }
   const waitingFor: Record<GateReview['phase'], string> = {
     'awaiting-verdict': 'a gate_verdict',

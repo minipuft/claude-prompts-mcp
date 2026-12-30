@@ -233,9 +233,10 @@ function custodyFixture(kind: 'ordinary' | 'detached', verdict: McpToolRequest['
     isChainExecution: true,
   };
   context.sessionContext = sessionContext;
-  const processor = new GateVerdictProcessor(service, logger, undefined, undefined, async () => [
-    { gateId: 'gate-a', passed: true, summary: 'Captured check passed' },
-  ]);
+  const processor = new GateVerdictProcessor(service, logger, undefined, undefined, async () => ({
+    checkResults: [{ gateId: 'gate-a', passed: true, summary: 'Captured check passed' }],
+    section: '',
+  }));
   const submit = () =>
     kind === 'detached'
       ? processor.processDetachedReviewVerdict(context, session, 'node-1')

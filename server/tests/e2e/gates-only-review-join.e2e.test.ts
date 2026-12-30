@@ -455,18 +455,18 @@ const REACH_B: ReachStep[] = [
 
 /**
  * Control: a gate the request names by id, with no step target, reaches every step beside step
- * A's own gate: each step's review holds it and shows its guidance. A later step's first render
- * shows no guidance for it, measured the same before R194: gate guidance is shown on the first
- * gated render only (the shipped gate-guidance frequency), while a step's own criteria always
- * render. (A request gate given as criteria with no target binds the step the call stands on,
- * `TemporaryGateRegistrar.normalizeGateInput`, so it is not this control.)
+ * A's own gate: each step's first render names it (R171) and each step's review holds it. Until
+ * 2026-12-29 the later steps' first render left it out, because the renderer asked again whether
+ * a gate with no activation rules applies. (A request gate given as criteria with no target binds
+ * the step the call stands on, `TemporaryGateRegistrar.normalizeGateInput`, so it is not this
+ * control.)
  */
 const reachRequest = (id: string): ReachStep[] => [
   { current: 'n1', rendered: [XA, RQ], reviews: { n1: [id, 'XA'] } },
   { current: 'n1', rendered: [XA, RQ], reviews: { n1: [id, 'XA'] } },
-  { current: 'n2', rendered: [], reviews: {} },
+  { current: 'n2', rendered: [RQ], reviews: {} },
   { current: 'n2', rendered: [RQ], reviews: { n2: [id] } },
-  { current: 'n3', rendered: [], reviews: {} },
+  { current: 'n3', rendered: [RQ], reviews: {} },
   { current: 'n3', rendered: [RQ], reviews: { n3: [id] } },
   { current: null, rendered: [], reviews: {} },
 ];
@@ -512,11 +512,10 @@ const PROMPT_TWICE = ['>>gp_b', '>>gr_a', '>>gp_b'].join(ARROW);
 const reachOwnPrompt = (
   gate: string,
   guidance: string,
-  nodes: readonly [string, string, string] = ['n1', 'n2', 'n3'],
-  firstRender: string[] = []
+  nodes: readonly [string, string, string] = ['n1', 'n2', 'n3']
 ): ReachStep[] => [
   { current: nodes[0], rendered: [], reviews: {} },
-  { current: nodes[1], rendered: firstRender, reviews: {} },
+  { current: nodes[1], rendered: [guidance], reviews: {} },
   { current: nodes[1], rendered: [guidance], reviews: { [nodes[1]]: [gate] } },
   { current: nodes[2], rendered: [], reviews: {} },
   { current: null, rendered: [], reviews: {} },
@@ -527,7 +526,7 @@ const REACH_TWICE: ReachStep[] = [
   { current: 'n1', rendered: [GPX], reviews: { n1: ['gp-x'] } },
   { current: 'n1', rendered: [GPX], reviews: { n1: ['gp-x'] } },
   { current: 'n2', rendered: [], reviews: {} },
-  { current: 'n3', rendered: [], reviews: {} },
+  { current: 'n3', rendered: [GPX], reviews: {} },
   { current: 'n3', rendered: [GPX], reviews: { n3: ['gp-x'] } },
   { current: null, rendered: [], reviews: {} },
 ];
@@ -538,7 +537,8 @@ const REACH_TWICE: ReachStep[] = [
  * Until R1 this control pinned `gp-y` reaching no step at all.
  */
 const REACH_CHAIN_PROMPT: ReachStep[] = [
-  ...reachOwnPrompt('gp-x', GPX, ['a', 'b', 'c']).slice(0, 4),
+  ...reachOwnPrompt('gp-x', GPX, ['a', 'b', 'c']).slice(0, 3),
+  { current: 'c', rendered: [GPY], reviews: {} },
   { current: 'c', rendered: [GPY], reviews: { c: ['gp-y'] } },
   { current: null, rendered: [], reviews: {} },
 ];
@@ -549,13 +549,17 @@ const REACH_CHAIN_PROMPT: ReachStep[] = [
  * activates `gp-cat`, rendered and reviewed neither on any step, and neither did `>>gc_chain_own`'s
  * `gp-y`, whose last step reviewed only its own `gp-x`. The planner resolved them into the chain
  * plan and the chain walk never read it. Now they are bound to the run's final node: it reviews
- * them beside its own gates, in one review, and no other step or inserted node carries them. As
- * for any gate a prompt's include list names, their guidance shows on the review render, not on
- * the final step's first render.
+ * them beside its own gates, in one review, and no other step or inserted node carries them. The
+ * final step's first render names them too, as every gated render names its gates (R171).
  */
 const CHAIN_OWN = ['gp-y', 'gp-cat'];
 const CHAIN_OWN_GUIDANCE = [GPY, GPCAT];
 const ungated = (current: string | null): ReachStep => ({ current, rendered: [], reviews: {} });
+const finalRender = (node: string): ReachStep => ({
+  current: node,
+  rendered: CHAIN_OWN_GUIDANCE,
+  reviews: {},
+});
 const finalReview = (node: string): ReachStep => ({
   current: node,
   rendered: CHAIN_OWN_GUIDANCE,
@@ -563,13 +567,13 @@ const finalReview = (node: string): ReachStep => ({
 });
 
 /** (a) Three gateless steps: only the final step `c` holds the chain's gates. */
-const REACH_FINAL = [ungated('a'), ungated('b'), ungated('c'), finalReview('c'), ungated(null)];
+const REACH_FINAL = [ungated('a'), ungated('b'), finalRender('c'), finalReview('c'), ungated(null)];
 
 /** (b) The final step's own prompt gate `gp-x` and the chain's `gp-y` share one review on `c`. */
 const REACH_FINAL_OWN: ReachStep[] = [
   ungated('a'),
   ungated('b'),
-  ungated('c'),
+  { current: 'c', rendered: [GPX, GPY], reviews: {} },
   { current: 'c', rendered: [GPX, GPY], reviews: { c: ['gp-x', 'gp-y'] } },
   ungated(null),
 ];
@@ -585,8 +589,8 @@ const reachAppended = (unknownId: string): ReachStep[] => [
   ungated('a'),
   ungated(`inv-${unknownId}`),
   ungated('b'),
-  ungated('c'),
-  ungated('r1'),
+  finalRender('c'),
+  finalRender('r1'),
   finalReview('r1'),
   ungated(null),
 ];
@@ -599,7 +603,7 @@ const reachAppended = (unknownId: string): ReachStep[] => [
 const reachAppendedAfterPass = (unknownId: string): ReachStep[] => [
   ungated('a'),
   ungated('b'),
-  ungated('c'),
+  finalRender('c'),
   finalReview('c'),
   ungated(`inv-${unknownId}`),
   ungated('r1'),
@@ -612,7 +616,7 @@ const reachInsertedBeforeFinal = (unknownId: string): ReachStep[] => [
   ungated('a'),
   ungated('b'),
   ungated(`inv-${unknownId}`),
-  ungated('c'),
+  finalRender('c'),
   finalReview('c'),
   ungated(null),
 ];
@@ -747,7 +751,7 @@ describe('Streamable HTTP: a gates-only call joins its step open review (P6.279,
 
   test("P6.310 (a) a gate a step's category supplies stays on that step", async () => {
     const steps = await reach({ command: PROMPT_CATEGORY }, []);
-    expect(steps).toEqual(reachOwnPrompt('gp-cat', GPCAT, ['n1', 'n2', 'n3'], [GPCAT]));
+    expect(steps).toEqual(reachOwnPrompt('gp-cat', GPCAT));
   }, 120000);
 
   test('P6.310 (b) two steps whose prompts include one gate each hold it on their own step', async () => {
@@ -906,7 +910,7 @@ describe('STDIO: a gates-only call joins its step open review (P6.279, R173 tran
 
   test("P6.310 (a) over STDIO a gate a step's category supplies stays on that step", async () => {
     const steps = await reach({ command: PROMPT_CATEGORY }, []);
-    expect(steps).toEqual(reachOwnPrompt('gp-cat', GPCAT, ['n1', 'n2', 'n3'], [GPCAT]));
+    expect(steps).toEqual(reachOwnPrompt('gp-cat', GPCAT));
   }, 120000);
 
   test('P6.310 (b) over STDIO two steps whose prompts include one gate each hold it on their own step', async () => {

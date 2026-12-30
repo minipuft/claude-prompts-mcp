@@ -3,12 +3,9 @@ import { physicalReviewDefinitionIndex } from '../../execution/pipeline/decision
 import { requiredToolReviewGateIds } from '../../execution/pipeline/decisions/gates/ground-truth-coverage.js';
 import { selectToolReviewGateIds } from '../../execution/pipeline/decisions/gates/structural-review-composition.js';
 
-import type {
-  GateCheckResult,
-  GateReview,
-  GateReviewSemanticContext,
-} from '#shared/types/chain-execution.js';
+import type { GateReview, GateReviewSemanticContext } from '#shared/types/chain-execution.js';
 import type { StateStoreOptions } from '#shared/types/persistence.js';
+import type { GateReviewEvidence } from './gate-review-evidence.js';
 
 /**
  * Runs a review's ground-truth checks (`runGateReviewEvidence`, bound to the gate loader and the
@@ -21,7 +18,19 @@ export type ReviewCheckRunner = (
   agentResponse: string,
   scope: StateStoreOptions | undefined,
   issuedDefinitions?: GateReviewSemanticContext['definitions']
-) => Promise<GateCheckResult[]>;
+) => Promise<Pick<GateReviewEvidence, 'checkResults' | 'section'>>;
+
+/** A review with this call's check results on it, and what those checks printed for the reply. */
+export interface GradedReview {
+  readonly review: GateReview;
+  /** The rendered check sections; '' when nothing ran. */
+  readonly section: string;
+}
+
+/** The review as it stands: this call sent no answer for its checks to run on. */
+export async function withoutGrading(review: GateReview): Promise<GradedReview> {
+  return { review, section: '' };
+}
 
 export interface GradeReviewOptions {
   /**
@@ -61,15 +70,20 @@ export async function gradeReviewChecks(
   output: string,
   scope: () => StateStoreOptions | undefined,
   options: GradeReviewOptions = { onInconsistentAuthority: 'throw' }
-): Promise<GateReview> {
-  if (runner === undefined || review.phase !== 'awaiting-verdict') return review;
+): Promise<GradedReview> {
+  if (runner === undefined || review.phase !== 'awaiting-verdict') return { review, section: '' };
   let issued: GateReviewSemanticContext['definitions'] | undefined;
   try {
     issued = physicalReviewDefinitionIndex(review);
   } catch (error) {
     if (options.onInconsistentAuthority === 'throw') throw error;
-    return review;
+    return { review, section: '' };
   }
-  const checkResults = await runner(selectToolReviewGateIds(review), output, scope(), issued);
-  return checkResults.length > 0 ? { ...review, checkResults } : review;
+  const { checkResults, section } = await runner(
+    selectToolReviewGateIds(review),
+    output,
+    scope(),
+    issued
+  );
+  return { review: checkResults.length > 0 ? { ...review, checkResults } : review, section };
 }
