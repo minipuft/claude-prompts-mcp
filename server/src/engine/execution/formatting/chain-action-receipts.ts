@@ -53,7 +53,14 @@ export function savedReviewOffersVerdict(context: PromptRequestContext): boolean
 export function shellHeldReviewReceipt(context: PromptRequestContext): string[] {
   const verdict = context.state.gates.verdictDetection;
   const pending = context.sessionContext?.pendingReview;
-  const lines = verdict === undefined ? [] : [`Gate verdict ${verdict.verdict} recorded.`];
+  const lines: string[] = [];
+  if (verdict?.verdict === 'PASS') {
+    lines.push(
+      'Gate review accepted PASS for this answer. The shell check still holds the step. A resumed review may ask for another verdict.'
+    );
+  } else if (verdict?.verdict === 'FAIL') {
+    lines.push('Gate verdict FAIL recorded.');
+  }
   if (pending?.phase === 'exhausted') {
     lines.push('## Review Retry Limit Reached');
   } else if (verdict !== undefined && pending?.nodeId === verdict.nodeId) {

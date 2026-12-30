@@ -313,7 +313,8 @@ can complete without a verdict. Concretely:
 - A pending inline shell verification (`:: verify:`) holds the run like an open review. When it
   fails on the last step, the run stays `working`. A passing rerun can complete the chain and
   send `chain/complete` once no other work holds the run open. Send a corrected `user_response`
-  on its own while check attempts remain. The reply names the step where it saved the
+  on its own while check attempts remain and any open review accepts corrections. If the gate review
+  is exhausted, answer it first with `gate_action`. The reply names the step where it saved the
   correction. The next prompt receives that answer when the run advances. Once the check is
   out of attempts, use `retry` to reopen it or `skip` to continue with the saved answer.
 - When the shell check passes and the answer fails an enforced structural check, the reply shows

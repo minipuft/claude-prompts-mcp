@@ -723,7 +723,7 @@ const SHELL_RETRY_CASES = [
       expect(bounced.text.toLowerCase()).toContain(`attempt 1/${limit}`);
       const passed = await resume({ gate_verdict: PASS });
       expect(passed.isError).toBe(false);
-      if (limit === 1) expect(passed.text).toContain('Gate verdict PASS recorded.');
+      if (limit === 1) expect(passed.text).toContain('Gate review accepted PASS for this answer.');
       const skipped = await resume({ gate_action: 'skip' });
       expect(skipped.text).toContain('Skipped the shell check for step 1.');
       const reviewed = await resume({ gate_verdict: PASS });
@@ -753,6 +753,57 @@ const SHELL_RETRY_CASES = [
       const skip = await resume({ gate_action: 'skip' });
       expect(skip.text).toContain("The skip answered the step's gate review.");
       expect(skip.text).toContain('The shell check still holds the step.');
+    },
+  },
+  {
+    name: 'an exhausted review asks for an action before another shell attempt',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const marker = retryMarker(runtimeRoot);
+      rmSync(marker, { force: true });
+      const { resume } = await startCorrectionRun(
+        tool,
+        `>>u1 :: 'be kind' :: verify:"${retryCommand(runtimeRoot)}"`,
+        'gp'
+      );
+      await resume({ user_response: 'ORIGINAL' });
+      await resume({ gate_verdict: FAIL });
+      await resume({ gate_verdict: FAIL });
+
+      writeFileSync(marker, 'ready');
+      const declined = await resume({ user_response: 'DECLINED' });
+      expect(declined.text).toContain('The step kept its saved answer.');
+      expect(declined.text).toContain('Review Retry Limit Reached');
+      expect(declined.text).toContain('`gate_action: "retry"` or `gate_action: "skip"`');
+      expect(declined.text).not.toContain(SHELL_PASS);
+      expect(declined.text).not.toContain('user_response');
+      expect(declined.text).not.toContain('Please fix the issues');
+
+      const skippedReview = await resume({ gate_action: 'skip' });
+      expect(skippedReview.text).toContain('The shell check still holds the step.');
+      expect(skippedReview.text.toLowerCase()).toContain('attempt 1/5');
+    },
+  },
+  {
+    name: 'a gate PASS followed by shell failure tells the client a resumed review may ask again',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const marker = retryMarker(runtimeRoot);
+      rmSync(marker, { force: true });
+      const { resume } = await startCorrectionRun(
+        tool,
+        `>>u1 :: 'be kind' :: verify:"${retryCommand(runtimeRoot)}"`,
+        'gp'
+      );
+      const failed = await resume({ user_response: 'ORIGINAL', gate_verdict: PASS });
+      expect(failed.text).toContain('Gate review accepted PASS for this answer.');
+      expect(failed.text).toContain('A resumed review may ask for another verdict.');
+      expect(failed.text).toContain('Shell Verification FAILED');
+
+      writeFileSync(marker, 'ready');
+      const corrected = await resume({ user_response: 'CORRECTED' });
+      expect(corrected.text).toContain(SHELL_PASS);
+      expect(corrected.text).toContain('Gate Review Required');
+      const reviewed = await resume({ gate_verdict: PASS });
+      expect(reviewed.text).toContain('BODY-gp PREV[CORRECTED]');
     },
   },
   ...[true, false].map((withReview) => ({

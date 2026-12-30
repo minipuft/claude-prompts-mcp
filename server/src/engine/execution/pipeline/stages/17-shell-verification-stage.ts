@@ -124,13 +124,7 @@ export class ShellVerificationStage extends BasePipelineStage {
       return;
     }
 
-    const lastResult = pending.previousResults.at(-1);
-    if (pending.attemptCount >= pending.maxAttempts && lastResult !== undefined) {
-      // A bare resume also sees the exhausted check rather than rendering the step again.
-      this.renderFeedback(context, lastResult, pending);
-      this.logExit({ passed: false, spent: true, attemptCount: pending.attemptCount });
-      return;
-    }
+    if (this.replyToExhaustedHold(context, pending)) return;
 
     // The command checks an answer, so it runs only on a call that has one to grade (P6.27,
     // P6.57). The render call runs nothing and spends no attempt, even when a `user_response`
@@ -257,6 +251,28 @@ export class ShellVerificationStage extends BasePipelineStage {
     });
   }
 
+  private replyToExhaustedHold(
+    context: PromptRequestContext,
+    pending: PendingShellVerification
+  ): boolean {
+    const lastResult = pending.previousResults.at(-1);
+    if (pending.attemptCount >= pending.maxAttempts && lastResult !== undefined) {
+      // A bare resume sees the exhausted check rather than rendering the step again.
+      this.renderFeedback(context, lastResult, pending);
+      this.logExit({ passed: false, spent: true, attemptCount: pending.attemptCount });
+      return true;
+    }
+    if (
+      context.sessionContext?.pendingReview?.phase === 'exhausted' &&
+      context.state.session.capturedStep === undefined
+    ) {
+      this.renderFeedback(context, undefined, pending);
+      this.logExit({ skipped: 'Gate review awaits an action' });
+      return true;
+    }
+    return false;
+  }
+
   /**
    * Short-circuit the pipeline with the bounce-back, or with the escalation once the attempts are
    * spent (flagging the call as awaiting the user's `gate_action`). Renders only: no log, no
@@ -264,32 +280,34 @@ export class ShellVerificationStage extends BasePipelineStage {
    */
   private renderFeedback(
     context: PromptRequestContext,
-    result: Awaited<ReturnType<ShellVerifyExecutor['execute']>>,
+    result: Awaited<ReturnType<ShellVerifyExecutor['execute']>> | undefined,
     pending: PendingShellVerification
   ): void {
     const exhausted = pending.attemptCount >= pending.maxAttempts;
-    if (exhausted) {
-      const reviewFirst = context.sessionContext?.pendingReview?.phase === 'exhausted';
+    const reviewFirst = context.sessionContext?.pendingReview?.phase === 'exhausted';
+    const needsAction = exhausted || reviewFirst;
+    if (needsAction) {
       context.state.gates.retryLimitExceeded = true;
       context.state.gates.awaitingUserChoice = true;
       context.state.gates.escalationSource = reviewFirst ? 'gate-review' : 'shell-verify';
-      context.state.gates.shellVerifyFeedback = createEscalationFeedback(
-        result,
-        pending,
-        reviewFirst ? 'review' : 'shell'
-      );
-    } else {
-      context.state.gates.shellVerifyFeedback = createBounceBackFeedback(result, pending);
+    }
+    const owner = reviewFirst ? 'review' : 'shell';
+    if (result !== undefined) {
+      context.state.gates.shellVerifyFeedback = exhausted
+        ? createEscalationFeedback(result, pending, owner)
+        : createBounceBackFeedback(result, pending, owner);
     }
     const receipt =
       context.state.session.keptAnswerOrdinal !== undefined
         ? 'The step kept its saved answer.'
         : correctionReceipt(context, false).join('\n');
-    const feedbackMessage = context.state.gates.shellVerifyFeedback.message;
+    const feedbackMessage =
+      context.state.gates.shellVerifyFeedback?.message ??
+      'Resolve the exhausted gate review first. The shell check still holds the step.';
 
     // Include chain_id so the LLM can resume the chain after fixing (prefer human-readable ID)
     const chainId = context.getRequestedChainId() ?? context.state.session.resumeChainId;
-    const resumeHint = exhausted ? exhaustedResumeHint(chainId) : resumeHintFor(chainId);
+    const resumeHint = needsAction ? exhaustedResumeHint(chainId) : resumeHintFor(chainId);
 
     context.setResponse({
       content: [

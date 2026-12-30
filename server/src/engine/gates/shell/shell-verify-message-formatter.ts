@@ -110,7 +110,8 @@ export function formatLastShellRun(
 export function formatBounceBackMessage(
   result: ShellVerifyResult,
   pending: PendingShellVerification,
-  errorOutput: string
+  errorOutput: string,
+  actionOwner: 'review' | 'shell' = 'shell'
 ): string {
   const lines = [
     `## Shell Verification FAILED (${formatAttempt(pending.attemptCount, pending.maxAttempts, 'Attempt')})`,
@@ -130,7 +131,9 @@ export function formatBounceBackMessage(
     errorOutput,
     '```',
     '',
-    'Please fix the issues and submit again.'
+    actionOwner === 'review'
+      ? 'Resolve the exhausted gate review first. The shell check still holds the step.'
+      : 'Please fix the issues and submit again.'
   );
 
   return lines.join('\n');
@@ -188,14 +191,15 @@ export function formatEscalationMessage(
  */
 export function createBounceBackFeedback(
   result: ShellVerifyResult,
-  pending: PendingShellVerification
+  pending: PendingShellVerification,
+  actionOwner: 'review' | 'shell' = 'shell'
 ): ShellVerifyFeedback {
   const errorOutput = extractErrorOutput(result);
   const truncatedOutput = truncateForDisplay(errorOutput);
 
   return {
     type: 'bounce_back',
-    message: formatBounceBackMessage(result, pending, truncatedOutput),
+    message: formatBounceBackMessage(result, pending, truncatedOutput, actionOwner),
   };
 }
 
