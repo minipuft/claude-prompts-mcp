@@ -46,6 +46,7 @@ import { BasePipelineStage } from '../stage.js';
 import type { Logger } from '#infra/logging/index.js';
 import type { PendingShellVerificationSnapshot } from '#shared/types/chain-execution.js';
 import type { ChainSession, ChainSessionService } from '#shared/types/chain-session.js';
+import type { GateEnhancementService } from '../../../gates/services/gate-enhancement-service.js';
 import type {
   DeferredAdvance,
   GateVerdictProcessor,
@@ -96,6 +97,8 @@ export class ShellVerificationStage extends BasePipelineStage {
     private readonly chainSessionService: ChainSessionService,
     /** The one advance owner (R25): a released hold moves the run and announces it there. */
     private readonly advanceOwner: Pick<GateVerdictProcessor, 'applyDeferredAdvance'>,
+    /** Opens the review a step needs as the run reaches it, as stage 16 does after its advances. */
+    private readonly reviewOpener: Pick<GateEnhancementService, 'ensurePostAdvanceReview'>,
     logger: Logger
   ) {
     super(logger);
@@ -523,7 +526,9 @@ export class ShellVerificationStage extends BasePipelineStage {
 
   /**
    * Release the hold on a step once its check passes or is skipped (R29): advance past it through
-   * the one advance owner, which announces its `step_complete` on this call. A step an open review
+   * the one advance owner, which announces its `step_complete` on this call, and open the review the
+   * step it reaches needs before that step renders: a step judged by quoted evidence takes its
+   * answer alone, and only its review says so. A step an open review
    * holds — its own, or an earlier node's (R14, `reviewHolding`, P6.53) — is left to that review.
    * A structural hold already decided by capture also counts before stage 19 opens its review.
    */
@@ -542,8 +547,13 @@ export class ShellVerificationStage extends BasePipelineStage {
     if (session !== undefined && reviewHolding(session, nodeId) !== undefined) {
       return 'left-to-review';
     }
+    const leftNodeId = context.sessionContext?.currentNodeId;
     await this.advanceOwner.applyDeferredAdvance(context, { sessionId, nodeId, reason });
     context.state.session.releasedStep = { nodeId, executionId: nextExecutionId() };
+    const reached = context.sessionContext;
+    if (reached !== undefined && reached.currentNodeId !== leftNodeId) {
+      await this.reviewOpener.ensurePostAdvanceReview(context, reached);
+    }
     return 'released';
   }
 
@@ -789,6 +799,7 @@ export function createShellVerificationStage(
   stateManager: VerifyActiveStateStore,
   chainSessionService: ChainSessionService,
   advanceOwner: Pick<GateVerdictProcessor, 'applyDeferredAdvance'>,
+  reviewOpener: Pick<GateEnhancementService, 'ensurePostAdvanceReview'>,
   logger: Logger
 ): ShellVerificationStage {
   return new ShellVerificationStage(
@@ -796,6 +807,7 @@ export function createShellVerificationStage(
     stateManager,
     chainSessionService,
     advanceOwner,
+    reviewOpener,
     logger
   );
 }

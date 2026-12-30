@@ -42,15 +42,11 @@ export class DelegationRenderer {
     const model = strategy.resolveModel(payload);
     const toolCall = strategy.formatToolCall(payload.agentType, model, payload.mode);
     const modelHint = strategy.formatModelHint?.(payload);
-    const constraints = strategy.formatConstraints();
+    const constraints = strategy.formatConstraints(payload.mode);
 
     const verdictHint = payload.hasGates
       ? `\u2192 Review: the worker's "Proposed Gate Review" is INPUT to your gate_verdict \u2014 review it against the criteria, override what you disagree with, then submit`
       : undefined;
-    const gateHint =
-      hints?.gateGuidanceEnabled === true && payload.hasGates
-        ? ' along with your ratified gate_verdict'
-        : '';
 
     // A detached node (Tier 4) is not waited on: the parent moves on at once and reports the
     // worker's result whenever it arrives. Its node token is what routes that late result back
@@ -62,10 +58,7 @@ export class DelegationRenderer {
             `\u2192 Report later: When it finishes, resume with its result as user_response; the result's "node: ${payload.nodeToken}" line routes it back to this step, whatever step the run is on by then`,
             `\u2192 The run cannot complete until this step has reported`,
           ]
-        : [
-            `\u2192 Result: Include the sub-agent's result in user_response${gateHint} to continue the chain`,
-            ...(verdictHint !== undefined ? [verdictHint] : []),
-          ];
+        : [resultLine(payload, hints), ...(verdictHint !== undefined ? [verdictHint] : [])];
 
     const parts: string[] = [
       this.buildHeader(payload),
@@ -102,6 +95,22 @@ export class DelegationRenderer {
   }
 }
 
+/**
+ * How a blocking step's result is sent back. A review that accepts no verdict until the result is
+ * saved says so in the same reply, so this line sends the result alone, whatever the gate-guidance
+ * decision: sending both is refused. PURE.
+ */
+function resultLine(payload: DelegationPayload, hints: RenderingHints | undefined): string {
+  if (payload.verdictAfterResult === true) {
+    return `\u2192 Result: Send the sub-agent's result in user_response alone, with no gate_verdict; this step's verdict is a separate call after it`;
+  }
+  const gateHint =
+    hints?.gateGuidanceEnabled === true && payload.hasGates
+      ? ' along with your ratified gate_verdict'
+      : '';
+  return `\u2192 Result: Include the sub-agent's result in user_response${gateHint} to continue the chain`;
+}
+
 /** Inputs for {@link renderDelegatedStepHandoff}; the operator resolves fields, this renders. */
 export interface DelegatedStepHandoffInputs {
   readonly stepNumber: number;
@@ -118,6 +127,8 @@ export interface DelegatedStepHandoffInputs {
   readonly nodeToken: string;
   /** Whether the run waits for this worker (`blocking`) or moves on without it (`detached`). */
   readonly mode: DelegationMode;
+  /** The step's verdict is refused on the call that carries the result; it takes a later one. */
+  readonly verdictAfterResult: boolean;
 }
 
 /**
@@ -137,6 +148,7 @@ export function renderDelegatedStepHandoff(inputs: DelegatedStepHandoffInputs): 
     hasGates: inputs.hasGates,
     nodeToken: inputs.nodeToken,
     mode: inputs.mode,
+    verdictAfterResult: inputs.verdictAfterResult,
   };
   return new DelegationRenderer().renderCurrentStepHandoff(payload, {
     gateGuidanceEnabled: inputs.gateGuidanceEnabled,

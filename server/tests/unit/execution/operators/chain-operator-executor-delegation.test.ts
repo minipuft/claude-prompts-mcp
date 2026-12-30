@@ -121,6 +121,19 @@ describe('ChainOperatorExecutor delegation rendering (R-1)', () => {
       expect(copies(brief, 'the previous answer')).toBe(1);
       expect(brief).not.toContain('#### Step 1');
     });
+
+    test(`${path}: an answer placed under an inputMapping name is not repeated`, async () => {
+      const brief = await briefAfter(
+        'Plan from: {{research}}',
+        'the previous answer',
+        {},
+        review,
+        { step1_result: 'the previous answer' },
+        { inputMapping: { research: 'step1_result' } }
+      );
+      expect(copies(brief, 'the previous answer')).toBe(1);
+      expect(brief).not.toContain('#### Step 1');
+    });
   }
 
   test('a handed-off answer leaves its own node line behind, however far back', async () => {
@@ -140,19 +153,6 @@ describe('ChainOperatorExecutor delegation rendering (R-1)', () => {
     expect(await briefAfter('Write the plan.', quoted('step-x'), handedOff)).toContain(
       'node: step-x'
     );
-  });
-
-  test('an answer placed under an inputMapping name is not repeated', async () => {
-    const brief = await briefAfter(
-      'Plan from: {{research}}',
-      'the previous answer',
-      {},
-      false,
-      { step1_result: 'the previous answer' },
-      { inputMapping: { research: 'step1_result' } }
-    );
-    expect(copies(brief, 'the previous answer')).toBe(1);
-    expect(brief).not.toContain('#### Step 1');
   });
 
   test('the same words from an argument or an earlier answer do not count as placed', async () => {

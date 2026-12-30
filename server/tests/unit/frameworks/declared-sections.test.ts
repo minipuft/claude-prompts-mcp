@@ -14,7 +14,7 @@ import path from 'node:path';
 import { describe, expect, jest, test } from '@jest/globals';
 
 import {
-  renderDeclaredSections,
+  renderRequiredSections,
   resolveDeclaredSections,
   resolveGuardedProcessingSteps,
 } from '../../../src/engine/frameworks/declared-sections.js';
@@ -196,11 +196,13 @@ describe('resolveGuardedProcessingSteps', () => {
   });
 });
 
-describe('renderDeclaredSections', () => {
+describe('renderRequiredSections', () => {
   test('states each rule beside its header, and that an optional one applies when included', () => {
     const provider = createProvider(createMockGuide(cageerfSteps.slice(3)));
 
-    expect(renderDeclaredSections(resolveDeclaredSections(provider, 'cageerf'))).toEqual([
+    expect(
+      renderRequiredSections(resolveDeclaredSections(provider, 'cageerf')).split('\n')
+    ).toEqual([
       '**Required Sections** — emit these headers verbatim; they are graded structurally:',
       '- `## Execution` (required; at least 100 characters)',
       '- `## Evaluation` (optional; if included, at least 20 characters)',
@@ -209,7 +211,7 @@ describe('renderDeclaredSections', () => {
   });
 
   test('prints nothing when nothing is declared', () => {
-    expect(renderDeclaredSections([])).toEqual([]);
+    expect(renderRequiredSections([])).toBe('');
   });
 });
 
