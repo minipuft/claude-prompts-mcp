@@ -504,6 +504,11 @@ export interface GateReviewSemanticContext {
     readonly kind: 'step_output';
     readonly content: string;
     readonly digest: string;
+    /**
+     * The call that brought this answer was graded FAIL. Its own verdict may have said PASS: an
+     * answer that lacks required sections is graded FAIL whatever the verdict says.
+     */
+    readonly failed?: true;
   };
 }
 

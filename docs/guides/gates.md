@@ -587,7 +587,7 @@ A blocking FAIL holds the step; Claude retries with this feedback.
 After max attempts, resolve the exhausted review with `gate_action`:
 
 - `retry` - Reset attempts and try again
-- `skip` - Continue without validation
+- `skip` - Continue without validation, with the answer already saved; refused when there is none
 
 ```bash
 prompt_engine(chain_id:"chain-abc", gate_action:"retry")

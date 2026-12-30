@@ -548,7 +548,12 @@ export class StepCaptureService {
     if (review?.semanticContext === undefined) return;
     const authority = context.gateEnforcement;
     if (authority === undefined) throw new Error('Server review authority is unavailable');
-    await this.chainSessionStore.setReview(sessionId, authority.bindReviewOutput(review, response));
+    const verdict = context.state.gates.verdictDetection;
+    const failed = verdict?.verdict === 'FAIL' && verdict.nodeId === review.nodeId;
+    await this.chainSessionStore.setReview(
+      sessionId,
+      authority.bindReviewOutput(review, response, failed)
+    );
   }
 
   /**

@@ -2,12 +2,19 @@
 /**
  * What `pause`, `resume`, a call refused on a paused run and a paused claim answer (T2.3): text
  * and `structuredContent.conversation_control`, both rendered from one run snapshot so they cannot
- * disagree. The owed obligation is read off the snapshot, never executed. The recovery credential
+ * disagree. The owed obligation is read off the snapshot, never executed, and the call the text asks
+ * for is the one the step's own reply asks for (`readSavedStep`). The recovery credential
  * appears only in a direct pause or custody reply's text; the packet picks its fields explicitly.
  * ResponseAssembler's `format*` methods are the callers; `abortRunControl` is PromptExecutor's. PURE.
  */
 
 import { HANDOFF_RESULT_HEADING } from '../delegation/handoff-contract.js';
+import {
+  describeSavedStep,
+  isSavedAnswerOwedVerdict,
+  readSavedStep,
+} from '../pipeline/decisions/gates/saved-step.js';
+import { describeSpentReviewChoice } from '../pipeline/decisions/gates/step-standing.js';
 import { isUnknownInterruptPending } from '../pipeline/decisions/index.js';
 
 import type { GateReview, GateReviewKind, GateReviewPhase } from '#shared/types/chain-execution.js';
@@ -22,10 +29,6 @@ import type { ToolResponse } from '#shared/types/index.js';
 
 import { unreportedDetachedNodeIds } from '#shared/types/chain-execution.js';
 import { currentOrdinal, ordinalOf, totalOf } from '#shared/utils/node-order.js';
-
-/** What an exhausted review accepts, in the words every reply holding one uses. */
-export const EXHAUSTED_REVIEW_CHOICE =
-  'The retry budget is spent. Choose a review `gate_action`: `retry`, or `skip` to accept the answer already given.';
 
 /** The run as a control reply reads it: the durable inspection's view, credential stripped. */
 export type ControlRunSnapshot = ConversationControlInspection['session'];
@@ -150,53 +153,68 @@ function describePosition(run: Pick<ConversationControlRun, 'currentNodeId' | 's
 const trailer = (nodeId: string): string =>
   `ending with its \`${HANDOFF_RESULT_HEADING}\` trailer \`node: ${nodeId}\``;
 
-function describeReview(owed: ConversationObligation, call: string): string {
-  const kind = owed.review?.kind ?? 'gate';
-  const detached = kind === 'detached' ? `, ${trailer(owed.nodeId)}` : '';
-  const head = `the ${kind} review of step ${owed.step} (node \`${owed.nodeId}\`)`;
-  return owed.review?.phase === 'awaiting-replacement'
-    ? `${head} asks for a replacement answer: send it as \`user_response\` with ${call}${detached}.`
-    : `${head} awaits a \`gate_verdict\`: send it with ${call}` +
-        (detached === '' ? '.' : ` and \`user_response\`${detached}.`);
-}
-
-/** The move that answers one obligation — named, never a generic "continue". PURE. */
-function describeObligation(chainId: string, owed: ConversationObligation): string {
-  const call = `\`chain_id:"${chainId}"\``;
-  const at = `step ${owed.step} (node \`${owed.nodeId}\`)`;
-  switch (owed.kind) {
-    case 'step':
-      return `${at} still needs its answer: send it as \`user_response\` with ${call}.`;
-    case 'review':
-      return describeReview(owed, call);
-    case 'blocking-unknown':
-      return (
-        `the blocking-unknown hold is still pending at ${at}: send \`gate_action:"resume"\` ` +
-        'again to issue its investigation step, or `gate_action:"accept_alternative"` with a `remainder`.'
-      );
-    case 'exhausted-retry':
-      return `the review of ${at} has spent its retries. ${EXHAUSTED_REVIEW_CHOICE}`;
-    case 'shell-verification':
-      return (
-        `the shell verification of ${at} has not passed: fix what it checks, then send ` +
-        `\`user_response\` with ${call}, or \`gate_action:"retry"\` or \`"skip"\`.`
-      );
-    case 'detached-report':
-      return (
-        `detached ${at} has not reported: when its worker finishes, send its result as ` +
-        `\`user_response\` with ${call}, ${trailer(owed.nodeId)}.`
-      );
-  }
-}
-
-function describeOwed(
-  label: string,
-  run: Pick<ConversationControlRun, 'chainId' | 'obligations'>
+/** What a detached node's review takes; its worker's result ends in the block that routes it. */
+function describeDetachedReviewCall(
+  session: ControlRunSnapshot,
+  owed: ConversationObligation,
+  call: string
 ): string {
-  if (run.obligations.length === 0) {
+  const head = `the detached review of step ${owed.step} (node \`${owed.nodeId}\`)`;
+  const block = trailer(owed.nodeId);
+  if (owed.review?.phase === 'exhausted') {
+    return `${head} has spent its retries. ${describeSpentReviewChoice(readSavedStep(session, owed.nodeId).standing)} Send it with ${call} and \`user_response\`, ${block}.`;
+  }
+  if (owed.review?.phase === 'awaiting-replacement') {
+    return `${head} asks for a replacement answer: send it as \`user_response\` with ${call}, ${block}.`;
+  }
+  return readSavedStep(session, owed.nodeId).standing === 'sections-missing'
+    ? `${head} found required sections missing: send a \`gate_verdict\` whose \`overall\` is \`FAIL\` with ${call} and \`user_response\`, ${block}; the worker is then asked for a new result.`
+    : `${head} awaits a \`gate_verdict\`: send it with ${call} and \`user_response\`, ${block}.`;
+}
+
+/** What the held step itself takes, as its own reply asks for it. */
+function describeStepCall(
+  session: ControlRunSnapshot,
+  owed: ConversationObligation,
+  call: string
+): string {
+  const at = `step ${owed.step} (node \`${owed.nodeId}\`)`;
+  const step = readSavedStep(session, owed.nodeId);
+  if (step.reviewSpent) {
+    return `the review of ${at} has spent its retries. ${describeSpentReviewChoice(step.standing)}`;
+  }
+  return owed.review !== undefined && isSavedAnswerOwedVerdict(step)
+    ? `the ${owed.review.kind} review of ${at} awaits a \`gate_verdict\`: send it with ${call}.`
+    : `${at} is not finished: ${describeSavedStep(step)}. Send ${call} with ${step.call}.`;
+}
+
+/** The move that answers one obligation: named, never a generic "continue". PURE. */
+function describeObligation(session: ControlRunSnapshot, owed: ConversationObligation): string {
+  const call = `\`chain_id:"${session.chainId}"\``;
+  const at = `step ${owed.step} (node \`${owed.nodeId}\`)`;
+  if (owed.kind === 'blocking-unknown') {
+    return (
+      `the blocking-unknown hold is still pending at ${at}: send \`gate_action:"resume"\` ` +
+      'again to issue its investigation step, or `gate_action:"accept_alternative"` with a `remainder`.'
+    );
+  }
+  if (owed.kind === 'detached-report') {
+    return (
+      `detached ${at} has not reported: when its worker finishes, send its result as ` +
+      `\`user_response\` with ${call}, ${trailer(owed.nodeId)}.`
+    );
+  }
+  return owed.review?.kind === 'detached'
+    ? describeDetachedReviewCall(session, owed, call)
+    : describeStepCall(session, owed, call);
+}
+
+function describeOwed(label: string, session: ControlRunSnapshot): string {
+  const obligations = deriveObligations(session);
+  if (obligations.length === 0) {
     return `\n\n${label}: no step, review, verification or report.`;
   }
-  const lines = run.obligations.map((owed) => `- ${describeObligation(run.chainId, owed)}`);
+  const lines = obligations.map((owed) => `- ${describeObligation(session, owed)}`);
   return `\n\n${label}:\n${lines.join('\n')}`;
 }
 
@@ -251,7 +269,7 @@ export function renderConversationControl(
     return reply(
       `▶️ **Workflow Resumed**: \`${run.chainId}\` at ${describePosition(run)}. Nothing was ` +
         'captured, graded or advanced.' +
-        describeOwed('Owed now, in a separate call', run),
+        describeOwed('Owed now, in a separate call', result.inspection.session),
       false,
       packet
     );
@@ -259,7 +277,7 @@ export function renderConversationControl(
   return reply(
     `⏸️ **Workflow Paused**: \`${run.chainId}\` at ${describePosition(run)}. Discuss the step ` +
       `with the user; nothing advances until you resume.\n\n${resumeOrAbort(run.chainId)}` +
-      describeOwed(OWED_AFTER_RESUME, run) +
+      describeOwed(OWED_AFTER_RESUME, result.inspection.session) +
       `\n\nRecovery token: \`${result.token}\` — claim the paused run from another client ` +
       'with `prompt_engine(claim_token:"…")`.',
     false,
@@ -280,7 +298,7 @@ export function renderPausedRefusal(
       (restart ? '`force_restart` cannot replace a paused run. ' : '') +
       `This call was refused and nothing changed.\n\n${resumeOrAbort(run.chainId)} ` +
       'Inspect it with `system_control(action:"session", operation:"inspect")`.' +
-      describeOwed(OWED_AFTER_RESUME, run),
+      describeOwed(OWED_AFTER_RESUME, session),
     true,
     refused('conversation-paused', run)
   );
@@ -299,7 +317,7 @@ export function describePausedRun(session: ControlRunSnapshot): string {
   return (
     `⏸️ **Paused for conversation**: \`${chainId}\` at ${describePosition({ currentNodeId: session.state.currentNodeId, step: stepOf(session) })}${since}. ` +
     resumeOrAbort(chainId) +
-    describeOwed(OWED_AFTER_RESUME, { chainId, obligations: deriveObligations(session) })
+    describeOwed(OWED_AFTER_RESUME, session)
   );
 }
 
@@ -310,7 +328,7 @@ export function renderPausedCustody(session: ChainSession, scope: ExactControlSc
     `🔑 **Paused Run Claimed**: \`${run.chainId}\` is now held here, still paused at ` +
       `${describePosition(run)}. Nothing was resumed, rendered or advanced.\n\n` +
       resumeOrAbort(run.chainId) +
-      describeOwed(OWED_AFTER_RESUME, run) +
+      describeOwed(OWED_AFTER_RESUME, session) +
       `\n\nRecovery token: \`${session.handoffToken ?? 'none'}\` (single-use).`,
     false,
     { kind: 'conversation_control', outcome: 'claimed', run }

@@ -4,8 +4,8 @@ import type { StateStoreOptions } from '#shared/types/persistence.js';
 import type { ScriptReferenceResolverPort } from '#shared/utils/jsonUtils.js';
 import type { DeclaredSection } from '../../frameworks/declared-sections.js';
 import type { FrameworkExecutionContext } from '../../frameworks/types/index.js';
-import type { PendingCheckFacts, SavedResultStanding } from '../delegation/saved-result.js';
 import type { NamedReminder } from '../pipeline/decisions/gates/describe-review-for-render.js';
+import type { PendingCheckFacts, StepStanding } from '../pipeline/decisions/gates/step-standing.js';
 import type { PromptReferenceResolver } from '../reference/index.js';
 import type { ConvertedPrompt, ExecutionModifiers, ExecutionPlan } from '../types.js';
 
@@ -181,8 +181,8 @@ export interface ChainStepRenderResult {
   currentStepDelegated?: boolean;
   /** True when that delegated step is detached (`await: run`): the footer must not ask to wait. */
   currentStepDetached?: boolean;
-  /** Where a delegated step's saved result stands; the footer's `Next:` asks for what it owes. */
-  savedResult?: SavedResultStanding;
+  /** Where this step stands; the review form and the footer's `Next:` both ask for what it owes. */
+  standing?: StepStanding;
   /**
    * True when THIS rendered step carries gates, so the render named them and asked for the step's
    * verdict (R171). Read by the footer, whose `Next:` line then names `gate_verdict` too.

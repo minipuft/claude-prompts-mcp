@@ -767,6 +767,8 @@ describe('issued review capture and cold custody (real SQLite)', () => {
         kind: 'step_output',
         content: REVIEW_OUTPUT,
         digest: hashBytes(REVIEW_OUTPUT),
+        // The FAIL came on the same call, so the reply asks for a corrected answer.
+        failed: true,
       });
       await f.cold();
       expect(f.store.getReview('review-session', 'reviewed-node')?.semanticContext).toEqual(pins);

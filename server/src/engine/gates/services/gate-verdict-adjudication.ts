@@ -14,6 +14,7 @@ import {
 } from '../core/semantic-evaluation.js';
 
 import type { GateReview } from '#shared/types/chain-execution.js';
+import type { RefusalText } from './gate-review-refusal.js';
 import type { SemanticGateSummaryFacts } from './gate-verdict-summary.js';
 import type { ReviewEvent } from '../../execution/pipeline/decisions/gates/review-lifecycle.js';
 import type { ParsedGateVerdict } from '../core/gate-verdict-contract.js';
@@ -21,7 +22,7 @@ import type { ParsedGateVerdict } from '../core/gate-verdict-contract.js';
 type SemanticGateDecision =
   | ({ readonly kind: 'passed' } & SemanticGateSummaryFacts)
   | ({ readonly kind: 'failed'; readonly hint: string } & SemanticGateSummaryFacts)
-  | { readonly kind: 'refused'; readonly message: string };
+  | ({ readonly kind: 'refused' } & RefusalText);
 
 type AdjudicatedReviewEvent =
   | {
@@ -31,7 +32,7 @@ type AdjudicatedReviewEvent =
       readonly failedGateIds: readonly string[];
       readonly semantic?: readonly SemanticGateSummaryFacts[];
     }
-  | { readonly kind: 'refused'; readonly message: string };
+  | ({ readonly kind: 'refused' } & RefusalText);
 
 /**
  * One adjudication seam for ordinary and detached verdicts; report data supplies no authority.
@@ -77,7 +78,7 @@ function holdForSections(
     checksPass &&
     review.phase === 'awaiting-verdict';
   if (refusesPass) {
-    return { kind: 'refused', message: describePassOverSections(review, failure, workerToken) };
+    return { kind: 'refused', ...describePassOverSections(review, failure, workerToken) };
   }
   const base =
     judged.kind === 'accepted'
@@ -163,7 +164,7 @@ function adjudicateSemanticGate(
   const result = evaluateSemanticEvaluation(expected, report);
   const faults = semanticAttributionFaults(result);
   if (faults.some((entry) => entry.code === 'missing_report')) {
-    return { kind: 'refused', message: describeMissingSemanticReport(review, gateId) };
+    return { kind: 'refused', ...describeMissingSemanticReport(review, gateId) };
   }
   if (faults.length > 0) {
     return {
