@@ -30,6 +30,7 @@ import {
   formatLastShellRun,
 } from '../../../gates/shell/index.js';
 import { reviewHolding } from '../../capture/step-capture-service.js';
+import { describeHandoffTrailer, workerTokenFor } from '../../delegation/handoff-contract.js';
 import {
   correctionReceipt,
   shellHeldReviewReceipt,
@@ -56,9 +57,9 @@ import {
  * How to resume after the check held the step. A resent answer is graded like the first one,
  * structure included, so the hint asks for the whole answer and not a note that it is fixed.
  */
-function resumeHintFor(chainId: string | undefined): string {
+function resumeHintFor(chainId: string | undefined, workerToken: string | undefined): string {
   return chainId !== undefined
-    ? `\n\n---\n**Resume with:** \`chain_id: "${chainId}"\` and \`user_response\` holding the step's whole corrected answer. It is checked like the first one.`
+    ? `\n\n---\n**Resume with:** \`chain_id: "${chainId}"\` and \`user_response\` holding the step's whole corrected answer. It is checked like the first one.${describeHandoffTrailer(workerToken)}`
     : '';
 }
 
@@ -307,7 +308,9 @@ export class ShellVerificationStage extends BasePipelineStage {
 
     // Include chain_id so the LLM can resume the chain after fixing (prefer human-readable ID)
     const chainId = context.getRequestedChainId() ?? context.state.session.resumeChainId;
-    const resumeHint = needsAction ? exhaustedResumeHint(chainId) : resumeHintFor(chainId);
+    const resumeHint = needsAction
+      ? exhaustedResumeHint(chainId)
+      : this.answerAgainHint(context, chainId);
 
     context.setResponse({
       content: [
@@ -319,6 +322,12 @@ export class ShellVerificationStage extends BasePipelineStage {
         },
       ],
     });
+  }
+
+  /** The resume hint of the held step, naming the worker's block when that step is delegated. */
+  private answerAgainHint(context: PromptRequestContext, chainId: string | undefined): string {
+    const delegated = context.state.session.delegatedStep;
+    return resumeHintFor(chainId, workerTokenFor(delegated, this.heldNodeId(context)));
   }
 
   /**
@@ -352,7 +361,7 @@ export class ShellVerificationStage extends BasePipelineStage {
     const next =
       pending.attemptCount >= pending.maxAttempts
         ? exhaustedResumeHint(chainId)
-        : `\n\nSubmit the corrected answer to rerun verification, or send \`gate_action: "skip"\` to skip the check.${resumeHintFor(chainId)}`;
+        : `\n\nSubmit the corrected answer to rerun verification, or send \`gate_action: "skip"\` to skip the check.${this.answerAgainHint(context, chainId)}`;
     context.setResponse({
       content: [
         {
@@ -616,7 +625,7 @@ export class ShellVerificationStage extends BasePipelineStage {
           gateId: pending.gateId,
         });
 
-        const resumeHint = resumeHintFor(chainId);
+        const resumeHint = this.answerAgainHint(context, chainId);
         context.setResponse({
           content: [
             {

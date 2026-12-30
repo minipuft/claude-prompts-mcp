@@ -223,10 +223,10 @@ The phase guard pass summary is prepended to the gate review prompt:
 
 Deterministic phase guard checks passed (4/4 phases verified):
 
-- **context_establishment**: found, 3/3 checks passed
-- **systematic_analysis**: found, 3/3 checks passed
-- **goal_definition**: found, 3/3 checks passed
-- **execution_planning**: found, 3/3 checks passed
+- **context_establishment**: found, 2/2 checks passed
+- **systematic_analysis**: found, 2/2 checks passed
+- **goal_definition**: found, 2/2 checks passed
+- **execution_planning**: found, 2/2 checks passed
 
 Structure is verified. Focus your review on **content quality** — depth of analysis,
 actionability, and adherence to gate criteria below.
@@ -240,7 +240,7 @@ When a gate review is already open for the graded step, the structural findings 
 
 With no gate review open, the phase guard opens its own review with the structural feedback (`maxRetries + 1` attempts).
 
-A verdict cannot accept missing sections. While the saved answer fails its section check, a PASS counts as a FAIL and spends one attempt, whether it comes alone or with a correction that still fails. To move on, send a corrected answer that passes, or use `gate_action:"skip"` at the retry limit. The same review budget carries across a failed inline shell check.
+A verdict cannot accept missing sections. While the saved answer fails its section check, a PASS counts as a FAIL and spends one attempt, whether it comes alone or with a correction that still fails. Two cases refuse the PASS and spend nothing: a shell or script check of the step's gates fails as well, or a gate needs a written judgment and the PASS brought none. To move on, send a corrected answer that passes, or use `gate_action:"skip"` at the retry limit. When an inline `:: verify:` command fails on the same answer, the missing sections are recorded too, so skipping the command does not skip them, and the same review budget carries across it.
 
 A corrected answer sent alone spends no attempt. It replaces the saved text, its sections are checked again, and the review then waits for a verdict. This includes a step whose gate needs a written judgment: the reply asks for the corrected answer first, and shows the rubric once the sections are in order. A complete correction sent with a PASS passes in that call, except on a step that needs a written judgment, where the two are separate calls. After a FAIL, such a step refuses another verdict until it has a new answer.
 

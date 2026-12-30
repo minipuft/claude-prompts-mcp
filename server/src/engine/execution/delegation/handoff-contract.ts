@@ -64,6 +64,42 @@ export function handoffNodeToken(step: HandoffTokenStep): string {
   return step.nodeId ?? `n${step.stepNumber}`;
 }
 
+/** A delegated step as a call answers it: its node, and the token its result must end with. */
+export interface DelegatedStep {
+  readonly nodeId: string;
+  readonly token: string;
+}
+
+/** The delegated step the run stands on; undefined on any other step. */
+export function delegatedStepOf(
+  nodeId: string | null,
+  step: (HandoffTokenStep & { readonly delegated?: boolean }) | undefined
+): DelegatedStep | undefined {
+  return nodeId === null || step?.delegated !== true
+    ? undefined
+    : { nodeId, token: handoffNodeToken(step) };
+}
+
+/** The token a worker's result for `nodeId` must end with, when `delegated` is that step. */
+export function workerTokenFor(
+  delegated: DelegatedStep | undefined,
+  nodeId: string | undefined
+): string | undefined {
+  return delegated !== undefined && delegated.nodeId === nodeId ? delegated.token : undefined;
+}
+
+/** A `user_response` slot as admission takes it: a worker's result ends with its trailer. */
+export function withHandoffTrailer(slot: string, token: string | undefined): string {
+  return token === undefined ? slot : `${slot}\n\n${HANDOFF_RESULT_HEADING}\nnode: ${token}`;
+}
+
+/** The sentence beside a request for a delegated step's answer; empty on any other step. */
+export function describeHandoffTrailer(token: string | undefined): string {
+  return token === undefined
+    ? ''
+    : ` This step is delegated, so the answer ends with the worker's block: \`${HANDOFF_RESULT_HEADING}\`, then \`node: ${token}\`.`;
+}
+
 /** A verdict trailer that names another node supplies its address. */
 export function resolveVerdictTrailerNode(
   reply: string,

@@ -27,6 +27,11 @@ import {
 } from '../../../../gates/core/review-utils.js';
 import { GATE_ATTESTATION_LINE } from '../../../../gates/guidance/GateGuidanceRenderer.js';
 import { renderSemanticReviewPrompt } from '../../../../gates/judge/judge-prompt-builder.js';
+import {
+  describeHandoffTrailer,
+  HANDOFF_RESULT_HEADING,
+  withHandoffTrailer,
+} from '../../../delegation/handoff-contract.js';
 
 import type {
   GateReview,
@@ -233,13 +238,21 @@ function semanticReviewPointer(protocol: FrozenReviewProjection): string | undef
   return '**Semantic review:** its instructions and resume call are in the review section below.';
 }
 
+/** An answer slot on the footer's one line, where a delegated step's block cannot be shown whole. */
+export function answerSlotLine(slot: string, workerToken: string | undefined): string {
+  return workerToken === undefined
+    ? slot
+    : slot.replace(/>$/, `, ending with ${HANDOFF_RESULT_HEADING} and node: ${workerToken}>`);
+}
+
 /**
  * The chain footer's resume line for a semantic review: one line, because the review call to
  * action in the same reply carries the instructions and the full resume fence. PURE.
  */
 export function semanticResumePointer(
   review: PendingGateReview | undefined,
-  chainId: string
+  chainId: string,
+  workerToken?: string
 ): string | undefined {
   if (review === undefined) return undefined;
   const protocol = projectFrozenReview(review);
@@ -250,7 +263,7 @@ export function semanticResumePointer(
     case 'capture-first':
       return `Next: chain_id=${JSON.stringify(chainId)}, user_response="<complete node output>"`;
     case 'correct-first':
-      return `Next: chain_id=${JSON.stringify(chainId)}, user_response="${CORRECTED_ANSWER_SLOT}"`;
+      return `Next: chain_id=${JSON.stringify(chainId)}, user_response="${answerSlotLine(CORRECTED_ANSWER_SLOT, workerToken)}"`;
     case 'report':
       return `Next: chain_id=${JSON.stringify(chainId)}, gate_verdict=<the structured report from the Resume block above>`;
     default:
@@ -275,13 +288,19 @@ export interface ReviewResumeRoute {
   readonly captureAction: string;
 }
 
-/** The admitted next action, worded for `route` when one is given. PURE. */
+/** The admitted next action, worded for `route` or a delegated step's worker. PURE. */
 function routedReviewAction(
   protocol: FrozenReviewProjection,
-  route: ReviewResumeRoute | undefined
+  route: ReviewResumeRoute | undefined,
+  workerToken: string | undefined
 ): string | undefined {
   const action = semanticReviewAction(protocol);
-  if (route === undefined || action === undefined || protocol.exhausted === true) return action;
+  if (action === undefined || protocol.exhausted === true) return action;
+  if (route === undefined) {
+    const asksForAnswer =
+      protocol.submission === 'correct-first' || protocol.submission === 'capture-first';
+    return asksForAnswer ? `${action}${describeHandoffTrailer(workerToken)}` : action;
+  }
   if (protocol.submission === 'report') return route.reportAction;
   if (protocol.submission === 'capture-first') return route.captureAction;
   return action;
@@ -313,16 +332,20 @@ function renderFrozenReviewInstructions(
 /**
  * A semantic review's instructions and resume fence, for the one review call to action a reply
  * carries: the ordinary review, the blocked reply, the single-prompt gate action, or a detached
- * node's reply. A detached node passes its `route`, so its one fence carries the routing trailer.
+ * node's reply. A detached node passes its `route`, so its one fence carries the routing trailer;
+ * a delegated step the run waits on passes its `workerToken`, so a request for its answer names the
+ * block that answer ends with. The capture slot itself stays bare: `hooks/lib/session_state.py`
+ * matches it to tell that a capture is due.
  */
 export function semanticReviewResume(
   review: PendingGateReview | undefined,
   chainId: string,
-  route?: ReviewResumeRoute
+  route?: ReviewResumeRoute,
+  workerToken?: string
 ): string | undefined {
   if (review === undefined) return undefined;
   const protocol = projectFrozenReview(review);
-  const action = routedReviewAction(protocol, route);
+  const action = routedReviewAction(protocol, route, workerToken);
   if (action === undefined) return undefined;
   if (protocol.exhausted === true) return action;
   if (protocol.submission === 'unavailable') return action;
@@ -335,7 +358,7 @@ export function semanticReviewResume(
   );
   const args =
     protocol.submission === 'correct-first'
-      ? `user_response="${CORRECTED_ANSWER_SLOT}"`
+      ? `user_response="${withHandoffTrailer(CORRECTED_ANSWER_SLOT, workerToken)}"`
       : protocol.submission === 'capture-first'
         ? `user_response="${route?.captureResponse ?? '<complete node output>'}"`
         : [

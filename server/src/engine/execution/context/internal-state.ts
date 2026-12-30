@@ -11,6 +11,7 @@ import type {
 import type { AnswerGrade } from '../../frameworks/phase-guards/index.js';
 import type { PendingShellVerification, ShellVerifyResult } from '../../gates/shell/index.js';
 import type { GateEnforcementMode } from '../../gates/types.js';
+import type { DelegatedStep } from '../delegation/handoff-contract.js';
 import type { ChainStepPrompt } from '../operators/types.js';
 import type { GateSetEnforcement } from '../pipeline/decisions/gates/index.js';
 import type { InjectionState } from '../pipeline/decisions/injection/index.js';
@@ -127,6 +128,12 @@ export interface PipelineInternalState {
       /** Capture changed an already saved real answer. Read by the phase guard and reply. */
       readonly replacedResponse?: true;
     };
+    /**
+     * The delegated step this call answers, and the token its worker's result must end with.
+     * Writer: stage 16 admission, from the step it checks that trailer on. Readers: every reply
+     * that asks for the step's answer again, so none asks for a call admission refuses.
+     */
+    delegatedStep?: DelegatedStep | undefined;
     /** The step kept its saved answer when an open review declined a replacement. */
     keptAnswerOrdinal?: number;
     /**

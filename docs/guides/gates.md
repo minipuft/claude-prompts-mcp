@@ -545,7 +545,9 @@ A review with a semantic gate takes two calls, and no string answers it:
    `evaluation`, copying the binding unchanged.
 
 An object whose entry for the semantic gate has no `evaluation` is refused as an error: no attempt is used, the captured output stays, nothing is recorded, and the reply
-ends with the template to resubmit. A verdict sent before the output is captured is refused the
+ends with the template to resubmit. While the step's required sections still fail, a `PASS` is refused
+the same way but the reply asks for the corrected answer instead, and a `FAIL` needs no `evaluation`
+and spends an attempt. A verdict sent before the output is captured is refused the
 same way, with the two-call order.
 
 The examples below answer a review of one check-tier gate.

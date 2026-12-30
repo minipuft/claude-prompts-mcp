@@ -19,13 +19,19 @@ import { JUDGE_OUTPUT_PLACEHOLDER } from '../../gates/core/review-utils.js';
 import { liveNodeIds } from '../../gates/services/run-step-view.js';
 import { formatGateShellVerifySection } from '../../gates/shell/shell-verify-message-formatter.js';
 import { SHELL_VERIFY_DEFAULT_MAX_ITERATIONS } from '../../gates/shell/types.js';
-import { handoffNodeToken } from '../delegation/handoff-contract.js';
+import {
+  describeHandoffTrailer,
+  handoffNodeToken,
+  withHandoffTrailer,
+  workerTokenFor,
+} from '../delegation/handoff-contract.js';
 import { DelegationRenderer } from '../delegation/renderer.js';
 import { getHandoffFooterInstruction } from '../delegation/strategy.js';
 import { rerunCommandText } from '../parsers/command-parser.js';
 import { formatShellVerifyToken } from '../parsers/symbolic-operator-parser.js';
 import {
   afterForm,
+  answerSlotLine,
   buildVerdictForm,
   CORRECTED_ANSWER_SLOT,
   OVERALL_VERDICT_GUIDE,
@@ -384,7 +390,8 @@ export class ResponseAssembler {
       return `Resume: \`chain_id="${chainId}", gate_verdict={"overall": "PASS"|"FAIL", "rationale": "<reason>"}\``;
     }
 
-    const semantic = semanticReviewResume(pendingReview, chainId);
+    const workerToken = workerTokenFor(context.state.session.delegatedStep, pendingReview.nodeId);
+    const semantic = semanticReviewResume(pendingReview, chainId, undefined, workerToken);
     if (semantic !== undefined) return semantic;
 
     const form = buildVerdictForm(
@@ -540,9 +547,13 @@ export class ResponseAssembler {
       // here: the review call to action above carries its instructions and full resume fence,
       // and a reply renders them once. The fallback offers the object form, the only shape
       // `gate_verdict` accepts and the object a semantic report extends (`per_gate[i].evaluation`).
+      const workerToken = workerTokenFor(
+        context.state.session.delegatedStep,
+        sessionContext.pendingReview?.nodeId
+      );
       lines.push(
-        semanticResumePointer(sessionContext.pendingReview, chainIdentifier) ??
-          `Next: chain_id="${chainIdentifier}", user_response="<your step output>", gate_verdict={"overall": "PASS|FAIL", "rationale": "<why>"}`
+        semanticResumePointer(sessionContext.pendingReview, chainIdentifier, workerToken) ??
+          `Next: chain_id="${chainIdentifier}", user_response="${answerSlotLine('<your step output>', workerToken)}", gate_verdict={"overall": "PASS|FAIL", "rationale": "<why>"}`
       );
     } else if (sessionContext.currentStep && sessionContext.totalSteps) {
       lines.push(`Next: chain_id="${chainIdentifier}", user_response="<your step output>"`);
@@ -945,7 +956,8 @@ export class ResponseAssembler {
     const judgeSection = this.buildJudgeReviewSection(context);
     const judgeBlock = judgeSection !== '' ? `\n\n${judgeSection}` : '';
 
-    const semantic = semanticReviewResume(pendingReview, chainId);
+    const workerToken = workerTokenFor(context.state.session.delegatedStep, pendingReview.nodeId);
+    const semantic = semanticReviewResume(pendingReview, chainId, undefined, workerToken);
     if (semantic !== undefined)
       return `\n---\n\n**${header}**${attemptInfo}\n\n${judgeBlock}\n\n${semantic}`;
 
@@ -953,7 +965,7 @@ export class ResponseAssembler {
     if (standingStructuralFailures(pendingReview).length > 0) {
       const sentPass = context.getGateVerdict()?.overall === 'PASS';
       const unsettled = sentPass ? `${PASS_NOT_SETTLED} ` : '';
-      return `\n---\n\n**${header}**${attemptInfo}${this.buildFailedGateSummary(context)}${judgeBlock}\n\n${unsettled}${SECTION_CHECK_FAILED} Send the whole corrected answer; its sections are checked again before the verdict counts. A verdict without it spends an attempt and accepts nothing.\n\n\`\`\`\nchain_id="${chainId}"\nuser_response="${CORRECTED_ANSWER_SLOT}"\ngate_verdict=${form.template}\n\`\`\`\n\n${OVERALL_VERDICT_GUIDE}${afterForm(form)}`;
+      return `\n---\n\n**${header}**${attemptInfo}${this.buildFailedGateSummary(context)}${judgeBlock}\n\n${unsettled}${SECTION_CHECK_FAILED} Send the whole corrected answer; its sections are checked again before the verdict counts. A verdict without it accepts nothing and can spend an attempt.${describeHandoffTrailer(workerToken)}\n\n\`\`\`\nchain_id="${chainId}"\nuser_response="${withHandoffTrailer(CORRECTED_ANSWER_SLOT, workerToken)}"\ngate_verdict=${form.template}\n\`\`\`\n\n${OVERALL_VERDICT_GUIDE}${afterForm(form)}`;
     }
 
     return `\n---\n\n**${header}**${attemptInfo}\n\n${gatesLine}${this.buildFailedGateSummary(context)}${judgeBlock}\n\nReview your output above against the gates, then submit:\n\n\`\`\`\nchain_id="${chainId}"\ngate_verdict=${form.template}\n\`\`\`\n\n${OVERALL_VERDICT_GUIDE}${afterForm(form)}`;
@@ -1428,7 +1440,8 @@ export class ResponseAssembler {
       lines.push(EXHAUSTED_REVIEW_CHOICE, '', exhaustedReviewMoves(chainId));
       return true;
     }
-    const semantic = semanticReviewResume(pendingReview, chainId);
+    const workerToken = workerTokenFor(context.state.session.delegatedStep, pendingReview.nodeId);
+    const semantic = semanticReviewResume(pendingReview, chainId, undefined, workerToken);
     if (semantic !== undefined) {
       lines.push('**Review Required**', '', semantic);
       return true;

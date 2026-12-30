@@ -1,7 +1,9 @@
 // @lifecycle canonical - Pure refusal wording for gate review transitions.
+import { describeHandoffTrailer } from '../../execution/delegation/handoff-contract.js';
 import {
   afterForm,
   buildVerdictForm,
+  SECTION_CHECK_FAILED,
 } from '../../execution/pipeline/decisions/gates/describe-review-for-render.js';
 import { missingReviewCheckEvidence } from '../../execution/pipeline/decisions/gates/ground-truth-coverage.js';
 import { projectFrozenReview } from '../../execution/pipeline/decisions/gates/semantic-review-context.js';
@@ -56,6 +58,23 @@ export function describeRefusal(
     `❌ The gate review of node '${review.nodeId}' (${formatAttempt(attemptInHand(review.attemptCount, review.maxAttempts), review.maxAttempts)}) ` +
     `is waiting for ${waitingFor[review.phase]}. Nothing was recorded.`
   );
+}
+
+/**
+ * The refusal a PASS reads on a review that needs a written judgment, when it brought none that
+ * grades and the saved answer still fails its section check. The sections come first: no rubric
+ * was shown, so asking for the report would ask for a judgment of an answer that is due again.
+ */
+export function describePassOverSections(
+  review: GateReview,
+  sectionFailure: string,
+  workerToken: string | undefined
+): string {
+  const recovery =
+    review.kind === 'detached'
+      ? 'Send FAIL to ask the worker for a replacement result.'
+      : `Send the whole corrected answer as user_response alone, without a verdict.${describeHandoffTrailer(workerToken)}`;
+  return `❌ Gate verdict refused: ${SECTION_CHECK_FAILED} ${sectionFailure}\n\n${recovery} No attempt was used.`;
 }
 
 /** The sentence a call reads when no review answers it: a name the run lacks, or no open review. */

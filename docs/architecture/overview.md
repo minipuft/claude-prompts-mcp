@@ -605,9 +605,10 @@ structural findings are **merged into** that review (R103): its `gateIds` gain
 `__phase_guard__`, the missing-section hints lead its `retryHints`, and everything the gate
 brought (its criteria, its `retry_config` budget, the attempts already spent and its history)
 survives. It stays ONE review with ONE attempt counter, rendered as "Structural + Gate Review
-Required". While the sections still fail, every verdict counts as a FAIL
-(`adjudicateReviewEvent`) and the reply asks for the corrected answer; once they pass, one
-`gate_verdict` answers the review. When the graded node has no gate review open, the assertions
+Required". While the sections still fail, a verdict counts as a FAIL
+(`adjudicateReviewEvent`) and the reply asks for the corrected answer; a PASS that a failing gate
+check contradicts, or that lacks the written judgment a gate needs, is refused and spends nothing.
+Once the sections pass, one `gate_verdict` answers the review. When the graded node has no gate review open, the assertions
 open a `structural` review of their own, on the phase guard's budget.
 `composeStructuralReview` (`execution/pipeline/decisions/gates/structural-review-composition.ts`)
 decides which: an unknown-interrupt hold, or a review of a different node, is never merged into.

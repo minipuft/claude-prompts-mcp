@@ -115,7 +115,7 @@ revised_paths_block: |
 
 ## Why this structure works
 
-The CAGEERF phase guards, evaluated by the phase-guard verification stage, deterministically check that the `## Context`, `## Analysis`, `## Goals`, and `## Execution` sections are present and free of placeholder terms. Missing or stub responses fail the gate and force a retry.
+The CAGEERF phase guards, evaluated by the phase-guard verification stage, deterministically check that the `## Context`, `## Analysis`, `## Goals`, and `## Execution` sections are present and free of placeholder terms. A missing section or a placeholder term holds the step until a corrected answer is sent. An empty section is not caught, so put real content under each header.
 
 Pasting raw tool output under `## Analysis` does three things:
 

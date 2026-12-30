@@ -76,7 +76,11 @@ export function gradeStructuralCorrection(
   return { grade, structuralGrade: { nodeId, ...failure } };
 }
 
-/** A shell reply can end the call, so settle the grade of a captured correction beforehand. */
+/**
+ * A failing shell check ends the call before the phase guard stage, so record the grade here when
+ * one is waiting: a held answer's missing sections, first answer or correction, are then on its
+ * review whatever the command does. Also settles a correction that refreshes such a review.
+ */
 export async function gradeCapturedAnswer(
   context: PromptRequestContext,
   store: ChainSessionService,
@@ -89,16 +93,14 @@ export async function gradeCapturedAnswer(
       ? correction
       : grading.gradeAnswer?.(context);
   if (grade?.kind !== 'evaluated') return undefined;
-  if (captured?.replacedResponse === true) {
-    context.state.gates.answerGrade = grade;
-    const sessionId = context.getSessionId();
-    const carried =
-      sessionId === undefined
-        ? undefined
-        : store.getPendingShellVerification(sessionId)?.structuralRetry;
-    if (correction !== undefined || carried?.nodeId === captured.nodeId) {
-      await grading.settleCorrectionGrade?.(context);
-    }
+  const sessionId = context.getSessionId();
+  const shell = sessionId === undefined ? undefined : store.getPendingShellVerification(sessionId);
+  const corrects =
+    captured?.replacedResponse === true &&
+    (correction !== undefined || shell?.structuralRetry?.nodeId === captured.nodeId);
+  if (captured?.replacedResponse === true) context.state.gates.answerGrade = grade;
+  if (corrects || (shell !== undefined && grade.holdsNodeId !== undefined)) {
+    await grading.settleCorrectionGrade?.(context);
   }
   return grade.holdsNodeId;
 }

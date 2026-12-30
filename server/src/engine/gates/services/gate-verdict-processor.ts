@@ -22,6 +22,7 @@ import {
   resolveCompletedCaptureAdvance,
 } from '../../execution/capture/step-capture-service.js';
 import { collectDetachedNodeFacts, collectRunHolds } from '../../execution/delegation/detached.js';
+import { workerTokenFor } from '../../execution/delegation/handoff-contract.js';
 import { advanceReview } from '../../execution/pipeline/decisions/gates/review-lifecycle.js';
 import { resolveReviewTarget } from '../../execution/pipeline/decisions/gates/review-target.js';
 import {
@@ -849,7 +850,12 @@ export class GateVerdictProcessor {
       submitted.type === 'verdict'
         ? standingSectionFailure(review, entry.structuralGrade)
         : undefined;
-    const adjudicated = adjudicateReviewEvent(review, submitted, structuralFailure);
+    const adjudicated = adjudicateReviewEvent(
+      review,
+      submitted,
+      structuralFailure,
+      workerTokenFor(context.state.session.delegatedStep, review.nodeId)
+    );
     if (adjudicated.kind === 'refused') return adjudicated;
     const { event } = adjudicated;
     const original = entry.event.type === 'verdict' ? entry.event.verdict : undefined;

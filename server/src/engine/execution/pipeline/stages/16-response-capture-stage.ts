@@ -17,6 +17,7 @@ import {
   resolveDetachedReport,
 } from '../../delegation/detached.js';
 import {
+  delegatedStepOf,
   HANDOFF_RESULT_HEADING,
   handoffNodeToken,
   resolveVerdictTrailerNode,
@@ -512,6 +513,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     const sessionId = sessionContext.sessionId;
     const reply = context.mcpRequest.user_response?.trim() ?? '';
     const current = this.resolveResumeStep(context, currentNodeIdAtStart, currentStepAtStart);
+    context.state.session.delegatedStep = delegatedStepOf(currentNodeIdAtStart, current);
     const decision = resolveDetachedReport({
       reply,
       mode: this.resolveEvidenceMode(),

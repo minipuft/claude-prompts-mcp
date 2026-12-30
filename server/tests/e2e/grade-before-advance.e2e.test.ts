@@ -324,14 +324,12 @@ async function startReactShellChain(
   return startCorrectionRun(tool, `^ReACT >>${firstStep} :: verify:${verification}`, second);
 }
 
-async function startCorrectionRun(
-  tool: CallTool,
-  firstStep: string,
-  second: string,
-  gates?: string[]
-) {
+const startCorrectionRun = (tool: CallTool, firstStep: string, second: string, gates?: string[]) =>
+  openRun(tool, [firstStep, `>>${second}`].join(ARROW), gates);
+
+async function openRun(tool: CallTool, command: string, gates?: string[]) {
   const first = await tool('prompt_engine', {
-    command: [firstStep, `>>${second}`].join(ARROW),
+    command,
     ...(gates === undefined ? {} : { gates }),
   });
   expect(first.isError).toBe(false);
@@ -1175,6 +1173,113 @@ const MISSING_SECTION_CASES = [
       writeFileSync(marker, 'ready');
       const passed = await resume({ user_response: FULL_REACT, gate_verdict: PASS });
       expect(passed.text).toContain('BODY-gp PREV[');
+    },
+  },
+  ...[true, false].map((withPass) => ({
+    name: `a first answer ${withPass ? 'with PASS' : 'alone'} that fails the shell check still owes its sections after skip`,
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      rmSync(retryMarker(runtimeRoot), { force: true });
+      const command = `^ReACT >>g1 :: verify:"${retryCommand(runtimeRoot)}" max:1`;
+      const { chainId, resume } = await startCorrectionRun(tool, command, 'gp');
+
+      const held = await resume({
+        user_response: 'done',
+        ...(withPass ? { gate_verdict: PASS } : {}),
+      });
+      expect(held.text).toContain('**Exit Code:** 1');
+      expect(held.text).toContain('The saved answer does not pass its section check.');
+      expect(held.text).toContain('required "## Observation" section');
+      expect(held.text.includes('Your PASS did not settle this step.')).toBe(withPass);
+      expect(held.text).not.toContain('accepted PASS');
+      const expectOwed = () => {
+        const { current, reviews } = readRun(runtimeRoot, chainId);
+        expect(current).toBe('n1');
+        expect(reviews['n1']).toContain('__phase_guard__');
+      };
+      expectOwed();
+
+      const skipped = await resume({ gate_action: 'skip' });
+      expect(skipped.text).toContain('Skipped the shell check for step 1.');
+      const passed = await resume({ gate_verdict: PASS });
+      expect(passed.text).toContain('required "## Observation" section');
+      expect(passed.text).not.toContain('BODY-gp');
+      expectOwed();
+
+      // The skip accepted the first answer only; the command runs again on the corrected one.
+      writeFileSync(retryMarker(runtimeRoot), 'ready');
+      const corrected = await resume({ user_response: FULL_REACT, gate_verdict: PASS });
+      expect(corrected.text).toContain('BODY-gp PREV[');
+    },
+  })),
+  {
+    name: 'a last step whose shell check fails first cannot finish without its sections',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const marker = retryMarker(runtimeRoot);
+      writeFileSync(marker, 'ready');
+      const last = `^ReACT >>g1 :: verify:"${retryCommand(runtimeRoot)}" max:1`;
+      const { chainId, resume } = await openRun(tool, `>>u1${ARROW}${last}`);
+      await resume({ user_response: FULL_REACT, gate_verdict: PASS });
+      rmSync(marker);
+      await resume({ user_response: 'done', gate_verdict: PASS });
+      await resume({ gate_action: 'skip' });
+
+      const passed = await resume({ gate_verdict: PASS });
+
+      expect(passed.text).toContain('required "## Observation" section');
+      expect(passed.text).not.toContain(CHAIN_COMPLETE);
+      expect(readRunStatus(runtimeRoot, chainId)).toBe('working');
+    },
+  },
+  {
+    name: 'a judged step refuses a PASS without a report and spends nothing while sections fail',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const { resume } = await startCorrectionRun(tool, '^ReACT >>g1 :: judged', 'gp');
+      await resume({ user_response: SHORT_REACT });
+
+      const refused = await resume({ gate_verdict: PASS });
+      expect(refused.isError).toBe(true);
+      expect(refused.text).toContain('Section "## Action" is too short');
+      expect(refused.text).toContain('user_response alone, without a verdict');
+      expect(refused.text).toContain('No attempt was used.');
+
+      const corrected = await resume({ user_response: FULL_REACT });
+      expect(corrected.text).toContain('attempt 1/2');
+      expect(corrected.text).toContain('"evaluation"');
+    },
+  },
+  ...['', ' :: judged'].map((gate) => ({
+    name: `a held delegated step${gate} asks for the worker's block it requires`,
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const command = `^ReACT >>u1 ==> >>g1${gate}${ARROW}>>gp`;
+      const { chainId, resume } = await openRun(tool, command);
+      await resume({ user_response: FULL_REACT, gate_verdict: PASS });
+      const block = 'HANDOFF RESULT\nnode: n2';
+      const verdict = gate === '' ? { gate_verdict: PASS } : {};
+      const held = await resume({ user_response: `${SHORT_REACT}\n\n${block}`, ...verdict });
+
+      expect(held.text).toContain(`user_response="<the whole corrected answer>\n\n${block}"`);
+      expect(held.text).toContain("the answer ends with the worker's block");
+      const alone = await resume({ gate_verdict: PASS });
+      expect(alone.text).toContain('`node: n2`');
+
+      const corrected = await resume({ user_response: `${FULL_REACT}\n\n${block}`, ...verdict });
+      expect(corrected.isError).toBe(false);
+      expect(corrected.text).toContain(gate === '' ? 'BODY-gp' : '"evaluation"');
+      expect(readRun(runtimeRoot, chainId).current).toBe(gate === '' ? 'n3' : 'n2');
+    },
+  })),
+  {
+    name: "a delegated step held by its shell check asks for the worker's block",
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const marker = retryMarker(runtimeRoot);
+      writeFileSync(marker, 'ready');
+      const command = `>>u1 ==> >>g1 :: verify:"${retryCommand(runtimeRoot)}"`;
+      const { resume } = await openRun(tool, command);
+      await resume({ user_response: 'ONE' });
+      rmSync(marker);
+      const held = await resume({ user_response: 'TWO\n\nHANDOFF RESULT\nnode: n2' });
+      expect(held.text).toContain('**Exit Code:** 1');
+      expect(held.text).toContain('`HANDOFF RESULT`, then `node: n2`');
     },
   },
   {

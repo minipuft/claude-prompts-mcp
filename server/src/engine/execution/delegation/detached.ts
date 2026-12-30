@@ -21,6 +21,7 @@ import {
   HANDOFF_RESULT_HEADING,
   handoffNodeToken,
   parseHandoffTrailer,
+  withHandoffTrailer,
 } from './handoff-contract.js';
 
 import type {
@@ -463,7 +464,7 @@ export function describeDetachedResumeRoute(node: Pick<DetachedNodeFacts, 'token
   const trailer = `${HANDOFF_RESULT_HEADING}\nnode: ${node.token}`;
   return {
     verdictResponse: trailer,
-    captureResponse: `<the worker's result>\n\n${trailer}`,
+    captureResponse: withHandoffTrailer("<the worker's result>", node.token),
     reportAction:
       'Review the result the worker reported against the gates, then submit the structured ' +
       "gate_verdict with user_response set to the trailer alone, which routes it to this node's " +

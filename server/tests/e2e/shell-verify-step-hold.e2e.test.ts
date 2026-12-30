@@ -346,9 +346,8 @@ describe('Streamable HTTP: a step under a pending shell check is held', () => {
   test('P6.52 (c): skip on an exhausted step-1 check arms step 2 with a fresh budget', async () => {
     const { call, runs } = await startVerifiedChain(false, ' max:2');
     await answer(call, 'Step 1');
-    expect((await call({ user_response: 'still missing' })).text).toContain(
-      'Maximum Attempts Reached'
-    );
+    const spent = await call({ user_response: cageerfAnswer('Step 1 again') });
+    expect(spent.text).toContain('Maximum Attempts Reached');
     expect((await skipThenPass(call)).passed.text).toContain('Progress 2/3');
     expect(runs()).toBe(2);
 
@@ -362,7 +361,7 @@ describe('Streamable HTTP: a step under a pending shell check is held', () => {
   test('P6.44 (a): skip on an exhausted check accepts the captured answer and advances', async () => {
     const { call } = await startVerifiedChain(false, ' max:2');
     await answer(call, 'Step 1');
-    const escalated = await call({ user_response: 'still missing' });
+    const escalated = await call({ user_response: cageerfAnswer('Step 1 again') });
     expect(escalated.text).toContain('Maximum Attempts Reached');
     expect(count(escalated, STEP_COMPLETE)).toBe(0);
 
