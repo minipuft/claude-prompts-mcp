@@ -231,6 +231,8 @@ export class StepCaptureService {
     input: StepCaptureInput
   ): boolean {
     if (input.userResponse === undefined || input.userResponse.length === 0) return false;
+    // Text sent with a gate_action is a note on the action, never a replacement answer.
+    if (context.mcpRequest.gate_action !== undefined) return false;
     if (input.passClearedThisCall) return true;
     const review = this.chainSessionStore.getReview(sessionId, nodeId);
     const issued = review?.semanticContext;
