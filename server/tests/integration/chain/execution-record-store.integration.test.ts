@@ -12,6 +12,7 @@ import { RunEndRecorder } from '../../../src/engine/execution/capture/run-end-re
 import { ExecutionRecordStore } from '../../../src/modules/chains/execution-record-store.js';
 import { createMockLogger } from '../../helpers/test-database.js';
 
+import type { RunTerminalFact } from '../../../src/shared/types/chain-session.js';
 import type { DatabasePort } from '../../../src/shared/types/persistence.js';
 
 /**
@@ -94,6 +95,9 @@ const createInMemoryDb = (): { db: DatabaseSync; port: DatabasePort } => {
 
   return { db, port };
 };
+
+/** For a run end whose counters the case does not read. */
+const noTelemetry = {} as RunTerminalFact['telemetry'];
 
 describe('ExecutionRecordStore (integration)', () => {
   let db: DatabaseSync;
@@ -239,7 +243,12 @@ describe('ExecutionRecordStore (integration)', () => {
         status: 'working',
       });
 
-      new RunEndRecorder(store).record('s', { chainId: 'c#1', status, completedAt: Date.now() });
+      new RunEndRecorder(store).record('s', {
+        chainId: 'c#1',
+        status,
+        completedAt: Date.now(),
+        telemetry: noTelemetry,
+      });
 
       // A failed run's own row is the pipeline's, with the error; the recorder writes the step's.
       expect(store.queryBySession('s').map((row) => row.status)).toEqual(rows);
@@ -353,7 +362,7 @@ describe('ExecutionRecordStore (integration)', () => {
       chainId: 'chain-x#1',
       status: 'failed',
       completedAt: 20,
-      telemetry: {} as never,
+      telemetry: noTelemetry,
       scope: { continuityScopeId: 'ws' },
     });
 
