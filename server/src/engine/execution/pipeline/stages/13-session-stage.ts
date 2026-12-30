@@ -5,6 +5,7 @@ import { resolveShownReview } from '../decisions/gates/review-target.js';
 import { BasePipelineStage } from '../stage.js';
 
 import type { Logger } from '#infra/logging/index.js';
+import type { PendingShellVerificationSnapshot } from '#shared/types/chain-execution.js';
 import type { GateSpecification } from '#shared/types/execution.js';
 import type {
   ChainNode,
@@ -175,7 +176,7 @@ export class SessionManagementStage extends BasePipelineStage {
       await this.createPendingGateReviewIfNeeded(
         context,
         sessionContext,
-        existingSession?.pendingShellVerification?.structuralRetry?.nodeId
+        existingSession?.pendingShellVerification?.structuralRetry
       );
 
       this.logExit({
@@ -244,13 +245,11 @@ export class SessionManagementStage extends BasePipelineStage {
   private async createPendingGateReviewIfNeeded(
     context: PromptRequestContext,
     sessionContext: SessionContext,
-    shellHeldAfterStructuralPass?: string
+    structuralRetry?: PendingShellVerificationSnapshot['structuralRetry']
   ): Promise<void> {
-    // Keep the structural verdict settled while the command still holds the same step.
     if (
       context.state.gates.hasBlockingGates !== true ||
-      sessionContext.pendingReview !== undefined ||
-      shellHeldAfterStructuralPass === sessionContext.currentNodeId
+      sessionContext.pendingReview !== undefined
     ) {
       return;
     }
@@ -284,7 +283,12 @@ export class SessionManagementStage extends BasePipelineStage {
       return;
     }
 
-    const created = await authority.createReviewForStep(context, sessionContext, gateIds);
+    const created = await authority.createReviewForStep(
+      context,
+      sessionContext,
+      gateIds,
+      structuralRetry
+    );
 
     context.diagnostics.info(this.name, 'Created PendingGateReview for step gates', {
       gateIds,

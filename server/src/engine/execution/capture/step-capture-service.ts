@@ -175,12 +175,17 @@ export class StepCaptureService {
       return undefined;
     }
 
-    // A review at its retry limit still takes a step's first answer, which `skip` needs; it
-    // never takes a replacement.
     const existingState = this.chainSessionStore.getStepState(sessionId, target.nodeId);
     const hasSavedAnswer = existingState?.state === 'completed' && !existingState.isPlaceholder;
-    if (hasSavedAnswer && !this.canReplaceCompletedResponse(context, session, target, input)) {
-      this.acknowledgeKeptAnswer(context, session, target, captureResponse);
+    if (
+      this.refusesCorrection(
+        context,
+        session,
+        target,
+        { ...input, userResponse: captureResponse },
+        hasSavedAnswer
+      )
+    ) {
       return undefined;
     }
 
@@ -229,6 +234,44 @@ export class StepCaptureService {
     }
   }
 
+  private refusesCorrection(
+    context: PromptRequestContext,
+    session: ChainSession,
+    target: StepTarget,
+    input: StepCaptureInput,
+    hasSavedAnswer: boolean
+  ): boolean {
+    if (this.keepsAnswerForExhaustedShell(context, session, target, input.userResponse))
+      return true;
+
+    // An exhausted review can keep its first answer for skip and refuses replacements.
+    if (!hasSavedAnswer || this.canReplaceCompletedResponse(context, session, target, input)) {
+      return false;
+    }
+    this.acknowledgeKeptAnswer(context, session, target, input.userResponse);
+    return true;
+  }
+
+  private keepsAnswerForExhaustedShell(
+    context: PromptRequestContext,
+    session: ChainSession,
+    target: StepTarget,
+    submitted: string | undefined
+  ): boolean {
+    const check = session.pendingShellVerification;
+    if (
+      submitted === undefined ||
+      check?.nodeId !== target.nodeId ||
+      check.attemptCount < check.maxAttempts
+    ) {
+      return false;
+    }
+    if (context.mcpRequest.gate_action === undefined) {
+      context.state.session.keptAnswerOrdinal = target.ordinal;
+    }
+    return true;
+  }
+
   private acknowledgeKeptAnswer(
     context: PromptRequestContext,
     session: ChainSession,
@@ -241,10 +284,13 @@ export class StepCaptureService {
       submitted !== undefined &&
       submitted !== saved?.[target.ordinal] &&
       session.reviews?.[target.nodeId] !== undefined &&
-      context.getGateVerdict() === undefined &&
       context.mcpRequest.gate_action === undefined
     ) {
       context.state.session.keptAnswerOrdinal = target.ordinal;
+      // Those checks graded the submitted replacement, while the review kept the saved answer.
+      if (context.state.gates.verdictCheckOutput?.nodeId === target.nodeId) {
+        delete context.state.gates.verdictCheckOutput;
+      }
     }
   }
 
@@ -257,8 +303,6 @@ export class StepCaptureService {
     if (input.userResponse === undefined || input.userResponse.length === 0) return false;
     // Text sent with a gate_action is a note on the action, never a replacement answer.
     if (context.mcpRequest.gate_action !== undefined) return false;
-    const check = session.pendingShellVerification;
-    if (check?.nodeId === target.nodeId && check.attemptCount >= check.maxAttempts) return false;
     if (input.passClearedThisCall) return true;
     const review = this.chainSessionStore.getReview(session.sessionId, target.nodeId);
     if (review?.phase === 'exhausted') return false;

@@ -113,6 +113,7 @@ async function execute(open: GateReview) {
   const setReview = jest.fn<ChainSessionService['setReview']>().mockResolvedValue(undefined);
   const store = {
     getReview: () => open,
+    getPendingShellVerification: () => undefined,
     getSession: () => ({
       state: {
         stepStates: new Map([

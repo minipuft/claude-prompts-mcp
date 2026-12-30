@@ -1,6 +1,8 @@
 // @lifecycle canonical - Formats acknowledgements for accepted changes to a chain step.
 import type { PromptRequestContext } from '../context/index.js';
 
+import { attemptInHand, formatAttempt } from '#shared/utils/attempt-number.js';
+
 /** The receipt follows the captured replacement, including replies that end at shell verification. */
 export function correctionReceipt(context: PromptRequestContext, isComplete: boolean): string[] {
   const captured = context.state.session.capturedStep;
@@ -45,4 +47,25 @@ export function savedReviewOffersVerdict(context: PromptRequestContext): boolean
     captured?.replacedResponse === true &&
     captured.nodeId === context.sessionContext?.pendingReview?.nodeId
   );
+}
+
+/** Show the review's outcome even when the shell reply ends the pipeline before review rendering. */
+export function shellHeldReviewReceipt(context: PromptRequestContext): string[] {
+  const verdict = context.state.gates.verdictDetection;
+  const pending = context.sessionContext?.pendingReview;
+  const lines: string[] = [];
+  if (verdict?.verdict === 'PASS') {
+    lines.push(
+      'Gate review accepted PASS for this answer. The shell check still holds the step. A resumed review may ask for another verdict.'
+    );
+  } else if (verdict?.verdict === 'FAIL') {
+    lines.push('Gate verdict FAIL recorded.');
+  }
+  if (pending?.phase === 'exhausted') {
+    lines.push('## Review Retry Limit Reached');
+  } else if (verdict !== undefined && pending?.nodeId === verdict.nodeId) {
+    const next = attemptInHand(pending.attemptCount, pending.maxAttempts);
+    lines.push(`**Gate Review Required** (${formatAttempt(next, pending.maxAttempts)})`);
+  }
+  return lines;
 }

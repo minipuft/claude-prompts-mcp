@@ -216,6 +216,29 @@ const authorFixtures = async (tool: CallTool): Promise<void> => {
       gate_configuration: UNGATED,
     });
   }
+  await author({
+    resource_type: 'gate',
+    action: 'create',
+    id: 'detached-reminder',
+    name: 'Detached reminder',
+    description: 'Detached review fixture',
+    guidance: 'Review the worker output.',
+  });
+  await author({
+    resource_type: 'prompt',
+    action: 'create',
+    id: 'drfixchain',
+    category: 'general',
+    name: 'Detached correction chain',
+    description: 'Detached review and inline check fixture',
+    user_message_template: 'Chain',
+    gate_configuration: UNGATED,
+    chain_steps: [
+      { promptId: 'u1', stepName: 'First' },
+      { promptId: 'u2', stepName: 'A', await: 'run', inlineGateIds: ['detached-reminder'] },
+      { promptId: 'u3', stepName: 'C' },
+    ],
+  });
 };
 
 /** What the `says-good` tool gate runs on the answer it is given. */
@@ -363,6 +386,67 @@ function stopWithoutSession(runtimeRoot: string): string {
 
 const SHELL_RETRY_CASES = [
   {
+    name: 'a correction after the shell fails must still pass the named blocking gate',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const marker = retryMarker(runtimeRoot);
+      writeFileSync(marker, 'ready');
+      const { chainId, resume } = await startCorrectionRun(
+        tool,
+        `^ReACT >>g1 :: verify:"${retryCommand(runtimeRoot)}"`,
+        'gp',
+        ['says-good']
+      );
+      const first = await resume({ user_response: `${SHORT_REACT} GOOD` });
+      expect(first.text).toContain('Structural + Gate Review Required');
+      rmSync(marker);
+      const bounced = await resume({ user_response: `${FULL_REACT} GOOD`, gate_verdict: PASS });
+      expect(bounced.text).toContain('Shell Verification FAILED');
+      writeFileSync(marker, 'ready');
+      const correction = await resume({ user_response: FULL_REACT });
+      expect(correction.text).toContain(SHELL_PASS);
+      expect(correction.text).toMatch(/Says Good[^\n]*FAILED/);
+      expect(correction.text).not.toContain('BODY-gp');
+      expect(readRun(runtimeRoot, chainId).current).toBe('n1');
+      const refused = await resume({ gate_verdict: PASS });
+      expect(refused.isError).toBe(true);
+      const passed = await resume({
+        user_response: `${FULL_REACT} GOOD replacement`,
+        gate_verdict: PASS,
+      });
+      expect(passed.text).toContain('GOOD replacement]');
+    },
+  },
+  {
+    name: 'an exhausted current shell check does not refuse a detached verdict',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const marker = retryMarker(runtimeRoot);
+      writeFileSync(marker, 'ready');
+      const command = `>>drfixchain :: verify:"${retryCommand(runtimeRoot)}" max:1`;
+      const opened = await tool('prompt_engine', { command });
+      const chainId = /chain_id[=:] ?"(chain-[A-Za-z0-9_#-]+)"/.exec(opened.text)?.[1];
+      if (chainId === undefined) throw new Error(opened.text);
+      const resume = (args: Record<string, unknown>) =>
+        tool('prompt_engine', { chain_id: chainId, ...args });
+      await resume({ user_response: 'First answer' });
+      await resume({});
+      const trailer =
+        'HANDOFF RESULT\nnode: a\nProposed Gate Review:\n- detached-reminder: PASS — fine';
+      const report = await resume({ user_response: `Worker answer\n\n${trailer}` });
+      expect(report.isError).toBe(false);
+      rmSync(marker);
+      const exhausted = await resume({ user_response: 'Current answer' });
+      expect(exhausted.text).toContain('Maximum Attempts Reached');
+      const accepted = await resume({ user_response: trailer, gate_verdict: PASS });
+      expect(accepted.isError).toBe(false);
+      expect(accepted.text).toContain('Gate review of detached node a (step 2) passed');
+      const stillExhausted = await resume({
+        user_response: 'Unchecked answer',
+        gate_verdict: PASS,
+      });
+      expect(stillExhausted.text).toContain('shell check is out of attempts');
+    },
+  },
+  {
     name: 'an answer-only correction under a reminder is saved before the verdict',
     check: async (tool: CallTool) => {
       const { resume } = await startCorrectionRun(tool, ">>u1 :: 'be kind'", 'gp');
@@ -397,16 +481,23 @@ const SHELL_RETRY_CASES = [
       const missingObservation = FULL_REACT.split('\n\n## Observation')[0];
       for (const attempt of [1, 2, 3]) {
         const reply = await resume({
-          user_response: missingObservation,
+          user_response:
+            attempt === 3 ? `${missingObservation}\n\nLAST-UNCHECKED` : missingObservation,
           gate_verdict: GUARD_PASS,
         });
         expect(reply.text).not.toContain('BODY-gp');
         if (attempt < 3) expect(reply.text).toContain(`attempt ${attempt + 1}/3`);
-        else expect(reply.text).toMatch(/exhaust|max.*attempt|retry limit/i);
+        else {
+          expect(reply.text).toMatch(/exhaust|max.*attempt|retry limit/i);
+          expect(reply.text).toContain('Step 1 kept its saved answer.');
+        }
       }
       const refused = await resume({ user_response: FULL_REACT, gate_verdict: GUARD_PASS });
       expect(refused.isError).toBe(true);
       expect(readRun(runtimeRoot, chainId).current).toBe('n1');
+      const skipped = await resume({ gate_action: 'skip' });
+      expect(skipped.text).toContain('BODY-gp');
+      expect(skipped.text).not.toContain('LAST-UNCHECKED');
     },
   },
   ...[undefined, FAIL].map((verdict) => ({
@@ -618,6 +709,169 @@ const SHELL_RETRY_CASES = [
       expect(readRun(runtimeRoot, chainId).current).toBe('n2');
     },
   },
+  ...[1, 5].map((limit) => ({
+    name: `a verdict and shell skip preserve the saved answer at max:${limit}`,
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      rmSync(retryMarker(runtimeRoot), { force: true });
+      const suffix = limit === 1 ? ' max:1' : '';
+      const { resume } = await startCorrectionRun(
+        tool,
+        `>>u1 :: 'be kind' :: verify:"${retryCommand(runtimeRoot)}"${suffix}`,
+        'gp'
+      );
+      const bounced = await resume({ user_response: 'ORIGINAL' });
+      expect(bounced.text.toLowerCase()).toContain(`attempt 1/${limit}`);
+      const passed = await resume({ gate_verdict: PASS });
+      expect(passed.isError).toBe(false);
+      if (limit === 1) expect(passed.text).toContain('Gate review accepted PASS for this answer.');
+      const skipped = await resume({ gate_action: 'skip' });
+      expect(skipped.text).toContain('Skipped the shell check for step 1.');
+      const reviewed = await resume({ gate_verdict: PASS });
+      expect(reviewed.isError).toBe(false);
+      expect(reviewed.text).toContain('BODY-gp PREV[ORIGINAL]');
+    },
+  })),
+  {
+    name: 'an exhausted shell check reports both gate verdicts and who owns the next action',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      rmSync(retryMarker(runtimeRoot), { force: true });
+      const { resume } = await startCorrectionRun(
+        tool,
+        `>>u1 :: 'be kind' :: verify:"${retryCommand(runtimeRoot)}" max:1`,
+        'gp'
+      );
+      await resume({ user_response: 'ORIGINAL' });
+      const first = await resume({ gate_verdict: FAIL });
+      expect(first.text).toContain('Gate verdict FAIL recorded.');
+      expect(first.text).toContain('Gate Review Required** (attempt 2/2)');
+      expect(first.text).toContain('Bypass this shell check');
+      const last = await resume({ gate_verdict: FAIL });
+      expect(last.text).toContain('Gate verdict FAIL recorded.');
+      expect(last.text).toContain('Review Retry Limit Reached');
+      expect(last.text).toContain('resolve the exhausted gate review first');
+      expect(last.text).not.toContain('Bypass this shell check');
+      const skip = await resume({ gate_action: 'skip' });
+      expect(skip.text).toContain("The skip answered the step's gate review.");
+      expect(skip.text).toContain('The shell check still holds the step.');
+    },
+  },
+  {
+    name: 'an exhausted review asks for an action before another shell attempt',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const marker = retryMarker(runtimeRoot);
+      rmSync(marker, { force: true });
+      const { resume } = await startCorrectionRun(
+        tool,
+        `>>u1 :: 'be kind' :: verify:"${retryCommand(runtimeRoot)}"`,
+        'gp'
+      );
+      await resume({ user_response: 'ORIGINAL' });
+      await resume({ gate_verdict: FAIL });
+      await resume({ gate_verdict: FAIL });
+
+      writeFileSync(marker, 'ready');
+      const declined = await resume({ user_response: 'DECLINED' });
+      expect(declined.text).toContain('The step kept its saved answer.');
+      expect(declined.text).toContain('Review Retry Limit Reached');
+      expect(declined.text).toContain('`gate_action: "retry"` or `gate_action: "skip"`');
+      expect(declined.text).not.toContain(SHELL_PASS);
+      expect(declined.text).not.toContain('user_response');
+      expect(declined.text).not.toContain('Please fix the issues');
+
+      const skippedReview = await resume({ gate_action: 'skip' });
+      expect(skippedReview.text).toContain('The shell check still holds the step.');
+      expect(skippedReview.text.toLowerCase()).toContain('attempt 1/5');
+    },
+  },
+  {
+    name: 'a gate PASS followed by shell failure tells the client a resumed review may ask again',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const marker = retryMarker(runtimeRoot);
+      rmSync(marker, { force: true });
+      const { resume } = await startCorrectionRun(
+        tool,
+        `>>u1 :: 'be kind' :: verify:"${retryCommand(runtimeRoot)}"`,
+        'gp'
+      );
+      const failed = await resume({ user_response: 'ORIGINAL', gate_verdict: PASS });
+      expect(failed.text).toContain('Gate review accepted PASS for this answer.');
+      expect(failed.text).toContain('A resumed review may ask for another verdict.');
+      expect(failed.text).toContain('Shell Verification FAILED');
+
+      writeFileSync(marker, 'ready');
+      const corrected = await resume({ user_response: 'CORRECTED' });
+      expect(corrected.text).toContain(SHELL_PASS);
+      expect(corrected.text).toContain('Gate Review Required');
+      const reviewed = await resume({ gate_verdict: PASS });
+      expect(reviewed.text).toContain('BODY-gp PREV[CORRECTED]');
+    },
+  },
+  ...[true, false].map((withReview) => ({
+    name: `a default-budget correction is acknowledged after a ${withReview ? 'verdict' : 'bare'} resume`,
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const marker = retryMarker(runtimeRoot);
+      rmSync(marker, { force: true });
+      const reminder = withReview ? " :: 'be kind'" : '';
+      const { resume } = await startCorrectionRun(
+        tool,
+        `>>u1${reminder} :: verify:"${retryCommand(runtimeRoot)}"`,
+        'gp'
+      );
+      const bounced = await resume({ user_response: 'ORIGINAL' });
+      expect(bounced.text).toContain('Attempt 1/5');
+      await resume(withReview ? { gate_verdict: PASS } : {});
+      writeFileSync(marker, 'ready');
+      const correction = await resume({ user_response: 'CORRECTION' });
+      expect(correction.text).toContain(SHELL_PASS);
+      expect(correction.text).toContain(CORRECTION_SAVED);
+      const next = withReview ? await resume({ gate_verdict: PASS }) : correction;
+      expect(next.text).toContain('BODY-gp PREV[CORRECTION]');
+    },
+  })),
+  ...[
+    {
+      name: 'a reminder',
+      command: ">>u1 :: 'be kind'",
+      original: 'ORIGINAL',
+      replacement: 'REPLACEMENT',
+      attempts: 2,
+    },
+    {
+      name: 'a structural review',
+      command: '^ReACT >>g1',
+      original: SHORT_REACT,
+      replacement: FULL_REACT,
+      attempts: 3,
+    },
+    {
+      name: 'a shell-gated review',
+      command: '>>u1',
+      original: 'ORIGINAL',
+      replacement: 'GOOD REPLACEMENT',
+      attempts: 2,
+      gates: ['says-good'],
+    },
+  ].map(({ name, command, original, replacement, attempts, gates }) => ({
+    name: `a final FAIL in ${name} reports the kept answer`,
+    check: async (tool: CallTool) => {
+      const { resume } = await startCorrectionRun(tool, command, 'gp', gates);
+      const first = await resume({
+        user_response: original,
+        ...(attempts === 3 ? { gate_verdict: PASS } : {}),
+      });
+      expect(first.isError).toBe(false);
+      for (let i = 1; i < attempts; i++) {
+        const review = await resume({ gate_verdict: FAIL });
+        expect(review.text).toContain(`attempt ${i + 1}/${attempts}`);
+      }
+      const last = await resume({ user_response: replacement, gate_verdict: FAIL });
+      expect(last.text).toContain('Retry Limit Reached');
+      expect(last.text).toContain('Step 1 kept its saved answer.');
+      expect(last.text).not.toMatch(/Says Good[^\n]*PASSED/);
+      const skipped = await resume({ gate_action: 'skip' });
+      expect(skipped.text).toContain(`BODY-gp PREV[${original}`);
+    },
+  })),
   {
     name: 'an answer after shell exhaustion leaves the saved answer for skip',
     check: async (tool: CallTool, runtimeRoot: string) => {
@@ -634,6 +888,8 @@ const SHELL_RETRY_CASES = [
       expect(bounced.text).toContain('**Exit Code:** 1');
       writeFileSync(retryMarker(runtimeRoot), 'ready');
 
+      const shown = await resume({});
+      expect(shown.text).toContain('Maximum Attempts Reached');
       const exhausted = await resume({ user_response: `${FULL_REACT}\n\nUNTESTED-ANSWER` });
       expect(exhausted.text).toContain('**Exit Code:** 1');
       expect(exhausted.text).not.toContain(SHELL_PASS);
