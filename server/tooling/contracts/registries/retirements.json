@@ -79,7 +79,7 @@
       "replacement": "each folder moved under resources/ (<workspace>/<type>/ becomes <workspace>/resources/<type>/)",
       "refusedIn": "6.0.0",
       "forgetAfter": "2027-06-01",
-      "docPattern": "<workspace>/(prompts|gates|frameworks|styles|scripts)\\b"
+      "docPattern": "(?:<workspace>|\\$\\{?MCP_WORKSPACE\\}?)/(prompts|gates|frameworks|styles|scripts)\\b"
     },
     {
       "id": "command-framework-at-sigil",

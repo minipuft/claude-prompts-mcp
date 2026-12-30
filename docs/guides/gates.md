@@ -346,11 +346,11 @@ When `MCP_WORKSPACE` points to a directory outside the package root, the server 
 User gates support both flat and grouped layouts:
 
 ```
-${MCP_WORKSPACE}/gates/          # Workspace gates directory
-├── my-custom-gate/              # Flat: directly under gates/
+${MCP_WORKSPACE}/resources/gates/  # Workspace gates directory
+├── my-custom-gate/                # Flat: directly under gates/
 │   ├── gate.yaml
 │   └── guidance.md
-└── workflow/                    # Grouped: category → gate
+└── workflow/                      # Grouped: category → gate
     ├── pre-flight-completion/
     │   ├── gate.yaml
     │   └── guidance.md
@@ -359,18 +359,16 @@ ${MCP_WORKSPACE}/gates/          # Workspace gates directory
         └── guidance.md
 ```
 
-The server also checks `${MCP_WORKSPACE}/resources/gates/` as an alternative convention.
-
 ### Conflict Resolution
 
-When a user gate has the same ID as a shipped gate, the **shipped (primary) gate wins**. This prevents accidental overrides of built-in quality standards.
+When a user gate has the same ID as a shipped gate, **your gate wins**. Give it a new ID to keep the shipped one as well.
 
 ### Example: Claude Code Integration
 
 When using the Claude Code plugin with `MCP_WORKSPACE=~/.claude/`:
 
 ```
-~/.claude/gates/
+~/.claude/resources/gates/
 └── workflow/
     ├── pre-flight-completion/
     │   ├── gate.yaml
@@ -704,7 +702,7 @@ Gates validate **content quality** (subjective, LLM-evaluated). Assertions valid
 
 When assertions pass, the gate reviewer is told: "Structure is verified — focus on content quality." When assertions fail, the LLM must fix structural issues before content quality is evaluated.
 
-See [Assertions Guide](./assertions.md) for full details.
+See [Phase Guards](./phase-guards.md#phase-guard--gate-composition) for full details.
 
 ## Judge Mode
 
@@ -783,7 +781,6 @@ A toggle saved before workspace isolation (2026-08-27) was written under no work
 
 ## See Also
 
-- [Assertions Guide](./assertions.md) - Deterministic structural validation
 - [Phase Guards Guide](./phase-guards.md) - `phases.yaml` guard rules, declared headers, and enforcement modes
 - [Judge Mode Guide](./judge-mode.md) - Context-isolated gate evaluation
 - [Ralph Loops Guide](./ralph-loops.md) - Detailed shell verification documentation
