@@ -1,0 +1,300 @@
+// @lifecycle test - Each step is graded on its own gates and checks, and its reply names what it is graded on, over STDIO.
+/**
+ * Every case below was driven against the server built from `b4aeaa28b` on 2026-12-30.
+ *
+ * - Step one's source files switched Code Quality and Security on for every later step, and a later
+ *   step's own source files switched on nothing. Owner ruling, 2026-12-30: "The gate grades the
+ *   step whose files switched it on and no other."
+ * - A reminder `gates.harnessCovers` names was left out of the prompt, and its review still opened.
+ * - A prompt whose `include` names a gate of another category was graded on it and never shown it.
+ * - A `:: verify:` typed on step one ran again on step two; one typed on step two ran on step one,
+ *   in place of step one's own. No reply said which step a check would run on.
+ * - A check skipped on a step its review still held ran again on a correction sent with
+ *   its verdict.
+ * - A step with reminder gates asked for `reminders` in its text and printed a `Next:` line without
+ *   the field or the ids it takes.
+ * - A spent review listed every gate it held as failed, the ones the verdict passed among them.
+ */
+import { afterAll, afterEach, beforeAll, describe, expect, test } from '@jest/globals';
+
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { createHermeticRoots } from './helpers/child-env.js';
+import { stdioClient } from './helpers/stdio-mcp-client.js';
+
+const SERVER_ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const PASS = { overall: 'PASS', rationale: 'ok' };
+const CODE_GATES = ['### Code Quality Standards', '### Security Best Practices'];
+
+type Call = (args: Record<string, unknown>) => Promise<string>;
+
+/** One workspace with small gates and prompts, and the server reading it. */
+function openWorkspace(harnessCovers: readonly string[] = []) {
+  const roots = createHermeticRoots('gate-own-step-e2e');
+  const workspace = path.join(roots.root, 'workspace');
+  const put = (file: string, body: string) => {
+    const target = path.join(workspace, file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, body);
+  };
+  const gate = (id: string, name: string, extra = '') =>
+    put(
+      `resources/gates/${id}/gate.yaml`,
+      `id: ${id}\nname: ${name}\ndescription: ${name}\ntype: validation\nenforcement_mode: blocking\nguidance: GUIDANCE-${id}\n${extra}`
+    );
+  gate('tone', 'Kind Tone');
+  gate('short', 'Short Answer');
+  gate('house-style', 'House Style', 'subject: house\n');
+  const prompt = (id: string, include: readonly string[] = [], extra = '') =>
+    put(
+      `resources/prompts/general/${id}/prompt.yaml`,
+      `id: ${id}\nname: ${id}\ndescription: fixture\ncategory: general\nuserMessageTemplate: BODY-${id}\n` +
+        'arguments: [{name: files, type: string, description: files, required: false}]\n' +
+        `gateConfiguration: { framework_gates: false, include: [${include.join(', ')}], exclude: [content-structure] }\n${extra}`
+    );
+  prompt('plain_a');
+  prompt('plain_b');
+  prompt('on_files', [], 'artifacts: { fromArgument: files }\n');
+  prompt('includes_code_quality', ['code-quality']);
+  prompt('two_reminders', ['tone', 'short']);
+  prompt('house', ['house-style']);
+  const config = JSON.parse(readFileSync(path.join(SERVER_ROOT, 'config.json'), 'utf8')) as {
+    gates?: Record<string, unknown>;
+  };
+  put('config.json', JSON.stringify({ ...config, gates: { ...config.gates, harnessCovers } }));
+
+  // A check passes once its file exists, which the test controls.
+  const checks = ['one', 'two'].map((name) => {
+    const file = path.join(roots.root, `${name}-ready`);
+    return {
+      command: `test -f ${file}`,
+      pass: () => writeFileSync(file, ''),
+      fail: () => rmSync(file, { force: true }),
+    };
+  });
+  const client = stdioClient({
+    ...roots.env,
+    MCP_WORKSPACE: workspace,
+    MCP_CONFIG_PATH: path.join(workspace, 'config.json'),
+    MCP_SHELL_VERIFY_ALLOWLIST: checks.map(({ command }) => command).join('\n'),
+    MCP_SHELL_VERIFY_ALLOWED_DIRS: SERVER_ROOT,
+  });
+  const read = async (tool: string, args: Record<string, unknown>) => {
+    const reply = await client.call(tool, args);
+    return (reply.content ?? []).map((part) => part.text ?? '').join('\n');
+  };
+  /** Start a run; the returned call answers it. */
+  const start = async (args: Record<string, unknown>) => {
+    const first = await read('prompt_engine', args);
+    const chainId = /chain_id="(chain-[^"]+)"/.exec(first)?.[1];
+    if (chainId === undefined) throw new Error(`No run in: ${first}`);
+    const answer: Call = (next) => read('prompt_engine', { chain_id: chainId, ...next });
+    const history = () =>
+      read('system_control', {
+        action: 'execution_history',
+        operation: 'steps',
+        session_id: chainId,
+      });
+    return { first, answer, history };
+  };
+  const close = async () => {
+    const exited = new Promise((resolve) => client.proc.once('exit', resolve));
+    client.proc.kill();
+    await exited;
+    roots.cleanup();
+  };
+  return { start, close, stepOne: checks[0]!, stepTwo: checks[1]! };
+}
+
+const filesRun = (first?: string, second?: string) => ({
+  workflow: {
+    version: 1,
+    nodes: [
+      { id: 'one', promptId: 'on_files', args: first === undefined ? {} : { files: first } },
+      { id: 'two', promptId: 'on_files', args: second === undefined ? {} : { files: second } },
+      { id: 'three', promptId: 'plain_a' },
+    ],
+  },
+});
+
+describe('a step is graded on its own gates', () => {
+  let workspace: ReturnType<typeof openWorkspace>;
+  beforeAll(() => {
+    workspace = openWorkspace();
+  });
+  afterEach(() => {
+    workspace.stepOne.fail();
+    workspace.stepTwo.fail();
+  });
+  afterAll(() => workspace.close());
+
+  test("step one's source files switch the code gates on for step one only", async () => {
+    const { first, answer } = await workspace.start(filesRun('a.ts'));
+    for (const heading of CODE_GATES) expect(first).toContain(heading);
+
+    const second = await answer({ user_response: 'ONE', gate_verdict: PASS });
+    expect(second).toContain('Progress 2/3');
+    for (const heading of CODE_GATES) expect(second).not.toContain(heading);
+
+    // Unasked for a verdict, step two moves on its answer alone.
+    expect(await answer({ user_response: 'TWO' })).toContain('Progress 3/3');
+  }, 90000);
+
+  test("step two's source files switch the code gates on for step two only", async () => {
+    const { first, answer } = await workspace.start(filesRun(undefined, 'b.ts'));
+    for (const heading of CODE_GATES) expect(first).not.toContain(heading);
+
+    const second = await answer({ user_response: 'ONE' });
+    for (const heading of CODE_GATES) expect(second).toContain(heading);
+
+    const held = await answer({ user_response: 'TWO' });
+    expect(held).toContain('Gate Review Required');
+    expect(held).toContain('Progress 2/3');
+    const third = await answer({ gate_verdict: PASS });
+    expect(third).toContain('Progress 3/3');
+    for (const heading of CODE_GATES) expect(third).not.toContain(heading);
+  }, 90000);
+
+  test('a single prompt shows a gate it includes from another category', async () => {
+    const { first } = await workspace.start({ command: '>>includes_code_quality' });
+    expect(first).toContain('### Code Quality Standards');
+  }, 90000);
+
+  test('a check typed on step one runs on step one only, and step one says so', async () => {
+    const { first, answer } = await workspace.start({
+      command: `>>plain_a :: verify:"${workspace.stepOne.command}" --> plain_b`,
+    });
+    expect(first).toContain(
+      `Check: \`${workspace.stepOne.command}\` runs on your answer to this step`
+    );
+    expect(await answer({ user_response: 'ONE' })).toContain('Shell Verification FAILED');
+
+    workspace.stepOne.pass();
+    const second = await answer({ user_response: 'ONE' });
+    expect(second).toContain('Progress 2/2');
+    expect(second).not.toContain('Check: `');
+
+    workspace.stepOne.fail();
+    expect(await answer({ user_response: 'TWO' })).toContain('Chain complete');
+  }, 90000);
+
+  test('a check typed on step two leaves step one alone and holds step two', async () => {
+    const { first, answer } = await workspace.start({
+      command: `>>plain_a --> plain_b :: verify:"${workspace.stepTwo.command}"`,
+    });
+    expect(first).not.toContain('Check: `');
+
+    const second = await answer({ user_response: 'ONE' });
+    expect(second).toContain('Progress 2/2');
+    expect(second).toContain(
+      `Check: \`${workspace.stepTwo.command}\` runs on your answer to this step`
+    );
+    expect(await answer({ user_response: 'TWO' })).toContain('Shell Verification FAILED');
+  }, 90000);
+
+  test('two steps with a check each run their own', async () => {
+    const { answer } = await workspace.start({
+      command: `>>plain_a :: verify:"${workspace.stepOne.command}" --> plain_b :: verify:"${workspace.stepTwo.command}"`,
+    });
+    workspace.stepOne.pass();
+    expect(await answer({ user_response: 'ONE' })).toContain('Progress 2/2');
+    const failed = await answer({ user_response: 'TWO' });
+    expect(failed).toContain(`**Command:** \`${workspace.stepTwo.command}\``);
+    workspace.stepTwo.pass();
+    expect(await answer({ user_response: 'TWO' })).toContain('Chain complete');
+  }, 90000);
+
+  test('a skipped check stays skipped while a review still holds its step', async () => {
+    const { answer } = await workspace.start({
+      command: `>>two_reminders :: verify:"${workspace.stepOne.command}" max:1 --> plain_b :: verify:"${workspace.stepTwo.command}"`,
+    });
+    expect(await answer({ user_response: 'ONE' })).toContain('Maximum Attempts Reached');
+    expect(await answer({ gate_action: 'skip' })).not.toContain('Check: `');
+
+    // The command would still fail: a corrected answer is not run through it again.
+    const second = await answer({ user_response: 'ONE, corrected', gate_verdict: PASS });
+    expect(second).not.toContain('Shell Verification');
+    expect(second).toContain('Progress 2/2');
+    expect(second).toContain(`Check: \`${workspace.stepTwo.command}\``);
+  }, 90000);
+
+  test('a later step prints the reminder field and ids, and the form filled in reaches history', async () => {
+    const { answer, history } = await workspace.start({
+      command: '>>plain_a --> two_reminders',
+    });
+    const second = await answer({ user_response: 'ONE' });
+    const next = /^Next: .*gate_verdict=(\{.*\})$/m.exec(second)?.[1];
+    expect(JSON.parse(next ?? '{}')).toEqual({
+      overall: 'PASS|FAIL',
+      rationale: '<why>',
+      reminders: { satisfied: [], not_applicable: [] },
+    });
+    expect(second).toContain('`tone` (Kind Tone), `short` (Short Answer)');
+
+    const done = await answer({
+      user_response: 'TWO',
+      gate_verdict: { ...PASS, reminders: { satisfied: ['tone', 'short'], not_applicable: [] } },
+    });
+    expect(done).toContain('Chain complete');
+    const recorded = await history();
+    expect(recorded).toContain('`tone` PASS');
+    expect(recorded).toContain('`short` PASS');
+  }, 90000);
+
+  test.each([
+    {
+      name: 'the gate the verdict failed',
+      verdict: {
+        per_gate: [
+          { index: 1, passed: true, rationale: 'kind' },
+          { index: 2, passed: false, rationale: 'long' },
+        ],
+      },
+      failed: 'short',
+    },
+    {
+      name: 'not the reminder an overall FAIL attested',
+      verdict: { reminders: { satisfied: ['tone'], not_applicable: [] } },
+      failed: 'short',
+    },
+    {
+      name: 'every gate, when the FAIL says nothing about any',
+      verdict: {},
+      failed: 'tone, short',
+    },
+  ])(
+    'a spent review names $name',
+    async ({ verdict, failed }) => {
+      const { answer } = await workspace.start({ command: '>>two_reminders --> plain_a' });
+      await answer({ user_response: 'ONE' });
+      const fail = { gate_verdict: { overall: 'FAIL', rationale: 'not yet', ...verdict } };
+      await answer(fail);
+      expect(await answer(fail)).toContain(`failed after 2 attempts: **${failed}**`);
+    },
+    90000
+  );
+});
+
+describe('a reminder gates.harnessCovers names is not applied', () => {
+  test.each([
+    { covered: ['house'], shown: false },
+    { covered: [], shown: true },
+  ])(
+    'covered: $covered',
+    async ({ covered, shown }) => {
+      const workspace = openWorkspace(covered);
+      try {
+        const { first, answer } = await workspace.start({ command: '>>house --> plain_a' });
+        expect(first.includes('GUIDANCE-house-style')).toBe(shown);
+        const next = await answer({ user_response: 'ONE' });
+        expect(next.includes('Gate Review Required')).toBe(shown);
+        expect(next).toContain(shown ? 'Progress 1/2' : 'Progress 2/2');
+      } finally {
+        await workspace.close();
+      }
+    },
+    90000
+  );
+});

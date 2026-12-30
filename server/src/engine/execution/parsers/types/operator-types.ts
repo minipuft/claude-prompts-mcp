@@ -72,6 +72,8 @@ export interface GateOperator {
    * Checkpoint/rollback is no longer available — the resource_type was removed in the 4.0 line.
    */
   shellVerify?: ShellVerifyGate;
+  /** On a shell check: the 0-based arrow segment it was typed on, whose step it grades. */
+  segment?: number;
 }
 
 /**

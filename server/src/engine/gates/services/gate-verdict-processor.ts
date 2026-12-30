@@ -10,6 +10,7 @@ import {
 } from './gate-review-refusal.js';
 import {
   failedReviewGateIds,
+  gatesLeftFailing,
   projectGateVerdictSummaries,
   projectVerdictDetection,
   projectReviewActionDetection,
@@ -873,7 +874,13 @@ export class GateVerdictProcessor {
     const advance = this.applyReviewAttemptIntent(
       context,
       entry,
-      advanceReview(adjudicated.review, event, enforcement)
+      advanceReview(
+        adjudicated.review,
+        event.type === 'verdict' && event.verdict.verdict === 'FAIL'
+          ? { ...event, failedGateIds: gatesLeftFailing(review, reported, failedGateIds) }
+          : event,
+        enforcement
+      )
     );
     // Detached grading reads the saved result. An ordinary combined submission graded its
     // proposed answer, which is not captured on a refusal: its results are recorded only while

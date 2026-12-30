@@ -12,7 +12,7 @@
  * 1. Check for pendingShellVerification in state; a `gate_action` is acted on at any attempt
  * 2. The render call arms the check and runs nothing; only a call with a captured answer runs it
  * 3. Execute shell command via ShellVerifyExecutor; the check holds its step until it passes
- * 4. If PASS (exit 0): release the held step, then re-arm with a fresh budget for the next step
+ * 4. If PASS (exit 0): release the held step, then arm the check typed on the next step, if any
  * 5. If FAIL (exit != 0):
  *    - If attemptCount < maxAttempts (`max:N` or the preset): bounce-back feedback to chat
  *    - If attemptCount >= maxAttempts: escalation with gate_action options; a further answer
@@ -25,9 +25,14 @@ import {
   type ShellVerifyExecutor,
   type PendingShellVerification,
   type VerifyActiveStateStore,
+  armShellCheck,
   createBounceBackFeedback,
   createEscalationFeedback,
   formatLastShellRun,
+  shellCheckBudget,
+  shellCheckForNode,
+  shellCheckGoal,
+  typedShellChecks,
 } from '../../../gates/shell/index.js';
 import { reviewHolding } from '../../capture/step-capture-service.js';
 import { BasePipelineStage } from '../stage.js';
@@ -93,6 +98,14 @@ export class ShellVerificationStage extends BasePipelineStage {
     // Restore from session on response-only resume (InlineGateExtractionStage is skipped, so pending is undefined)
     if (pending === undefined) {
       pending = this.restoreFromSession(context);
+    }
+
+    if (pending === undefined || !this.hasAnswerToGrade(context)) {
+      const standing = await this.armStandingStep(context, pending);
+      if (standing !== 'unchanged') {
+        this.logExit({ skipped: `Check ${standing} for the step the run reached` });
+        return;
+      }
     }
 
     if (pending === undefined) {
@@ -191,19 +204,12 @@ export class ShellVerificationStage extends BasePipelineStage {
     context: PromptRequestContext,
     pending: PendingShellVerification
   ): Promise<void> {
-    const { shellVerify } = pending;
-
     const heldNodeId = this.heldNodeId(context);
     const heldReason = this.heldAdvanceReason(context, heldNodeId);
     context.state.gates.pendingShellVerification = undefined;
     await this.clearFromSession(context);
     const release = await this.releaseHeldStep(context, heldNodeId, heldReason);
-    const rearmed = await this.rearmForNextStep(context, pending, heldNodeId, release);
-
-    // LOOP MODE: Clear verify-state.db, unless the check stands again for the next step
-    if (shellVerify.loop === true && !rearmed) {
-      await this.releaseLoopState(context);
-    }
+    await this.handToNextStep(context, pending, heldNodeId, release === 'left-to-review');
 
     // Include these gate IDs in the review's tool coverage.
     if (pending.sourceGateIds && pending.sourceGateIds.length > 0) {
@@ -471,40 +477,110 @@ export class ShellVerificationStage extends BasePipelineStage {
   }
 
   /**
-   * A chain-level check grades every step's answer (R32). Once the release moved the run past the
-   * held step onto a later node, the check stands again for that node: a fresh budget, no node
-   * (the capture of the next answer names it, as on the render), and the loop's Stop-hook state
-   * written again. A step left to a review is re-armed the same way, on the node the run stands
-   * on: the review's verdict then moves the run (an armed check holds only a capture), and the
-   * next answer is checked (P6.53). A release that completed the run, or moved nothing, leaves it
-   * cleared.
+   * After a pass or a skip, arm the check typed on the step the run now stands on, with a fresh
+   * budget and no node (the capture of its answer names it, as on the render). A step a pass left to
+   * a review keeps its own check armed: the review's verdict moves the run (an armed check holds
+   * only a capture), and a corrected answer is checked again (P6.53). A skipped check stays skipped
+   * for its step. A step with no check of its own is left with none, as is a run that completed or
+   * did not move.
    */
-  private async rearmForNextStep(
+  private async handToNextStep(
     context: PromptRequestContext,
-    pending: PendingShellVerification,
+    spent: PendingShellVerification,
     releasedNodeId: string | undefined,
-    release: 'released' | 'left-to-review' | 'none'
-  ): Promise<boolean> {
-    const sessionId = runSessionId(context);
-    if (sessionId === undefined || releasedNodeId === undefined) return false;
-    const session = this.chainSessionService.getSession(sessionId, context.getScopeOptions());
-    const standsOn = session?.state.currentNodeId;
-    if (standsOn === undefined || standsOn === null) return false;
-    if (standsOn === releasedNodeId && release !== 'left-to-review') return false;
+    checkAgain: boolean
+  ): Promise<void> {
+    const standsOn = this.standingNodeId(context);
+    const moved =
+      releasedNodeId !== undefined &&
+      typeof standsOn === 'string' &&
+      (standsOn !== releasedNodeId || checkAgain);
+    const next = moved ? this.checkFor(context, standsOn, spent) : undefined;
+    // The loop row stays only while a looping check stands.
+    if (spent.shellVerify.loop === true && next?.shellVerify.loop !== true) {
+      await this.releaseLoopState(context);
+    }
+    if (next !== undefined) await this.armCheck(context, next, standsOn);
+  }
 
-    const rearmed: PendingShellVerification = { ...pending, attemptCount: 0, previousResults: [] };
-    await this.writeSnapshot(context, rearmed, undefined);
-    if (rearmed.shellVerify.loop === true) {
+  /**
+   * Keep the saved check that of the step the run stands on, for a run something else moved: a
+   * review's verdict, or the answer to a step with no check. A check left from the step before is
+   * cleared, so no step is graded by a command it was not told of. An answered step with no check
+   * saved had its check skipped, because a pass that leaves the step to a review saves it again.
+   */
+  private async armStandingStep(
+    context: PromptRequestContext,
+    pending: PendingShellVerification | undefined
+  ): Promise<'armed' | 'cleared' | 'unchanged'> {
+    const standsOn = this.standingNodeId(context);
+    if (typeof standsOn !== 'string') return 'unchanged';
+    if (pending === undefined && this.isAnswered(context, standsOn)) return 'unchanged';
+    const next = this.checkFor(context, standsOn, pending);
+    if (next?.gateId === pending?.gateId) return 'unchanged';
+
+    if (pending?.shellVerify.loop === true) await this.releaseLoopState(context);
+    if (next !== undefined) {
+      await this.armCheck(context, next, standsOn);
+      return 'armed';
+    }
+    context.state.gates.pendingShellVerification = undefined;
+    await this.clearFromSession(context);
+    return 'cleared';
+  }
+
+  /**
+   * The check that grades `nodeId`'s answer, with its whole budget. A command that lists no check
+   * cannot say whose the saved one is, so that one stays: dropping it would pass a step unchecked.
+   */
+  private checkFor(
+    context: PromptRequestContext,
+    nodeId: string,
+    saved: PendingShellVerification | undefined
+  ): PendingShellVerification | undefined {
+    const checks = typedShellChecks(context.parsedCommand?.namedInlineGates);
+    if (checks.length === 0) {
+      return saved === undefined ? undefined : { ...saved, attemptCount: 0, previousResults: [] };
+    }
+    const check = shellCheckForNode(checks, nodeId);
+    return check === undefined
+      ? undefined
+      : armShellCheck(check, saved?.originalGoal ?? shellCheckGoal(context.parsedCommand));
+  }
+
+  /** Save `check` as waiting for the answer of the step the run stands on. */
+  private async armCheck(
+    context: PromptRequestContext,
+    check: PendingShellVerification,
+    nodeId: string | undefined | null
+  ): Promise<void> {
+    context.state.gates.pendingShellVerification = check;
+    context.state.gates.shellVerifyBudget = shellCheckBudget(check);
+    await this.writeSnapshot(context, check, undefined);
+    if (check.shellVerify.loop === true) {
       await this.stateManager.writeWorkflowState(
         workflowIdentity(context, this.chainSessionService),
-        rearmed
+        check
       );
     }
     context.diagnostics.info(this.name, 'Shell verification armed for the next step', {
-      gateId: rearmed.gateId,
-      nodeId: standsOn,
+      gateId: check.gateId,
+      nodeId,
     });
-    return true;
+  }
+
+  private isAnswered(context: PromptRequestContext, nodeId: string): boolean {
+    const sessionId = runSessionId(context);
+    return sessionId !== undefined && this.chainSessionService.isStepComplete(sessionId, nodeId);
+  }
+
+  /** The step the run stands on: null once it walked past its last, undefined with no run. */
+  private standingNodeId(context: PromptRequestContext): string | null | undefined {
+    const sessionId = runSessionId(context);
+    return sessionId === undefined
+      ? undefined
+      : this.chainSessionService.getSession(sessionId, context.getScopeOptions())?.state
+          .currentNodeId;
   }
 
   /**
@@ -575,9 +651,8 @@ export class ShellVerificationStage extends BasePipelineStage {
         const heldNodeId = this.heldNodeId(context);
         context.state.gates.pendingShellVerification = undefined;
         await this.clearFromSession(context);
-        const release = await this.releaseHeldStep(context, heldNodeId, 'gate-skip');
-        const rearmed = await this.rearmForNextStep(context, pending, heldNodeId, release);
-        if (pending.shellVerify.loop === true && !rearmed) await this.releaseLoopState(context);
+        await this.releaseHeldStep(context, heldNodeId, 'gate-skip');
+        await this.handToNextStep(context, pending, heldNodeId, false);
         context.diagnostics.warn(this.name, 'User chose to skip shell verification', {
           gateId: pending.gateId,
         });

@@ -246,6 +246,7 @@ export interface PipelineInternalState {
     chainWalkSettings?: {
       readonly gatesConfig: GateSystemSettings | undefined;
       readonly frameworkGateIds: Set<string>;
+      readonly coveredGateIds: readonly string[];
       readonly inlineDefinitionGateIds: readonly string[];
       readonly stepDefinitionIds: ReadonlyMap<string, string>;
       readonly seedGateIds: readonly string[];

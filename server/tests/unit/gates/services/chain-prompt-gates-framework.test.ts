@@ -61,7 +61,8 @@ const acceptedFor = async (frameworkId: string | undefined): Promise<string[]> =
     steps,
     undefined,
     new Set(),
-    frameworkId
+    frameworkId,
+    []
   );
   return (result?.resolution.accepted ?? []).map((gate) => gate.id);
 };

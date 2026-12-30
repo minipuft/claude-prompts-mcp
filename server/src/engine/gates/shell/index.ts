@@ -49,3 +49,13 @@ export {
   VerifyActiveStateStore,
   createVerifyActiveStateStore,
 } from './verify-active-state-store.js';
+
+// Which step a typed check grades, and the pending state it is armed with
+export type { StepShellCheck } from './step-shell-check.js';
+export {
+  armShellCheck,
+  shellCheckBudget,
+  shellCheckForNode,
+  shellCheckGoal,
+  typedShellChecks,
+} from './step-shell-check.js';

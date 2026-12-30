@@ -8,6 +8,7 @@
 // a remainder (`inheritedReviewGateIdsNow`) — so the two cannot ask with different inputs.
 
 import { isFrameworkInjected } from '../../execution/pipeline/decisions/injection/index.js';
+import { resolveDeclaredArtifacts } from '../utils/artifact-kinds.js';
 
 import type { GateSystemSettings } from '#shared/types/index.js';
 import type { GateResolutionInput } from './gate-set-resolver.js';
@@ -19,6 +20,8 @@ import type { GateContext } from '../core/gate-definitions.js';
 export interface StepWalkResolutionSettings {
   readonly gatesConfig: GateSystemSettings | undefined;
   readonly frameworkGateIds: Set<string>;
+  /** Reminder gates the installation already covers, withheld from every step (B2). */
+  readonly coveredGateIds: readonly string[];
   readonly inlineDefinitionGateIds: readonly string[];
   readonly stepDefinitionIds: ReadonlyMap<string, string>;
 }
@@ -56,6 +59,7 @@ export function walkedStepResolutionInput(
     }),
     frameworkGatesEnabled: settings.gatesConfig?.enableFrameworkGates !== false,
     knownFrameworkGateIds: [...settings.frameworkGateIds],
+    coveredGateIds: settings.coveredGateIds,
     inlineDefinitionGateIds: settings.inlineDefinitionGateIds,
   });
 }
@@ -75,6 +79,7 @@ function stepResolutionInput(args: {
   readonly frameworkInjected: boolean;
   readonly frameworkGatesEnabled: boolean;
   readonly knownFrameworkGateIds: readonly string[];
+  readonly coveredGateIds: readonly string[];
   readonly inlineDefinitionGateIds: readonly string[];
 }): GateResolutionInput {
   const { step, prompt } = args;
@@ -91,9 +96,13 @@ function stepResolutionInput(args: {
     frameworkInjected: args.frameworkInjected,
     frameworkGatesEnabled: args.frameworkGatesEnabled,
     knownFrameworkGateIds: args.knownFrameworkGateIds,
+    coveredGateIds: args.coveredGateIds,
     inlineOperatorGateIds: args.inlineGateIds ?? [],
     plannedGateIds: plannedGates,
     inlineDefinitionGateIds: args.inlineDefinitionGateIds,
+    // From the step's own arguments, as its plan reads them: a step a remainder contributed has no
+    // plan, so this is the only place its files can switch a gate on.
+    declaredArtifacts: resolveDeclaredArtifacts(prompt.artifacts, step.args),
     // A step with no category must not pull in registry gates on a 'general' fallback.
     autoAssignCategoryGates: prompt.category !== undefined && prompt.category.length > 0,
   };
@@ -113,7 +122,6 @@ export function stepGateContext(
   const gateCtx: GateContext = {
     promptId: prompt.id,
     criteriaExecution: 'pipeline',
-    resolvedForStep: true,
   };
   if (inlineGateIds !== undefined) {
     gateCtx.explicitGateIds = inlineGateIds;

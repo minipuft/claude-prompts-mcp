@@ -456,6 +456,7 @@ export class StepExecutionStage extends BasePipelineStage {
         nextStepDelegated: renderResult.nextStepDelegated,
         currentStepDelegated: renderResult.currentStepDelegated,
         asksVerdict: renderResult.asksVerdict,
+        reminders: renderResult.reminders,
       },
       generatedAt: Date.now(),
     };

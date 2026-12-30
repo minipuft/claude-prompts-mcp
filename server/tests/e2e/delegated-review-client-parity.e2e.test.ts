@@ -253,14 +253,11 @@ describe('delegated review client parity over actual MCP transports', () => {
       };
       const accepted = await resume({ gate_verdict: pass });
       expect(accepted.isError).toBe(false);
-      // The first step works on a source file, which puts these two in every step's review. The
-      // second worker is told so before it answers (R171). Whether a later step should be graded
-      // on them at all is an open question, not a ruling: this pins only that a step is told what
-      // it will be graded on.
-      const nextBrief = nativeBrief(accepted.text, 'parity-next', [
-        'Code Quality Standards',
-        'Security Best Practices',
-      ]);
+      // The first step works on a source file, which switches Code Quality and Security on for that
+      // step and no other (owner ruling, 2026-12-30): the second worker is told of neither.
+      const nextBrief = nativeBrief(accepted.text, 'parity-next', []);
+      expect(nextBrief).not.toContain('Code Quality Standards');
+      expect(nextBrief).not.toContain('Security Best Practices');
       const advanced = snapshot(dbPath, chainId);
       expect(advanced.current_node_id).toBe('parity-next');
       expect(advanced.reviews['parity-first']).toBeUndefined();
@@ -367,7 +364,7 @@ describe('frozen semantic source rendering', () => {
     const renderer = new GateGuidanceRenderer(logger, {
       frameworkIdentifierProvider: () => undefined,
       gateLoader: liveProvider,
-      gatesConfigProvider: () => ({ harnessCovers: ['code'], reminderTokenBudget: 0 }),
+      gatesConfigProvider: () => ({ reminderTokenBudget: 0 }),
     });
     const executor = new ChainOperatorExecutor(logger, [prompt], renderer);
     const gateId = options.collision === true ? PHASE_GUARD_GATE_ID : 'semantic-source';

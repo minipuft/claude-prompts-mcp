@@ -875,14 +875,11 @@ scenarios:
   # above use. `category: analysis` is deliberate, not `examples` (the corpus default elsewhere):
   # `CategoryExtractor.isValidCategory()` (category-extractor.ts) is a SEPARATE, narrower
   # allow-list than the 9 bundled resource directories, and a category outside it degrades to
-  # "general" for the render-time gate context specifically — silently dropping ANY category-
-  # scoped reminder's guidance regardless of `harnessCovers`. `analysis` is on both lists, so it
-  # exercises the `subject` suppression alone. Measured against a live isolated server 2026-09-20.
+  # "general". `analysis` is on both lists, so it exercises the coverage alone.
   - id: gate-subject-reminder-suppressed-when-harness-covers-it
     claim_source: >-
-      gate-schema.ts `subject` — "suppressed via `gates.harnessCovers`"; GateGuidanceRenderer.ts —
-      "harnessCovers suppresses reminders only... A reminder with no `subject` is never
-      suppressed" (ruling B2).
+      gate-schema.ts `subject` — "suppressed via `gates.harnessCovers`"; gate-tier.ts
+      `isCoveredReminder` — a covered reminder is neither shown nor graded (ruling B2).
     requests:
       - tool: resource_manager
         args:

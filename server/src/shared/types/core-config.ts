@@ -196,7 +196,7 @@ export interface GateSystemSettings {
   enableFrameworkGates?: boolean;
   /** Execute a prompt's `inline_gate_definitions` instead of only displaying them; default `false`. Retirement contract on the `GatesConfig` field below. */
   executeInlineGateDefinitions?: boolean;
-  /** Reminder subjects this installation's harness already covers; a reminder gate whose `subject` is listed is not rendered (checks are never suppressed) */
+  /** Reminder subjects this installation's harness already covers; a reminder gate whose `subject` is listed is not applied: neither shown nor graded (checks are never suppressed) */
   harnessCovers?: string[];
   /** Estimated tokens of reminder guidance rendered per dispatch; reminders over budget render as one line each, in priority order */
   reminderTokenBudget?: number;
@@ -270,7 +270,7 @@ export interface GatesConfig {
      */
     strict?: boolean;
   };
-  /** Reminder subjects this installation's harness already covers; a reminder gate whose `subject` is listed is not rendered (checks are never suppressed) */
+  /** Reminder subjects this installation's harness already covers; a reminder gate whose `subject` is listed is not applied: neither shown nor graded (checks are never suppressed) */
   harnessCovers: string[];
   /** Estimated tokens of reminder guidance rendered per dispatch; reminders over budget render as one line each, in priority order */
   reminderTokenBudget: number;

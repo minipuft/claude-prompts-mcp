@@ -15,9 +15,10 @@
  * created, and cleared on its first pass, so every step after the first held one ran unchecked —
  * step 2 answered with the marker deleted advanced with the command never run.
  *
- * Now (R32) a chain-level check grades EVERY step's answer: once a pass or a skip releases step N
- * and the run stands on a later step, the check is pending again for it with a fresh attempt
- * budget, and the run completes only when the last step's check passes (P6.52).
+ * Now a check typed on a prompt that is itself a chain grades EVERY step's answer: once a pass or a
+ * skip releases step N and the run stands on a later step, the check is pending again for it with
+ * a fresh attempt budget, and the run completes only when the last step's check passes (P6.52).
+ * One typed after an arrow step grades that step only (`gate-grades-its-own-step.e2e.test.ts`).
  *
  * MEASURED 2026-09-25 on `253f91a5` (authored chain, one blocking gate per step): a check that
  * passed while the step's own review was open left the step to that review and was cleared, not

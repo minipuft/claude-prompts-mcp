@@ -19,7 +19,10 @@ import { formatShellVerifyToken } from '../parsers/symbolic-operator-parser.js';
 import {
   afterForm,
   buildVerdictForm,
+  describeSpentAttempts,
+  inlineVerdictForm,
   OVERALL_VERDICT_GUIDE,
+  reminderIdLine,
   semanticResumePointer,
   semanticReviewResume,
 } from '../pipeline/decisions/gates/describe-review-for-render.js';
@@ -49,6 +52,7 @@ import type {
 import type { PromptRequestContext } from '../context/index.js';
 import type { DelegationPayload } from '../delegation/types.js';
 import type { GateOperator } from '../parsers/types/operator-types.js';
+import type { NamedReminder } from '../pipeline/decisions/gates/describe-review-for-render.js';
 import type { ConvertedPrompt, ExecutionModifiers } from '../types.js';
 
 import { attemptInHand, formatAttempt } from '#shared/utils/attempt-number.js';
@@ -529,13 +533,28 @@ export class ResponseAssembler {
       // `gate_verdict` accepts and the object a semantic report extends (`per_gate[i].evaluation`).
       lines.push(
         semanticResumePointer(sessionContext.pendingReview, chainIdentifier) ??
-          `Next: chain_id="${chainIdentifier}", user_response="<your step output>", gate_verdict={"overall": "PASS|FAIL", "rationale": "<why>"}`
+          `Next: chain_id="${chainIdentifier}", user_response="<your step output>", gate_verdict=${inlineVerdictForm(this.owesReminders(context))}`
       );
+      const reminders = hasPendingReview ? [] : this.renderedReminders(context);
+      if (reminders.length > 0) lines.push(reminderIdLine(reminders));
     } else if (sessionContext.currentStep && sessionContext.totalSteps) {
       lines.push(`Next: chain_id="${chainIdentifier}", user_response="<your step output>"`);
     }
 
+    if (!isComplete && !reviewExhausted) lines.push(...this.buildStepCheckLine(context));
+
     return lines.join('\n');
+  }
+
+  /** The check that runs on the answer this reply asks for, so no step is graded unannounced. */
+  private buildStepCheckLine(context: PromptRequestContext): string[] {
+    const check = context.state.gates.pendingShellVerification;
+    if (check === undefined || check.attemptCount > 0) return [];
+    const { maxAttempts, shellVerify } = check;
+    return [
+      `Check: \`${shellVerify.command}\` runs on your answer to this step ` +
+        `(${maxAttempts} attempt${maxAttempts === 1 ? '' : 's'}).`,
+    ];
   }
 
   private buildCorrectionReceipt(context: PromptRequestContext, isComplete: boolean): string[] {
@@ -745,6 +764,21 @@ export class ResponseAssembler {
   /** The rendered step carries gates and its render asked for the verdict (R171). */
   private renderAsksVerdict(context: PromptRequestContext): boolean {
     return context.executionResults?.metadata?.['asksVerdict'] === true;
+  }
+
+  /** The reminder gates the rendered step is graded on, as its guidance names them. */
+  private renderedReminders(context: PromptRequestContext): readonly NamedReminder[] {
+    return (
+      (context.executionResults?.metadata?.['reminders'] as readonly NamedReminder[] | undefined) ??
+      []
+    );
+  }
+
+  /** Whether the verdict asked for includes `reminders`: the open review's gates, else the step's. */
+  private owesReminders(context: PromptRequestContext): boolean {
+    return context.hasPendingReview()
+      ? [...this.resolveGateTiers(context).values()].includes('reminder')
+      : this.renderedReminders(context).length > 0;
   }
 
   private isCurrentStepDelegated(context: PromptRequestContext): boolean {
@@ -1433,7 +1467,7 @@ export class ResponseAssembler {
 
     // An exhausted review refuses every verdict (R9): offer the moves it accepts, no template.
     if (pendingReview.phase === 'exhausted') {
-      lines.push('**Review Retry Limit Reached**', '', `**Gates**: ${gateIds.join(', ')}`, '');
+      lines.push('**Review Retry Limit Reached**', '', describeSpentAttempts(pendingReview), '');
       lines.push(EXHAUSTED_REVIEW_CHOICE, '', exhaustedReviewMoves(chainId));
       return true;
     }
@@ -1492,8 +1526,7 @@ export class ResponseAssembler {
    *
    * The preset table in the README claims `:fast` = 1 try/30s, `:full` = 5/5min, `:extended` =
    * 10/10min, and until this line existed none of it was observable: the presets expand inside
-   * `InlineGateProcessor.setupShellVerification`, which logs the resolved values and stores them on
-   * `state.gates.pendingShellVerification`, but nothing rendered them. `:fast` and `:extended`
+   * `armShellCheck`, whose result is stored on `state.gates.pendingShellVerification`, but nothing rendered them. `:fast` and `:extended`
    * therefore produced BYTE-IDENTICAL responses, so a conformance scenario for either could assert
    * nothing beyond "the syntax parsed" — three published numbers with no way to check them (plan
    * row 0.5.22).

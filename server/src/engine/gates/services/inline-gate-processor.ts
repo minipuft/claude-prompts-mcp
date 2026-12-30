@@ -1,10 +1,15 @@
 // @lifecycle canonical - Processes inline gate criteria from :: operator syntax.
 import { namedGateBindingKey } from '../../execution/parsers/symbolic-operator-parser.js';
 import { formatCriteriaAsGuidance } from '../../execution/pipeline/criteria-guidance.js';
-import { loadShellPresets } from '../config/index.js';
-import { SHELL_VERIFY_DEFAULTS } from '../constants.js';
 import { criteriaRefusalDetail, inlineCriteriaProblem } from './inline-criteria-refusal.js';
 import { gateInputContainsInlineContent } from './request-gate-refusal.js';
+import {
+  armShellCheck,
+  shellCheckBudget,
+  shellCheckForNode,
+  shellCheckGoal,
+  typedShellChecks,
+} from '../shell/index.js';
 
 import type { Logger } from '#infra/logging/index.js';
 import type { ChainSessionService } from '#shared/types/chain-session.js';
@@ -13,7 +18,8 @@ import type { GateReferenceResolver, GateReferenceResolution } from './gate-refe
 import type { PromptRequestContext, ParsedCommand } from '../../execution/context/index.js';
 import type { ChainStepPrompt } from '../../execution/operators/types.js';
 import type { TemporaryGateRegistry } from '../core/temporary-gate-registry.js';
-import type { PendingShellVerification, ShellVerifyGate } from '../shell/index.js';
+
+import { mintSequentialIds } from '#shared/utils/node-order.js';
 
 /**
  * Scope information for inline gate creation.
@@ -203,7 +209,6 @@ export class InlineGateProcessor {
             command: namedGate.shellVerify.command,
             timeout: namedGate.shellVerify.timeout,
           });
-          this.setupShellVerification(context, namedGate.gateId, namedGate.shellVerify);
           continue;
         }
 
@@ -221,6 +226,8 @@ export class InlineGateProcessor {
         createdIds.push(gateId);
       }
     }
+
+    this.armFirstStepCheck(context, parsedCommand);
 
     // Create the inline gate for the main command (anonymous criteria); absent criteria are no gate
     assertRegistrable(parsedCommand.inlineGateCriteria, 'inline gate');
@@ -732,68 +739,20 @@ export class InlineGateProcessor {
   }
 
   /**
-   * Sets up shell verification state for Ralph Wiggum loops.
-   * Supports presets (:fast, :full, :extended) that expand to max/timeout values.
+   * Arm the check typed on the run's first step, whose prompt this call renders. A check typed on a
+   * later step is armed by `ShellVerificationStage` when the run reaches that step.
    */
-  private setupShellVerification(
-    context: PromptRequestContext,
-    gateId: string,
-    shellVerifyConfig: ShellVerifyGate
-  ): void {
-    const shellPresets = loadShellPresets();
-    const presetValues = shellVerifyConfig.preset
-      ? shellPresets[shellVerifyConfig.preset]
-      : undefined;
+  private armFirstStepCheck(context: PromptRequestContext, parsedCommand: ParsedCommand): void {
+    const firstNodeId = parsedCommand.steps?.[0]?.nodeId ?? mintSequentialIds(1)[0] ?? '';
+    const check = shellCheckForNode(typedShellChecks(parsedCommand.namedInlineGates), firstNodeId);
+    if (check === undefined) return;
 
-    const resolvedMaxIterations =
-      shellVerifyConfig.maxIterations ??
-      presetValues?.maxIterations ??
-      SHELL_VERIFY_DEFAULTS.maxAttempts;
-
-    const resolvedTimeout =
-      shellVerifyConfig.timeout ?? presetValues?.timeout ?? SHELL_VERIFY_DEFAULTS.defaultTimeout;
-
-    const shellVerify: ShellVerifyGate = {
-      command: shellVerifyConfig.command,
-      timeout: resolvedTimeout,
-      workingDir: shellVerifyConfig.workingDir,
-      loop: shellVerifyConfig.loop,
-      maxIterations: resolvedMaxIterations,
-      preset: shellVerifyConfig.preset,
-    };
-
-    const originalGoal =
-      context.parsedCommand?.metadata?.originalCommand ??
-      context.mcpRequest.command ??
-      context.parsedCommand?.promptId ??
-      'Fix verification failures';
-
-    const pending: PendingShellVerification = {
-      gateId,
-      shellVerify,
-      attemptCount: 0,
-      maxAttempts: resolvedMaxIterations,
-      previousResults: [],
-      originalGoal,
-    };
-
+    const pending = armShellCheck(check, shellCheckGoal(parsedCommand, context.mcpRequest.command));
     context.state.gates.pendingShellVerification = pending;
-
-    // Publish the resolved budget on its own field. `pending` is cleared as soon as verification
-    // completes, so it cannot carry this to the formatting stage for a command that passes.
-    context.state.gates.shellVerifyBudget = {
-      maxAttempts: resolvedMaxIterations,
-      ...(resolvedTimeout != null ? { timeoutMs: resolvedTimeout } : {}),
-      ...(shellVerifyConfig.preset != null ? { preset: shellVerifyConfig.preset } : {}),
-    };
-
+    context.state.gates.shellVerifyBudget = shellCheckBudget(pending);
     this.logger.info('[InlineGateProcessor] Shell verification gate configured', {
-      gateId,
-      command: shellVerify.command,
-      timeout: shellVerify.timeout,
-      maxAttempts: pending.maxAttempts,
-      loop: shellVerify.loop,
-      preset: shellVerify.preset,
+      gateId: pending.gateId,
+      ...pending.shellVerify,
     });
   }
 }

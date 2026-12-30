@@ -726,7 +726,7 @@ prompt_engine(command:">>bugfix :: verify:'npm test' :full loop:true")
 
 **How it works:**
 
-1. The command runs after each answer — never on the call that renders the prompt, even when that call carries a `user_response`, because nothing has been answered yet. On a chain, every step's answer is checked and each step gets its own attempt budget (`max:N` bounds each step); the chain completes only when the last step's check passes.
+1. The command runs after each answer — never on the call that renders the prompt, even when that call carries a `user_response`, because nothing has been answered yet. On an arrow chain the check belongs to the step it is typed after: that step's reply names it on a `Check:` line, and no other step runs it. Typed on a prompt that is itself a chain, it checks each of that prompt's steps, each with its own attempt budget (`max:N` bounds each step).
 2. A chain step is held while its check is pending: the run stays on that step until the check passes or a `gate_action` moves it.
    A `gate_verdict` sent in the same call as the answer grades the step once: when the check passes, the step advances in that call and the reply shows the result under `Shell Verification Results`; when it fails, the reply is the bounce-back and the step stays held.
    After a failed check, send the corrected `user_response`, on its own or with a verdict. The server saves it on the held step and reruns the command. When the step advances, the next prompt receives the corrected answer. On a step that also has a gate needing a written judgment, send the correction on its own: it opens a fresh review attempt on the new text and spends none of the review's attempts, and a correction sent with a verdict is refused.
