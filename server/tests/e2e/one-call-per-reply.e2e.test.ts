@@ -265,22 +265,35 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
     return faults;
   };
 
-  /** What a `resume` and a `skip` no reply asked for are told: refused, and sent to the same call. */
-  const faultsInRefusedActions = async (
+  /**
+   * What a `resume` no reply asked for is told: refused, and sent to the same call. On a review used
+   * up with no answer saved, a `skip` and an answer with its verdict are told the same.
+   */
+  const faultsInRefusedCalls = async (
     send: (args: Args) => Promise<Reply>,
     asked: string,
-    shown: string
+    shown: string,
+    node: string | undefined
   ): Promise<string[]> => {
     const faults: string[] = [];
-    const actions = asked === 'gate_action' && !offersSkip(shown) ? ['resume', 'skip'] : ['resume'];
-    for (const gate_action of actions) {
-      const { text, refused } = await send({ gate_action });
+    const calls: Array<[string, Args]> = [['resume', { gate_action: 'resume' }]];
+    if (asked === 'gate_action' && !offersSkip(shown)) {
+      calls.push(
+        ['skip', { gate_action: 'skip' }],
+        [
+          'answer and PASS',
+          { user_response: answer(true, `node: ${node}`, node), gate_verdict: PASS },
+        ]
+      );
+    }
+    for (const [label, args] of calls) {
+      const { text, refused } = await send(args);
       const named = fieldsNamed(/\bSend (.*)$/m.exec(text)?.[1] ?? '');
-      if (!refused) faults.push(`${gate_action}: accepted: ${text.slice(0, 200)}`);
+      if (!refused) faults.push(`${label}: accepted: ${text.slice(0, 200)}`);
       // With no review open, `resume` is told only that nothing here waits for it, and a run held
       // for a worker answers any empty call with that worker's own instructions.
-      else if (/refused: (this run is holding|nothing to skip)/.test(text) && named !== asked)
-        faults.push(`${gate_action}: names ${named}, not ${asked}: ${text}`);
+      else if ((label !== 'resume' || text.includes('this run is holding')) && named !== asked)
+        faults.push(`${label}: names ${named}, not ${asked}: ${text}`);
     }
     return faults;
   };
@@ -438,7 +451,7 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
           const sendAside = async (args: Args) => call({ chain_id: id, ...args });
           const wrong = [
             ...(await faultsWhilePaused(sendAside, asked, block || undefined)),
-            ...(await faultsInRefusedActions(sendAside, asked, shown)),
+            ...(await faultsInRefusedCalls(sendAside, asked, shown, node)),
           ];
           faults.push(...wrong.map((fault) => `${at} > ${fault}`));
         }
