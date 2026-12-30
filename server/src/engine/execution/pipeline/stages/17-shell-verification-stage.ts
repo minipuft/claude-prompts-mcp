@@ -269,9 +269,11 @@ export class ShellVerificationStage extends BasePipelineStage {
       this.logExit({ passed: false, spent: true, attemptCount: pending.attemptCount });
       return true;
     }
+    // A check that passed waits for the next answer and holds no step: the review's own reply runs.
     if (
       context.sessionContext?.pendingReview?.phase === 'exhausted' &&
-      context.state.session.capturedStep === undefined
+      context.state.session.capturedStep === undefined &&
+      this.heldNodeId(context) !== undefined
     ) {
       this.renderFeedback(context, undefined, pending);
       this.logExit({ skipped: 'Gate review awaits an action' });

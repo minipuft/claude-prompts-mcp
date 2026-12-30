@@ -130,6 +130,14 @@ interface StepWalkOutcome {
   readonly accepted: readonly ResolvedGate[];
 }
 
+/** The gate walk taken again after a remainder changed the run. */
+interface RunWalk {
+  readonly steps: readonly ChainStepPrompt[];
+  readonly gateIds: ReadonlySet<string>;
+  readonly stepBindings: StepGateBindings;
+  readonly chainGates: Awaited<ReturnType<typeof chainPromptGates>>;
+}
+
 const NOTHING_WALKED: StepWalkOutcome = { applied: 0, accepted: [] };
 
 /**
@@ -330,6 +338,19 @@ export class GateEnhancementService {
     // on both sides; this is that shape.
     const gateCategory = resolveRunCategory(prompt.category, executionPlan.category);
     const coveredGateIds = await this.loadCoveredGateIds(gatesConfig);
+    // A remainder can grow this prompt into a run on this call, and its steps are gated from these.
+    context.state.gates.chainWalkSettings = {
+      gatesConfig,
+      frameworkGateIds,
+      coveredGateIds,
+      inlineDefinitionGateIds,
+      stepDefinitionIds: new Map(),
+      seedGateIds: [
+        ...registeredGates.temporaryGateIds,
+        ...registeredGates.canonicalGateIds,
+      ].filter((id) => !coveredGateIds.includes(id)),
+      stepBindings: NO_STEP_BINDINGS,
+    };
 
     const resolution = await this.resolveIntoAccumulator(context, {
       prompt,
@@ -1206,9 +1227,69 @@ export class GateEnhancementService {
    * gate guidance already injected for this call. PURE apart from reading the run and resolving.
    */
   async inheritedReviewGateIdsNow(context: PromptRequestContext): Promise<string[] | undefined> {
+    const runStepView = this.resolveRunStepView(context);
+    if (runStepView?.currentNodeOrigin === undefined) {
+      return undefined;
+    }
+    const walk = await this.walkRunNow(context, runStepView);
+    return walk === undefined
+      ? undefined
+      : this.inheritedReviewGateIds([...walk.gateIds], runStepView, walk.stepBindings);
+  }
+
+  /**
+   * Write their gates onto the steps a `remainder` just added, so the reply that shows one names
+   * what grades it. This call's walk (stage 11) ran before those steps existed; without this, only
+   * the next call's walk gated them, after the answer was written. Each step is asked what that
+   * walk will ask it. The gates of a step a `replace` dropped are bound to no step.
+   */
+  async gateStepsAddedByRemainder(context: PromptRequestContext): Promise<void> {
     const settings = context.state.gates.chainWalkSettings;
     const runStepView = this.resolveRunStepView(context);
-    if (settings === undefined || runStepView?.currentNodeOrigin === undefined) {
+    const walk = await this.walkRunNow(context, runStepView);
+    if (settings === undefined || walk === undefined) {
+      return;
+    }
+    const stepBindings = new Map(walk.stepBindings);
+    for (const gateId of context.gates.getAll()) {
+      if (!walk.gateIds.has(gateId)) stepBindings.set(gateId, []);
+    }
+    const input: ChainStepEnhancementInput = {
+      ...settings,
+      context,
+      gateService: this.requireGateService(),
+      runStepView,
+      currentStepKey: this.resolveCurrentStepKey(runStepView),
+      stepBindings,
+    };
+    let applied = 0;
+    for (const step of walk.steps) {
+      if (step.contributed !== true || step.metadata?.['gateInstructions'] !== undefined) continue;
+      const outcome = await this.applyGatesToStep(step, {
+        ...input,
+        chainPromptResolution:
+          step === walk.chainGates?.finalStep ? walk.chainGates.resolution : undefined,
+      });
+      applied += outcome.applied;
+    }
+    if (applied === 0) {
+      return;
+    }
+    context.state.gates.chainWalkSettings = { ...settings, stepBindings };
+    context.state.gates.accumulatedGateIds = [...context.gates.getAll()];
+    context.state.gates.hasBlockingGates = true;
+  }
+
+  /**
+   * The gate walk again over the run as it stands NOW: its steps, every gate they and the call
+   * supply, and which step each gate is bound to. Undefined when this call walked no chain.
+   */
+  private async walkRunNow(
+    context: PromptRequestContext,
+    runStepView: RunStepView | undefined
+  ): Promise<RunWalk | undefined> {
+    const settings = context.state.gates.chainWalkSettings;
+    if (settings === undefined) {
       return undefined;
     }
     const gateContext = this.resolveGateContext(context);
@@ -1247,7 +1328,7 @@ export class GateEnhancementService {
       }
       stepBindings = withStepGates(stepBindings, step, resolution.accepted, runWide);
     }
-    return this.inheritedReviewGateIds([...accumulated], runStepView, stepBindings);
+    return { steps: gateContext.steps, gateIds: accumulated, stepBindings, chainGates };
   }
 
   /**

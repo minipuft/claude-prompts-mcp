@@ -17,6 +17,9 @@
  *   per-step check lost it, so the run completed with its check never run (reader, 2026-12-30).
  * - A check dropped on a call whose reply reported a failing check went unmentioned, and a step
  *   skipped as irrelevant took its check with it in silence (second reader, 2026-12-30).
+ * - A review spent on a step with a typed check named no gate, and said a check that had passed
+ *   still held the step (third reader, 2026-12-30).
+ * - A step a `remainder` added as the next one was graded on gates its prompt never showed (same).
  * - A spent review listed every gate it held as failed, the ones the verdict passed among them.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from '@jest/globals';
@@ -242,6 +245,82 @@ describe('a step is graded on its own gates', () => {
     });
   };
 
+  test.each([
+    { added: 'on_files', args: { files: 'src/a.ts' }, gates: CODE_GATES },
+    { added: 'two_reminders', args: {}, gates: ['### Kind Tone', '### Short Answer'] },
+  ])(
+    'a step added as the next one names its gates before its answer: $added',
+    async ({ added, args, gates }) => {
+      const { answer } = await workspace.start({ command: '>>plain_a --> house' });
+      await answer({
+        user_response: 'ONE',
+        observations: [
+          { type: 'unknown_discovered', id: 'u1', statement: 'rest?', blocking: true },
+        ],
+      });
+      const next = await answer({
+        user_response: 'investigated',
+        remainder: { mode: 'replace', nodes: [{ id: 'added', promptId: added, args }] },
+      });
+      for (const gate of gates) expect(next).toContain(gate);
+      expect(next).toContain('gate_verdict={"overall"');
+      // The dropped step's own gate goes with it.
+      expect(next).not.toContain('House Style');
+      expect(await answer({ user_response: 'ADDED', gate_verdict: PASS })).toContain(
+        'Chain complete'
+      );
+    },
+    90000
+  );
+
+  test('a step added to a single prompt names its own gates, not the gates of that prompt', async () => {
+    const { answer } = await workspace.start({ command: '>>house' });
+    await answer({
+      user_response: 'ONE',
+      observations: [{ type: 'unknown_discovered', id: 'u1', statement: 'rest?', blocking: true }],
+    });
+    const next = await answer({
+      user_response: 'investigated',
+      remainder: { mode: 'append', nodes: [{ id: 'added', promptId: 'two_reminders' }] },
+    });
+    expect(next).toContain('### Kind Tone');
+    expect(next).toContain('### Short Answer');
+    expect(next).not.toContain('House Style');
+  }, 90000);
+
+  test.each([
+    { check: 'passed', ready: true, holds: false },
+    { check: 'is still failing', ready: false, holds: true },
+  ])(
+    'a used-up review names the gates that failed when the step check $check',
+    async ({ ready, holds }) => {
+      const { stepOne } = workspace;
+      if (ready) stepOne.pass();
+      const { answer } = await workspace.start({
+        command: `>>two_reminders :: verify:"${stepOne.command}" --> plain_b`,
+      });
+      await answer({ user_response: 'ONE' });
+      const verdict = {
+        gate_verdict: {
+          overall: 'FAIL',
+          rationale: 'too long',
+          per_gate: [
+            { index: 1, passed: true, rationale: 'kind' },
+            { index: 2, passed: false, rationale: 'too long' },
+          ],
+        },
+      };
+      await answer(verdict);
+      const spent = await answer(verdict);
+      expect(spent).toContain('The following gates failed after 2 attempts: **short**');
+      expect(spent.includes('The shell check still holds the step.')).toBe(holds);
+      expect(spent).toContain('gate_action');
+      // A skip answers the review, and only a check that failed keeps the run on the step.
+      expect((await answer({ gate_action: 'skip' })).includes('Progress 2/2')).toBe(!holds);
+    },
+    90000
+  );
+
   test('the check of a replaced step moves to the last new step and still holds the run', async () => {
     const { answer } = await workspace.start({
       command: `>>plain_a --> plain_b :: verify:"${workspace.stepTwo.command}"`,
@@ -308,7 +387,7 @@ describe('a step is graded on its own gates', () => {
         user_response: 'not needed',
         observations: [{ type: 'unknown_resolved', ...unknown, resolution: 'irrelevant' }],
       });
-      const line = `Check dropped: \`${stepTwo.command}\` was typed for step \`${skipped}\``;
+      const line = `Check dropped: \`${stepTwo.command}\` was the check for step \`${skipped}\``;
       expect(next.includes(line)).toBe(named);
       expect(next.includes(`Check: \`${stepTwo.command}\``)).toBe(!named);
     },

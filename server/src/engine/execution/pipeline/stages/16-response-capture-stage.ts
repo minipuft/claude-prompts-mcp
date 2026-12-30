@@ -868,6 +868,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     if (remainder.kind === 'applied') {
       this.refreshTotals(context, sessionId, context.getScopeOptions());
       await this.reviewInsertedNodeAfterRemainder(context, sessionId, sessionContext);
+      await this.collaborators.gateEnhancementService?.gateStepsAddedByRemainder(context);
     }
 
     const resolution = await this.resolveInterrupt(context, sessionId, sessionContext, remainder);
@@ -1104,7 +1105,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
         decision.nodeId
       );
       if (check !== undefined) {
-        const because = `was typed for step \`${decision.nodeId}\`, which is now skipped as not needed. It will not run on that step.`;
+        const because = `was the check for step \`${decision.nodeId}\`, which is now skipped as not needed. It will not run on that step.`;
         this.noteDroppedCheck(context, droppedCheckNotice(check, because));
       }
     }
