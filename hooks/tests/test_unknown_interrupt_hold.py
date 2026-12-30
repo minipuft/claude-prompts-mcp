@@ -366,8 +366,9 @@ class TestConversationPauseDirective:
         _, recovered = run_stdout_hook(compact_mod, monkeypatch, capsys, state)
         assert 'gate_action "retry"' in recovered and "gate_verdict" not in recovered
 
-    def test_the_next_message_hook_orders_no_bare_call_on_a_spent_run(self, suggest, monkeypatch, capsys):
-        state = {"chain_id": "chain-demo#1", "current_step": 1, "total_steps": 3, "retries_exhausted": True}
+    @pytest.mark.parametrize("step", [1, 3], ids=["mid-run", "last-step"])
+    def test_the_next_message_hook_orders_no_bare_call_on_a_spent_run(self, suggest, monkeypatch, capsys, step):
+        state = {"chain_id": "chain-demo#1", "current_step": step, "total_steps": 3, "retries_exhausted": True}
         _, out = run_stdout_hook(suggest, monkeypatch, capsys, state)
         assert "Continue active chain" not in out and "Out of attempts" in out
 

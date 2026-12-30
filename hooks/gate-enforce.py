@@ -23,6 +23,7 @@ Allows Claude to self-correct before the tool executes.
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -58,6 +59,10 @@ def paused_instruction(state: ChainState | None, chain_id: str) -> str | None:
     if not state or identity is None or identity["chain_id"] != chain_id or not holds_pause_exemption(state, identity):
         return None
     return format_pause_directive(state)
+
+
+# A worker's report: the trailer heading with its `node:` line, as the server routes it.
+HANDOFF_REPORT = re.compile(r"^[ \t#]*HANDOFF RESULT[ \t\r]*$[\s\S]*?^[ \t]*node:[ \t]*\S", re.MULTILINE)
 
 
 def live_hold(state: ChainState, chain_id: str) -> dict | None:
@@ -178,7 +183,8 @@ def main():
             spent = bool(live and live.get("retries_exhausted"))
             if live is not None and gate != UNKNOWN_INTERRUPT_LABEL and (exhausted or spent):
                 gate, exhausted = live.get("pending_gate"), bool(live.get("retries_exhausted"))
-                answered = answered and not exhausted
+                # A late worker's report may belong to an earlier step: the server decides where.
+                answered = answered and (not exhausted or bool(HANDOFF_REPORT.search(str(answer))))
             if state and (gate or exhausted) and not answered:
                 if gate == UNKNOWN_INTERRUPT_LABEL:
                     # A blocking-unknown interrupt is NOT a gate review: the run issued no step

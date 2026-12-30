@@ -143,8 +143,10 @@ A call that carries an answer in `user_response` is left to the server on an ord
 server asks for exactly that call after a failed shell check, and it holds the run whatever the hook
 allows. A blank answer does not count, and neither does any answer while the run is paused on a
 blocking unknown, which issued no step to answer. Nor does one while the live run shows the hold out
-of attempts: no answer is checked until `gate_action` retries or skips it. A run the hook cannot
-read is left to the server.
+of attempts: the hook asks for `gate_action`
+retry or skip first. A worker's report ending in a `HANDOFF RESULT` trailer with its `node:` line
+still goes through, since it may belong to an earlier step. A run the hook cannot read is left to the
+server.
 
 The pending-run check accepts every **resolution parameter** the server accepts — `gate_verdict`
 and `gate_action` (retry/skip/abort/pause/resume/accept_alternative) — read from

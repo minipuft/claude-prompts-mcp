@@ -278,6 +278,19 @@ def test_a_hold_spent_without_the_saved_state_knowing_is_still_refused(monkeypat
     assert result["hookSpecificOutput"]["permissionDecisionReason"].startswith("Out of attempts")
 
 
+@pytest.mark.parametrize(
+    ("answer", "deny"),
+    [("done\n\nHANDOFF RESULT\nnode: audit\n", False), ("notes on the HANDOFF RESULT format", True)],
+    ids=["worker-report", "mere-mention"],
+)
+def test_a_worker_report_reaches_the_server_while_the_current_step_is_spent(monkeypatch, capsys, answer, deny):
+    tracked = {"chain_id": CALL["chain_id"], "run_identity": IDENTITY, "pending_gate": "code-review"}
+    monkeypatch.setattr(hook_mod, "load_session_state", lambda _: dict(tracked))
+    monkeypatch.setattr(hook_mod, "read_run_projection", lambda _: {"retries_exhausted": True})
+    _, result = run_hook(monkeypatch, capsys, {"chain_id": CALL["chain_id"], "user_response": answer})
+    assert (result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny") is deny
+
+
 @pytest.mark.parametrize("tracked_chain", ["chain-other#1", "chain-demo#1"])
 def test_only_the_tracked_chain_is_held(monkeypatch, capsys, tracked_chain):
     tracked = {"chain_id": tracked_chain, "pending_gate": "code-review"}
