@@ -25,6 +25,7 @@ import {
 } from '#modules/workflow-ir/node-schema.js';
 import { refuseUndeclaredKey } from '#shared/utils/nested-key-refusal.js';
 import { mintNodeIds } from '#shared/utils/node-order.js';
+import { findUnreadableStepInputs } from '#shared/utils/step-input-sources.js';
 
 // ============================================
 // Argument Validation Schema
@@ -817,7 +818,6 @@ export function validatePromptYaml(data: unknown, expectedId?: string): PromptYa
 
   // Validate chain steps if present
   if (definition.chainSteps && definition.chainSteps.length > 0) {
-    const stepNames = new Set(definition.chainSteps.map((s) => s.stepName));
     const seenStepIds = new Set<string>();
     for (const step of definition.chainSteps) {
       if (step.id) {
@@ -828,14 +828,15 @@ export function validatePromptYaml(data: unknown, expectedId?: string): PromptYa
         }
         seenStepIds.add(step.id);
       }
-      if (step.inputMapping) {
-        for (const ref of Object.values(step.inputMapping)) {
-          if (ref.startsWith('step') && !stepNames.has(ref)) {
-            warnings.push(`Chain step '${step.stepName}' references unknown step: ${ref}`);
-          }
-        }
-      }
     }
+    // A warning, not an error: a file that already loads must keep loading. Saving a chain
+    // through `resource_manager` refuses the same lines.
+    warnings.push(
+      ...findUnreadableStepInputs(
+        definition.chainSteps,
+        definition.arguments.map((argument) => argument.name)
+      )
+    );
     errors.push(...collectChainEdgeErrors(definition.chainSteps, definition.edges));
   }
 
@@ -933,8 +934,6 @@ export function validatePromptSchema(
 
   // Check for chain consistency
   if (definition.chainSteps && definition.chainSteps.length > 0) {
-    // Validate chain step references
-    const stepNames = new Set(definition.chainSteps.map((s) => s.stepName));
     const seenStepIds = new Set<string>();
     for (const step of definition.chainSteps) {
       if (step.id) {
@@ -945,16 +944,15 @@ export function validatePromptSchema(
         }
         seenStepIds.add(step.id);
       }
-      if (step.inputMapping) {
-        for (const ref of Object.values(step.inputMapping)) {
-          // Input mappings can reference previous step outputs or argument names
-          // This is a soft warning as we can't validate prompt existence here
-          if (ref.startsWith('step') && !stepNames.has(ref)) {
-            warnings.push(`Chain step '${step.stepName}' references unknown step: ${ref}`);
-          }
-        }
-      }
     }
+    // A warning, not an error: a file that already loads must keep loading. Saving a chain
+    // through `resource_manager` refuses the same lines.
+    warnings.push(
+      ...findUnreadableStepInputs(
+        definition.chainSteps,
+        definition.arguments.map((argument) => argument.name)
+      )
+    );
     errors.push(...collectChainEdgeErrors(definition.chainSteps, definition.edges));
   }
 

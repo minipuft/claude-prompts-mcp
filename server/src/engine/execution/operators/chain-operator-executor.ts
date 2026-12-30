@@ -1,4 +1,5 @@
 // @lifecycle canonical - Executes chain operator steps within the pipeline.
+import { resolveStepInputs } from './step-inputs.js';
 import { declaresFrameworkSections } from '../../frameworks/declared-sections.js';
 import { hasFrameworkGuidance } from '../../frameworks/utils/framework-detection.js';
 import {
@@ -332,8 +333,16 @@ export class ChainOperatorExecutor {
     const ownArgs =
       (chainContext['currentStepArgs'] as Record<string, unknown> | undefined) ?? targetStep.args;
     const stepArgs = this.normalizeStepArgs(ownArgs ?? {}, convertedPrompt);
-    const templateContext: Record<string, unknown> = { ...chainContext, ...stepArgs };
-    this.applyWithheldToTemplateContext(templateContext, reviewWithheld, stepPrompts, targetIndex);
+    const held: Record<string, unknown> = { ...chainContext, ...stepArgs };
+    if (reviewWithheld.has('chain_history')) this.stripChainHistory(held);
+    const inputs = resolveStepInputs({
+      stepPrompts,
+      stepIndex: targetIndex,
+      context: held,
+      run: chainContext,
+      withheld: reviewWithheld,
+    });
+    const templateContext = inputs.context;
     const renderedTemplate = await this.renderTemplateString(
       convertedPrompt.userMessageTemplate,
       templateContext,
@@ -349,6 +358,7 @@ export class ChainOperatorExecutor {
       '',
       ...(intent === null ? [] : [intent, '']),
       ...(unknowns === null ? [] : [unknowns, '']),
+      ...(inputs.missingNotice === undefined ? [] : [inputs.missingNotice, '']),
       renderedTemplate,
       '',
       '---',
@@ -481,50 +491,15 @@ export class ChainOperatorExecutor {
       this.stripChainHistory(templateContext);
     }
 
-    // Apply inputMapping to create semantic variable names
-    // e.g., { "research": "step1_result" } allows template to use {{research}} instead of {{step1_result}}
-    if (step.inputMapping) {
-      for (const [semanticName, sourceVar] of Object.entries(step.inputMapping)) {
-        if (templateContext[sourceVar] !== undefined) {
-          templateContext[semanticName] = templateContext[sourceVar];
-          this.logger.debug(
-            `[SymbolicChain] Applied inputMapping: ${semanticName} <- ${sourceVar}`
-          );
-        }
-      }
-    }
-
     const totalSteps = stepPrompts.length;
-    const previousStepIndex = currentStepIndex - 1;
-
-    if (currentStepIndex === 0) {
-      templateContext['previous_step_output'] =
-        '**[CONTEXT INSTRUCTION]**: This is the first step. Begin the workflow here.';
-      templateContext['previous_step_result'] = templateContext['previous_step_output'];
-    } else if (withheld.has('previous_step_output')) {
-      // A prior step withheld its output from this one. The stored result is never read, so it
-      // never enters the template context — this is the withhold, not a formatting choice.
-      const instruction = this.buildWithheldOutputInstruction(stepPrompts, currentStepIndex);
-      templateContext['previous_step_output'] = instruction;
-      templateContext['previous_step_result'] = instruction;
-    } else {
-      const previousStep = stepPrompts[previousStepIndex];
-      const storedOutput = previousStep
-        ? this.getStoredStepResult(chainContext, previousStep.stepNumber)
-        : undefined;
-
-      if (storedOutput) {
-        templateContext['previous_step_output'] = storedOutput;
-        templateContext['previous_step_result'] = storedOutput;
-      } else {
-        const previousName = previousStep
-          ? this.getPromptDisplayName(previousStep)
-          : `Step ${currentStepIndex}`;
-        const instruction = `**[CONTEXT INSTRUCTION]**: Use the response you produced for Step ${currentStepIndex} (${previousName}) wherever {{previous_step_output}} is referenced.`;
-        templateContext['previous_step_output'] = instruction;
-        templateContext['previous_step_result'] = instruction;
-      }
-    }
+    const inputs = resolveStepInputs({
+      stepPrompts,
+      stepIndex: currentStepIndex,
+      context: templateContext,
+      run: chainContext,
+      withheld,
+    });
+    Object.assign(templateContext, inputs.context);
 
     const renderedTemplate = await this.renderTemplateString(
       convertedPrompt.userMessageTemplate,
@@ -569,6 +544,10 @@ export class ChainOperatorExecutor {
       lines.push(`> ${systemMessage}`);
     }
 
+    if (inputs.missingNotice !== undefined) {
+      lines.push(inputs.missingNotice);
+    }
+
     lines.push(renderedTemplate.trim());
 
     // A gated step's render names the gates it grades and asks for its verdict, every time
@@ -607,7 +586,7 @@ export class ChainOperatorExecutor {
             source: convertedPrompt.userMessageTemplate,
             context: templateContext,
             rendered: renderedTemplate,
-            inputMapping: step.inputMapping,
+            inputMapping: inputs.mappedFrom,
           },
         }),
         manifest: visibility.manifest,
@@ -1009,48 +988,6 @@ export class ChainOperatorExecutor {
       if (/^step\d+_result$/.test(key)) {
         delete templateContext[key];
       }
-    }
-  }
-
-  /**
-   * Neutral stand-in for a withheld previous-step output, mirroring the voice of the
-   * `**[CONTEXT INSTRUCTION]**` fallback used when the output exists but was not stored.
-   * The step is told the output is missing and why — silence would leave the template's
-   * `{{previous_step_output}}` rendering as an empty string with no way to tell the two apart.
-   */
-  private buildWithheldOutputInstruction(
-    stepPrompts: readonly ChainStepPrompt[],
-    stepIndex: number
-  ): string {
-    const previousStep = stepPrompts[stepIndex - 1];
-    const label = previousStep === undefined ? '' : ` (${this.getPromptDisplayName(previousStep)})`;
-    return `**[CONTEXT WITHHELD]**: Step ${stepIndex}${label}'s output was withheld by its visibility declaration. Proceed without it.`;
-  }
-
-  /**
-   * Apply a withheld set to a render context: strip chain history, and replace any
-   * previous-step output already present with the neutral instruction.
-   *
-   * Used by the gate-review path, where the context is `{...chainContext, ...stepArgs}` and the
-   * previous output arrives pre-seeded from `getChainContext` rather than being assigned by an
-   * explicit branch as it is on the normal step path.
-   */
-  private applyWithheldToTemplateContext(
-    templateContext: Record<string, unknown>,
-    withheld: ReadonlySet<VisibilityItem>,
-    stepPrompts: readonly ChainStepPrompt[],
-    stepIndex: number
-  ): void {
-    if (withheld.has('chain_history')) {
-      this.stripChainHistory(templateContext);
-    }
-    // `stepIndex > 0` cannot be false in practice — an item is only withheld when a PRIOR step
-    // declared it, which requires at least one — but the instruction text names the preceding
-    // ordinal, so it is guarded rather than allowed to render "Step 0".
-    if (withheld.has('previous_step_output') && stepIndex > 0) {
-      const instruction = this.buildWithheldOutputInstruction(stepPrompts, stepIndex);
-      templateContext['previous_step_output'] = instruction;
-      templateContext['previous_step_result'] = instruction;
     }
   }
 

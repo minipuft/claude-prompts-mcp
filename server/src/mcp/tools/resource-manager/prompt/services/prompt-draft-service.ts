@@ -15,6 +15,7 @@ import type { PromptResourceInput } from '../../core/types.js';
 
 import { PromptReferenceValidator } from '#engine/execution/reference/index.js';
 import { normalizePromptId } from '#shared/utils/resource-ids.js';
+import { findUnreadableStepInputs } from '#shared/utils/step-input-sources.js';
 
 interface PreparedPromptDraft {
   canonicalId: string;
@@ -88,7 +89,11 @@ export class PromptDraftService {
         chainSteps,
         canonicalId,
         this.promptsProvider().map((prompt) => prompt.id)
-      ).problems
+      ).problems,
+      ...findUnreadableStepInputs(
+        chainSteps,
+        ((promptData['arguments'] ?? []) as { name: string }[]).map((argument) => argument.name)
+      )
     );
 
     if (errors.length > 0) {

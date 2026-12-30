@@ -246,11 +246,33 @@ How to pass data between steps.
 
 ### Source Paths
 
-| Source                | Syntax                            | Example                             |
-| --------------------- | --------------------------------- | ----------------------------------- |
-| **Step Result**       | `steps.{StepName}.result`         | `steps.Analysis.result`             |
-| **Initial Args**      | `chain_args.{ArgName}`            | `chain_args.topic`                  |
-| **Step Output Field** | `steps.{StepName}.output.{field}` | `steps.Scan.output.vulnerabilities` |
+| Source              | Syntax                    | Example                 |
+| ------------------- | ------------------------- | ----------------------- |
+| **Step Result**     | `steps.{StepName}.result` | `steps.Analysis.result` |
+| **Initial Args**    | `chain_args.{ArgName}`    | `chain_args.topic`      |
+| **Previous Result** | `previous_step_output`    | `previous_step_output`  |
+| **Numbered Result** | `step{N}_result`          | `step1_result`          |
+| **Named Output**    | `outputs.{name}`          | `outputs.findings`      |
+
+`{StepName}` is an earlier step's `stepName` (its `id` works too), written as is, spaces included.
+`step1_result` is the first step's answer. A bare name such as `topic` renames one of the chain
+prompt's own arguments.
+
+A source is never a literal value. To fix a value for one step, use `args`:
+
+```yaml
+- promptId: audit
+  stepName: Audit
+  args:
+    type: resume
+```
+
+Saving a chain through `resource_manager` is refused when a source can never be read, and the reply
+says what to write. A chain already on disk still loads; the step that was to receive the value
+carries a `[CONTEXT MISSING]` line naming it.
+
+A step that has not answered yet, such as a detached step that has not reported, reads as a
+`[CONTEXT PENDING]` line.
 
 ### Example Mapping
 

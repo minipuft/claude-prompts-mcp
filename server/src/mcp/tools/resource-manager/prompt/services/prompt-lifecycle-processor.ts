@@ -67,6 +67,7 @@ import { PromptReferenceValidator } from '#engine/execution/reference/index.js';
 import { canonicalPromptSnapshot, describeUpdateRecord } from '#modules/versioning/index.js';
 import { ToolResponse } from '#shared/types/index.js';
 import { repairLead } from '#shared/utils/resource-write-location.js';
+import { findUnreadableStepInputs, type MappedStep } from '#shared/utils/step-input-sources.js';
 
 export class PromptLifecycleProcessor {
   private readonly context: PromptResourceContext;
@@ -672,6 +673,27 @@ export class PromptLifecycleProcessor {
         this.context.dependencies.logger.warn(
           `Chain '${chainId}' has pre-existing unresolvable chain step(s) (not introduced by ` +
             `this edit): ${chainIntegrity.problems.join('; ')}`
+        );
+      }
+    }
+
+    // A mapping this edit adds that could never deliver anything. One the file already carries is
+    // left alone, so an edit elsewhere, or one repairing it, is not blocked.
+    if (suppliedKeys.has('chainSteps')) {
+      const declared = (promptFields['arguments'] ?? []) as { name: string }[];
+      const argumentNames = declared.map((argument) => argument.name);
+      const carried = new Set(
+        findUnreadableStepInputs(currentPrompt?.chainSteps ?? [], argumentNames)
+      );
+      const added = findUnreadableStepInputs(
+        (promptFields['chainSteps'] ?? []) as MappedStep[],
+        argumentNames
+      ).filter((problem) => !carried.has(problem));
+      if (added.length > 0) {
+        return this.blockedUpdate(
+          `❌ **Prompt update blocked** — a step would be given nothing:\n\n` +
+            `${added.map((problem) => `- ${problem}`).join('\n')}\n\n` +
+            `💡 Nothing was written and no version was consumed.`
         );
       }
     }

@@ -24,6 +24,11 @@ type StoredStepResult = {
   metadata?: Record<string, any>;
 };
 
+/** What a template reads for a step that has no answer, such as a detached one not yet reported. */
+function unansweredStepNotice(stepNumber: number): string {
+  return `**[CONTEXT PENDING]**: Step ${stepNumber} has not reported an answer yet. Proceed without it.`;
+}
+
 export class TextReferenceStore {
   private readonly logger: Logger;
   /**
@@ -74,9 +79,9 @@ export class TextReferenceStore {
     const stepResult: StoredStepResult = {
       content,
       timestamp: Date.now(),
-      // No ordinal supplied (callers with no node list) falls back to insertion index, which
-      // is the only position information available at that point.
-      ordinal: ordinal ?? chainResults[nodeId]?.ordinal ?? Object.keys(chainResults).length,
+      // No ordinal supplied (callers with no node list) falls back to insertion order, counted
+      // from 1 like every ordinal: it is the only position information available at that point.
+      ordinal: ordinal ?? chainResults[nodeId]?.ordinal ?? Object.keys(chainResults).length + 1,
     };
     if (metadata) {
       stepResult.metadata = metadata;
@@ -142,19 +147,25 @@ export class TextReferenceStore {
     const stepResults = this.getChainStepResults(sessionId);
     const variables: Record<string, any> = {};
 
+    // Which positions hold the server's placeholder instead of an answer. Omitted while none do.
+    const placeholders = Object.values(this.chainStepResults[sessionId] ?? {})
+      .filter((stored) => stored.metadata?.['isPlaceholder'] === true)
+      .map((stored) => stored.ordinal);
+    // The placeholder is the server's own line, chain id included. A template is told the answer
+    // is missing instead: it must never read that line as what the step said.
+    for (const ordinal of placeholders) {
+      stepResults[ordinal] = unansweredStepNotice(ordinal);
+    }
+
     Object.entries(stepResults).forEach(([stepNum, content]) => {
-      const stepIndex = Number(stepNum);
-      variables[`step${stepIndex + 1}_result`] = content;
+      // The key already IS the step's 1-based number.
+      variables[`step${stepNum}_result`] = content;
       variables[`previous_step_result`] = content;
     });
 
     variables['chain_id'] = chainId;
     variables['step_results'] = stepResults;
 
-    // Which positions hold the server's placeholder instead of an answer. Omitted while none do.
-    const placeholders = Object.values(this.chainStepResults[sessionId] ?? {})
-      .filter((stored) => stored.metadata?.['isPlaceholder'] === true)
-      .map((stored) => stored.ordinal);
     if (placeholders.length > 0) {
       Object.assign(variables, { [UNANSWERED_STEPS]: placeholders });
     }

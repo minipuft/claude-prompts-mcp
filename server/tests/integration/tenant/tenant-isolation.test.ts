@@ -919,17 +919,16 @@ describe('Tenant Isolation', () => {
         await seed('p214-b', 'chain-p214#1', scopeB, 'B-214');
 
         expect(store.getChainContext('p214-a')['previous_step_result']).toBe('A-214');
-        // `step2_result` for the first node is the store's preserved positional quirk.
-        expect(store.getChainContext('p214-a')['step2_result']).toBe('A-214');
+        expect(store.getChainContext('p214-a')['step1_result']).toBe('A-214');
         expect(store.getChainContext('p214-b')['previous_step_result']).toBe('B-214');
-        expect(store.getChainContext('p214-b')['step2_result']).toBe('B-214');
+        expect(store.getChainContext('p214-b')['step1_result']).toBe('B-214');
       });
 
       test('P6.214 (b) control: one scope alone renders the same chain variables as before', async () => {
         const chainId = await seed('p214-c', 'chain-p214c#1', scopeA, 'C-214');
 
         expect(refs.buildChainVariables('p214-c', chainId)).toEqual({
-          step2_result: 'C-214',
+          step1_result: 'C-214',
           previous_step_result: 'C-214',
           chain_id: 'chain-p214c#1',
           step_results: { 1: 'C-214' },

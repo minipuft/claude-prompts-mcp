@@ -1,6 +1,10 @@
 // @lifecycle canonical - Builds ParsedCommand structures from symbolic operator parse results.
 
-import { hasRequestArguments, mergeRequestArguments } from './argument-parser.js';
+import {
+  getExplicitArgumentKeys,
+  hasRequestArguments,
+  mergeRequestArguments,
+} from './argument-parser.js';
 import { projectChainPromptSteps } from './chain-step-projection.js';
 import { namedGateBindingKey } from './symbolic-operator-parser.js';
 import { declaredNodesOf } from './workflow-command-builder.js';
@@ -58,6 +62,27 @@ export interface CollectedGateCriteria {
  */
 function segmentArgumentText(input: string | undefined, rawArgs: string | undefined): string {
   return input !== undefined && input.trim() !== '' ? input : (rawArgs ?? '');
+}
+
+/**
+ * A later segment's arguments, with the ones nobody gave it taken from the run's. The parser fills
+ * every declared argument with a blank when nothing supplies it, and that blank covered the value
+ * typed at the start of the line. A value the segment names, blank included, or a prompt's own
+ * default, stays. A saved chain already hands the run's arguments to every step.
+ */
+function fillFromRunArguments(
+  stepArgs: Record<string, unknown>,
+  segmentText: string,
+  runArgs: Readonly<Record<string, unknown>> | undefined
+): Record<string, unknown> {
+  if (runArgs === undefined) return stepArgs;
+  const named = new Set(getExplicitArgumentKeys(segmentText));
+  return Object.fromEntries(
+    Object.entries(stepArgs).map(([name, value]) => {
+      const blank = value === '' || value === undefined;
+      return [name, blank && !named.has(name) ? (runArgs[name] ?? value) : value];
+    })
+  );
 }
 
 /**
@@ -409,7 +434,8 @@ export class SymbolicCommandBuilder {
         findPrompt,
         nodes.length,
         // The first segment only: see `buildSymbolicCommand`.
-        nodes.length === 0 ? requestArguments : undefined
+        nodes.length === 0 ? requestArguments : undefined,
+        nodes[0]?.args
       );
       promptsById.set(prompt.id, prompt);
       order.push(node.id);
@@ -485,7 +511,8 @@ export class SymbolicCommandBuilder {
     stepArgumentInput: string | undefined,
     findPrompt: PromptLookup,
     precedingNodes: number,
-    requestArguments?: RequestArgumentLayers
+    requestArguments?: RequestArgumentLayers,
+    runArgs?: Readonly<Record<string, unknown>>
   ): Promise<{ node: WorkflowNode; prompt: ConvertedPrompt }> {
     const convertedPrompt = findPrompt(step.promptId);
     if (!convertedPrompt) {
@@ -506,11 +533,16 @@ export class SymbolicCommandBuilder {
       fallbackArgs?.processedArgs,
       requestArguments
     );
-    const stepArgs = this.applyRequestArguments(
-      convertedPrompt,
-      resolvedArgs.processedArgs,
-      segmentArgumentText(stepArgumentInput, step.args),
-      requestArguments
+    const segmentText = segmentArgumentText(stepArgumentInput, step.args);
+    const stepArgs = fillFromRunArguments(
+      this.applyRequestArguments(
+        convertedPrompt,
+        resolvedArgs.processedArgs,
+        segmentText,
+        requestArguments
+      ),
+      segmentText,
+      runArgs
     );
 
     // Frozen at mint by `symbolic-operator-parser.generateExecutionPlan`, never re-minted here:

@@ -1,0 +1,139 @@
+// @lifecycle canonical - The one owner of what a chain step is given from the steps before it.
+import type { VisibilityItem } from '#shared/types/chain-execution.js';
+import type { ChainStepPrompt } from './types.js';
+
+import { NAMED_OUTPUT_NAMESPACE, UNANSWERED_STEPS } from '#shared/utils/constants.js';
+import { parseStepInputSource } from '#shared/utils/step-input-sources.js';
+
+export interface StepInputs {
+  /** The context the step's template renders against. */
+  readonly context: Record<string, unknown>;
+  /** Each mapped name, with the context path its value was read from. */
+  readonly mappedFrom: Readonly<Record<string, string>>;
+  /** Says which mapped names got nothing; absent when every one was filled. */
+  readonly missingNotice?: string;
+}
+
+/**
+ * Give the step at `stepIndex` what earlier steps and the run owe it: the previous answer, then
+ * every `inputMapping` name. `context` already holds the run's and the step's own arguments, with
+ * withheld history removed. Every render of a step's template goes through here.
+ */
+export function resolveStepInputs({
+  stepPrompts,
+  stepIndex,
+  context: given,
+  run,
+  withheld,
+}: {
+  stepPrompts: readonly ChainStepPrompt[];
+  stepIndex: number;
+  context: Readonly<Record<string, unknown>>;
+  /** The run's context as stored: withholding history does not withhold the previous answer. */
+  run: Readonly<Record<string, unknown>>;
+  withheld: ReadonlySet<VisibilityItem>;
+}): StepInputs {
+  const context: Record<string, unknown> = { ...given };
+  const previous = previousAnswer(stepPrompts, stepIndex, run, withheld);
+  context['previous_step_output'] = previous;
+  context['previous_step_result'] = previous;
+
+  const mappedFrom: Record<string, string> = {};
+  const unfilled: string[] = [];
+  for (const [name, source] of Object.entries(stepPrompts[stepIndex]?.inputMapping ?? {})) {
+    const path = contextPathOf(source, stepPrompts.slice(0, stepIndex));
+    const value = path === undefined ? undefined : valueAt(context, path);
+    if (value !== undefined) {
+      context[name] = value;
+      if (path !== undefined) mappedFrom[name] = path;
+      // A withheld history, or an optional run argument nobody typed, is empty on purpose.
+    } else if (
+      !withheld.has('chain_history') &&
+      parseStepInputSource(source).kind !== 'chain-arg'
+    ) {
+      unfilled.push(`\`${name}\` from \`${source}\``);
+    }
+  }
+
+  return {
+    context,
+    mappedFrom,
+    ...(unfilled.length > 0
+      ? {
+          missingNotice: `**[CONTEXT MISSING]**: This step was to be given ${unfilled.join(', ')}, and there is no such value. Do not assume one.`,
+        }
+      : {}),
+  };
+}
+
+/** Where `source` lives in a render context, or `undefined` when it names no earlier step. */
+function contextPathOf(source: string, earlier: readonly ChainStepPrompt[]): string | undefined {
+  const parsed = parseStepInputSource(source);
+  switch (parsed.kind) {
+    case 'step-result': {
+      // The nearest earlier step of that name, so a repeated name reads the latest one.
+      const step = [...earlier]
+        .reverse()
+        .find((prior) => prior.variableName === parsed.step || prior.nodeId === parsed.step);
+      return step === undefined ? undefined : `step_results.${step.stepNumber}`;
+    }
+    case 'chain-arg':
+      return `original_args.${parsed.name}`;
+    case 'named-output':
+      return `${NAMED_OUTPUT_NAMESPACE}.${parsed.name}`;
+    case 'variable':
+      return parsed.name;
+  }
+}
+
+function valueAt(context: Readonly<Record<string, unknown>>, path: string): unknown {
+  if (path in context) return context[path];
+  const dot = path.indexOf('.');
+  if (dot === -1) return undefined;
+  const holder = context[path.slice(0, dot)];
+  return holder !== null && typeof holder === 'object'
+    ? (holder as Record<string, unknown>)[path.slice(dot + 1)]
+    : undefined;
+}
+
+function previousAnswer(
+  stepPrompts: readonly ChainStepPrompt[],
+  stepIndex: number,
+  context: Readonly<Record<string, unknown>>,
+  withheld: ReadonlySet<VisibilityItem>
+): string {
+  const previous = stepPrompts[stepIndex - 1];
+  if (stepIndex === 0 || previous === undefined) {
+    return '**[CONTEXT INSTRUCTION]**: This is the first step. Begin the workflow here.';
+  }
+  const name = previous.convertedPrompt?.name ?? previous.promptId;
+  // A prior step withheld its output from this one. The stored result is never read, so it never
+  // enters the template context — this is the withhold, not a formatting choice.
+  if (withheld.has('previous_step_output')) {
+    return `**[CONTEXT WITHHELD]**: Step ${stepIndex} (${name})'s output was withheld by its visibility declaration. Proceed without it.`;
+  }
+  const stored = storedAnswer(context, previous.stepNumber);
+  return (
+    stored ??
+    `**[CONTEXT INSTRUCTION]**: Use the response you produced for Step ${stepIndex} (${name}) wherever {{previous_step_output}} is referenced.`
+  );
+}
+
+/** The answer on file for a step, the server's "not reported" line included. */
+function storedAnswer(
+  context: Readonly<Record<string, unknown>>,
+  stepNumber: number
+): string | undefined {
+  const results = context['step_results'] as Record<string, unknown> | undefined;
+  const unanswered = (Reflect.get(context, UNANSWERED_STEPS) ?? []) as readonly number[];
+  for (const candidate of [
+    results?.[String(stepNumber)],
+    // A caller with no stored results may still hand the previous answer over directly; an
+    // unanswered step has none to hand.
+    unanswered.includes(stepNumber) ? undefined : context['previous_step_output'],
+    context[`step${stepNumber}_result`],
+  ]) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) return candidate;
+  }
+  return undefined;
+}
