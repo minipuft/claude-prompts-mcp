@@ -169,7 +169,7 @@ export function formatEscalationMessage(
     'Use `gate_action` parameter to decide:',
     '',
     '- **retry**: Reset attempt count and try again',
-    '- **skip**: Bypass verification and continue',
+    '- **skip**: Bypass this shell check. A pending gate review still holds the step.',
     '- **abort**: Stop execution'
   );
 

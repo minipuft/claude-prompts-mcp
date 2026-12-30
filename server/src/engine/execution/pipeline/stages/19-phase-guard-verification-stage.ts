@@ -116,7 +116,7 @@ export class PhaseGuardVerificationStage extends BasePipelineStage {
       // See docs/architecture/overview.md "Phase Guard–Gate Review Composition".
       // The summary joins the GRADED step's own review (R16), never the shown one.
       const review =
-        gradedReview !== undefined && context.state.session.capturedStep?.replacedResponse
+        gradedReview !== undefined && context.state.session.capturedStep?.replacedResponse === true
           ? refreshStructuralFinding(gradedReview)
           : gradedReview;
       const merged = await this.mergePassSummary(context, sessionId, review, result);

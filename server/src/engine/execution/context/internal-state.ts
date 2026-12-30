@@ -127,6 +127,8 @@ export interface PipelineInternalState {
       /** Capture changed an already saved real answer. Read by the phase guard and reply. */
       readonly replacedResponse?: true;
     };
+    /** The step kept its saved answer when an open review declined a replacement. */
+    keptAnswerOrdinal?: number;
     /**
      * The structured account a blocking unknown owes this call's caller (OQ-1).
      *
@@ -365,6 +367,8 @@ export interface PipelineInternalState {
      * Formatted feedback from shell verification for downstream stages.
      * Includes bounce-back messages and escalation prompts.
      */
+    /** A shell skip accepted by stage 17, for the reply that follows it. */
+    shellVerificationSkip?: { readonly step?: number; readonly heldForReview: boolean };
     shellVerifyFeedback?: {
       type: 'bounce_back' | 'escalation';
       message: string;
