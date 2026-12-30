@@ -24,11 +24,21 @@
  *
  * Driven against `17a3285f1` the same day:
  *
- * - A gate or a quoted sentence typed on a step a `remainder` replaced was gone without a word. It
- *   now moves to the new steps as a check does: "a step's gate should stay in that step only or
- *   until it is able to be answered/fulfilled" (owner ruling R194).
+ * - A gate or a quoted sentence typed on a step a `remainder` replaced was gone without a word. The
+ *   planner's R71 let it go with its step. It now moves to the new steps as a check does. That is
+ *   the maker's choice, read from the owner's R194 ("it should stay in that step only or until it
+ *   is able to be answered/fulfilled"), which was given on whether a gate carries to later planned
+ *   steps. The owner has not ruled on a step a `remainder` replaces.
  * - A step given an id an earlier `remainder` had removed showed the removed step's prompt.
  * - Skipping a review and then the check on the same answer opened the review again.
+ *
+ * Found by an independent reader of the first fix, the same day:
+ *
+ * - The new id of a renamed step was not said, a gate aimed at it was refused, and one aimed at the
+ *   old id was accepted and graded nothing.
+ * - A registered gate sent as `{ id }` did not reach the steps a `remainder` adds, as the plain id did.
+ * - A gate set with `apply_to_steps` was lost with the step it named, without a word.
+ * - An answer refused with "Nothing was recorded" had opened the skipped review again.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from '@jest/globals';
 
@@ -436,12 +446,17 @@ describe('a step is graded on its own gates', () => {
     expect(last).toContain('### Kind Tone');
   }, 90000);
 
-  test.each(['replace', 'append'])(
-    'a gate the call names for every step reaches the steps a remainder adds: %s',
-    async (mode) => {
+  test.each([
+    { mode: 'replace', gate: 'tone' },
+    { mode: 'append', gate: 'tone' },
+    { mode: 'replace', gate: { id: 'tone' } },
+    { mode: 'append', gate: { id: 'tone' } },
+  ])(
+    'a gate the call names for every step reaches the steps a remainder adds: $mode, $gate',
+    async ({ mode, gate }) => {
       const { answer } = await workspace.start({
         command: '>>plain_a --> plain_b',
-        gates: ['tone'],
+        gates: [gate],
       });
       await answer({
         user_response: 'ONE',
@@ -493,6 +508,101 @@ describe('a step is graded on its own gates', () => {
     const last = await replaceWith(answer, 'u2', [{ id: 'n2', promptId: 'house' }]);
     expect(last).toContain('BODY-house');
     expect(last).not.toContain('BODY-plain_b');
+    expect(last).toContain(
+      'Step renamed: `n2` is already used in this run, so the new step is `n2-2`.'
+    );
+  }, 90000);
+
+  /** A run standing on `mid`, with the renamed step `n2-2` ahead of it. */
+  const renamedStepAhead = async () => {
+    const { answer } = await workspace.start({ command: '>>plain_a --> plain_b' });
+    await replaceWith(answer, 'u1', plain('first', 'second'));
+    const here = await replaceWith(answer, 'u2', [
+      { id: 'mid', promptId: 'plain_a' },
+      { id: 'n2', promptId: 'plain_b' },
+    ]);
+    expect(here).toContain('so the new step is `n2-2`.');
+    return answer;
+  };
+  const deadline = (target_step_id: string) => ({
+    name: 'Deadline',
+    criteria: ['names the deadline'],
+    target_step_id,
+  });
+
+  test('a later gate aimed at the new id of a renamed step holds that step', async () => {
+    const answer = await renamedStepAhead();
+    expect(await answer({ gates: [deadline('n2-2')] })).not.toContain('Gate dropped:');
+    expect(await answer({ user_response: 'MID' })).toContain('names the deadline');
+    expect(await answer({ user_response: 'NEW' })).toContain('Gate Review Required');
+    expect(await answer({ gate_verdict: PASS })).toContain('Chain complete');
+  }, 90000);
+
+  test('a later call that names a replaced step is told the steps ahead', async () => {
+    const answer = await renamedStepAhead();
+    const aimed = await answer({ gates: [deadline('n2')] });
+    expect(aimed).toContain('Gate dropped: `Deadline` names step `n2` as its target');
+    expect(aimed).toContain('The steps ahead are `n2-2`.');
+
+    const asked = await answer({
+      user_response: 'MID',
+      observations: [
+        {
+          type: 'unknown_discovered',
+          id: 'u3',
+          statement: 'needed?',
+          blocking: true,
+          target_step_id: 'n2',
+        },
+      ],
+    });
+    expect(asked).toContain('Step not found: unknown `u3` names step `n2`');
+    expect(asked).toContain('The steps ahead are `n2-2`.');
+  }, 90000);
+
+  test('a start gate sent again on every call is named once, when its step is replaced', async () => {
+    const gates = [deadline('n2')];
+    const { answer } = await workspace.start({ command: '>>plain_a --> plain_b', gates });
+    const again: Call = (args) => answer({ ...args, gates });
+    const next = await replaceWith(again, 'u1', plain('new-one', 'new-two'));
+    expect(next.match(/^Gate dropped:/gm)).toHaveLength(1);
+    expect(await again({ user_response: 'NEW ONE' })).not.toContain('Gate dropped:');
+  }, 90000);
+
+  test.each([
+    { steps: [2], graded: false },
+    { steps: [3], graded: true },
+    { steps: [2, 3], graded: true },
+  ])(
+    'a gate for positions $steps, both steps replaced by one at 3, grades it: $graded',
+    async ({ steps, graded }) => {
+      const { answer } = await workspace.start({
+        command: '>>plain_a --> plain_b --> plain_b',
+        gates: [{ name: 'Deadline', criteria: ['names the deadline'], apply_to_steps: steps }],
+      });
+      const next = await replaceWith(answer, 'u1', plain('only'));
+      expect(next.includes('names the deadline')).toBe(graded);
+      expect(next.includes('Gate dropped: `Deadline` names step `n2`')).toBe(!graded);
+      expect((await answer({ user_response: 'ONLY' })).includes('Chain complete')).toBe(!graded);
+    },
+    90000
+  );
+
+  test('an answer refused between the two skips leaves the review skipped', async () => {
+    const { answer } = await workspace.start({
+      command: `>>two_reminders :: verify:"${workspace.stepOne.command}" max:1 --> plain_b`,
+    });
+    await answer({ user_response: 'ONE' });
+    const fail = { gate_verdict: { overall: 'FAIL', rationale: 'not yet' } };
+    await answer(fail);
+    await answer(fail);
+    await answer({ gate_action: 'skip' });
+    expect(await answer({ user_response: 'ONE, corrected', gate_verdict: PASS })).toContain(
+      'Nothing was recorded'
+    );
+    const next = await answer({ gate_action: 'skip' });
+    expect(next).toContain('Progress 2/2');
+    expect(next).not.toContain('Gate Review Required');
   }, 90000);
 
   test.each([

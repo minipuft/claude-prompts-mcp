@@ -1,7 +1,7 @@
 // @lifecycle canonical - Captures model responses and lifecycle decisions.
 import { addressedReview } from '../../../gates/services/gate-verdict-processor.js';
-import { aimedGateNotices } from '../../../gates/services/replaced-step-gates.js';
-import { replacedCheckNotices, skippedCheckNotices } from '../../../gates/shell/index.js';
+import { skippedCheckNotices } from '../../../gates/shell/index.js';
+import { addStepNotices, remainderNotices } from '../../capture/replaced-step-notices.js';
 import { recordedStep } from '../../capture/step-capture-service.js';
 import {
   exhaustedShellCorrectionRefusal,
@@ -1089,7 +1089,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     }
     if (applied && decision.kind === 'skip_node') {
       const typed = context.parsedCommand?.namedInlineGates;
-      this.noteDropped(context, skippedCheckNotices(typed, session.replacedSteps, decision.nodeId));
+      addStepNotices(context, skippedCheckNotices(typed, session.replacedSteps, decision.nodeId));
     }
 
     // Only an INSERTION is reported back, not any applied mutation: the caller uses this to
@@ -1128,20 +1128,11 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       return { kind: 'refused', message: 'remainder refused: the run is no longer active.' };
     }
     const application = await processor.apply(sessionId, session, submission);
-    if (application.kind === 'applied' && application.mode === 'replace') {
-      const typed = context.parsedCommand?.namedInlineGates;
-      this.noteDropped(context, replacedCheckNotices(typed, session.replacedSteps));
-      const { temporaryGates } = this.collaborators;
-      const call = context.state.gates.chainWalkSettings;
-      this.noteDropped(context, aimedGateNotices(call, session, temporaryGates));
+    if (application.kind === 'applied') {
+      const gates = this.collaborators.temporaryGates;
+      addStepNotices(context, remainderNotices(application, session, context, gates));
     }
     return application;
-  }
-
-  private noteDropped(context: PromptRequestContext, notices: readonly string[]): void {
-    if (notices.length === 0) return;
-    const { gates } = context.state;
-    gates.droppedNotices = [...(gates.droppedNotices ?? []), ...notices];
   }
 
   /**

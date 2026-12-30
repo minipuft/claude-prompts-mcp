@@ -1,12 +1,13 @@
 // @lifecycle canonical - Manages chain session lifecycle actions in the pipeline.
 import { randomUUID } from 'crypto';
 
+import { addStepNotices, replacedTargetNotices } from '../../capture/replaced-step-notices.js';
+import { exhaustedShellCorrectionRefusal } from '../../capture/step-correction.js';
 import { resolveShownReview } from '../decisions/gates/review-target.js';
 import { reviewSkippedForSavedAnswer } from '../decisions/gates/skipped-review.js';
 import { BasePipelineStage } from '../stage.js';
 
 import type { Logger } from '#infra/logging/index.js';
-import type { PendingShellVerificationSnapshot } from '#shared/types/chain-execution.js';
 import type { GateSpecification } from '#shared/types/execution.js';
 import type {
   ChainNode,
@@ -175,11 +176,10 @@ export class SessionManagementStage extends BasePipelineStage {
       context.sessionContext = sessionContext;
       context.state.session.lifecycleDecision = decision;
 
-      await this.createPendingGateReviewIfNeeded(
-        context,
-        sessionContext,
-        existingSession?.pendingShellVerification
-      );
+      if (existingSession !== undefined) {
+        addStepNotices(context, replacedTargetNotices(context, existingSession));
+      }
+      await this.createPendingGateReviewIfNeeded(context, sessionContext, existingSession);
 
       this.logExit({
         sessionId: sessionContext.sessionId,
@@ -253,12 +253,15 @@ export class SessionManagementStage extends BasePipelineStage {
   private async createPendingGateReviewIfNeeded(
     context: PromptRequestContext,
     sessionContext: SessionContext,
-    check?: PendingShellVerificationSnapshot
+    session?: ChainSession
   ): Promise<void> {
+    const check = session?.pendingShellVerification;
     if (
       context.state.gates.hasBlockingGates !== true ||
       sessionContext.pendingReview !== undefined ||
-      reviewSkippedForSavedAnswer(check, sessionContext.currentNodeId, context.mcpRequest)
+      reviewSkippedForSavedAnswer(check, sessionContext.currentNodeId, context.mcpRequest) ||
+      // Stage 16 refuses this call and says it recorded nothing, so it opens no review either.
+      (session !== undefined && exhaustedShellCorrectionRefusal(context, session) !== undefined)
     ) {
       return;
     }
@@ -428,6 +431,14 @@ export class SessionManagementStage extends BasePipelineStage {
 
     const parsedClone = this.cloneParsedCommand(context.parsedCommand);
     const planClone = this.cloneExecutionPlan(context.requireExecutionPlan());
+    const requestedGates = [
+      ...(planClone.requestedGates ?? []),
+      ...registeredGatesSentAsObjects(
+        context.state.gates.requestedOverrides?.gates,
+        context.state.gates.canonicalGateIdsFromTemporary
+      ),
+    ];
+    if (requestedGates.length > 0) planClone.requestedGates = [...new Set(requestedGates)];
     // The run's framework is decided once, here at its first call (R176): every resume decides
     // from this record, so switching the active framework later moves none of the run's steps.
     const runFrameworkId = context.frameworkAuthority.getCachedFrameworkId();
@@ -486,5 +497,21 @@ function temporaryRequestGates(
   return (gates ?? []).filter((gate) => {
     const ref = reference(gate);
     return ref === undefined || !canonicalIds.includes(ref);
+  });
+}
+
+/**
+ * The registered gates a call named as `{ id }`. The planner reads the plain-string spelling only;
+ * stage 11 resolves this one to the same gate, and it applies to every step as that one does. A
+ * target sent beside the id is read by neither.
+ */
+function registeredGatesSentAsObjects(
+  gates: readonly unknown[] | undefined,
+  canonicalIds: readonly string[]
+): string[] {
+  return (gates ?? []).flatMap((gate) => {
+    const id =
+      typeof gate === 'object' && gate !== null ? (gate as { id?: unknown }).id : undefined;
+    return typeof id === 'string' && canonicalIds.includes(id.trim()) ? [id.trim()] : [];
   });
 }

@@ -2317,7 +2317,9 @@ A `replace` that removes a step with a `:: verify:` check moves the check to the
 [A Check Belongs to Its Step](../guides/ralph-loops.md#a-check-belongs-to-its-step). A gate set on a
 removed step moves too; see [Gates on a Replaced Step](../guides/gates.md#gates-on-a-replaced-step).
 
-A new step never takes the id of a removed one: asked for `draft` again, it becomes `draft-2`.
+A new step never takes the id of a removed one: asked for `draft` again, it
+becomes `draft-2`, and the reply says so on a `Step renamed:` line. A later call that still names a
+removed step is told which steps are ahead.
 
 An accepted remainder updates progress to count the full plan immediately. An append without
 an answer keeps the current investigation and previously captured work.

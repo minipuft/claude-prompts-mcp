@@ -3,11 +3,11 @@
  * Two kinds of gate reach a step the client adds while the run is on:
  *
  * - one the call named in its `gates` list by id, which applies to every step;
- * - one set on a step that a `replace` removes. It stays with the run until its review is answered
- *   (owner ruling R194), and the client that replaces the step did not set it. It moves as a
- *   `:: verify:` check does (`step-shell-check.ts`): the gates of the last gated step go to the last
- *   new step, those of the one before it to the step before. A step holds any number of gates, so
- *   with too few new steps the first one takes the rest and none is lost.
+ * - one set on a step that a `replace` removes. The planner's R71 let it go with its step. Moving it
+ *   is the maker's choice (2026-12-30), read from the owner's R194 on another question; the owner
+ *   has not ruled on it. It moves as a `:: verify:` check does (`step-shell-check.ts`): the gates of
+ *   the last gated step go to the last new step, those of the one before it to the step before. A
+ *   step holds any number of gates, so with too few new steps the first one takes the rest.
  *
  * "Set on a step" is typed after it with `::`, or declared on it by its chain prompt. What the
  * step's own prompt brings leaves with that prompt. PURE.
@@ -19,7 +19,6 @@ import type {
   RemainderMode,
   RemainderNodeSpec,
 } from '#shared/types/chain-session.js';
-import type { TemporaryGateRegistry } from '../core/temporary-gate-registry.js';
 
 import { currentOrdinal, parseStepForNode } from '#shared/utils/node-order.js';
 
@@ -59,21 +58,3 @@ function gatesSetOn(node: ChainNode, session: ChainSession): readonly string[] {
 
 /** No step has ordinal 0: a removed step is found by its node id or not at all. */
 const NO_ORDINAL = 0;
-
-/** One line for each gate of the call's `gates` that names a removed step: it names that step only. */
-export function aimedGateNotices(
-  call: { readonly seedGateIds?: readonly string[] } | undefined,
-  session: Pick<ChainSession, 'replacedSteps'>,
-  gates: Pick<TemporaryGateRegistry, 'getTemporaryGate'> | undefined
-): string[] {
-  const removedNodeIds = session.replacedSteps?.at(-1)?.removed ?? [];
-  return (call?.seedGateIds ?? []).flatMap((gateId) => {
-    const gate = gates?.getTemporaryGate(gateId);
-    const nodeId = gate?.target_step_id;
-    return gate !== undefined && nodeId !== undefined && removedNodeIds.includes(nodeId)
-      ? [
-          `Gate dropped: \`${gate.name}\` names step \`${nodeId}\` as its target, and you replaced that step. It will not grade a new one.`,
-        ]
-      : [];
-  });
-}

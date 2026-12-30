@@ -3843,9 +3843,10 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
     /**
      * P6.160. MEASURED 2026-09-27 on `0900e73d`: a `replace` remainder dropping the planned
      * `n2` (bound to `sv-drop`) ran every `sv_chain` step with reviews `[sv-drop, sv-block]`.
-     * R71 (planner) then dropped `sv-drop` with its step. Since 2026-12-30 the gate typed on the
-     * dropped step moves to the last new one, under owner ruling R194: a step's gate stays "until
-     * it is able to be answered/fulfilled". The steps before the last still take nothing.
+     * R71 (planner) set the run-order walk, which stands, and let `sv-drop` go with its step. Since
+     * 2026-12-30 it moves to the last new step instead: the maker's choice, read from the owner's
+     * R194 on another question, and not ruled on by the owner. The steps before the last still
+     * take nothing.
      */
     test('P6.160 (b) a replace remainder walks in run order: the typed gate of the dropped step reviews the last new one', async () => {
       const run = await start({ command: `>>sv_a${ARROW}>>sv_b :: sv-drop` });

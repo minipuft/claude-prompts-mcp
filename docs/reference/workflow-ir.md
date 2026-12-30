@@ -288,7 +288,8 @@ run's node order, so a contributed step accumulates only the gates of the steps 
 walked the same way — and, once an insertion or a remainder has grown it past its one node, rendered
 the same way: each node renders its own prompt. A contributed node always blocks: which
 nodes a run does not wait on is decided when the run starts. Ask for isolation with `delegated: true`, and
-bind a gate with the `gates` parameter and its `target_step_id`.
+bind a gate with the node's `inlineGateIds`, or on a later call with the `gates` parameter and its
+`target_step_id`.
 
 A contributed node naming a chain prompt is expanded in place exactly as a submitted one is
 ([above](#a-node-naming-a-chain-prompt)): `r1` becomes `r1-a`, `r1-b`, each rendering its own

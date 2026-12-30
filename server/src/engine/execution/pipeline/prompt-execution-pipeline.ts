@@ -255,12 +255,12 @@ export class PromptExecutionPipeline {
   }
 
   /**
-   * Say which `:: verify:` checks and gates this call left with no step. Here because a stage that
-   * sets a response early, as a failing check or a refusal does, skips the footer, and the call
+   * Say which steps this call renamed, and which checks and gates it left with no step. Here because a
+   * stage that sets a response early, as a failing check or a refusal does, skips the footer, and the call
    * after this one no longer knows.
    */
-  private reportDropped(context: PromptRequestContext): void {
-    const notices = context.state.gates.droppedNotices ?? [];
+  private reportStepNotices(context: PromptRequestContext): void {
+    const notices = context.state.gates.stepNotices ?? [];
     const response = context.response;
     const [first, ...rest] = response?.content ?? [];
     if (notices.length === 0 || response === undefined || first?.type !== 'text') return;
@@ -366,7 +366,7 @@ export class PromptExecutionPipeline {
         commandStatus = 'error';
         commandError = this.extractResponseError(context.response);
       }
-      this.reportDropped(context);
+      this.reportStepNotices(context);
 
       this.logCompletion(earlyExitStage, pipelineStart, stageMetrics);
       this.finishRootSpan(rootSpan, {
