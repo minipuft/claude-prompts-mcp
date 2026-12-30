@@ -22,12 +22,17 @@ import { formatShellVerifyToken } from '../parsers/symbolic-operator-parser.js';
 import {
   afterForm,
   buildVerdictForm,
+  CORRECTED_ANSWER_SLOT,
   OVERALL_VERDICT_GUIDE,
+  SECTION_CHECK_FAILED,
   semanticResumePointer,
   semanticReviewResume,
 } from '../pipeline/decisions/gates/describe-review-for-render.js';
 import { projectFrozenReview } from '../pipeline/decisions/gates/semantic-review-context.js';
-import { hasStructuralFinding } from '../pipeline/decisions/gates/structural-review-composition.js';
+import {
+  hasStructuralFinding,
+  standingStructuralFailures,
+} from '../pipeline/decisions/gates/structural-review-composition.js';
 import { isUnknownInterruptPending } from '../pipeline/decisions/index.js';
 import { isFrameworkInjected } from '../pipeline/decisions/injection/index.js';
 import { PHASE_GUARD_GATE_ID } from '../pipeline/stages/19-phase-guard-verification-stage.js';
@@ -939,6 +944,13 @@ export class ResponseAssembler {
     if (semantic !== undefined)
       return `\n---\n\n**${header}**${attemptInfo}\n\n${judgeBlock}\n\n${semantic}`;
 
+    // The answer is due again before any verdict counts, so the form asks for both.
+    if (standingStructuralFailures(pendingReview).length > 0) {
+      const sentPass = context.getGateVerdict()?.overall === 'PASS';
+      const unsettled = sentPass ? 'Your PASS did not settle this step. ' : '';
+      return `\n---\n\n**${header}**${attemptInfo}${this.buildFailedGateSummary(context)}${judgeBlock}\n\n${unsettled}${SECTION_CHECK_FAILED} Send the whole corrected answer; its sections are checked again before the verdict counts. A verdict without it spends an attempt and accepts nothing.\n\n\`\`\`\nchain_id="${chainId}"\nuser_response="${CORRECTED_ANSWER_SLOT}"\ngate_verdict=${form.template}\n\`\`\`\n\n${OVERALL_VERDICT_GUIDE}${afterForm(form)}`;
+    }
+
     return `\n---\n\n**${header}**${attemptInfo}\n\n${gatesLine}${this.buildFailedGateSummary(context)}${judgeBlock}\n\nReview your output above against the gates, then submit:\n\n\`\`\`\nchain_id="${chainId}"\ngate_verdict=${form.template}\n\`\`\`\n\n${OVERALL_VERDICT_GUIDE}${afterForm(form)}`;
   }
 
@@ -1029,7 +1041,8 @@ export class ResponseAssembler {
   private resolveFailedGateVerdicts(context: PromptRequestContext): ReadonlyMap<string, string> {
     const failed = new Map<string, string>();
     for (const entry of context.state.gates.perGateVerdicts ?? []) {
-      if (entry.verdict !== 'FAIL') {
+      // The section check is the server's own finding, listed under "Improvements Needed".
+      if (entry.verdict !== 'FAIL' || entry.gateId === PHASE_GUARD_GATE_ID) {
         continue;
       }
       const rationale = entry.rationale ?? '';

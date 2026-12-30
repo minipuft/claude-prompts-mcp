@@ -17,6 +17,7 @@ import { partitionReviewHints } from './review-hints.js';
 import { isUnknownInterruptPending } from '../mutation/interrupt-policy.js';
 
 import type { GateReview, PendingGateReview } from '#shared/types/chain-execution.js';
+import type { ReviewEvent } from './review-lifecycle.js';
 
 /** The one synthetic gate id minted by the phase-guard composition owner. */
 export const PHASE_GUARD_GATE_ID = '__phase_guard__';
@@ -108,8 +109,7 @@ function mergeFinding(open: PendingGateReview, finding: StructuralFinding): Pend
       .join('\n\n---\n\n'),
     gateIds: [...new Set([...open.gateIds, finding.gateId])],
     structuralGateIds: structuralMembership(open, finding.gateId),
-    // Structural hints first: they name what is missing from THIS answer, and the renderer
-    // shows only the first three.
+    // Structural hints first: they name what is missing from THIS answer.
     retryHints: [...finding.retryHints, ...(open.retryHints ?? [])],
     previousResponse: finding.previousResponse,
     metadata: {
@@ -145,6 +145,71 @@ export function hasStructuralFinding(review: PendingGateReview | undefined): boo
   if (review?.gateIds.includes(PHASE_GUARD_GATE_ID) !== true) return false;
   if (review.structuralGateIds?.includes(PHASE_GUARD_GATE_ID) === true) return true;
   return review.structuralGateIds === undefined && review.semanticContext === undefined;
+}
+
+/**
+ * What the saved answer still fails of its section check, one line per failure. Empty when the
+ * review holds no structural finding, or when a later answer passed the check and the review only
+ * waits for its verdict (`withoutStructuralFinding` dropped the failed phases).
+ */
+export function standingStructuralFailures(
+  review: PendingGateReview | undefined
+): readonly string[] {
+  if (review === undefined || !hasStructuralFinding(review)) return [];
+  const failedPhases = review.metadata?.['failedPhases'];
+  if (!Array.isArray(failedPhases) || failedPhases.length === 0) return [];
+  return partitionReviewHints(review.retryHints ?? []).structural;
+}
+
+/** The section check of the answer a verdict call brought; `failure` is absent when it passed. */
+export interface StructuralGrade {
+  readonly nodeId: string;
+  readonly failure?: string;
+}
+
+/**
+ * Why `review` cannot be settled by a verdict yet, or undefined when its sections are in order.
+ *
+ * An answer graded on this call decides; otherwise the saved answer is what the verdict is about,
+ * and what the review recorded of it stands. A PASS is the reviewer's word about the content, so
+ * it never overrules the server's own check, as it never overrules a failing shell or script check.
+ */
+export function standingSectionFailure(
+  review: PendingGateReview,
+  graded: StructuralGrade | undefined
+): string | undefined {
+  if (!hasStructuralFinding(review)) return undefined;
+  if (graded !== undefined && graded.nodeId === review.nodeId) return graded.failure;
+  const failures = standingStructuralFailures(review);
+  return failures.length === 0 ? undefined : failures.join(' ');
+}
+
+/**
+ * The verdict on a review whose sections still fail: a FAIL that spends one attempt, whatever the
+ * reviewer said of the content, so repeating it reaches the retry limit and its `skip`. No written
+ * judgment is asked for, since the answer is due again. A PASS over a failing shell or script check
+ * is left as it is: the lifecycle refuses it and names that check.
+ */
+export function holdForSections(
+  review: GateReview,
+  event: ReviewEvent,
+  failure: string
+): {
+  readonly kind: 'accepted';
+  readonly event: ReviewEvent;
+  readonly review: GateReview;
+  readonly failedGateIds: readonly string[];
+  /** No written judgment is read while the answer is due again. */
+  readonly semantic?: undefined;
+} {
+  const failedGateIds = [PHASE_GUARD_GATE_ID];
+  const overruled =
+    event.type === 'verdict' &&
+    event.verdict.verdict === 'PASS' &&
+    (review.checkResults ?? []).every((result) => result.passed);
+  if (!overruled) return { kind: 'accepted', event, review, failedGateIds };
+  const verdict = { ...event.verdict, verdict: 'FAIL' as const, rationale: failure };
+  return { kind: 'accepted', event: { ...event, verdict }, review, failedGateIds };
 }
 
 /**

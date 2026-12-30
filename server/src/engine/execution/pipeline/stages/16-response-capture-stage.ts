@@ -1,4 +1,5 @@
 // @lifecycle canonical - Captures model responses and lifecycle decisions.
+import { buildRetryHints } from '../../../frameworks/phase-guards/index.js';
 import { addressedReview } from '../../../gates/services/gate-verdict-processor.js';
 import { recordedStep } from '../../capture/step-capture-service.js';
 import { UnknownObservationValidationError } from '../../capture/unknown-observation-processor.js';
@@ -46,6 +47,7 @@ import type {
 } from '#shared/types/chain-session.js';
 import type { ChainSessionService, ToolResponse } from '#shared/types/index.js';
 import type { AnswerGrade } from '../../../frameworks/phase-guards/index.js';
+import type { StructuralGrade } from '../decisions/gates/structural-review-composition.js';
 import type { GateEnhancementService } from '../../../gates/services/gate-enhancement-service.js';
 import type {
   DeferredAdvance,
@@ -81,6 +83,14 @@ const INVESTIGATION_PROMPT_ID = 'investigate_unknown';
 
 /** Longest statement fragment carried into an inserted node's step name. */
 const INSERTED_STEP_NAME_STATEMENT_LIMIT = 60;
+
+/** A changed answer to a missing-sections review, graded before its verdict is read. */
+interface StructuralCorrection {
+  /** The evaluation the capture and the review reuse; absent when the check graded nothing. */
+  readonly grade?: Extract<AnswerGrade, { kind: 'evaluated' }>;
+  /** What the verdict path reads of it. */
+  readonly structuralGrade: StructuralGrade;
+}
 
 /** What the resume was missing, in the words a client sees. */
 const HANDOFF_MISSING_PHRASE: Readonly<
@@ -296,9 +306,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       sessionContext,
       context.mcpRequest.user_response?.trim(),
       this.resolveVerdictTrailer(context, currentNodeIdAtStart, currentStepAtStart),
-      correction?.holdsNodeId === undefined
-        ? undefined
-        : { nodeId: correction.holdsNodeId, feedback: correction.result.retryFeedback }
+      correction?.structuralGrade
     );
     if (verdictResult.earlyExit) {
       await this.raiseInterrupt(context, sessionId, false);
@@ -329,7 +337,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     // The answer is graded BEFORE the run moves (R170): one that fails its phase guard holds the
     // run on the step it answered, whatever the verdict said — the verdict is recorded, the
     // advance is not taken, and stage 19 opens the structural review from the same grade.
-    const heldNodeId = await this.gradeCapturedAnswer(context, correction);
+    const heldNodeId = await this.gradeCapturedAnswer(context, correction?.grade);
     await this.raiseInterrupt(context, sessionId, false, heldNodeId !== undefined);
     const advance = captured ?? resolvedAdvance;
     if (advance !== undefined && advance.nodeId !== heldNodeId) {
@@ -380,7 +388,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     context: PromptRequestContext,
     session: ChainSession,
     ordinal: number
-  ): Extract<AnswerGrade, { kind: 'evaluated' }> | undefined {
+  ): StructuralCorrection | undefined {
     const nodeId = session.state.currentNodeId;
     const response = context.mcpRequest.user_response?.trim();
     const review = nodeId === null ? undefined : session.reviews?.[nodeId];
@@ -397,7 +405,17 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       return undefined;
     }
     const grade = this.collaborators.gradeCorrection?.(context, { nodeId, ordinal });
-    return grade?.kind === 'evaluated' ? grade : undefined;
+    if (grade === undefined) return undefined;
+    // A grade that holds nothing (it passed, or the check is off or in warn mode) settles the
+    // finding; only a held node keeps it.
+    const failed = grade.kind === 'evaluated' && grade.holdsNodeId !== undefined;
+    return {
+      ...(grade.kind === 'evaluated' ? { grade } : {}),
+      structuralGrade: {
+        nodeId,
+        ...(failed ? { failure: buildRetryHints(grade.result).join(' ') } : {}),
+      },
+    };
   }
 
   private async gradeCapturedAnswer(

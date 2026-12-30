@@ -1,7 +1,10 @@
 // @lifecycle canonical - Frozen public review definitions and capture-bound semantic authority.
 import { resolveFrozenReviewDefinition } from './frozen-review-definitions.js';
 import { resolveReviewTarget } from './review-target.js';
-import { selectToolReviewGateIds } from './structural-review-composition.js';
+import {
+  selectToolReviewGateIds,
+  standingStructuralFailures,
+} from './structural-review-composition.js';
 import { SemanticCriterionSchema } from '../../../../gates/core/gate-schema.js';
 import { resolveJudgeConfig } from '../../../../gates/judge/judge-prompt-builder.js';
 import { resolveDetachedReport } from '../../../delegation/detached.js';
@@ -194,7 +197,12 @@ export function resolvePinnedSemanticContext(
 
 /** Rendering observes server authority, never a client's submitted binding. */
 export interface FrozenReviewProjection {
-  readonly submission: 'verdict-only' | 'capture-first' | 'report' | 'unavailable';
+  /**
+   * `correct-first`: the captured output fails its section check, so a corrected answer is due
+   * before any judgment of its content.
+   */
+  readonly submission:
+    'verdict-only' | 'capture-first' | 'correct-first' | 'report' | 'unavailable';
   readonly definitions?: readonly SemanticReviewDefinitionInput[];
   readonly semanticReviews: readonly SemanticReviewPromptInput[];
   readonly capturedOutput?: string;
@@ -308,7 +316,9 @@ export function projectFrozenReview(review: PendingGateReview): FrozenReviewProj
           ? 'verdict-only'
           : issued.target === undefined
             ? 'capture-first'
-            : 'report',
+            : review.kind !== 'detached' && standingStructuralFailures(review).length > 0
+              ? 'correct-first'
+              : 'report',
       definitions,
       semanticReviews,
       ...(review.phase === 'exhausted' ? { exhausted: true } : {}),

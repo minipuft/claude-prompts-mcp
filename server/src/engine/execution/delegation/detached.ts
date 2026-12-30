@@ -512,6 +512,9 @@ export function describeDetachedReview(
       `(${formatAttempt(review.attempt, review.maxAttempts)})`,
     '',
     ...hintSection('The reported result is missing required structure:', review.structuralHints),
+    ...((review.structuralHints?.length ?? 0) === 0
+      ? []
+      : ['A PASS cannot accept it. Send FAIL to ask the worker for a replacement result.', '']),
     ...hintSection('An earlier result failed the semantic review:', review.semanticHints),
   ];
   const abortInstruction =

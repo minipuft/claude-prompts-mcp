@@ -18,6 +18,10 @@
 
 import { projectFrozenReview } from './semantic-review-context.js';
 import {
+  PHASE_GUARD_GATE_ID,
+  standingStructuralFailures,
+} from './structural-review-composition.js';
+import {
   composeJudgeReviewPrompt,
   JUDGE_OUTPUT_PLACEHOLDER,
 } from '../../../../gates/core/review-utils.js';
@@ -50,13 +54,18 @@ export interface ReviewRenderFacts {
   readonly explicitGateIds: readonly string[];
   /** A previous attempt was graded: the render abbreviates the task it already showed. */
   readonly isRetry: boolean;
-  /** At most three retry hints, in recorded order. */
+  /** Every section the saved answer still fails, else at most three retry hints, in order. */
   readonly retryHints: readonly string[];
   /** The last recorded reasoning, when it is short enough to quote. */
   readonly lastReasoning?: string;
   /** Present once the attempts are spent: the budget and the gates that spent it. */
   readonly exhausted?: { readonly maxAttempts: number; readonly failedGates: string };
 }
+
+/** Why a review asks for the answer again, shared by every reply that does. */
+export const SECTION_CHECK_FAILED = 'The saved answer does not pass its section check.';
+/** The slot a resume fence shows where that answer goes. */
+export const CORRECTED_ANSWER_SLOT = '<the whole corrected answer>';
 
 const MAX_RENDERED_HINTS = 3;
 const MAX_QUOTED_REASONING = 200;
@@ -77,7 +86,10 @@ export function describeReviewForRender(review: GateReview): ReviewRenderFacts {
       ...inlineGateIdsOf(review.metadata),
     ].filter(isGateId),
     isRetry: review.attemptCount > 0,
-    retryHints: (review.retryHints ?? []).slice(0, MAX_RENDERED_HINTS),
+    retryHints: (review.retryHints ?? []).slice(
+      0,
+      Math.max(MAX_RENDERED_HINTS, standingStructuralFailures(review).length)
+    ),
     ...(latest?.reasoning !== undefined &&
     latest.reasoning.length > 0 &&
     latest.reasoning.length < MAX_QUOTED_REASONING
@@ -162,7 +174,8 @@ export function describeFrozenJudgeReview(
   if (
     protocol.definitions === undefined ||
     protocol.submission === 'unavailable' ||
-    protocol.submission === 'capture-first'
+    protocol.submission === 'capture-first' ||
+    protocol.submission === 'correct-first'
   )
     return undefined;
   const gates = protocol.definitions
@@ -199,6 +212,8 @@ function semanticReviewAction(protocol: FrozenReviewProjection): string | undefi
       return `Semantic review unavailable: ${protocol.reason ?? 'issued authority unavailable'}. No verdict can be accepted. Restore valid server review authority.`;
     case 'capture-first':
       return 'Capture the node output with user_response alone, without a verdict. Then submit the report against the server-issued captured binding.';
+    case 'correct-first':
+      return `${SECTION_CHECK_FAILED} Send the whole corrected answer as user_response alone, without a verdict. It replaces the captured output, spends no attempt and opens a new review of its content.`;
     case 'report':
       return 'Submit the structured gate_verdict report only. Omit user_response, or repeat identical canonical whole bytes. To change work, submit FAIL against the captured output first, then capture the replacement in a separate call after renewal.';
   }
@@ -232,6 +247,8 @@ export function semanticResumePointer(
   switch (protocol.submission) {
     case 'capture-first':
       return `Next: chain_id=${JSON.stringify(chainId)}, user_response="<complete node output>"`;
+    case 'correct-first':
+      return `Next: chain_id=${JSON.stringify(chainId)}, user_response="${CORRECTED_ANSWER_SLOT}"`;
     case 'report':
       return `Next: chain_id=${JSON.stringify(chainId)}, gate_verdict=<the structured report from the Resume block above>`;
     default:
@@ -273,7 +290,8 @@ function renderFrozenReviewInstructions(
   action = semanticReviewAction(protocol)
 ): string {
   if (action === undefined) return '';
-  if (protocol.exhausted === true) return action;
+  // Nothing is judged until the sections are there, so the rubric waits for the corrected answer.
+  if (protocol.exhausted === true || protocol.submission === 'correct-first') return action;
   const requested =
     protocol.definitions?.map((gate) => ({ gate_id: gate.id, evaluation: gate.evaluation })) ?? [];
   return [
@@ -314,12 +332,14 @@ export function semanticReviewResume(
     protocol
   );
   const args =
-    protocol.submission === 'capture-first'
-      ? `user_response="${route?.captureResponse ?? '<complete node output>'}"`
-      : [
-          `gate_verdict=${form.template}`,
-          ...(route === undefined ? [] : [`user_response="${route.verdictResponse}"`]),
-        ].join('\n');
+    protocol.submission === 'correct-first'
+      ? `user_response="${CORRECTED_ANSWER_SLOT}"`
+      : protocol.submission === 'capture-first'
+        ? `user_response="${route?.captureResponse ?? '<complete node output>'}"`
+        : [
+            `gate_verdict=${form.template}`,
+            ...(route === undefined ? [] : [`user_response="${route.verdictResponse}"`]),
+          ].join('\n');
   return `${renderFrozenReviewInstructions(protocol, action)}\n\nResume:\n\n\`\`\`\nchain_id=${JSON.stringify(chainId)}\n${args}\n\`\`\`${afterForm(form)}`;
 }
 
@@ -362,6 +382,7 @@ export function buildVerdictForm(
   if (
     protocol?.exhausted === true ||
     protocol?.submission === 'capture-first' ||
+    protocol?.submission === 'correct-first' ||
     protocol?.submission === 'unavailable'
   ) {
     return { template: '', reminderGuide: '' };
@@ -389,6 +410,8 @@ export function buildVerdictForm(
     if (semantic === undefined && entries.length >= MAX_GATE_VERDICT_ENTRIES) {
       return;
     }
+    // The server grades the section check; the reviewer has nothing to answer for it.
+    if (gateId === PHASE_GUARD_GATE_ID && semantic === undefined && !promptMap.has(gateId)) return;
 
     const prompt = promptMap.get(gateId);
     const label = prompt?.gateName ?? gateId;

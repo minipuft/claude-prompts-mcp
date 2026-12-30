@@ -176,9 +176,9 @@ In your config file (`config.jsonc` or `config.json`):
 ```
 Phase guards fail
   → merged into the step's open gate review, or a PendingGateReview created with retry feedback
-  → Stage 20 renders feedback to the LLM
-  → LLM revises response addressing structural issues
-  → Stage 19 re-evaluates on next turn
+  → Stage 20 lists every failed section and asks for the whole corrected answer
+  → LLM sends the corrected answer, alone or with a verdict
+  → The sections are checked again; a verdict that leaves them missing spends an attempt
   → After maxRetries: user gets gate_action prompt (retry/skip/abort)
 ```
 
@@ -240,7 +240,9 @@ When a gate review is already open for the graded step, the structural findings 
 
 With no gate review open, the phase guard opens its own review with the structural feedback (`maxRetries + 1` attempts).
 
-A PASS on its own accepts the saved answer. A changed answer sent alone or with a verdict that the review accepts replaces the saved text and receives a new structural grade. Sending the correction alone leaves it ready for a verdict. If a correction submitted with PASS still fails the structural checks, the reply shows what is missing and spends one review attempt. The same review budget carries across a failed inline shell check.
+A verdict cannot accept missing sections. While the saved answer fails its section check, a PASS counts as a FAIL and spends one attempt, whether it comes alone or with a correction that still fails. To move on, send a corrected answer that passes, or use `gate_action:"skip"` at the retry limit. The same review budget carries across a failed inline shell check.
+
+A corrected answer sent alone spends no attempt. It replaces the saved text, its sections are checked again, and the review then waits for a verdict. This includes a step whose gate needs a written judgment: the reply asks for the corrected answer first, and shows the rubric once the sections are in order. A complete correction sent with a PASS passes in that call, except on a step that needs a written judgment, where the two are separate calls.
 
 ### Composition Matrix
 

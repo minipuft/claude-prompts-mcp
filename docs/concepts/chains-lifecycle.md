@@ -319,8 +319,9 @@ can complete without a verdict. Concretely:
 - When the shell check passes and the answer fails an enforced structural check, the reply shows
   the shell result and asks for a correction on that step. This applies to the first answer and
   to answers sent after a failed shell check. A changed answer sent with PASS to a structural
-  review is checked for the required sections again. Accepting the structural review or skipping
-  it after exhaustion shows the next prompt, which needs its own answer. On the last step, the run
+  review is checked for the required sections again. A PASS never accepts missing sections: it
+  spends an attempt. A correction that passes the check, or `skip` at the retry limit, shows the
+  next prompt, which needs its own answer. On the last step, the run
   can finish and release its armed verification loop.
 - The first step is ledgered in `execution_records` on the chain-start call, so
   `system_control(action: "execution_history")` reports the step as planned and executed from the

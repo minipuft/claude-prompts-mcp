@@ -4,8 +4,11 @@ import { describe, expect, test } from '@jest/globals';
 import {
   composeStructuralReview,
   hasStructuralFinding,
+  holdForSections,
   PHASE_GUARD_GATE_ID,
   selectToolReviewGateIds,
+  standingSectionFailure,
+  standingStructuralFailures,
   withoutStructuralFinding,
 } from '../../../../../src/engine/execution/pipeline/decisions/gates/structural-review-composition.js';
 import { UNKNOWN_INTERRUPT_GATE_ID } from '../../../../../src/engine/execution/pipeline/decisions/mutation/types.js';
@@ -290,5 +293,57 @@ describe('composeStructuralReview', () => {
     expect(hasStructuralFinding(marked)).toBe(true);
     expect(hasStructuralFinding({ ...marked, gateIds: ['my-gate'] })).toBe(false);
     expect(hasStructuralFinding(undefined)).toBe(false);
+  });
+});
+
+describe('a structural finding stands until an answer passes its section check', () => {
+  const structural = (): GateReview => ({
+    ...composeStructuralReview(undefined, finding(STEP_1)),
+    nodeId: 'n1',
+    kind: 'structural',
+    phase: 'awaiting-verdict',
+  });
+  const HINT = finding(STEP_1).retryHints[0];
+  const pass = {
+    type: 'verdict' as const,
+    at: 1,
+    verdict: {
+      verdict: 'PASS' as const,
+      rationale: 'fine by me',
+      raw: '',
+      source: 'gate_verdict' as const,
+    },
+  };
+
+  test('the saved failure stands when the call graded no answer', () => {
+    expect(standingStructuralFailures(structural())).toEqual([HINT]);
+    expect(standingSectionFailure(structural(), undefined)).toBe(HINT);
+  });
+
+  test("this call's grade decides over the saved one", () => {
+    expect(standingSectionFailure(structural(), { nodeId: 'n1' })).toBeUndefined();
+    expect(standingSectionFailure(structural(), { nodeId: 'n1', failure: 'still short' })).toBe(
+      'still short'
+    );
+    // A grade of another node says nothing about this review.
+    expect(standingSectionFailure(structural(), { nodeId: 'n2' })).toBe(HINT);
+  });
+
+  test('a review whose finding was refreshed, or that never had one, is free to settle', () => {
+    const { failedPhases: _dropped, ...metadata } = structural().metadata ?? {};
+    expect(standingStructuralFailures({ ...structural(), metadata })).toEqual([]);
+    expect(standingStructuralFailures(gateReview({ failedPhases: ['context'] }))).toEqual([]);
+  });
+
+  test('a PASS becomes a FAIL that names the sections, unless a failing check refuses it first', () => {
+    const held = holdForSections(structural(), pass, 'missing');
+    expect(held.failedGateIds).toEqual([PHASE_GUARD_GATE_ID]);
+    expect(held.event).toMatchObject({ verdict: { verdict: 'FAIL', rationale: 'missing' } });
+
+    const failingCheck = {
+      ...structural(),
+      checkResults: [{ gateId: 'lint', passed: false, summary: 'exit 1' }],
+    } as unknown as GateReview;
+    expect(holdForSections(failingCheck, pass, 'missing').event).toBe(pass);
   });
 });

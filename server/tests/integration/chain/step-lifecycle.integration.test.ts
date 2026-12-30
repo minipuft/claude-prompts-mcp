@@ -1576,19 +1576,13 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
     });
 
     /**
-     * Row 3.15: a PASS closing step N's structural review names THAT node, and stage 19 skips
-     * grading only it. Its two tests sent step 2's answer with step 1's PASS while step 1's review
-     * was open behind the run, which only the unwired grade produced (P6.308); graded before the
-     * advance, the run stands on step 1, so the answer on that call is step 1's re-answer, the
-     * case this control pins.
+     * A structural finding stands until an answer passes its section check, so the reviewer's PASS
+     * on an answer still missing its sections spends an attempt and holds the step. Row 3.15 had
+     * pinned the opposite here (the PASS closed the review); decided with the open-faults work of
+     * 2026-12-30, sweep 7. A PASS closes the review once an answer has its sections, below.
      */
-    describe('a verdict closing a structural review leaves the next step graded (row 3.15)', () => {
-      const stage19Exit = () =>
-        (logger.debug as jest.Mock).mock.calls
-          .filter((call) => call[0] === '[PhaseGuardVerification] Complete')
-          .at(-1)?.[1];
-
-      test("CONTROL: a PASS on step 1's held review with its own re-answer grades nothing", async () => {
+    describe('a verdict on a structural review never stands in for the missing sections', () => {
+      const heldOnDraft = async (): Promise<string> => {
         parsedSteps = parsedFrameworkChain;
         activeFramework = 'cageerf';
         await pipeline.execute({ command: `>>draft --> >>review` });
@@ -1596,6 +1590,11 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
         await pipeline.execute({ chain_id: chainId, user_response: 'one line' });
         expect(onlySession().state.currentNodeId).toBe('draft');
         expect(reviews()['draft']?.gateIds).toEqual([GATE_ID, '__phase_guard__']);
+        return chainId;
+      };
+
+      test('a PASS with the same one-line answer holds the step and spends an attempt', async () => {
+        const chainId = await heldOnDraft();
 
         await pipeline.execute({
           chain_id: chainId,
@@ -1603,11 +1602,24 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
           gate_verdict: passVerdict,
         } as any);
 
+        expect(onlySession().state.currentNodeId).toBe('draft');
+        expect(reviews()['draft']).toMatchObject({
+          gateIds: [GATE_ID, '__phase_guard__'],
+          attemptCount: 1,
+        });
+      });
+
+      test('CONTROL: the same PASS with an answer that has its sections closes it', async () => {
+        const chainId = await heldOnDraft();
+
+        await pipeline.execute({
+          chain_id: chainId,
+          user_response: '## Context\nThe situation, stated.\n\n## Analysis\nThe options, weighed.',
+          gate_verdict: passVerdict,
+        } as any);
+
         expect(reviews()).toEqual({});
         expect(onlySession().state.currentNodeId).toBe('review');
-        expect(stage19Exit()).toEqual({
-          skipped: 'Phase guard review cleared by verdict this turn',
-        });
       });
     });
 

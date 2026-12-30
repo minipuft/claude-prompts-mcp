@@ -286,7 +286,7 @@ const FULL_REACT = reactAnswer(
 const retryMarker = (runtimeRoot: string): string => path.join(runtimeRoot, 'shell-retry-ready');
 const retryCommand = (runtimeRoot: string): string => `test -f ${retryMarker(runtimeRoot)}`;
 
-/** A PASS that also accepts the structural review's one gate. */
+/** A PASS that also rates the structural review's gate, as an older reply asked for. */
 const GUARD_PASS = {
   ...PASS,
   per_gate: [{ index: 1, passed: true, rationale: '__phase_guard__: Action expanded' }],
@@ -801,6 +801,99 @@ const SHELL_RETRY_CASES = [
   },
 ];
 
+/** A step whose sections still fail its framework's check, and what each reply does about it. */
+const MISSING_SECTION_CASES = [
+  {
+    name: 'a PASS alone spends an attempt and never accepts an answer whose sections fail',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const { chainId, resume } = await startCorrectionRun(tool, '^ReACT >>g1', 'gp');
+      await resume({ user_response: SHORT_REACT, gate_verdict: PASS });
+
+      for (const next of [2, 3]) {
+        const held = await resume({ gate_verdict: PASS });
+        expect(held.isError).toBe(false);
+        expect(held.text).toContain(`attempt ${next}/3`);
+        expect(held.text).toContain('Section "## Action" is too short');
+        expect(held.text).toContain('<the whole corrected answer>');
+        expect(held.text).not.toContain('BODY-gp');
+      }
+      await resume({ gate_verdict: PASS });
+      expect(readRun(runtimeRoot, chainId)).toEqual({
+        current: 'n1',
+        reviews: { n1: ['__phase_guard__'] },
+      });
+
+      const skipped = await resume({ gate_action: 'skip' });
+      expect(skipped.text).toContain('BODY-gp PREV[');
+      expect(readRun(runtimeRoot, chainId)).toEqual({ current: 'n2', reviews: {} });
+    },
+  },
+  {
+    name: 'a judged step takes a corrected answer alone on its last attempt',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const { chainId, resume } = await startCorrectionRun(tool, '^ReACT >>g1 :: judged', 'gp');
+      const held = await resume({ user_response: SHORT_REACT });
+      expect(held.text).toContain('attempt 1/2');
+      expect(held.text).toContain('Section "## Action" is too short');
+      // No rubric yet: the answer is due again, so nothing is worth judging.
+      expect(held.text).not.toContain('"evaluation"');
+      expect((await resume({ gate_verdict: FAIL })).text).toContain('attempt 2/2');
+
+      const corrected = await resume({ user_response: FULL_REACT });
+
+      expect(corrected.isError).toBe(false);
+      expect(corrected.text).toContain('attempt 2/2');
+      expect(corrected.text).toContain('"evaluation"');
+      expect(corrected.text).not.toContain('is too short');
+      expect(readRun(runtimeRoot, chainId).current).toBe('n1');
+    },
+  },
+  {
+    name: 'after a retry, only the new answer is described',
+    check: async (tool: CallTool) => {
+      const { resume } = await startCorrectionRun(tool, '^ReACT >>g1 :: judged', 'gp');
+      await resume({ user_response: SHORT_REACT });
+      await resume({ gate_verdict: FAIL });
+      expect((await resume({ gate_verdict: FAIL })).text).toContain('gate_action');
+      expect((await resume({ gate_action: 'retry' })).isError).toBe(false);
+
+      const other = await resume({ user_response: FULL_REACT.split('\n\n## Observation')[0] });
+      expect(other.text).toContain('"## Observation"');
+      expect(other.text).not.toContain('"## Action" is too short');
+
+      const complete = await resume({ user_response: FULL_REACT });
+      expect(complete.text).toContain('"evaluation"');
+      expect(complete.text).not.toContain('is too short');
+      expect(complete.text).not.toContain('Ensure your response includes');
+    },
+  },
+  {
+    name: 'a step states its minimum lengths before the answer',
+    check: async (tool: CallTool) => {
+      const first = await tool('prompt_engine', { command: `^ReACT >>g1${ARROW}>>gp` });
+      expect(first.text).toContain('- `## Action` (required; at least 80 characters)');
+    },
+  },
+  {
+    name: 'CAGEERF accepts short sections and names all four when they are missing',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const headers = ['## Context', '## Analysis', '## Goals', '## Execution'];
+      const { chainId, resume } = await startCorrectionRun(tool, '^CAGEERF >>g1', 'gp');
+      const missing = await resume({ user_response: 'done', gate_verdict: PASS });
+      for (const header of headers) {
+        expect(missing.text).toContain(
+          `Ensure your response includes the required "${header}" section`
+        );
+      }
+
+      const short = headers.map((header) => `${header}\n\nFixed it.`).join('\n\n');
+      const accepted = await resume({ user_response: short, gate_verdict: PASS });
+      expect(accepted.text).toContain('BODY-gp PREV[');
+      expect(readRun(runtimeRoot, chainId)).toEqual({ current: 'n2', reviews: {} });
+    },
+  },
+];
+
 async function verifyMixedPass(tool: CallTool, runtimeRoot: string): Promise<void> {
   const first = await tool('prompt_engine', { command: ['>>g1', '>>gp'].join(ARROW) });
   const chainId = /chain_id[=:] ?"(chain-[A-Za-z0-9_#-]+)"/.exec(first.text)?.[1];
@@ -1033,7 +1126,7 @@ describe('Streamable HTTP: an answer is graded before the run advances (P6.274, 
     await verifyStructuralRetry(tool, runtimeRoot);
   });
 
-  test.each(SHELL_RETRY_CASES)('$name', async ({ check }) => {
+  test.each([...SHELL_RETRY_CASES, ...MISSING_SECTION_CASES])('$name', async ({ check }) => {
     await check(tool, runtimeRoot);
   });
 
@@ -1237,7 +1330,7 @@ describe('STDIO: an answer is graded before the run advances (P6.303, R170 trans
     await verifyStructuralRetry(tool, runtimeRoot);
   });
 
-  test.each(SHELL_RETRY_CASES)('$name', async ({ check }) => {
+  test.each([...SHELL_RETRY_CASES, ...MISSING_SECTION_CASES])('$name', async ({ check }) => {
     await check(tool, runtimeRoot);
   });
 
