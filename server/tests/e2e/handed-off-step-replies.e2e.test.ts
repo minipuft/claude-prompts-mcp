@@ -10,7 +10,7 @@
  */
 import { afterEach, describe, expect, test } from '@jest/globals';
 
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { createHermeticRoots } from './helpers/child-env.js';
@@ -67,8 +67,12 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
     teardown = [];
   });
 
+  /** `:: verify` command that passes while `marker` exists. */
+  let marker = '';
+
   async function connect(): Promise<Call> {
     const roots = createHermeticRoots('handed-off-replies-e2e');
+    marker = path.join(roots.root, 'check-passes');
     const workspace = path.join(roots.root, 'workspace');
     for (const [id, body] of Object.entries(GATES)) {
       const folder = path.join(workspace, 'resources/gates', id);
@@ -85,7 +89,7 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
         HOME: roots.home,
         MCP_WORKSPACE: workspace,
         MCP_RUNTIME_ROOT: roots.runtimeRoot,
-        MCP_SHELL_VERIFY_ALLOWLIST: CHECK,
+        MCP_SHELL_VERIFY_ALLOWLIST: `${CHECK}\ntest -f ${marker}`,
       },
     });
     teardown.push(roots.cleanup, () => killServer(proc));
@@ -181,6 +185,24 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
     }
   }, 180000);
 
+  test('a saved result whose typed check fails is corrected, not handed off again', async () => {
+    const call = await connect();
+    writeFileSync(marker, '');
+    const start = await call({ command: `>>hr_say ==> hr_say :: verify:"test -f ${marker}"` });
+    const chain_id = chainIdOf(start);
+    expect(await call({ chain_id, user_response: 'Said.' })).toContain('HANDOFF:');
+    rmSync(marker);
+    expect(await call({ chain_id, user_response: workerResult('n2') })).toContain('FAILED');
+
+    // Asking where the run stands renders the step again.
+    const again = await call({ chain_id });
+    expect(again).toContain("The sub-agent's result for step 2 is saved, but a check on it");
+    expect(again).not.toMatch(/HANDOFF:|EXECUTION BRIEF|Handoff via|subagent_type/);
+
+    writeFileSync(marker, '');
+    expect(await call({ chain_id, user_response: workerResult('n2') })).toContain('complete');
+  }, 180000);
+
   test('the brief lists the headers the result is graded on, and a result without them is not redone', async () => {
     const call = await connect();
     // The first step opts out of the framework; the handed-off one keeps it and has no other gate.
@@ -190,9 +212,16 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
     const start = await call({ command: '^CAGEERF >>hr_say ==> hr_framed' });
     const render = await call({ chain_id: chainIdOf(start), user_response: 'Said.' });
     expect(render).toContain('HANDOFF:');
-    const [brief, outside] = render.split('END EXECUTION BRIEF');
-    expect(headersIn(brief ?? '').length).toBeGreaterThan(0);
-    expect(headersIn(outside ?? '')).toEqual([]);
+    // A step with a gate opens on its review, which is a second place the brief is put together.
+    await author(call, 'hr_framed_gated', {
+      chain_steps: [{ ...handed('hr_check'), promptId: 'hr_framed' }, plain('After')],
+    });
+    const gated = await call({ command: '^CAGEERF >>hr_framed_gated' });
+    for (const reply of [render, gated]) {
+      const [brief, outside] = reply.split('END EXECUTION BRIEF');
+      expect(headersIn(brief ?? '').length).toBeGreaterThan(0);
+      expect(headersIn(outside ?? '')).toEqual([]);
+    }
 
     const held = await call({ chain_id: chainIdOf(render), user_response: workerResult('n2') });
     expect(held).toContain('Structural Review Required');

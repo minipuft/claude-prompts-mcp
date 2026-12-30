@@ -660,7 +660,8 @@ instructions ask for the result alone, and the reply to it carries the report to
 
 Once the worker's result is saved, a reply asks only for the verdict on it: no second EXECUTION
 BRIEF, no handoff instructions, no authored worker system instructions. Review retries carry none
-of them either, and abbreviate the task to Review Context and feedback.
+of them either, and abbreviate the task to Review Context and feedback. When a typed check on the saved
+result fails, the reply asks for the whole corrected result, not for a new worker.
 
 #### Worker response format
 

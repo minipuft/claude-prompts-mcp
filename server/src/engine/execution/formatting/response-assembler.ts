@@ -6,7 +6,10 @@ import {
   renderPausedMintRefusal,
   renderPausedRefusal,
 } from './conversation-control-response.js';
-import { declaresFrameworkSections } from '../../frameworks/declared-sections.js';
+import {
+  declaresFrameworkSections,
+  renderRequiredSections,
+} from '../../frameworks/declared-sections.js';
 import { JUDGE_OUTPUT_PLACEHOLDER } from '../../gates/core/review-utils.js';
 import { liveNodeIds } from '../../gates/services/run-step-view.js';
 import { formatGateShellVerifySection } from '../../gates/shell/shell-verify-message-formatter.js';
@@ -1231,25 +1234,11 @@ export class ResponseAssembler {
    * Renders the declared-header vocabulary for the framework active on this single-prompt
    * execution, or `null` when there is nothing to declare — no provider wired, no session (an
    * ungated single prompt never reaches stage 19), no framework resolves, or the framework
-   * declares no guarded phases. Mirrors `buildResponseFormatSection`'s "Required Sections" block
-   * in `chain-operator-executor.ts` verbatim rather than reimplementing the format, so the two
-   * declaration surfaces cannot drift from each other.
+   * declares no guarded phases.
    */
   private buildDeclaredSectionsBlock(context: PromptRequestContext): string | null {
-    const declaredSections = this.resolveDeclaredSections(context);
-    if (declaredSections.length === 0) {
-      return null;
-    }
-
-    const lines: string[] = [
-      '**Required Sections** — emit these headers verbatim; they are graded structurally:',
-    ];
-    for (const section of declaredSections) {
-      const qualifier = section.required ? 'required' : 'optional';
-      const criteria = section.criteria.length > 0 ? `; ${section.criteria.join('; ')}` : '';
-      lines.push(`- \`${section.header}\` (${qualifier}${criteria})`);
-    }
-    return lines.join('\n');
+    const block = renderRequiredSections(this.resolveDeclaredSections(context));
+    return block === '' ? null : block;
   }
 
   /**

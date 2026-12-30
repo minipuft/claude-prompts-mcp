@@ -289,7 +289,7 @@ describe('ClaudeCodeStrategy', () => {
   });
 
   test('formatConstraints includes DO NOT and BLOCKED warnings', () => {
-    const result = strategy.formatConstraints('blocking');
+    const result = strategy.formatConstraints();
     expect(result).toContain('DO NOT');
     expect(result).toContain('BLOCKED');
   });

@@ -1,5 +1,8 @@
 // @lifecycle canonical - Executes chain operator steps within the pipeline.
-import { declaresFrameworkSections } from '../../frameworks/declared-sections.js';
+import {
+  declaresFrameworkSections,
+  renderRequiredSections,
+} from '../../frameworks/declared-sections.js';
 import { hasFrameworkGuidance } from '../../frameworks/utils/framework-detection.js';
 import {
   buildDelegatedStepLines,
@@ -254,7 +257,7 @@ export class ChainOperatorExecutor {
               frameworkGuidance,
               ...systemMessageLines,
               reviewPrompt,
-              this.renderRequiredSections(declaredSections),
+              renderRequiredSections(declaredSections),
             ].filter((part) => part.trim().length > 0),
             gateGuidanceEnabled,
             verdictAfterResult: review.protocol.submission !== 'verdict-only',
@@ -597,7 +600,17 @@ export class ChainOperatorExecutor {
         ? step.metadata['gateInstructions']
         : '';
     const asksVerdict = stepGateInstructions.trim() !== '';
-    if (asksVerdict && step.delegated !== true) {
+    // A delegated step renders again with its result saved only while a shell check still fails on
+    // it: the reply asks for a corrected result, never for a second worker on the same step.
+    const resultSaved =
+      step.delegated === true && this.hasSavedAnswer(chainContext, step.stepNumber);
+    const isCurrentDelegated = step.delegated === true && !resultSaved;
+    if (resultSaved) {
+      lines.unshift(
+        `The sub-agent's result for step ${stepNumber} is saved, but a check on it has not passed. Do not hand the step off again; send the whole corrected result in user_response, ending with its HANDOFF RESULT block (\`node: ${handoffNodeToken(step)}\`).`
+      );
+    }
+    if (asksVerdict && !isCurrentDelegated) {
       lines.push(stepGateInstructions);
     }
 
@@ -609,9 +622,8 @@ export class ChainOperatorExecutor {
     //
     // The declared section headers are the worker's too: its reply is what stage 19 grades.
     const declaredSections = await this.resolveDeclaredSections(step, input);
-    const isCurrentDelegated = step.delegated === true;
     if (isCurrentDelegated) {
-      lines.push(this.renderRequiredSections(declaredSections));
+      lines.push(renderRequiredSections(declaredSections));
       const brief = buildDelegatedStepLines({
         step,
         totalSteps,
@@ -1179,7 +1191,7 @@ export class ChainOperatorExecutor {
       '',
     ];
 
-    const requiredSections = this.renderRequiredSections(declaredSections);
+    const requiredSections = renderRequiredSections(declaredSections);
     if (requiredSections !== '') lines.push(requiredSections, '');
 
     if (request.coverage === 'per-gate') {
@@ -1200,24 +1212,6 @@ export class ChainOperatorExecutor {
     }
 
     return lines.join('\n');
-  }
-
-  /**
-   * Declared section headers — derived from the framework's phases.yaml, which is the same source
-   * `19-phase-guard-verification-stage` grades the answer against. Emitting the vocabulary (not a
-   * fill-in skeleton) is what makes the guard satisfiable, so whoever writes the answer reads it:
-   * the parent in the response format, a delegated step's worker inside its brief.
-   */
-  private renderRequiredSections(declaredSections: readonly DeclaredSection[]): string {
-    if (declaredSections.length === 0) return '';
-    return [
-      '**Required Sections** — emit these headers verbatim; they are graded structurally:',
-      ...declaredSections.map((section) => {
-        const qualifier = section.required ? 'required' : 'optional';
-        const criteria = section.criteria.length > 0 ? `; ${section.criteria.join('; ')}` : '';
-        return `- \`${section.header}\` (${qualifier}${criteria})`;
-      }),
-    ].join('\n');
   }
 
   /** Whether the run holds the step's own answer, not the server's placeholder for one. */
