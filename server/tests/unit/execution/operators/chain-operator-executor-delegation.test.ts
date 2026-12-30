@@ -148,9 +148,8 @@ describe('ChainOperatorExecutor delegation rendering (R-1)', () => {
       'the previous answer',
       {},
       false,
-      // The server publishes step 1's answer as `step2_result` (`buildChainVariables`).
-      { step2_result: 'the previous answer' },
-      { inputMapping: { research: 'step2_result' } }
+      { step1_result: 'the previous answer' },
+      { inputMapping: { research: 'step1_result' } }
     );
     expect(copies(brief, 'the previous answer')).toBe(1);
     expect(brief).not.toContain('#### Step 1');
@@ -180,9 +179,8 @@ describe('ChainOperatorExecutor delegation rendering (R-1)', () => {
       ['approved', 'approved'],
       {},
       false,
-      // `step2_result` is step 1's answer and `step3_result` step 2's (`buildChainVariables`).
-      { step2_result: 'approved', step3_result: 'approved' },
-      { inputMapping: { first: 'step2_result' } }
+      { step1_result: 'approved', step2_result: 'approved' },
+      { inputMapping: { first: 'step1_result' } }
     );
     expect(brief).toContain('Choose from: approved');
     expect(brief).toContain('#### Step 2: step2');
@@ -477,6 +475,48 @@ describe('ChainOperatorExecutor delegation rendering (R-1)', () => {
     expect(result.content).not.toContain('is delegated');
     expect(result.content).not.toContain('⚡ Note');
     expect(result.content).not.toContain('is delegated');
+  });
+
+  test('a gate-review render quotes its step with the inputs that step was given', async () => {
+    const reviewed: ConvertedPrompt = {
+      ...prompts[1]!,
+      id: 'reviewed',
+      userMessageTemplate: 'Mapped [{{plan}}] previous [{{previous_step_result}}]',
+    };
+    const executor = new ChainOperatorExecutor(mockLogger, [...prompts, reviewed]);
+
+    const result = await executor.renderStep({
+      executionType: 'gate_review',
+      stepPrompts: [
+        { stepNumber: 1, promptId: 'step1', args: {}, variableName: 'Draft' },
+        {
+          stepNumber: 2,
+          promptId: 'reviewed',
+          args: {},
+          inputMapping: { plan: 'steps.Draft.result' },
+        },
+      ],
+      // The run's newest answer is the reviewed step's own.
+      chainContext: {
+        current_step: 2,
+        previous_step_result: 'step two answer',
+        step_results: { '1': 'step one answer', '2': 'step two answer' },
+      },
+      review: {
+        nodeId: 'n2',
+        kind: 'gate',
+        phase: 'awaiting-verdict',
+        combinedPrompt: 'Review the output',
+        gateIds: ['code-quality'],
+        prompts: [],
+        createdAt: Date.now(),
+        attemptCount: 0,
+        maxAttempts: 3,
+      },
+      additionalGateIds: ['code-quality'],
+    });
+
+    expect(result.content).toContain('Mapped [step one answer] previous [step one answer]');
   });
 
   test('a gate-review render whose TARGET step is delegated carries that step’s brief', async () => {

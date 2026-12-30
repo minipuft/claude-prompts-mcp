@@ -2037,7 +2037,7 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
         expect(runState(again.chainId).args).toEqual(runState(run.chainId).args);
       }
       expect(runState(plain.chainId).steps).toEqual(['n1:sv_a:[]', 'n2:sv_b:[]']);
-      expect(runState(plain.chainId).args).toEqual([{ topic: 'T194' }, { topic: '' }]);
+      expect(runState(plain.chainId).args).toEqual([{ topic: 'T194' }, { topic: 'T194' }]);
     }, 120000);
 
     /**
@@ -2056,7 +2056,7 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
       const again = await start({ command: rerun(done) ?? '' });
       expect(runState(again.chainId).steps).toEqual(runState(run.chainId).steps);
       expect(runState(again.chainId).args).toEqual(runState(run.chainId).args);
-      expect(runState(run.chainId).args).toEqual([{ topic: 'T222' }, { topic: '' }]);
+      expect(runState(run.chainId).args).toEqual([{ topic: 'T222' }, { topic: 'T222' }]);
     }, 120000);
 
     /**
@@ -2074,7 +2074,7 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
       await run.call({ user_response: 'A' });
       const done = await run.call({ user_response: 'B' });
       expect(done).toContain('Chain execution complete');
-      expect(runState(run.chainId).args).toEqual([{ topic: 'T233' }, { topic: '' }]);
+      expect(runState(run.chainId).args).toEqual([{ topic: 'T233' }, { topic: 'T233' }]);
       expect(done).not.toContain('Re-run:');
     }, 120000);
 
