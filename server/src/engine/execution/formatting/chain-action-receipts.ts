@@ -1,4 +1,10 @@
 // @lifecycle canonical - Formats acknowledgements for accepted changes to a chain step.
+import {
+  PASS_NOT_SETTLED,
+  SECTION_CHECK_FAILED,
+} from '../pipeline/decisions/gates/describe-review-for-render.js';
+import { standingStructuralFailures } from '../pipeline/decisions/gates/structural-review-composition.js';
+
 import type { PromptRequestContext } from '../context/index.js';
 
 import { attemptInHand, formatAttempt } from '#shared/utils/attempt-number.js';
@@ -59,7 +65,16 @@ export function shellHeldReviewReceipt(context: PromptRequestContext): string[] 
       'Gate review accepted PASS for this answer. The shell check still holds the step. A resumed review may ask for another verdict.'
     );
   } else if (verdict?.verdict === 'FAIL') {
-    lines.push('Gate verdict FAIL recorded.');
+    // A PASS over missing sections counts as a FAIL; say so, or the reply contradicts the call.
+    const failures = standingStructuralFailures(pending);
+    lines.push(
+      ...(context.getGateVerdict()?.overall === 'PASS' && failures.length > 0
+        ? [
+            `${PASS_NOT_SETTLED} ${SECTION_CHECK_FAILED}`,
+            failures.map((failure) => `- ${failure}`).join('\n'),
+          ]
+        : ['Gate verdict FAIL recorded.'])
+    );
   }
   if (pending?.phase === 'exhausted') {
     lines.push('## Review Retry Limit Reached');

@@ -1155,6 +1155,29 @@ const MISSING_SECTION_CASES = [
     },
   },
   {
+    name: 'a PASS over missing sections is not called a FAIL when the shell check fails too',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const marker = retryMarker(runtimeRoot);
+      writeFileSync(marker, 'ready');
+      const command = `^ReACT >>g1 :: verify:"${retryCommand(runtimeRoot)}"`;
+      const { resume } = await startCorrectionRun(tool, command, 'gp');
+      await resume({ user_response: SHORT_REACT, gate_verdict: PASS });
+
+      rmSync(marker);
+      const noObservation = FULL_REACT.split('\n\n## Observation')[0];
+      const held = await resume({ user_response: noObservation, gate_verdict: PASS });
+      expect(held.text).toContain('Shell Verification FAILED');
+      expect(held.text).toContain('Your PASS did not settle this step.');
+      expect(held.text).toContain('required "## Observation" section');
+      expect(held.text).toContain('attempt 2/3');
+      expect(held.text).not.toContain('FAIL recorded');
+
+      writeFileSync(marker, 'ready');
+      const passed = await resume({ user_response: FULL_REACT, gate_verdict: PASS });
+      expect(passed.text).toContain('BODY-gp PREV[');
+    },
+  },
+  {
     name: 'a step states its minimum lengths before the answer',
     check: async (tool: CallTool) => {
       const first = await tool('prompt_engine', { command: `^ReACT >>g1${ARROW}>>gp` });

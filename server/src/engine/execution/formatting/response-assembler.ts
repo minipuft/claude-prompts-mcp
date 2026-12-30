@@ -29,6 +29,7 @@ import {
   buildVerdictForm,
   CORRECTED_ANSWER_SLOT,
   OVERALL_VERDICT_GUIDE,
+  PASS_NOT_SETTLED,
   SECTION_CHECK_FAILED,
   semanticResumePointer,
   semanticReviewResume,
@@ -951,7 +952,7 @@ export class ResponseAssembler {
     // The answer is due again before any verdict counts, so the form asks for both.
     if (standingStructuralFailures(pendingReview).length > 0) {
       const sentPass = context.getGateVerdict()?.overall === 'PASS';
-      const unsettled = sentPass ? 'Your PASS did not settle this step. ' : '';
+      const unsettled = sentPass ? `${PASS_NOT_SETTLED} ` : '';
       return `\n---\n\n**${header}**${attemptInfo}${this.buildFailedGateSummary(context)}${judgeBlock}\n\n${unsettled}${SECTION_CHECK_FAILED} Send the whole corrected answer; its sections are checked again before the verdict counts. A verdict without it spends an attempt and accepts nothing.\n\n\`\`\`\nchain_id="${chainId}"\nuser_response="${CORRECTED_ANSWER_SLOT}"\ngate_verdict=${form.template}\n\`\`\`\n\n${OVERALL_VERDICT_GUIDE}${afterForm(form)}`;
     }
 

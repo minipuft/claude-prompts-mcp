@@ -64,6 +64,8 @@ export interface ReviewRenderFacts {
 
 /** Why a review asks for the answer again, shared by every reply that does. */
 export const SECTION_CHECK_FAILED = 'The saved answer does not pass its section check.';
+/** What a PASS over missing sections is told, since the review counts it as a FAIL. */
+export const PASS_NOT_SETTLED = 'Your PASS did not settle this step.';
 /** The slot a resume fence shows where that answer goes. */
 export const CORRECTED_ANSWER_SLOT = '<the whole corrected answer>';
 
