@@ -311,7 +311,11 @@ export time. The report prints under the same header either way, and says which 
 **Nothing is written or removed through a link.** This covers every link on an output path below
 the client's skills directory: the skill folder, a folder inside it or a single file such as
 `SKILL.md`, wherever it leads and whether or not its target exists. The skills directory itself may
-be a link. When an output path goes through a link, `export` and `sync` skip the whole skill, report
+be a link, with one case to avoid: a skills directory that leads to another client's, such as
+`~/.codex/skills -> ~/.claude/skills`. A run over every client writes the shared folder once, for
+the first client, and skips the second. A run for the second client alone (`--client codex`) is not
+stopped: `export` and `sync` replace the first client's files, and `diff` and `pull` read them as
+its own. When an output path goes through a link, `export` and `sync` skip the whole skill, report
 it as a failure naming the link and its target, and go on to the next one. A stale `gates/{id}/`
 folder behind a link is not removed, `sync` does not stamp a marker onto a linked `SKILL.md`, and it
 does not take that file's marker as a reason to prune the folder. (Pruning a stale skill whose
