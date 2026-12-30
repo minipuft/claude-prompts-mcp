@@ -30,6 +30,7 @@ import {
   formatLastShellRun,
 } from '../../../gates/shell/index.js';
 import { reviewHolding } from '../../capture/step-capture-service.js';
+import { correctionReceipt } from '../../formatting/response-assembler.js';
 import { BasePipelineStage } from '../stage.js';
 
 import type { Logger } from '#infra/logging/index.js';
@@ -267,6 +268,7 @@ export class ShellVerificationStage extends BasePipelineStage {
     } else {
       context.state.gates.shellVerifyFeedback = createBounceBackFeedback(result, pending);
     }
+    const receipt = correctionReceipt(context, false).join('\n');
     const feedbackMessage = context.state.gates.shellVerifyFeedback.message;
 
     // Include chain_id so the LLM can resume the chain after fixing (prefer human-readable ID)
@@ -274,7 +276,12 @@ export class ShellVerificationStage extends BasePipelineStage {
     const resumeHint = resumeHintFor(chainId);
 
     context.setResponse({
-      content: [{ type: 'text', text: feedbackMessage + resumeHint }],
+      content: [
+        {
+          type: 'text',
+          text: [receipt, feedbackMessage + resumeHint].filter(Boolean).join('\n\n'),
+        },
+      ],
     });
   }
 
@@ -391,8 +398,18 @@ export class ShellVerificationStage extends BasePipelineStage {
     if (!sessionId) return;
 
     // An advance held on this node keeps its reason across re-saves of the same hold (P6.54)
-    const heldAdvance =
-      this.chainSessionService.getPendingShellVerification(sessionId)?.heldAdvance;
+    const saved = this.chainSessionService.getPendingShellVerification(sessionId);
+    const heldAdvance = saved?.heldAdvance;
+    const cleared = context.state.gates.clearedStructuralReview;
+    const structuralRetry =
+      cleared?.nodeId === nodeId && cleared !== undefined
+        ? {
+            nodeId: cleared.nodeId,
+            attemptCount: cleared.attemptCount,
+            maxAttempts: cleared.maxAttempts,
+            history: cleared.history,
+          }
+        : saved?.structuralRetry;
     const snapshot: PendingShellVerificationSnapshot = {
       gateId: pending.gateId,
       shellVerify: pending.shellVerify,
@@ -403,6 +420,9 @@ export class ShellVerificationStage extends BasePipelineStage {
       sourceGateIds: pending.sourceGateIds,
       nodeId,
       ...(heldAdvance !== undefined && heldAdvance.nodeId === nodeId ? { heldAdvance } : {}),
+      ...(structuralRetry !== undefined && structuralRetry.nodeId === nodeId
+        ? { structuralRetry }
+        : {}),
     };
 
     await this.chainSessionService.setPendingShellVerification(sessionId, snapshot);

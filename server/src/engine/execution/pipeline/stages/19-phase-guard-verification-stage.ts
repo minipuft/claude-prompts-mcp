@@ -44,6 +44,7 @@ import type { ChainSessionService } from '#shared/types/chain-session.js';
 import type { PhaseGuardsConfig } from '#shared/types/core-config.js';
 import type { FrameworkGuideProvider } from '../../../frameworks/declared-sections.js';
 import type { AnswerGrade } from '../../../frameworks/phase-guards/index.js';
+import type { StepTarget } from '../../capture/step-capture-service.js';
 import type { PromptRequestContext } from '../../context/index.js';
 
 import { isRunComplete } from '#shared/types/chain-session.js';
@@ -77,7 +78,17 @@ export class PhaseGuardVerificationStage extends BasePipelineStage {
 
   async execute(context: PromptRequestContext): Promise<void> {
     this.logEntry(context);
+    if (context.state.gates.structuralCorrectionSettled === true) return;
+    await this.settleAnswerGrade(context);
+  }
 
+  /** Persist a corrected review before a shell failure can end this request. */
+  async settleCorrection(context: PromptRequestContext): Promise<void> {
+    await this.settleAnswerGrade(context);
+    context.state.gates.structuralCorrectionSettled = true;
+  }
+
+  private async settleAnswerGrade(context: PromptRequestContext): Promise<void> {
     // The grade stage 16 took before it decided the advance, when it took one (R170): this stage
     // opens the review from that grade and never grades the same call twice.
     const grade = context.state.gates.answerGrade ?? this.gradeAnswer(context);
@@ -104,7 +115,11 @@ export class PhaseGuardVerificationStage extends BasePipelineStage {
       // Both signals compose into a single review rather than guards replacing gates.
       // See docs/architecture/overview.md "Phase Guard–Gate Review Composition".
       // The summary joins the GRADED step's own review (R16), never the shown one.
-      const merged = await this.mergePassSummary(context, sessionId, gradedReview, result);
+      const review =
+        gradedReview !== undefined && context.state.session.capturedStep?.replacedResponse
+          ? refreshStructuralFinding(gradedReview)
+          : gradedReview;
+      const merged = await this.mergePassSummary(context, sessionId, review, result);
       this.logExit({ passed: true, phases: result.results.length, mergedIntoGateReview: merged });
       return;
     }
@@ -140,7 +155,9 @@ export class PhaseGuardVerificationStage extends BasePipelineStage {
     // open on the graded step absorbs the finding (R103): its gate, criteria, retry budget and
     // spent attempts survive, and the structural findings join it. With no such review, the
     // finding opens its own. `composeStructuralReview` owns which of the two happens.
-    const review = composeStructuralReview(gradedReview, {
+    const baseReview =
+      gradedReview === undefined ? undefined : withoutStructuralFinding(gradedReview);
+    const review = composeStructuralReview(baseReview, {
       gateId: PHASE_GUARD_GATE_ID,
       feedback: result.retryFeedback,
       // Hints name what each check measured, and the add-the-section line is emitted only for a
@@ -161,14 +178,16 @@ export class PhaseGuardVerificationStage extends BasePipelineStage {
       createdAt: Date.now(),
     });
 
-    const cleared = context.state.gates.clearedStructuralReview;
-    const retryState =
-      gradedReview === undefined && cleared?.nodeId === reviewedStep.nodeId ? cleared : review;
+    const shell = this.chainSessionStore.getPendingShellVerification(sessionId);
+    const carried = context.state.gates.clearedStructuralReview ?? shell?.structuralRetry;
+    const retryState = gradedReview ?? (carried?.nodeId === reviewedStep.nodeId ? carried : review);
     await this.persistStructuralReview(context, sessionId, {
       ...review,
       attemptCount: retryState.attemptCount,
       maxAttempts: retryState.maxAttempts,
       history: retryState.history,
+      kind: gradedReview?.kind ?? review.kind,
+      phase: gradedReview?.phase ?? review.phase,
       nodeId: reviewedStep.nodeId,
     });
 
@@ -197,6 +216,14 @@ export class PhaseGuardVerificationStage extends BasePipelineStage {
   gradeAnswer(context: PromptRequestContext): AnswerGrade {
     const grade = this.takeGrade(context);
     context.state.gates.answerGrade = grade;
+    return grade;
+  }
+
+  gradeCorrection(context: PromptRequestContext, target: StepTarget): AnswerGrade {
+    return this.takeGrade(context, { stepNumber: target.ordinal, nodeId: target.nodeId });
+  }
+
+  private logGrade(grade: AnswerGrade): void {
     if (grade.kind === 'evaluated') {
       this.logger.info('[PhaseGuardVerification] Graded the answer', {
         nodeId: grade.reviewedStep?.nodeId,
@@ -204,10 +231,12 @@ export class PhaseGuardVerificationStage extends BasePipelineStage {
         holdsNodeId: grade.holdsNodeId,
       });
     }
-    return grade;
   }
 
-  private takeGrade(context: PromptRequestContext): AnswerGrade {
+  private takeGrade(
+    context: PromptRequestContext,
+    correction?: { readonly stepNumber: number; readonly nodeId: string }
+  ): AnswerGrade {
     // 1. Get phase guard config — skip if mode is "off"
     const config = this.configProvider();
     if (config.mode === 'off') {
@@ -240,12 +269,12 @@ export class PhaseGuardVerificationStage extends BasePipelineStage {
 
     // 6. Read the answered node's own review (R16). The review shown to the client may grade
     // another node. Leave an existing structural finding to its review.
-    const reviewedStep = this.resolveReviewedStepIdentity(context, sessionId);
+    const reviewedStep = correction ?? this.resolveReviewedStepIdentity(context, sessionId);
     const gradedReview =
       reviewedStep === undefined
         ? undefined
         : this.chainSessionStore.getReview(sessionId, reviewedStep.nodeId);
-    if (hasStructuralFinding(gradedReview)) {
+    if (correction === undefined && hasStructuralFinding(gradedReview)) {
       return { kind: 'skipped', reason: 'Phase guard review already pending' };
     }
 
@@ -275,7 +304,7 @@ export class PhaseGuardVerificationStage extends BasePipelineStage {
     // 7. Evaluate phase guards
     const result = evaluatePhaseGuards(outputText, blockingPhases);
     const holds = !result.allPassed && config.mode === 'enforce' && reviewedStep !== undefined;
-    return {
+    const grade: AnswerGrade = {
       kind: 'evaluated',
       result,
       outputText,
@@ -284,6 +313,8 @@ export class PhaseGuardVerificationStage extends BasePipelineStage {
       reviewedStep,
       ...(holds ? { holdsNodeId: reviewedStep.nodeId } : {}),
     };
+    this.logGrade(grade);
+    return grade;
   }
 
   /**
@@ -564,6 +595,16 @@ export class PhaseGuardVerificationStage extends BasePipelineStage {
     if (typeof userResponse === 'string' && userResponse.length > 0) return userResponse;
     return undefined;
   }
+}
+
+/** Replace the stale feedback while the review still awaits the client's verdict. */
+function refreshStructuralFinding(review: GateReview): GateReview {
+  const refreshed = withoutStructuralFinding(review);
+  return {
+    ...refreshed,
+    gateIds: review.gateIds,
+    structuralGateIds: review.structuralGateIds,
+  };
 }
 
 /**

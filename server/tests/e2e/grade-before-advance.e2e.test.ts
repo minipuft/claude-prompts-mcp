@@ -298,11 +298,14 @@ async function startReactShellChain(
   second = 'g2',
   firstStep = 'g1'
 ) {
+  return startCorrectionRun(tool, `^ReACT >>${firstStep} :: verify:${verification}`, second);
+}
+
+async function startCorrectionRun(tool: CallTool, firstStep: string, second: string) {
   const first = await tool('prompt_engine', {
-    command: [`^ReACT >>${firstStep} :: verify:${verification}`, `>>${second}`].join(ARROW),
+    command: [firstStep, `>>${second}`].join(ARROW),
   });
   expect(first.isError).toBe(false);
-  expect(first.text).toContain(`BODY-${firstStep}`);
   expect(first.text).not.toContain(SHELL_PASS);
   const chainId = /chain_id[=:] ?"(chain-[A-Za-z0-9_#-]+)"/.exec(first.text)?.[1];
   if (chainId === undefined) throw new Error(`no chain id in: ${first.text}`);
@@ -354,6 +357,101 @@ function stopWithoutSession(runtimeRoot: string): string {
 
 const SHELL_RETRY_CASES = [
   {
+    name: 'an answer-only correction under a reminder is saved before the verdict',
+    check: async (tool: CallTool) => {
+      const { resume } = await startCorrectionRun(tool, ">>u1 :: 'be kind'", 'gp');
+      await resume({ user_response: 'ORIGINAL' });
+      const saved = await resume({ user_response: 'CORRECTED' });
+      expect(saved.text).toContain(CORRECTION_SAVED);
+      expect(saved.text).toContain('attempt 1/');
+      expect(saved.text).not.toContain('BODY-gp');
+      const passed = await resume({ gate_verdict: PASS });
+      expect(passed.text).toContain('BODY-gp PREV[CORRECTED]');
+    },
+  },
+  {
+    name: 'incomplete corrections submitted with PASS spend the structural retry budget',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const { chainId, resume } = await startCorrectionRun(tool, '^ReACT >>g1', 'gp');
+      await resume({ user_response: SHORT_REACT, gate_verdict: PASS });
+      const missingObservation = FULL_REACT.split('\n\n## Observation')[0];
+      for (const attempt of [1, 2, 3]) {
+        const reply = await resume({
+          user_response: `${missingObservation}\n\nRevision ${attempt}`,
+          gate_verdict: GUARD_PASS,
+        });
+        expect(reply.text).not.toContain('BODY-gp');
+        if (attempt < 3) expect(reply.text).toContain(`attempt ${attempt + 1}/3`);
+        else expect(reply.text).toMatch(/exhaust|max.*attempt|retry limit/i);
+      }
+      const refused = await resume({ user_response: FULL_REACT, gate_verdict: GUARD_PASS });
+      expect(refused.isError).toBe(true);
+      expect(readRun(runtimeRoot, chainId).current).toBe('n1');
+    },
+  },
+  ...[undefined, FAIL].map((verdict) => ({
+    name: `a complete structural correction ${verdict === undefined ? 'alone' : 'with FAIL'} is available to the later PASS`,
+    check: async (tool: CallTool) => {
+      const { resume } = await startCorrectionRun(tool, '^ReACT >>g1', 'gp');
+      await resume({ user_response: SHORT_REACT, gate_verdict: PASS });
+      const saved = await resume({
+        user_response: FULL_REACT,
+        ...(verdict === undefined ? {} : { gate_verdict: verdict }),
+      });
+      expect(saved.text).toContain(CORRECTION_SAVED);
+      expect(saved.text).toContain('Structural Verification: PASS');
+      expect(saved.text).not.toContain('Section "## Action" is too short');
+      const passed = await resume({ gate_verdict: GUARD_PASS });
+      expect(passed.text).toContain('BODY-gp PREV[');
+      expect(passed.text).toContain('capitalise the first letter of a name');
+    },
+  })),
+  {
+    name: 'a failed shell check preserves the structural review budget',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const marker = retryMarker(runtimeRoot);
+      writeFileSync(marker, 'ready');
+      const { resume } = await startReactShellChain(tool, `"${retryCommand(runtimeRoot)}"`, 'gp');
+      await resume({ user_response: SHORT_REACT, gate_verdict: PASS });
+      const failed = await resume({ gate_verdict: FAIL });
+      expect(failed.text).toContain('attempt 2/3');
+      rmSync(marker);
+      const shellFailed = await resume({ user_response: FULL_REACT, gate_verdict: GUARD_PASS });
+      expect(shellFailed.text).toContain('**Exit Code:** 1');
+      expect(shellFailed.text).toContain(CORRECTION_SAVED);
+      writeFileSync(marker, 'ready');
+      const stillMissing = await resume({ user_response: `${SHORT_REACT}\n\nChanged` });
+      expect(stillMissing.text).toContain(SHELL_PASS);
+      expect(stillMissing.text).toContain('attempt 2/3');
+      expect(stillMissing.text).not.toContain('BODY-gp');
+    },
+  },
+  ...[PASS, FAIL].map((verdict) => ({
+    name: `exhausted shell verification refuses a correction with ${verdict.overall}`,
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const marker = retryMarker(runtimeRoot);
+      rmSync(marker, { force: true });
+      const { resume } = await startCorrectionRun(
+        tool,
+        `>>u1 :: 'be kind' :: verify:"${retryCommand(runtimeRoot)}" max:1`,
+        'gp'
+      );
+      await resume({ user_response: 'ORIGINAL' });
+      writeFileSync(marker, 'ready');
+      const refused = await resume({ user_response: 'UNCHECKED', gate_verdict: verdict });
+      expect(refused.isError).toBe(true);
+      expect(refused.text).toContain('Nothing was recorded');
+      expect(refused.text).toContain('gate_action');
+      expect(refused.text).not.toContain(SHELL_PASS);
+      const skipped = await resume({ gate_action: 'skip' });
+      expect(skipped.text).toContain('attempt 1/2');
+      const passed = await resume({ gate_verdict: PASS });
+      expect(passed.text).toContain('BODY-gp PREV[ORIGINAL]');
+      expect(passed.text).not.toContain('UNCHECKED');
+    },
+  })),
+
+  {
     name: 'a passing answer-only shell retry supplies the new text to the next step',
     check: async (tool: CallTool, runtimeRoot: string) => {
       rmSync(retryMarker(runtimeRoot), { force: true });
@@ -403,6 +501,7 @@ const SHELL_RETRY_CASES = [
       expect(corrected.text).toContain('BODY-gp PREV[');
       expect(corrected.text).toContain('CORRECTED-ANSWER]');
       expect(corrected.text).not.toContain('FIRST-ANSWER');
+      expect(corrected.text).toContain(CORRECTION_SAVED);
       expect(readRun(runtimeRoot, chainId).current).toBe('n2');
       expect(answeredNodes(runtimeRoot, chainId)).toEqual(['n1']);
     },
@@ -655,7 +754,7 @@ const SHELL_RETRY_CASES = [
       expect(corrected.text).toMatch(
         /(?:missing|required).*## Observation|## Observation.*(?:missing|required)/i
       );
-      expect(corrected.text).toContain(attempt);
+      expect(corrected.text).toMatch(/attempt 3\/3/i);
       expect(corrected.text).not.toContain('Section "## Action" is too short');
       expect(corrected.text).not.toContain('BODY-gp');
       expect(readRun(runtimeRoot, chainId)).toEqual({

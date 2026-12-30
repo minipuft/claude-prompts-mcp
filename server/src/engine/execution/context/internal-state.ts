@@ -319,6 +319,8 @@ export interface PipelineInternalState {
      * guard grades changed answers and carries over the retry budget if the finding remains.
      */
     clearedStructuralReview?: GateReview;
+    /** The correction's grade reached its review before the shell stage could end the call. */
+    structuralCorrectionSettled?: boolean;
     /**
      * This call's grade of a captured answer or a shell retry, taken once (R170). Writer:
      * `PhaseGuardVerificationStage.gradeAnswer` — called by StepResponseCaptureStage before it

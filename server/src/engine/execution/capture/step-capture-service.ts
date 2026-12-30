@@ -5,6 +5,8 @@ import { handoffNodeToken, resolveHandoffEvidenceReason } from '../delegation/ha
 import { planNodeDrivenRender } from '../operators/node-step-projection.js';
 import { requiredToolReviewGateIds } from '../pipeline/decisions/gates/ground-truth-coverage.js';
 import { hasSemanticReviewRequirements } from '../pipeline/decisions/gates/semantic-review-context.js';
+import { hasStructuralFinding } from '../pipeline/decisions/gates/structural-review-composition.js';
+import { isUnknownInterruptPending } from '../pipeline/decisions/mutation/interrupt-policy.js';
 import { buildPipelineHookContext } from '../pipeline/hook-context.js';
 
 import type { Logger } from '#infra/logging/index.js';
@@ -172,7 +174,10 @@ export class StepCaptureService {
 
     // A review at its retry limit still takes a step's first answer, which `skip` needs; it
     // never takes a replacement.
-    const exhausted = session.reviews?.[target.nodeId]?.phase === 'exhausted';
+    const check = session.pendingShellVerification;
+    const exhausted =
+      session.reviews?.[target.nodeId]?.phase === 'exhausted' ||
+      (check?.nodeId === target.nodeId && check.attemptCount >= check.maxAttempts);
     const existingState = this.chainSessionStore.getStepState(sessionId, target.nodeId);
     const hasSavedAnswer = existingState?.state === 'completed' && !existingState.isPlaceholder;
     if (
@@ -241,7 +246,7 @@ export class StepCaptureService {
     const issued = review?.semanticContext;
     return (
       (issued?.nodeId === nodeId && issued.target === undefined) ||
-      this.acceptsCheckRetry(context, review) ||
+      this.acceptsReviewCorrection(context, review) ||
       this.acceptsShellRetry(session, nodeId)
     );
   }
@@ -252,18 +257,20 @@ export class StepCaptureService {
     return check?.nodeId === nodeId && check.attemptCount < check.maxAttempts;
   }
 
-  /** An answer-only replacement addresses an active review with tool checks. */
-  private acceptsCheckRetry(
+  /** Reminder and structural reviews can take a correction separately from its verdict. */
+  private acceptsReviewCorrection(
     context: PromptRequestContext,
     review: GateReview | undefined
   ): boolean {
-    return (
-      review?.kind === 'gate' &&
-      review.phase === 'awaiting-verdict' &&
-      context.getGateVerdict() === undefined &&
-      context.mcpRequest.gate_action === undefined &&
-      requiredToolReviewGateIds(review).length > 0
-    );
+    if (review === undefined || review.kind === 'detached' || review.phase !== 'awaiting-verdict') {
+      return false;
+    }
+    if (isUnknownInterruptPending(review)) return false;
+    const semantic = review.semanticContext;
+    if (semantic !== undefined && hasSemanticReviewRequirements(semantic)) {
+      return context.getGateVerdict() === undefined && requiredToolReviewGateIds(review).length > 0;
+    }
+    return hasStructuralFinding(review) || context.getGateVerdict() === undefined;
   }
 
   /**
@@ -378,8 +385,9 @@ export class StepCaptureService {
       originalReview,
       responseContent,
       // A verdict in the same call has already graded this text: its check results stay.
-      this.acceptsCheckRetry(context, originalReview) ||
-        (context.getGateVerdict() === undefined && this.acceptsShellRetry(session, target.nodeId))
+      context.getGateVerdict() === undefined &&
+        (this.acceptsReviewCorrection(context, originalReview) ||
+          this.acceptsShellRetry(session, target.nodeId))
     );
     if (review !== undefined && review !== originalReview) {
       // Invalidate evidence before writing a replacement, even if inline verification stops

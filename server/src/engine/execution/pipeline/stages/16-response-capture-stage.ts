@@ -25,6 +25,7 @@ import {
 } from '../decisions/gates/describe-review-for-render.js';
 import { gradedNodeLeftStanding } from '../decisions/gates/graded-node-left-standing.js';
 import { partitionReviewHints } from '../decisions/gates/review-hints.js';
+import { hasStructuralFinding } from '../decisions/gates/structural-review-composition.js';
 import {
   decideInterrupt,
   decideMutation,
@@ -56,7 +57,7 @@ import type {
   RemainderApplication,
   RemainderProcessor,
 } from '../../capture/remainder-processor.js';
-import type { StepCaptureService } from '../../capture/step-capture-service.js';
+import type { StepCaptureService, StepTarget } from '../../capture/step-capture-service.js';
 import type { UnknownObservationProcessor } from '../../capture/unknown-observation-processor.js';
 import type { PromptRequestContext, SessionContext } from '../../context/index.js';
 import type { DetachedNodeFacts } from '../../delegation/detached.js';
@@ -187,6 +188,8 @@ export class StepResponseCaptureStage extends BasePipelineStage {
         position: { readonly currentStep: number; readonly currentNodeId: string }
       ) => void;
       readonly gradeAnswer?: (context: PromptRequestContext) => AnswerGrade;
+      readonly gradeCorrection?: (context: PromptRequestContext, target: StepTarget) => AnswerGrade;
+      readonly settleCorrectionGrade?: (context: PromptRequestContext) => Promise<void>;
     } = {}
   ) {
     super(logger);
@@ -282,13 +285,20 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       return;
     }
 
+    if (this.refuseExhaustedShellCorrection(context, session, currentNodeIdAtStart)) return;
+    const reviewSession = await this.joinSentGates(context, session);
+    const correction = this.gradeStructuralCorrection(context, reviewSession, currentStepAtStart);
+
     // Answer the review this call's verdict addresses — one path, one recorded attempt (P4.116).
     const verdictResult = await this.verdictProcessor.processReviewVerdict(
       context,
-      await this.joinSentGates(context, session),
+      reviewSession,
       sessionContext,
       context.mcpRequest.user_response?.trim(),
-      this.resolveVerdictTrailer(context, currentNodeIdAtStart, currentStepAtStart)
+      this.resolveVerdictTrailer(context, currentNodeIdAtStart, currentStepAtStart),
+      correction?.holdsNodeId === undefined
+        ? undefined
+        : { nodeId: correction.holdsNodeId, feedback: correction.result.retryFeedback }
     );
     if (verdictResult.earlyExit) {
       await this.raiseInterrupt(context, sessionId, false);
@@ -319,7 +329,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     // The answer is graded BEFORE the run moves (R170): one that fails its phase guard holds the
     // run on the step it answered, whatever the verdict said — the verdict is recorded, the
     // advance is not taken, and stage 19 opens the structural review from the same grade.
-    const heldNodeId = this.gradeAnswer(context);
+    const heldNodeId = await this.gradeCapturedAnswer(context, correction);
     await this.raiseInterrupt(context, sessionId, false, heldNodeId !== undefined);
     const advance = captured ?? resolvedAdvance;
     if (advance !== undefined && advance.nodeId !== heldNodeId) {
@@ -339,6 +349,75 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     await this.ensurePostAdvanceReview(context, unmovedNodeId);
 
     this.logExit({ captured: true, ...(heldNodeId !== undefined ? { heldNodeId } : {}) });
+  }
+
+  private refuseExhaustedShellCorrection(
+    context: PromptRequestContext,
+    session: ChainSession,
+    nodeId: string | null
+  ): boolean {
+    const check = session.pendingShellVerification;
+    if (
+      check === undefined ||
+      check.nodeId !== nodeId ||
+      check.attemptCount < check.maxAttempts ||
+      context.mcpRequest.gate_action !== undefined ||
+      context.getGateVerdict() === undefined ||
+      !context.mcpRequest.user_response?.trim()
+    ) {
+      return false;
+    }
+    context.setResponse(
+      this.buildErrorResponse(
+        'The shell check is out of attempts. Use gate_action "retry" or "skip" before submitting another answer with a verdict. Nothing was recorded.'
+      )
+    );
+    return true;
+  }
+
+  /** Evaluate a changed answer before a verdict can close its existing structural review. */
+  private gradeStructuralCorrection(
+    context: PromptRequestContext,
+    session: ChainSession,
+    ordinal: number
+  ): Extract<AnswerGrade, { kind: 'evaluated' }> | undefined {
+    const nodeId = session.state.currentNodeId;
+    const response = context.mcpRequest.user_response?.trim();
+    const review = nodeId === null ? undefined : session.reviews?.[nodeId];
+    const saved = context.state.session.chainContext?.['step_results'] as
+      Record<number, string> | undefined;
+    if (
+      nodeId === null ||
+      !response ||
+      response === saved?.[ordinal] ||
+      review?.phase !== 'awaiting-verdict' ||
+      !hasStructuralFinding(review) ||
+      context.mcpRequest.gate_action !== undefined
+    ) {
+      return undefined;
+    }
+    const grade = this.collaborators.gradeCorrection?.(context, { nodeId, ordinal });
+    return grade?.kind === 'evaluated' ? grade : undefined;
+  }
+
+  private async gradeCapturedAnswer(
+    context: PromptRequestContext,
+    correction: Extract<AnswerGrade, { kind: 'evaluated' }> | undefined
+  ): Promise<string | undefined> {
+    const captured = context.state.session.capturedStep;
+    if (captured?.replacedResponse !== true) return this.gradeAnswer(context);
+    if (correction !== undefined) context.state.gates.answerGrade = correction;
+    const heldNodeId =
+      correction === undefined ? this.gradeAnswer(context) : correction.holdsNodeId;
+    const sessionId = context.getSessionId();
+    const carried =
+      sessionId === undefined
+        ? undefined
+        : this.chainSessionStore.getPendingShellVerification(sessionId)?.structuralRetry;
+    if (correction !== undefined || carried?.nodeId === captured.nodeId) {
+      await this.collaborators.settleCorrectionGrade?.(context);
+    }
+    return heldNodeId;
   }
 
   /**

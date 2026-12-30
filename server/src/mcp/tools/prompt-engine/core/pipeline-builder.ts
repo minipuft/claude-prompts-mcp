@@ -421,6 +421,9 @@ export class PipelineBuilder {
         // R170: the same stage 19 instance grades the answer before this stage decides the
         // advance; stage 19 then opens its review from that grade, never grading twice.
         gradeAnswer: (context) => phaseGuardVerificationStage.gradeAnswer(context),
+        gradeCorrection: (context, target) =>
+          phaseGuardVerificationStage.gradeCorrection(context, target),
+        settleCorrectionGrade: (context) => phaseGuardVerificationStage.settleCorrection(context),
       }
     );
 
