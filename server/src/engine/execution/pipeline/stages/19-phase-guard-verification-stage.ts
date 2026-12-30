@@ -161,8 +161,14 @@ export class PhaseGuardVerificationStage extends BasePipelineStage {
       createdAt: Date.now(),
     });
 
+    const cleared = context.state.gates.clearedStructuralReview;
+    const retryState =
+      gradedReview === undefined && cleared?.nodeId === reviewedStep.nodeId ? cleared : review;
     await this.persistStructuralReview(context, sessionId, {
       ...review,
+      attemptCount: retryState.attemptCount,
+      maxAttempts: retryState.maxAttempts,
+      history: retryState.history,
       nodeId: reviewedStep.nodeId,
     });
 
@@ -173,7 +179,7 @@ export class PhaseGuardVerificationStage extends BasePipelineStage {
       createdPendingReview: true,
       mergedIntoGateReview: review.gateIds.length > 1,
       failedPhases: result.failedPhases,
-      maxAttempts: review.maxAttempts,
+      maxAttempts: retryState.maxAttempts,
     });
   }
 
@@ -243,12 +249,14 @@ export class PhaseGuardVerificationStage extends BasePipelineStage {
       return { kind: 'skipped', reason: 'Phase guard review already pending' };
     }
 
-    // 6b. Skip if this call's verdict closed the structural review of the node it would grade.
-    // Without this, a PASS closes N's review → this stage re-evaluates the same user_response
-    // (N's re-answer, or nothing captured at all) → fails → recreates N's review → loop. A NEXT
-    // step captured on the verdict's call is its own answer and is graded (row 3.15).
-    const clearedNodeId = context.state.gates.phaseGuardReviewClearedNodeId;
-    if (clearedNodeId !== undefined && (reviewedStep?.nodeId ?? clearedNodeId) === clearedNodeId) {
+    // A PASS can accept the saved answer. A replacement still needs its own structural grade.
+    const clearedNodeId = context.state.gates.clearedStructuralReview?.nodeId;
+    if (
+      clearedNodeId !== undefined &&
+      (reviewedStep === undefined ||
+        (reviewedStep.nodeId === clearedNodeId &&
+          context.state.session.capturedStep?.replacedResponse !== true))
+    ) {
       return { kind: 'skipped', reason: 'Phase guard review cleared by verdict this turn' };
     }
 

@@ -39,6 +39,8 @@ const FAIL = { overall: 'FAIL', rationale: 'Action still needs expansion' };
 const ARROW = ' -' + '-> ';
 const UNGATED = { exclude: ['content-structure'], framework_gates: false };
 const SECTIONLESS = 'plain sectionless answer';
+const CORRECTION_SAVED = 'Saved the corrected answer for step 1.';
+const ANSWER_SEPARATELY = 'Answer step 2 in a separate call.';
 const STRUCTURAL = 'Structural Review Required';
 /** The line the phase guard's grader logs once per evaluation (R170). */
 const GRADED = '[PhaseGuardVerification] Graded the answer';
@@ -85,6 +87,17 @@ const readRun = (runtimeRoot: string, chainId: string): RunRow =>
       ),
     };
   });
+
+const answeredNodes = (runtimeRoot: string, chainId: string): string[] =>
+  withStateDb(runtimeRoot, (db) =>
+    db
+      .prepare(
+        'SELECT n.node_id FROM chain_run_nodes n JOIN chain_runs r USING (session_id) ' +
+          'WHERE r.chain_id = ? AND n.responded_at IS NOT NULL ORDER BY n.position'
+      )
+      .all(chainId)
+      .map((row) => String(row['node_id']))
+  );
 
 /** The directory the Python hooks import from: `db_reader` is what a hook calls. */
 const HOOKS_LIB = path.join(SERVER_ROOT, '..', 'hooks', 'lib');
@@ -228,12 +241,17 @@ const GUARD_PASS = {
   per_gate: [{ index: 1, passed: true, rationale: '__phase_guard__: Action expanded' }],
 };
 
-async function startReactShellChain(tool: CallTool, verification: string, second = 'g2') {
+async function startReactShellChain(
+  tool: CallTool,
+  verification: string,
+  second = 'g2',
+  firstStep = 'g1'
+) {
   const first = await tool('prompt_engine', {
-    command: [`^ReACT >>g1 :: verify:${verification}`, `>>${second}`].join(ARROW),
+    command: [`^ReACT >>${firstStep} :: verify:${verification}`, `>>${second}`].join(ARROW),
   });
   expect(first.isError).toBe(false);
-  expect(first.text).toContain('BODY-g1');
+  expect(first.text).toContain(`BODY-${firstStep}`);
   expect(first.text).not.toContain(SHELL_PASS);
   const chainId = /chain_id[=:] ?"(chain-[A-Za-z0-9_#-]+)"/.exec(first.text)?.[1];
   if (chainId === undefined) throw new Error(`no chain id in: ${first.text}`);
@@ -284,6 +302,60 @@ function stopWithoutSession(runtimeRoot: string): string {
 }
 
 const SHELL_RETRY_CASES = [
+  {
+    name: 'a passing answer-only shell retry supplies the new text to the next step',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      rmSync(retryMarker(runtimeRoot), { force: true });
+      const { chainId, resume } = await startReactShellChain(
+        tool,
+        `"${retryCommand(runtimeRoot)}"`,
+        'gp',
+        'u1'
+      );
+      const firstAnswer = `${FULL_REACT}\n\nFIRST-ANSWER`;
+      const bounced = await resume({ user_response: firstAnswer });
+      expect(bounced.text).toContain('Shell Verification FAILED');
+      expect(answeredNodes(runtimeRoot, chainId)).toEqual(['n1']);
+      writeFileSync(retryMarker(runtimeRoot), 'ready');
+
+      const corrected = await resume({ user_response: `${FULL_REACT}\n\nCORRECTED-ANSWER` });
+
+      expect(corrected.isError).toBe(false);
+      expect(corrected.text).toContain(SHELL_PASS);
+      expect(corrected.text).toContain('BODY-gp PREV[');
+      expect(corrected.text).toContain('CORRECTED-ANSWER]');
+      expect(corrected.text).not.toContain('FIRST-ANSWER');
+      expect(readRun(runtimeRoot, chainId).current).toBe('n2');
+      expect(answeredNodes(runtimeRoot, chainId)).toEqual(['n1']);
+    },
+  },
+  {
+    name: 'an answer after shell exhaustion leaves the saved answer for skip',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      rmSync(retryMarker(runtimeRoot), { force: true });
+      const { chainId, resume } = await startReactShellChain(
+        tool,
+        `"${retryCommand(runtimeRoot)}" max:1`,
+        'gp',
+        'u1'
+      );
+      const bounced = await resume({
+        user_response: `${FULL_REACT}\n\nORIGINAL-ANSWER`,
+      });
+      expect(bounced.text).toContain('**Exit Code:** 1');
+      writeFileSync(retryMarker(runtimeRoot), 'ready');
+
+      const exhausted = await resume({ user_response: `${FULL_REACT}\n\nUNTESTED-ANSWER` });
+      expect(exhausted.text).toContain('**Exit Code:** 1');
+      expect(exhausted.text).not.toContain(SHELL_PASS);
+      expect(readRun(runtimeRoot, chainId).current).toBe('n1');
+
+      const skipped = await resume({ gate_action: 'skip', user_response: 'action note' });
+      expect(skipped.text).toContain('ORIGINAL-ANSWER]');
+      expect(skipped.text).not.toContain('UNTESTED-ANSWER');
+      expect(readRun(runtimeRoot, chainId).current).toBe('n2');
+    },
+  },
   {
     name: 'a final structural review releases the armed check and its Stop-hook row',
     check: async (tool: CallTool, runtimeRoot: string) => {
@@ -340,6 +412,7 @@ const SHELL_RETRY_CASES = [
   {
     name: 'a passing shell rerun still checks the structure of its answer',
     check: async (tool: CallTool, runtimeRoot: string) => {
+      rmSync(retryMarker(runtimeRoot), { force: true });
       const { chainId, resume } = await startReactShellChain(
         tool,
         `"${retryCommand(runtimeRoot)}"`
@@ -371,7 +444,6 @@ const SHELL_RETRY_CASES = [
   {
     name: 'skipping a spent shell check with a short note opens no structural review',
     check: async (tool: CallTool, runtimeRoot: string) => {
-      // The case before this one leaves the marker behind, and with it the command would pass.
       rmSync(retryMarker(runtimeRoot), { force: true });
       const { chainId, resume } = await startReactShellChain(
         tool,
@@ -393,6 +465,37 @@ const SHELL_RETRY_CASES = [
       expect(skipped.text).not.toContain(STRUCTURAL);
       expect(skipped.text).toContain('BODY-g2');
       expect(readRun(runtimeRoot, chainId)).toEqual({ current: 'n2', reviews: {} });
+    },
+  },
+  {
+    name: 'a different incomplete correction plus PASS is graded on the held step',
+    check: async (tool: CallTool, runtimeRoot: string) => {
+      const { chainId, resume } = await startReactShellChain(tool, '"true"', 'gp');
+      const held = await resume({ user_response: SHORT_REACT, gate_verdict: PASS });
+      expect(held.text).toContain('Section "## Action" is too short');
+      const failed = await resume({ gate_verdict: FAIL });
+      const attempt = /attempt 2\/\d+/i.exec(failed.text)?.[0];
+      expect(attempt).toBeDefined();
+      const incompleteCorrection = FULL_REACT.split('\n\n## Observation')[0];
+
+      const corrected = await resume({
+        user_response: incompleteCorrection,
+        gate_verdict: GUARD_PASS,
+      });
+
+      expect(corrected.isError).toBe(false);
+      expect(corrected.text).toContain(STRUCTURAL);
+      expect(corrected.text).toMatch(
+        /(?:missing|required).*## Observation|## Observation.*(?:missing|required)/i
+      );
+      expect(corrected.text).toContain(attempt);
+      expect(corrected.text).not.toContain('Section "## Action" is too short');
+      expect(corrected.text).not.toContain('BODY-gp');
+      expect(readRun(runtimeRoot, chainId)).toEqual({
+        current: 'n1',
+        reviews: { n1: ['__phase_guard__'] },
+      });
+      expect(answeredNodes(runtimeRoot, chainId)).toEqual(['n1']);
     },
   },
   {
@@ -432,6 +535,33 @@ const SHELL_RETRY_CASES = [
     },
   },
 ];
+
+async function verifyMixedPass(tool: CallTool, runtimeRoot: string): Promise<void> {
+  const first = await tool('prompt_engine', { command: ['>>g1', '>>gp'].join(ARROW) });
+  const chainId = /chain_id[=:] ?"(chain-[A-Za-z0-9_#-]+)"/.exec(first.text)?.[1];
+  if (chainId === undefined) throw new Error(`no chain id in: ${first.text}`);
+  const initial = await tool('prompt_engine', {
+    chain_id: chainId,
+    user_response: cageerfAnswer('INITIAL-ANSWER'),
+  });
+  expect(initial.text).toContain('Gate Review Required');
+  expect(readRun(runtimeRoot, chainId).current).toBe('n1');
+
+  const mixed = await tool('prompt_engine', {
+    chain_id: chainId,
+    user_response: cageerfAnswer('CORRECTED-ANSWER'),
+    gate_verdict: PASS,
+  });
+
+  expect(mixed.isError).toBe(false);
+  expect(mixed.text).toContain('BODY-gp PREV[');
+  expect(mixed.text).toContain('CORRECTED-ANSWER');
+  expect(mixed.text).not.toContain('INITIAL-ANSWER');
+  expect(readRun(runtimeRoot, chainId)).toEqual({ current: 'n2', reviews: {} });
+  expect(answeredNodes(runtimeRoot, chainId)).toEqual(['n1']);
+  expect(mixed.text).toContain(CORRECTION_SAVED);
+  expect(mixed.text).toContain(ANSWER_SEPARATELY);
+}
 
 /** The recorded retry sends an expanded ReACT section and a verdict for its structural review. */
 async function verifyStructuralRetry(tool: CallTool, runtimeRoot: string): Promise<void> {
@@ -640,6 +770,10 @@ describe('Streamable HTTP: an answer is graded before the run advances (P6.274, 
     await check(tool, runtimeRoot);
   });
 
+  test('PASS with changed text names the corrected step and asks for a separate answer', async () => {
+    await verifyMixedPass(tool, runtimeRoot);
+  });
+
   test('(c) control: a PASS on a conforming answer advances as before', async () => {
     const chainId = await gatedRunAtStep2();
 
@@ -836,6 +970,10 @@ describe('STDIO: an answer is graded before the run advances (P6.303, R170 trans
 
   test.each(SHELL_RETRY_CASES)('$name', async ({ check }) => {
     await check(tool, runtimeRoot);
+  });
+
+  test('PASS with changed text names the corrected step and asks for a separate answer', async () => {
+    await verifyMixedPass(tool, runtimeRoot);
   });
 
   test("(d) over STDIO the held step's review is what a hook reads, on both paths (P6.20)", async () => {

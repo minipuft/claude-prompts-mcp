@@ -174,10 +174,10 @@ export class StepCaptureService {
     // never takes a replacement.
     const exhausted = session.reviews?.[target.nodeId]?.phase === 'exhausted';
     const existingState = this.chainSessionStore.getStepState(sessionId, target.nodeId);
+    const hasSavedAnswer = existingState?.state === 'completed' && !existingState.isPlaceholder;
     if (
-      existingState?.state === 'completed' &&
-      !existingState.isPlaceholder &&
-      (exhausted || !this.canReplaceCompletedResponse(context, sessionId, target.nodeId, input))
+      hasSavedAnswer &&
+      (exhausted || !this.canReplaceCompletedResponse(context, session, target.nodeId, input))
     ) {
       return undefined;
     }
@@ -202,11 +202,11 @@ export class StepCaptureService {
       if (captureResponse !== undefined) {
         advance = await this.captureRealAndAdvance(
           context,
-          sessionId,
           session,
           target,
           captureResponse,
-          input.passClearedThisCall
+          input.passClearedThisCall,
+          hasSavedAnswer
         );
       } else {
         await this.capturePlaceholder(
@@ -229,7 +229,7 @@ export class StepCaptureService {
 
   private canReplaceCompletedResponse(
     context: PromptRequestContext,
-    sessionId: string,
+    session: ChainSession,
     nodeId: string,
     input: StepCaptureInput
   ): boolean {
@@ -237,11 +237,15 @@ export class StepCaptureService {
     // Text sent with a gate_action is a note on the action, never a replacement answer.
     if (context.mcpRequest.gate_action !== undefined) return false;
     if (input.passClearedThisCall) return true;
-    const review = this.chainSessionStore.getReview(sessionId, nodeId);
+    const review = this.chainSessionStore.getReview(session.sessionId, nodeId);
     const issued = review?.semanticContext;
+    const shellCheck = session.pendingShellVerification;
+    const shellCanRetry =
+      shellCheck?.nodeId === nodeId && shellCheck.attemptCount < shellCheck.maxAttempts;
     return (
       (issued?.nodeId === nodeId && issued.target === undefined) ||
-      this.acceptsCheckRetry(context, review)
+      this.acceptsCheckRetry(context, review) ||
+      (shellCanRetry && context.getGateVerdict() === undefined)
     );
   }
 
@@ -746,16 +750,20 @@ export class StepCaptureService {
   }
 
   /**
-   * Capture a real response for a step that has no existing state, and optionally advance.
+   * Save a real answer and record whether it changed the previous capture before advancing.
    */
   private async captureRealAndAdvance(
     context: PromptRequestContext,
-    sessionId: string,
     session: ChainSession,
     target: StepTarget,
     captureResponse: string,
-    passClearedThisCall: boolean
+    passClearedThisCall: boolean,
+    hasSavedAnswer: boolean
   ): Promise<DeferredAdvance | undefined> {
+    const { sessionId } = session;
+    const savedResults = context.state.session.chainContext?.['step_results'] as
+      Record<number, string> | undefined;
+    const replacesAnswer = hasSavedAnswer && savedResults?.[target.ordinal] !== captureResponse;
     const outputMapping = this.getStepOutputMapping(context, session, target);
     await this.captureRealResponse(
       context,
@@ -766,6 +774,9 @@ export class StepCaptureService {
       outputMapping
     );
 
+    if (replacesAnswer) {
+      context.state.session.capturedStep = { ...target, replacedResponse: true };
+    }
     return this.advanceUnlessHeld(context, sessionId, target, passClearedThisCall);
   }
 

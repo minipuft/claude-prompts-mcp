@@ -264,7 +264,7 @@ The script — not the caller — is what needs editing.
 **Fix**:
 
 1. Check if gate review is pending—send the structured `gate_verdict` (`{overall: "PASS"|"FAIL", rationale: "..."}`; a string is refused) or `gate_action` when retries are exhausted
-2. Bundle responses for efficiency: include both `user_response` and `gate_verdict` in one call
+2. Send `gate_verdict` alone to accept the saved answer. Where a review accepts a combined call, `user_response` with a PASS revises the step under review. Wait for the next prompt and answer it in a separate call. [Bound semantic reviews](../reference/mcp-tools.md#bound-semantic-report-acceptance) use a separate capture and report.
 3. Force restart: `prompt_engine(command: ">>prompt", force_restart: true)`
 4. Inspect session: `system_control(action: "status")`
 

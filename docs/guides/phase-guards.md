@@ -237,6 +237,8 @@ When a gate review is already open for the graded step, the structural findings 
 
 With no gate review open, the phase guard opens its own review with the structural feedback (`maxRetries + 1` attempts).
 
+A PASS on the saved answer accepts its structural review. When a PASS carries a changed answer to that step, the server checks the new sections before advancing. If the structure still fails, the reply shows the new findings and the review keeps its retry budget.
+
 ### Composition Matrix
 
 | Phase Guards | Gates     | Result                                |
