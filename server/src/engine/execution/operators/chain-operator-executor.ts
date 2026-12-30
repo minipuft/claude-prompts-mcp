@@ -18,7 +18,12 @@ import {
   describeReviewForRender,
   renderReviewSupplements,
   renderFallbackGateGuidance,
+  RETRY_TASK_POINTER,
 } from '../pipeline/decisions/gates/describe-review-for-render.js';
+import {
+  failedCheckNotice,
+  resolveStepStanding,
+} from '../pipeline/decisions/gates/step-standing.js';
 import { isFrameworkInjected } from '../pipeline/decisions/injection/index.js';
 import { decideVisibility } from '../pipeline/decisions/visibility/index.js';
 
@@ -38,8 +43,8 @@ import type {
 } from './types.js';
 import type { DeclaredSection } from '../../frameworks/declared-sections.js';
 import type { BriefHistoryEntry, TemplateRender } from '../delegation/brief.js';
-import type { ResolvedHandoff } from '../delegation/saved-result.js';
 import type { ReviewRenderFacts } from '../pipeline/decisions/gates/describe-review-for-render.js';
+import type { StepStanding } from '../pipeline/decisions/gates/step-standing.js';
 import type { InjectionState } from '../pipeline/decisions/injection/types.js';
 import type { VisibilityDecision } from '../pipeline/decisions/visibility/index.js';
 import type { ConvertedPrompt } from '../types.js';
@@ -149,7 +154,8 @@ export class ChainOperatorExecutor {
     const convertedPrompt =
       targetStep?.convertedPrompt ??
       this.convertedPrompts.find((p) => p.id === targetStep?.promptId);
-    const handoff = this.resolveHandoff(targetStep, chainContext, input);
+    const standing = this.resolveStanding(targetStep, chainContext, input);
+    const handoff = resolveHandoff(targetStep, standing, describeOpenReview(input.review));
     // Whether this review still has to hand its step to a worker (see `reviewBriefLines`).
     const workerOwed = handoff.workerOwed;
     const systemMessage = this.reviewSystemMessage(targetStep, chainContext, isRetry, workerOwed);
@@ -264,6 +270,7 @@ export class ChainOperatorExecutor {
 
     const contentParts = [
       handoff.notice,
+      targetStep?.delegated === true ? '' : failedCheckNotice(stepNumber, standing),
       ...(reviewBriefLines ?? [frameworkGuidance, ...systemMessageLines, reviewPrompt]),
       gateGuidance,
       supplementalSections.join('\n\n'),
@@ -278,7 +285,7 @@ export class ChainOperatorExecutor {
       promptId: '__gate_review__',
       promptName: 'Quality Gate Validation',
       content: reviewContent,
-      savedResult: handoff.savedResult,
+      standing: this.recordedStanding(targetStep, standing),
       // What this review told the model, for the node it reviewed (P4.115). A gated step's review
       // IS that step's render — stage 18 skips it — so without these the reviewed node recorded no
       // declaration and stage 19 graded it against the run's union instead of its own headers.
@@ -336,9 +343,7 @@ export class ChainOperatorExecutor {
     // An exhausted review offers only gate actions; its omitted criteria cannot be reviewed.
     if (isRetry && reviewExhausted) return { content: '' };
     if (isRetry) {
-      const content =
-        '## Review Context\n\nReview the original task and your output above against the gate criteria.\n\n---\n';
-      return { content };
+      return { content: `${RETRY_TASK_POINTER}\n\n---\n` };
     }
     // The catalog may have moved after execution; a review still renders without a task quote.
     if (targetStep === undefined || convertedPrompt === undefined) {
@@ -578,9 +583,13 @@ export class ChainOperatorExecutor {
     const asksVerdict = stepGateInstructions.trim() !== '';
     // A delegated step whose result is saved renders again while something still holds it: the
     // reply says what is owed on that result, never asks for a second worker on the same step.
-    const handoff = this.resolveHandoff(step, chainContext, input);
+    const standing = this.resolveStanding(step, chainContext, input);
+    const handoff = resolveHandoff(step, standing, undefined);
     const isCurrentDelegated = handoff.workerOwed;
-    lines.unshift(handoff.notice);
+    lines.unshift(
+      handoff.notice,
+      step.delegated === true ? '' : failedCheckNotice(stepNumber, standing)
+    );
     if (asksVerdict && !isCurrentDelegated) {
       lines.push(stepGateInstructions);
     }
@@ -650,7 +659,7 @@ export class ChainOperatorExecutor {
       nextStepDelegated: nextStep?.delegated === true || undefined,
       ...(isCurrentDelegated ? { currentStepDelegated: true } : {}),
       ...(isCurrentDelegated && step.await === 'run' ? { currentStepDetached: true } : {}),
-      savedResult: handoff.savedResult,
+      standing: this.recordedStanding(step, standing),
       ...(asksVerdict ? { asksVerdict: true, reminders: step.reminders ?? [] } : {}),
       // What this render actually told the model. Reported rather than re-derived: the
       // verification stage may only block on a header the prompt named, and asking phases.yaml
@@ -1148,17 +1157,29 @@ export class ChainOperatorExecutor {
     return lines.join('\n');
   }
 
-  /** The facts `resolveHandoff` decides on, read off this render's input and the run's context. */
-  private resolveHandoff(
+  /** Where `step` stands, read off this render's input and the run's context. */
+  private resolveStanding(
     step: ChainStepPrompt | undefined,
     chainContext: Record<string, unknown>,
     input: ChainStepExecutionInput
-  ): ResolvedHandoff {
-    return resolveHandoff(step, {
+  ): StepStanding {
+    return resolveStepStanding({
+      nodeId: step?.nodeId,
       answered: hasSavedAnswer(chainContext, step?.stepNumber),
       pendingCheck: input.pendingCheck,
       review: isGateReviewInput(input) ? describeOpenReview(input.review) : undefined,
     });
+  }
+
+  /**
+   * The standing the footer and the review form read. A reported detached step records none: its
+   * verdict is routed by the trailer its own review shows.
+   */
+  private recordedStanding(
+    step: ChainStepPrompt | undefined,
+    standing: StepStanding
+  ): StepStanding | undefined {
+    return step?.await === 'run' && standing !== 'answer-due' ? undefined : standing;
   }
 
   private isInlineGateId(gateId: string): boolean {

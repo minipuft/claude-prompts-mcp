@@ -3,6 +3,7 @@ import { describeHandoffTrailer } from '../../execution/delegation/handoff-contr
 import {
   afterForm,
   buildVerdictForm,
+  gateLabels,
   SECTION_CHECK_FAILED,
 } from '../../execution/pipeline/decisions/gates/describe-review-for-render.js';
 import { missingReviewCheckEvidence } from '../../execution/pipeline/decisions/gates/ground-truth-coverage.js';
@@ -35,12 +36,13 @@ export function describeRefusal(
   checkOutput = ''
 ): string {
   if (reason === 'missing-check') {
-    const missing = missingReviewCheckEvidence(review).join(', ');
+    const missing = gateLabels(missingReviewCheckEvidence(review), review.prompts).join(', ');
     return `❌ Gate verdict refused: missing check results for ${missing}. Resubmit the step's answer for verification before sending PASS.`;
   }
   if (reason === 'failing-check') {
     const failed = (review.checkResults ?? []).filter((result) => !result.passed);
-    const gateIds = [...new Set(failed.map((result) => result.gateId))].join(', ');
+    const failedIds = [...new Set(failed.map((result) => result.gateId))];
+    const gateIds = gateLabels(failedIds, review.prompts).join(', ');
     const summaries = failed.map((result) => result.summary).join('; ');
     const recovery =
       review.kind === 'detached'

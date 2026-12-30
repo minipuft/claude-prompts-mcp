@@ -279,7 +279,9 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
       const again = await call({ chain_id });
       expect([gate, again]).toEqual([gate, expect.stringContaining(CHECK_NOT_PASSED)]);
       expect(again).not.toMatch(/HANDOFF:|EXECUTION BRIEF|Handoff via|subagent_type/);
-      expect(nextOf(again)).toContain('user_response="<whole corrected sub-agent result>"');
+      expect(nextOf(again)).toContain(
+        'user_response="<the whole corrected answer, ending with HANDOFF RESULT and node: n2>"'
+      );
       expect(nextOf(again)).not.toContain('gate_verdict');
 
       writeFileSync(marker, '');
@@ -473,7 +475,11 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
     const held = await call({ chain_id: chainIdOf(render), user_response: workerResult('n2') });
     expect(held).toContain('Structural Review Required');
     expect(held).toContain('result for step 2 is saved, but its review lists missing sections.');
-    expect(nextOf(held)).toContain('user_response="<whole corrected sub-agent result>"');
+    // The last step's review form is its whole call to action, so it has no `Next:` line (R96).
+    expect(held).toMatch(
+      /^user_response="<the whole corrected answer>\s+HANDOFF RESULT\nnode: n2"$/m
+    );
+    expect(nextOf(held)).toBe('');
     expect(held).not.toContain('HANDOFF:');
     expect(held).not.toContain('EXECUTION BRIEF');
   }, 180000);

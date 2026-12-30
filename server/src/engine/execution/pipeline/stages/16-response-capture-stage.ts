@@ -619,6 +619,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
         : semanticReviewResume(review, after.chainId, describeDetachedResumeRoute(node));
     const hints = partitionReviewHints(review?.retryHints ?? []);
     const text = describeLandedReport(node, {
+      chainId: after.chainId,
       runCompleted,
       held: isRunHeldOpen(after),
       detachedNodes: collectDetachedNodeFacts(context.parsedCommand?.steps, after),
@@ -689,6 +690,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     const after =
       this.chainSessionStore.getSession(sessionId, context.getScopeOptions()) ?? session;
     const text = describeDetachedReviewOutcome(node, {
+      chainId: after.chainId,
       ...result,
       runCompleted,
       held: isRunHeldOpen(after),

@@ -41,9 +41,9 @@ import type {
   PendingGateReview,
 } from '#shared/types/chain-execution.js';
 import type { FrozenReviewProjection } from './semantic-review-context.js';
+import type { OpenReviewFacts } from './step-standing.js';
 import type { GateTier } from '../../../../gates/core/gate-tier.js';
 import type { JudgeReviewMetadata } from '../../../../gates/core/review-utils.js';
-import type { OpenReviewFacts } from '../../../delegation/saved-result.js';
 
 /** What a gate review's render reads off the review. */
 export interface ReviewRenderFacts {
@@ -73,6 +73,13 @@ export interface ReviewRenderFacts {
 export const SECTION_CHECK_FAILED = 'The saved answer does not pass its section check.';
 /** What a PASS over missing sections is told, since the review counts it as a FAIL. */
 export const PASS_NOT_SETTLED = 'Your PASS did not settle this step.';
+/**
+ * What a render after a FAIL carries in place of the task it already showed. It says where both
+ * are, because neither the task nor the answer is in that reply.
+ */
+export const RETRY_TASK_POINTER =
+  '## Review Context\n\nThe task has not changed. Its text is in the reply that first showed this ' +
+  'step, and the answer under review is the last one you sent for it.';
 /** The slot a resume fence shows where that answer goes. */
 export const CORRECTED_ANSWER_SLOT = '<the whole corrected answer>';
 
@@ -113,20 +120,25 @@ export function describeReviewForRender(review: GateReview): ReviewRenderFacts {
 /**
  * What `review` takes next about an answer the run already saved. Capture and the review lifecycle
  * decide by the same fields: `semanticContext.target` is the answer a review holds, and a PASS
- * sent alone needs a recorded result for every check. PURE.
+ * sent alone needs a passing recorded result for every check. PURE.
  */
-export function describeOpenReview(review: GateReview): OpenReviewFacts {
+export function describeOpenReview(review: PendingGateReview): OpenReviewFacts {
   const issued = review.semanticContext;
+  const oneAtATime =
+    review.kind === 'detached' || projectFrozenReview(review).submission !== 'verdict-only';
+  // A review opened over an answer saved before it, as a skipped check leaves it, holds no target
+  // either. Nothing failed there: a verdict alone settles it unless the review must capture first.
+  const failedBefore = (review.history?.length ?? 0) > 0 || review.attemptCount > 0;
+  const holdsNoAnswer = issued !== undefined && issued.target === undefined;
   return {
     exhausted: review.phase === 'exhausted',
     attempted: review.attemptCount > 0,
     answerDue:
       review.phase === 'awaiting-replacement' ||
-      (issued !== undefined && issued.target === undefined) ||
-      missingReviewCheckEvidence(review).length > 0,
-    oneAtATime:
-      review.kind === 'detached' || projectFrozenReview(review).submission !== 'verdict-only',
-    checkFailing: (review.checkResults ?? []).some((result) => !result.passed),
+      (holdsNoAnswer && (failedBefore || oneAtATime)) ||
+      missingReviewCheckEvidence(review).length > 0 ||
+      (review.checkResults ?? []).some((result) => !result.passed),
+    oneAtATime,
     sectionsMissing: standingStructuralFailures(review).length > 0,
   };
 }
@@ -136,10 +148,10 @@ export function describeOpenReview(review: GateReview): OpenReviewFacts {
  * verdict recorded them names every gate it holds. PURE.
  */
 export function describeSpentAttempts(
-  review: Pick<GateReview, 'gateIds' | 'history' | 'maxAttempts'>
+  review: Pick<GateReview, 'gateIds' | 'history' | 'maxAttempts' | 'prompts'>
 ): string {
   const lastFail = review.history?.filter((entry) => entry.status === 'fail').at(-1);
-  const failed = lastFail?.failedGateIds ?? review.gateIds;
+  const failed = gateLabels(lastFail?.failedGateIds ?? review.gateIds, review.prompts);
   return failed.length > 0
     ? `The following gates failed after ${review.maxAttempts} attempts: **${failed.join(', ')}**`
     : `The review failed after ${review.maxAttempts} attempts. Its last verdict was FAIL and named no gate that failed.`;
@@ -186,6 +198,23 @@ export function renderReviewSupplements(
     sections.push(`**Last Review:** ${facts.lastReasoning}`);
   }
   return sections;
+}
+
+/**
+ * What a reply calls each gate: the section check by what it checks, a typed sentence by the
+ * sentence, and any other gate by its id, which is the name its author gave it. The generated id of
+ * a typed sentence is shown only where a call has to send it back. PURE.
+ */
+export function gateLabels(
+  gateIds: readonly string[],
+  prompts: readonly GateReviewPrompt[] = []
+): string[] {
+  const byId = buildPromptLookup(prompts);
+  return gateIds.map((id) => {
+    if (id === PHASE_GUARD_GATE_ID) return 'required sections';
+    const sentence = id.startsWith('temp_') ? byId.get(id)?.criteriaSummary : undefined;
+    return sentence === undefined || sentence === '' ? id : `"${sentence}"`;
+  });
 }
 
 /** A 0-based step index recorded as `stepIndex`/`step_index`, or 1-based as `stepNumber`. */
@@ -447,7 +476,7 @@ export function buildVerdictForm(
     protocol?.submission === 'correct-first' ||
     protocol?.submission === 'unavailable'
   ) {
-    return { template: '', reminderGuide: '' };
+    return { template: '', gates: [], reminderGuide: '' };
   }
   const promptMap = buildPromptLookup(prompts);
 
@@ -521,6 +550,10 @@ export function buildVerdictForm(
   const overall = protocol?.submission === 'report' ? 'FAIL' : 'PASS|FAIL';
   return {
     template: `{\n  "overall": "${overall}",\n  "rationale": "<overall assessment>"${perGate}${reminders}\n}`,
+    gates: gateLabels(
+      gateIds.filter((id) => id !== PHASE_GUARD_GATE_ID),
+      prompts
+    ),
     reminderGuide: renderReminderGuide(reminderIds, promptMap),
   };
 }
@@ -560,6 +593,8 @@ export interface NamedReminder {
 /** The verdict object to fill in, and the text that goes with it wherever it is shown. */
 export interface VerdictForm {
   readonly template: string;
+  /** The gates it grades, as a reply names them; not the section check, which the server runs. */
+  readonly gates: readonly string[];
   /** What each reminder id asks and how to answer it; empty when the review has no reminder. */
   readonly reminderGuide: string;
 }

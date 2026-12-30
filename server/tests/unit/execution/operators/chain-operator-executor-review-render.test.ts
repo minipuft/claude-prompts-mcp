@@ -190,7 +190,7 @@ describe('gate-review render of a current-step review is byte-identical (row 3.5
     ).toMatchInlineSnapshot(`
       "## Review Context
 
-      Review the original task and your output above against the gate criteria.
+      The task has not changed. Its text is in the reply that first showed this step, and the answer under review is the last one you sent for it.
 
       ---
 

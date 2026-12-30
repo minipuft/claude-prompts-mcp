@@ -63,7 +63,7 @@ export function verdictRequestLines(context: PromptRequestContext, chainId: stri
 export function stepCheckLine(context: PromptRequestContext): string[] {
   const asksNoAnswer =
     context.state.session.chainComplete === true ||
-    context.executionResults?.metadata?.['savedResult'] === 'unjudged' ||
+    context.executionResults?.metadata?.['standing'] === 'unjudged' ||
     context.sessionContext?.pendingReview?.phase === 'exhausted';
   const check = asksNoAnswer ? undefined : context.state.gates.pendingShellVerification;
   if (check === undefined || check.attemptCount > 0) return [];

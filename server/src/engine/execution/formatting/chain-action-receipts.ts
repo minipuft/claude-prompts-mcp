@@ -47,15 +47,6 @@ export function reviewSkipReceipt(context: PromptRequestContext): string[] {
     : ['Skipped the gate review.'];
 }
 
-export function savedReviewOffersVerdict(context: PromptRequestContext): boolean {
-  if (context.state.gates.shellVerificationSkip?.heldForReview === true) return true;
-  const captured = context.state.session.capturedStep;
-  return (
-    captured?.replacedResponse === true &&
-    captured.nodeId === context.sessionContext?.pendingReview?.nodeId
-  );
-}
-
 /** Show the review's outcome even when the shell reply ends the pipeline before review rendering. */
 export function shellHeldReviewReceipt(context: PromptRequestContext): string[] {
   const verdict = context.state.gates.verdictDetection;

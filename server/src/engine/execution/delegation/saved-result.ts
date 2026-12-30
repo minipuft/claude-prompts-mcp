@@ -1,76 +1,17 @@
-// @lifecycle canonical - What a reply asks for once a handed-off step's result is saved.
+// @lifecycle canonical - Whether a handed-off step still needs its worker, and what is said if not.
 /**
- * A reply about a saved result says two things: a sentence at the top and the `Next:` line. Both
- * read the one {@link SavedResultStanding}, so neither can ask for a call the other rules out.
+ * Once a worker's result is saved, a reply that shows the step again must not hand it off a second
+ * time. It opens with a sentence naming what is owed on that result, read from the same
+ * `StepStanding` as the review form and the `Next:` line.
  *
  * Pure functions over plain data, like the rest of `delegation/`.
  */
 
 import { handoffNodeToken } from './handoff-contract.js';
 
-import type { PendingShellVerificationSnapshot } from '#shared/types/chain-execution.js';
+import type { OpenReviewFacts, StepStanding } from '../pipeline/decisions/gates/step-standing.js';
 
 import { UNANSWERED_STEPS } from '#shared/utils/constants.js';
-
-/**
- * Where a saved result stands. A failed typed check comes first: the answer it checks is due again
- * before any verdict on it counts. The rest follow what the open review accepts now, which is not
- * the same as whether an attempt was used: a correction already sent is an answer to judge.
- *
- * - `check-failed`: a corrected result, sent alone, runs the check again.
- * - `check-spent`: the check has no attempts left, so only a `gate_action` moves it.
- * - `correction-due`: the review was failed or reopened and holds no answer it can pass.
- * - `sections-missing`: the saved result fails its section check, which no verdict can settle.
- * - `review-open`: a verdict moves it, and so does a corrected result with its verdict.
- * - `unjudged`: the verdict is all that is owed.
- */
-export type SavedResultStanding =
-  | 'check-failed'
-  | 'check-spent'
-  | 'correction-due'
-  | 'sections-missing'
-  | 'review-open'
-  | 'unjudged';
-
-/** What the review open on a step takes next, as far as this module reads it. */
-export interface OpenReviewFacts {
-  /** Only `gate_action` moves it, and its own text names the moves. */
-  readonly exhausted: boolean;
-  /** An attempt was used. */
-  readonly attempted: boolean;
-  /** It holds no answer a verdict could pass: none was sent since it failed, or none was checked. */
-  readonly answerDue: boolean;
-  /** It takes a result and a verdict on separate calls only. */
-  readonly oneAtATime: boolean;
-  /** A check recorded on the answer it holds is failing, so a PASS sent alone is refused. */
-  readonly checkFailing: boolean;
-  /** The answer it holds fails its section check, so a PASS sent alone settles nothing. */
-  readonly sectionsMissing: boolean;
-}
-
-/** The run's typed check, as far as this module reads it. */
-export type PendingCheckFacts = Pick<
-  PendingShellVerificationSnapshot,
-  'nodeId' | 'attemptCount' | 'maxAttempts'
->;
-
-/** Resolve where the saved result of `nodeId` stands. */
-export function resolveSavedResultStanding(facts: {
-  readonly nodeId: string | undefined;
-  readonly pendingCheck: PendingCheckFacts | undefined;
-  readonly review: OpenReviewFacts | undefined;
-}): SavedResultStanding {
-  const { nodeId, pendingCheck, review } = facts;
-  // A check names the node it holds only once that node's answer failed it.
-  if (pendingCheck?.nodeId !== undefined && pendingCheck.nodeId === nodeId) {
-    return pendingCheck.attemptCount >= pendingCheck.maxAttempts ? 'check-spent' : 'check-failed';
-  }
-  if (review === undefined) return 'unjudged';
-  if (review.sectionsMissing) return 'sections-missing';
-  if (review.answerDue) return 'correction-due';
-  const takesBoth = !review.oneAtATime && (review.attempted || review.checkFailing);
-  return takesBoth ? 'review-open' : 'unjudged';
-}
 
 /** Whether the run holds only the server's placeholder for this step's answer. */
 export function isUnanswered(chainContext: Record<string, unknown>, stepNumber: number): boolean {
@@ -94,8 +35,6 @@ export interface ResolvedHandoff {
   readonly workerOwed: boolean;
   /** The sentence that stands where the handoff was; empty when there is none. */
   readonly notice: string;
-  /** Where the saved result stands, for the footer's `Next:` line; absent when that says nothing. */
-  readonly savedResult?: SavedResultStanding;
 }
 
 /**
@@ -105,37 +44,21 @@ export interface ResolvedHandoff {
  */
 export function resolveHandoff(
   step:
-    | {
-        readonly delegated?: boolean;
-        readonly await?: string;
-        readonly nodeId?: string;
-        readonly stepNumber: number;
-      }
+    | { readonly delegated?: boolean; readonly nodeId?: string; readonly stepNumber: number }
     | undefined,
-  facts: {
-    readonly answered: boolean;
-    readonly pendingCheck: PendingCheckFacts | undefined;
-    readonly review: OpenReviewFacts | undefined;
-  }
+  standing: StepStanding,
+  review: OpenReviewFacts | undefined
 ): ResolvedHandoff {
   if (step?.delegated !== true) return { workerOwed: false, notice: '' };
-  if (!facts.answered) {
-    return { workerOwed: facts.review?.attempted !== true, notice: '' };
-  }
-  if (facts.review?.exhausted === true) return { workerOwed: false, notice: '' };
-  const standing = resolveSavedResultStanding({ ...facts, nodeId: step.nodeId });
-  return {
-    workerOwed: false,
-    notice: savedResultNotice(step, standing, facts.review?.oneAtATime),
-    // A detached step's verdict is routed by the trailer its review shows, so no `Next:` here.
-    savedResult: step.await === 'run' ? undefined : standing,
-  };
+  if (standing === 'answer-due') return { workerOwed: review?.attempted !== true, notice: '' };
+  if (review?.exhausted === true) return { workerOwed: false, notice: '' };
+  return { workerOwed: false, notice: savedResultNotice(step, standing, review?.oneAtATime) };
 }
 
 /** The sentence that stands where the handoff was. */
 export function savedResultNotice(
   step: { readonly nodeId?: string; readonly stepNumber: number },
-  standing: SavedResultStanding,
+  standing: Exclude<StepStanding, 'answer-due'>,
   oneAtATime = false
 ): string {
   const saved = `The sub-agent's result for step ${step.stepNumber} is saved`;
@@ -156,29 +79,5 @@ export function savedResultNotice(
       return `${saved} and its review is still open. ${again} send your gate_verdict on it, or ${whole}, ${together}.`;
     case 'unjudged':
       return `${saved}. ${again} review that result.`;
-  }
-}
-
-/** The `Next:` line that asks for the same thing; `form` is the verdict object the step takes. */
-export function savedResultNext(
-  standing: SavedResultStanding,
-  chainId: string,
-  form: string
-): string {
-  const resume = `Next: chain_id="${chainId}"`;
-  const corrected = 'user_response="<whole corrected sub-agent result>"';
-  const verdict = `gate_verdict=${form}`;
-  switch (standing) {
-    case 'check-failed':
-      return `${resume}, ${corrected}`;
-    case 'check-spent':
-      return `${resume}, gate_action="retry" | gate_action="skip"`;
-    case 'correction-due':
-    case 'sections-missing':
-      return `${resume}, ${corrected}, ${verdict}`;
-    case 'review-open':
-      return `${resume}, ${verdict} (to replace the saved result, add ${corrected})`;
-    case 'unjudged':
-      return `${resume}, ${verdict}`;
   }
 }

@@ -444,7 +444,7 @@ export class GateReviewStage extends BasePipelineStage {
           totalSteps: renderResult.totalSteps,
           promptId: renderResult.promptId,
           promptName: renderResult.promptName,
-          savedResult: renderResult.savedResult,
+          standing: renderResult.standing,
           gateReview: {
             gateIds: pendingReview.gateIds,
             attemptCount: pendingReview.attemptCount,

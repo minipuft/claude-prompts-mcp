@@ -141,7 +141,7 @@ export class ShellVerificationStage extends BasePipelineStage {
       return;
     }
 
-    if (this.replyToExhaustedHold(context, pending)) return;
+    if (this.replyFromFailedCheck(context, pending)) return;
 
     // The command checks an answer, so it runs only on a call that has one to grade (P6.27,
     // P6.57). The render call runs nothing and spends no attempt, even when a `user_response`
@@ -261,7 +261,11 @@ export class ShellVerificationStage extends BasePipelineStage {
     });
   }
 
-  private replyToExhaustedHold(
+  /**
+   * Show the last failed result again when this call gives the command nothing new to run on: the
+   * check has no attempts left, or the call carried only a verdict. True when the reply is written.
+   */
+  private replyFromFailedCheck(
     context: PromptRequestContext,
     pending: PendingShellVerification
   ): boolean {
@@ -270,6 +274,20 @@ export class ShellVerificationStage extends BasePipelineStage {
       // A bare resume sees the exhausted check rather than rendering the step again.
       this.renderFeedback(context, lastResult, pending);
       this.logExit({ passed: false, spent: true, attemptCount: pending.attemptCount });
+      return true;
+    }
+    // A verdict sent alone runs no command, so the failed check it leaves standing is shown again.
+    if (
+      context.state.gates.verdictDetection !== undefined &&
+      context.state.session.capturedStep === undefined &&
+      context.sessionContext?.pendingReview?.phase !== 'exhausted' &&
+      pending.attemptCount > 0 &&
+      lastResult !== undefined &&
+      !lastResult.passed &&
+      this.heldNodeId(context) !== undefined
+    ) {
+      this.renderFeedback(context, lastResult, pending);
+      this.logExit({ passed: false, verdictOnly: true, attemptCount: pending.attemptCount });
       return true;
     }
     // A check that passed waits for the next answer and holds no step: the review's own reply runs.

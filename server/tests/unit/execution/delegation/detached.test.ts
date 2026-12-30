@@ -15,6 +15,7 @@ import {
   describeDetachedReview,
   describeDetachedReviewOutcome,
   describeHeldRun,
+  heldRunNextLine,
   resolveDetachedReport,
 } from '../../../../src/engine/execution/delegation/detached.js';
 import { semanticReviewResume } from '../../../../src/engine/execution/pipeline/decisions/gates/describe-review-for-render.js';
@@ -427,6 +428,18 @@ describe('describeHeldRun: reviews still open', () => {
     expect(text).toContain('Gate review still open on reported detached node(s): a (step 2)');
     expect(text).not.toMatch(/[Cc]hain complete|Execution complete/);
   });
+
+  test.each([
+    ['awaiting-verdict', 'answer each with gate_verdict', false],
+    ['awaiting-replacement', "send each worker's new result as user_response", true],
+    ['exhausted', 'gate_action "retry" or "skip"', false],
+  ] as const)('%s: only the move that phase takes is offered', (review, move, resultDue) => {
+    const node = { token: 'a', nodeId: 'a', stepNumber: 2, spawned: true, reported: true, review };
+    const text = describeHeldRun([node], { reviews: [] });
+    expect(text).toContain(move);
+    expect(text.includes('answer each with gate_verdict')).toBe(review === 'awaiting-verdict');
+    expect(heldRunNextLine([node], 'chain-x#1') !== undefined).toBe(resultDue);
+  });
 });
 
 /**
@@ -510,6 +523,7 @@ describe('the words a detached review says', () => {
   };
   const outcome = (result: 'cleared' | 'passed') =>
     describeDetachedReviewOutcome(node, {
+      chainId: 'chain-x#1',
       result,
       attempt: 1,
       maxAttempts: 2,
@@ -534,7 +548,7 @@ describe('the words a detached review says', () => {
       chainId: 'c',
       attempt: 1,
       maxAttempts: 2,
-      verdictForm: { template: '{}', reminderGuide: '' },
+      verdictForm: { template: '{}', gates: [], reminderGuide: '' },
     };
     const missing = describeDetachedReview(node, {
       ...review,
@@ -555,7 +569,7 @@ describe('the words a detached review says', () => {
       chainId: 'c',
       attempt: 2,
       maxAttempts: 2,
-      verdictForm: { template: '{}', reminderGuide: '' },
+      verdictForm: { template: '{}', gates: [], reminderGuide: '' },
     };
     const semanticHint = "Semantic gate 'sem' failed: criterion-A: unmet";
     const structuralHint = 'Ensure your response includes the required "## Context" section';
@@ -661,7 +675,7 @@ describe("a detached semantic review renders one resume call, routed by the node
       chainId: 'chain#1',
       attempt: 1,
       maxAttempts: 2,
-      verdictForm: { template: '', reminderGuide: '' },
+      verdictForm: { template: '', gates: [], reminderGuide: '' },
       ...(semanticResume !== undefined ? { semanticResume } : {}),
     });
   };

@@ -24,6 +24,7 @@ import {
 } from '../../execution/capture/step-capture-service.js';
 import { collectDetachedNodeFacts, collectRunHolds } from '../../execution/delegation/detached.js';
 import { workerTokenFor } from '../../execution/delegation/handoff-contract.js';
+import { gateLabels } from '../../execution/pipeline/decisions/gates/describe-review-for-render.js';
 import { advanceReview } from '../../execution/pipeline/decisions/gates/review-lifecycle.js';
 import { resolveReviewTarget } from '../../execution/pipeline/decisions/gates/review-target.js';
 import {
@@ -396,7 +397,7 @@ export class GateVerdictProcessor {
         kind: 'refused',
         message:
           `gate_action:"${action}" refused: this run is holding on a gate review ` +
-          `(${(pending.gateIds ?? []).join(', ')}), not on a blocking-unknown interrupt. ` +
+          `(${gateLabels(pending.gateIds ?? [], pending.prompts).join(', ')}), not on a blocking-unknown interrupt. ` +
           'Answer it with `gate_verdict`.',
       };
     }
