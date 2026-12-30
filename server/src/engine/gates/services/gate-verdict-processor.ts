@@ -871,6 +871,7 @@ export class GateVerdictProcessor {
     const enforcement = await this.resolveFailEnforcement(context, review, failedGateIds);
     const advance = this.applyReviewAttemptIntent(
       context,
+      entry,
       advanceReview(adjudicated.review, event, enforcement)
     );
     // Detached grading reads the saved result. An ordinary combined submission graded its
@@ -1016,9 +1017,14 @@ export class GateVerdictProcessor {
     };
   }
 
-  /** Apply lifecycle intent through the existing authority before announcing or persisting it. */
+  /**
+   * Apply lifecycle intent through the existing authority before announcing or persisting it.
+   * A verdict that brings its own answer leaves the new attempt without a target, so capture
+   * stores that answer; any other event keeps the saved answer available to recheck.
+   */
   private applyReviewAttemptIntent(
     context: PromptRequestContext,
+    entry: ReviewEntry,
     advance: ReturnType<typeof advanceReview>
   ): ReturnType<typeof advanceReview> {
     if (advance.renewAttempt !== true || advance.review === null) return advance;
@@ -1029,7 +1035,8 @@ export class GateVerdictProcessor {
       }
       return advance;
     }
-    return { ...advance, review: authority.renewReviewAttempt(advance.review, true) };
+    const bringsAnswer = entry.event.type === 'verdict' && entry.answerless === false;
+    return { ...advance, review: authority.renewReviewAttempt(advance.review, !bringsAnswer) };
   }
 
   /** A verdict without an answer depends on the reviewed node's stored capture and evidence. */

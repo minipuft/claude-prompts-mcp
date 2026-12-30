@@ -305,6 +305,26 @@ describe.each(['stdio', 'http'] as const)('shipped tool checks over %s (P4.140)'
     );
   }, 120000);
 
+  test('a newer answer sent with a FAIL replaces the saved one', async () => {
+    const { start, checkedAnswers } = await startFixture();
+    const resume = await start({ command: `>>sv_first :: ${GATE_ID} --> sv_final` });
+    expect(await resume({ user_response: 'older answer' })).toContain('Shipped Script — PASSED');
+    await resume({ user_response: 'newer answer', ...FAIL });
+    expect(await resume(PASS)).toContain('missing check results');
+    expect(await resume()).toContain('Shipped Script — PASSED');
+    expect(readFileSync(checkedAnswers, 'utf8')).toBe('older answer\nnewer answer\nnewer answer\n');
+    expect(await resume(PASS)).toContain('SV-FINAL-BODY newer answer');
+  }, 120000);
+
+  test('a newer answer sent with a FAIL is the one a later skip hands on', async () => {
+    const { start } = await startFixture('test "$answer" = "never"');
+    const resume = await start({ command: `>>sv_first :: ${GATE_ID} --> sv_final` });
+    expect(await resume({ user_response: 'older answer' })).toContain('Shipped Script — FAILED');
+    await resume({ user_response: 'newer answer', ...FAIL });
+    expect(await resume(FAIL)).toContain('Retry Limit Reached');
+    expect(await resume({ gate_action: 'skip' })).toContain('SV-FINAL-BODY newer answer');
+  }, 120000);
+
   test('a refused combined correction leaves evidence attached to the saved answer', async () => {
     const { start, checkedAnswers } = await startFixture('test "$answer" = "saved answer"');
     const resume = await start({ command: `>>sv_first :: ${GATE_ID} --> sv_final` });

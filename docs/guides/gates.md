@@ -590,8 +590,9 @@ runs return a non-applied refusal. Start a fresh run with the chain command or `
 
 ## Verdicts and reminders
 
-The review template includes recorded check results. A gate's tier alone does not prove that
-a check ran. The server refuses a verdict-only `PASS` when a required tool check has no recorded
+The review template includes the check results recorded for the saved answer. A blocking FAIL
+discards them, so the template that follows shows none until the check runs again. A gate's tier
+alone does not prove that a check ran. The server refuses a verdict-only `PASS` when a required tool check has no recorded
 result or recorded a failure. It names the gate that needs attention.
 
 ```
@@ -605,8 +606,10 @@ issues a fresh semantic binding. Use that binding when you submit the new report
 
 For a held tool check without semantic criteria, you can resume with `chain_id` alone to rerun
 the check on the saved answer after fixing an external cause. This also works after a blocking
-FAIL or after the retry action reopens an exhausted review. Submit a new answer first if an
-inline `verify:` check is holding the step.
+FAIL or after the retry action reopens an exhausted review. An answer sent together with a FAIL
+replaces the saved one, and the reply to that call names the failed gate without a
+`Shell Verification Results` section. Submit a new answer first if an inline `verify:` check is
+holding the step.
 
 Use `per_gate` for indexed checks and [semantic reports](../reference/mcp-tools.md#bound-semantic-report-acceptance).
 Attest reminders once for the whole review through `reminders`. For a reminder-only review

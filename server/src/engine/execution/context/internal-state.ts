@@ -359,7 +359,7 @@ export interface PipelineInternalState {
     };
     /**
      * Gate IDs whose shell_verify criteria passed (exit 0) during ShellVerificationStage.
-     * GateReviewStage uses this to auto-clear gate reviews for these gates.
+     * GateReviewStage counts these gates as already verified when it reads a review's coverage.
      */
     shellVerifyPassedForGates?: string[];
   };
