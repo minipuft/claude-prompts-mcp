@@ -271,7 +271,7 @@ describe('canonical structural cleared-node flag', () => {
       const result = await f.submit();
       expect(result).toMatchObject({ passClearedThisCall: true });
       expect(f.store.clearReview).toHaveBeenCalledTimes(1);
-      expect(f.context.state.gates.phaseGuardReviewClearedNodeId).toBe(
+      expect(f.context.state.gates.clearedStructuralReview?.nodeId).toBe(
         marked ? 'node-1' : undefined
       );
     }

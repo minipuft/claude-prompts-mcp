@@ -478,6 +478,7 @@ export class ResponseAssembler {
     // printed "✓ Chain complete (N/N) · No user_response needed" while the run was still
     // `working`, so a client that obeyed the banner never sent the call that finished it.
     const isComplete = this.isRunLatchedComplete(context);
+    lines.push(...this.buildCorrectionReceipt(context, isComplete));
     let awaitingFinalVerdict = false;
 
     if (sessionContext.currentStep && sessionContext.totalSteps) {
@@ -535,6 +536,26 @@ export class ResponseAssembler {
     }
 
     return lines.join('\n');
+  }
+
+  private buildCorrectionReceipt(context: PromptRequestContext, isComplete: boolean): string[] {
+    const captured = context.state.session.capturedStep;
+    const verdict = context.state.gates.verdictDetection;
+    if (
+      captured?.replacedResponse !== true ||
+      verdict?.verdict !== 'PASS' ||
+      verdict.outcome !== 'cleared' ||
+      verdict.nodeId !== captured.nodeId
+    ) {
+      return [];
+    }
+
+    const lines = [`Saved the corrected answer for step ${captured.ordinal}.`];
+    const nextStep = context.sessionContext?.currentStep;
+    if (!isComplete && nextStep !== undefined && nextStep > captured.ordinal) {
+      lines.push(`Answer step ${nextStep} in a separate call.`);
+    }
+    return lines;
   }
 
   /**

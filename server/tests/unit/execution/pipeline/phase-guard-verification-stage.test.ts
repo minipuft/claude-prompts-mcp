@@ -759,7 +759,12 @@ describe('PhaseGuardVerificationStage', () => {
     );
     ctx.frameworkContext = { selectedFramework: { id: 'cageerf', name: 'CAGEERF' } } as any;
     // GateVerdictProcessor names the node whose phase guard review the verdict cleared
-    ctx.state.gates.phaseGuardReviewClearedNodeId = 'step-1';
+    ctx.state.gates.clearedStructuralReview = {
+      ...structuralReview(),
+      nodeId: 'step-1',
+      kind: 'structural',
+      phase: 'awaiting-verdict',
+    };
 
     await stage.execute(ctx);
 
