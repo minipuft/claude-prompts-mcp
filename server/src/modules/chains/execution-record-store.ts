@@ -13,15 +13,6 @@
  * without requiring an extra timestamp index for ordering.
  */
 
-import { monotonicFactory } from 'ulid';
-
-/**
- * Monotonic ULID factory — guarantees lexical ordering across rapid successive
- * calls within the same millisecond. Without this, two `ulid()` calls in the
- * same ms get random suffixes and sort non-deterministically.
- */
-const ulid = monotonicFactory();
-
 import type {
   ExecutionRecord,
   StepLifecycle,
@@ -34,6 +25,7 @@ import type { HandoffEvidenceReason } from '#shared/types/handoff-evidence.js';
 import type { Logger } from '#shared/types/index.js';
 import type { DatabasePort, StateStoreOptions } from '#shared/types/persistence.js';
 
+import { nextExecutionId } from '#shared/utils/execution-record-id.js';
 import { resolveContinuityScopeId } from '#shared/utils/request-identity-scope.js';
 
 interface ExecutionRecordRow {
@@ -144,9 +136,12 @@ export class ExecutionRecordStore {
    * Append a record describing one lifecycle transition. Returns the generated
    * executionId. Best-effort: failures are logged at warn level but do not throw
    * — emission must never break pipeline execution.
+   *
+   * `reservedId` is one from {@link nextExecutionId}, taken earlier in the call for a fact
+   * that is only written later: the row keeps the place in the order the fact happened at.
    */
-  append(input: ExecutionRecordAppendInput): string {
-    const executionId = ulid();
+  append(input: ExecutionRecordAppendInput, reservedId?: string): string {
+    const executionId = reservedId ?? nextExecutionId();
     const params = buildAppendParams(executionId, input, resolveContinuityScopeId(input.scope));
 
     try {
@@ -171,13 +166,41 @@ export class ExecutionRecordStore {
     return executionId;
   }
   /**
+   * Set the status of a row already written. A step's row goes in when it is shown or its answer is
+   * taken, before the call's checks have judged it, so it is on record even if the call never ends;
+   * the status is the one thing changed on it. Best-effort, like `append`.
+   */
+  settleOutcome(
+    executionId: string,
+    outcome: Pick<ExecutionRecordAppendInput, 'status' | 'inputRequired' | 'completedAt'>
+  ): void {
+    try {
+      this.db.run(
+        `UPDATE execution_records
+         SET status = ?, input_required_json = ?, completed_at = ?
+         WHERE execution_id = ?`,
+        [
+          outcome.status,
+          outcome.inputRequired !== undefined ? JSON.stringify(outcome.inputRequired) : null,
+          outcome.completedAt ?? null,
+          executionId,
+        ]
+      );
+    } catch (error) {
+      this.logger.warn(
+        `[ExecutionRecordStore] Failed to settle record ${executionId}: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+  }
+
+  /**
    * An id from the same monotonic factory `append` uses, never inserted: every record appended
    * after this call sorts above it, every record appended before sorts below, even within one
    * millisecond. The pipeline takes one at the start of a call to tell the run's earlier records
    * from the ones this call writes (R55).
    */
   watermark(): string {
-    return ulid();
+    return nextExecutionId();
   }
 
   /**

@@ -862,7 +862,7 @@ export class PromptExecutor {
           text:
             `🛑 **Chain Cancelled**: \`${chainId}\`\n\n` +
             'Further progression is blocked. Session state and artifacts are retained — remove ' +
-            'them with `system_control(action:"session", operation:"clear")`.',
+            `them with \`system_control(action:"session", operation:"clear", session_id:"${trimmed}")\`.`,
         },
       ],
       isError: false,

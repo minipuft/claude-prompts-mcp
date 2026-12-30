@@ -667,12 +667,12 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
    * advertises — `user_response` and `gate_verdict` in one call, which is what
    * `driveToFinalStep` does.
    */
-  const completedVerdicts = (sessionId: string): string[] =>
+  const capturedVerdicts = (sessionId: string): string[] =>
     (
       db
         .prepare(
           `SELECT gate_verdicts_json FROM execution_records
-           WHERE session_id = ? AND status = 'completed' ORDER BY execution_id ASC`
+           WHERE session_id = ? AND status != 'working' ORDER BY execution_id ASC`
         )
         .all(sessionId) as Array<{ gate_verdicts_json: string }>
     ).map((row) => row.gate_verdicts_json);
@@ -715,8 +715,8 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
 
   /**
    * P4.86: the SPLIT shape — the step is answered on one call and its verdict submitted on the
-   * next, which is what the retry prompt asks for after a failed review. The step's `completed`
-   * row was already written by the first call, so `captureStep` takes its early return and no
+   * next, which is what the retry prompt asks for after a failed review. The step's row was
+   * already written by the first call, so `captureStep` takes its early return and no
    * append fired at all on the verdict call: the verdict, and its per-gate entries, reached no
    * record. The verdict now gets its OWN row for the same step, appended rather than merged
    * into the first, since the ledger is append-only per step.
@@ -749,10 +749,10 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
     const sessionId = await driveAnswerThenVerdict(passVerdict);
 
     const rows = stepRows(sessionId);
-    // Two rows for step 1, in order: what it produced, then what was submitted about it. The
-    // first is left exactly as it was written — the ledger appends, it does not rewrite.
+    // Two rows for step 1, in order: what it produced, held while its review was open, then what
+    // was submitted about it. The first is left exactly as it was written — the ledger appends.
     expect(rows.map((row) => [row.step_number, row.status])).toEqual([
-      [1, 'completed'],
+      [1, 'input_required'],
       [1, 'completed'],
     ]);
     expect(rows[0]?.gate_verdicts_json).toBe('[]');
@@ -775,7 +775,7 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
 
     const rows = stepRows(sessionId);
     expect(rows.map((row) => [row.step_number, row.status])).toEqual([
-      [1, 'completed'],
+      [1, 'input_required'],
       [1, 'input_required'],
     ]);
     const parsed = JSON.parse(rows[1]?.gate_verdicts_json ?? '[]') as Array<
@@ -817,8 +817,11 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
       expect(text.match(/ step 1\b/g)).toHaveLength(1);
     });
 
-    test('CONTROL: the series still holds the completed row the verdict superseded', async () => {
-      await driveAnswerThenVerdict(failVerdict);
+    test('CONTROL: the series still holds the held row a PASS superseded', async () => {
+      const sessionId = await driveAnswerThenVerdict(passVerdict);
+      expect(await readHistory({ operation: 'steps', session_id: sessionId })).not.toContain(
+        '`input_required` step 1'
+      );
 
       const text = await readHistory({ operation: 'list' });
 
@@ -838,12 +841,12 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
   });
 
   /**
-   * P6.161 / R72 (as of 2026-09-27 · flips when a record reader needs held-ness without a verdict
-   * row). A held review's step records what its call SENT: an answer with no verdict keeps the
-   * `completed` row (P4.86 — the verdict appends the next row), while an answer carrying a FAIL
-   * leaves `input_required` (R66). One test holds both, so neither half can move alone.
+   * P6.161, flipped 2026-12-30. R72 (planner, 2026-09-27) kept `completed` for a step answered
+   * with no verdict while its review was open, "until a record reader needs held-ness without a
+   * verdict row". A driven sweep found that reader: `execution_history` listed a held step as
+   * `completed`. A held step now reads `input_required` however its review was answered.
    */
-  test('P6.161: an answer-only call on a held review records completed; a FAIL records input_required', async () => {
+  test('P6.161: a held step records input_required, answered alone or with a FAIL', async () => {
     const failVerdict: GateVerdictSubmission = {
       overall: 'FAIL',
       rationale: 'the gate is not met',
@@ -859,10 +862,9 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
     await pipeline.execute({ command: `>>draft --> >>review` });
     const answered = newestSession();
     await pipeline.execute({ chain_id: answered.chainId, user_response: 'step 1 output' } as any);
-    // Positive control: the review still holds step 1, so the `completed` row is R72's reading
-    // of a held step, not the row of a step nothing held.
+    // Positive control: the review holds step 1.
     expect(Object.keys(newestSession().reviews ?? {})).not.toHaveLength(0);
-    expect(stepRows(answered.sessionId).map((row) => row.status)).toEqual(['completed']);
+    expect(stepRows(answered.sessionId).map((row) => row.status)).toEqual(['input_required']);
 
     await pipeline.execute({ command: `>>draft --> >>review` });
     const failed = newestSession();
@@ -883,7 +885,7 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
     await pipeline.execute({ chain_id: chainId, user_response: 'step 1 output' } as any);
     await pipeline.execute({ chain_id: chainId } as any);
 
-    expect(stepRows(onlySession().sessionId).map((row) => row.status)).toEqual(['completed']);
+    expect(stepRows(onlySession().sessionId).map((row) => row.status)).toEqual(['input_required']);
   });
 
   test("positive control: a step answered with no verdict leaves its row's column at '[]'", async () => {
@@ -893,7 +895,7 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
     const chainId = onlySession().chainId;
     await pipeline.execute({ chain_id: chainId, user_response: 'step 1 output' } as any);
 
-    expect(completedVerdicts(onlySession().sessionId)).toEqual(['[]']);
+    expect(capturedVerdicts(onlySession().sessionId)).toEqual(['[]']);
   });
 
   test('step 1 is ledgered on the chain-start call', async () => {

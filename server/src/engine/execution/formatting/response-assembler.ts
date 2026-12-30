@@ -1620,15 +1620,21 @@ export class ResponseAssembler {
 
     const MAX_DISPLAY = 4;
     const args = prompt.arguments;
+    // The parsed arguments name every declared one: an omitted typed argument as `undefined`, an
+    // omitted text argument as ''. Neither was chosen by anyone, so a long list shows only what
+    // carries a value, and no line ever spells `undefined`.
+    const passed = Object.fromEntries(
+      Object.entries(userArgs ?? {}).filter(([, value]) => value !== undefined && value !== null)
+    );
     const displayArgs =
       args.length > MAX_DISPLAY
-        ? args.filter((a) => a.required || (userArgs != null && a.name in userArgs))
+        ? args.filter((a) => a.required || (a.name in passed && passed[a.name] !== ''))
         : args;
 
     if (displayArgs.length === 0) return '';
 
     const parts = displayArgs
-      .map((arg) => this.formatArgForCTA(arg, userArgs))
+      .map((arg) => this.formatArgForCTA(arg, passed))
       .filter((part): part is string => part != null);
 
     return parts.length > 0 ? ' ' + parts.join(' ') : '';
@@ -1637,15 +1643,18 @@ export class ResponseAssembler {
   /** Formats a single argument for CTA display. */
   private formatArgForCTA(
     arg: { name: string; required: boolean; defaultValue?: unknown },
-    userArgs?: Record<string, unknown>
+    passed: Record<string, unknown>
   ): string | null {
     // JSON quoting is the escape set the argument parser decodes (`parseQuotedValue`), so a value
     // carrying a quote or a backslash re-parses to itself (P6.178, R89).
-    if (userArgs != null && arg.name in userArgs) {
-      return `${arg.name}:${JSON.stringify(String(userArgs[arg.name]))}`;
+    // An array or object is written as its JSON, which the parser reads back.
+    const spell = (value: unknown): string =>
+      JSON.stringify(typeof value === 'object' ? JSON.stringify(value) : String(value));
+    if (arg.name in passed) {
+      return `${arg.name}:${spell(passed[arg.name])}`;
     }
-    if (arg.defaultValue !== undefined) {
-      return `${arg.name}:${JSON.stringify(String(arg.defaultValue))}`;
+    if (arg.defaultValue !== undefined && arg.defaultValue !== null) {
+      return `${arg.name}:${spell(arg.defaultValue)}`;
     }
     if (arg.required) {
       return `${arg.name}:"<${arg.name}>"`;

@@ -1518,7 +1518,8 @@ describe('Streamable HTTP: an answer is graded before the run advances (P6.274, 
     // the PASS closed is not reopened, so the PASS stands.
     expect(run(chainId)).toEqual({ current: 'n2', reviews: { n2: ['__phase_guard__'] } });
     expect(nodes(chainId)).toEqual({ n1: [1, 1], n2: [1, 1], n3: [0, 0] });
-    expect(records(chainId, 'n2').map((row) => row.status)).toEqual(['working', 'completed']);
+    // A held step never reads as done in the history: the answer's row says it waits (sweep 10).
+    expect(records(chainId, 'n2').map((row) => row.status)).toEqual(['working', 'input_required']);
   });
 
   test('(b) the retry closes the structural review and advances exactly one step', async () => {
