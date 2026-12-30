@@ -408,7 +408,7 @@ const SHELL_RETRY_CASES = [
       const chain = await tool('resource_manager', {
         resource_type: 'prompt',
         action: 'create',
-        id: 'detached-correction-chain',
+        id: 'drfixchain',
         category: 'general',
         name: 'Detached correction chain',
         description: 'Detached review and inline check fixture',
@@ -423,7 +423,7 @@ const SHELL_RETRY_CASES = [
       expect(chain.isError).toBe(false);
       const marker = retryMarker(runtimeRoot);
       writeFileSync(marker, 'ready');
-      const command = `>>detached-correction-chain :: verify:"${retryCommand(runtimeRoot)}" max:1`;
+      const command = `>>drfixchain :: verify:"${retryCommand(runtimeRoot)}" max:1`;
       const opened = await tool('prompt_engine', { command });
       const chainId = /chain_id[=:] ?"(chain-[A-Za-z0-9_#-]+)"/.exec(opened.text)?.[1];
       if (chainId === undefined) throw new Error(opened.text);
