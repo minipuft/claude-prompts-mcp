@@ -429,7 +429,7 @@ describe.each(['stdio', 'http'] as const)('shipped tool checks over %s (P4.140)'
       });
       const verify = inline ? ` :: verify:"${inlineCommand}"` : '';
       const resume = await start({
-        command: `>>sv_first :: ${GATE_ID} :: meaning --> sv_final${verify}`,
+        command: `>>sv_first :: ${GATE_ID} :: meaning${verify} --> sv_final`,
       });
       if (inline) writeFileSync(marker, 'ok');
       const first = await resume({ user_response: 'original answer' });
@@ -467,7 +467,7 @@ describe.each(['stdio', 'http'] as const)('shipped tool checks over %s (P4.140)'
     );
     await authorReminder();
     const resume = await start({
-      command: `>>sv_first --> sv_final :: verify:"${inlineCommand}"`,
+      command: `>>sv_first :: verify:"${inlineCommand}" --> sv_final`,
       gates: [GATE_ID, 'review-note'],
     });
     const pass = {

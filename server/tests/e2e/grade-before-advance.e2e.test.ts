@@ -321,7 +321,11 @@ async function startReactShellChain(
   second = 'g2',
   firstStep = 'g1'
 ) {
-  return startCorrectionRun(tool, `^ReACT >>${firstStep} :: verify:${verification}`, second);
+  return startCorrectionRun(
+    tool,
+    `^ReACT >>${firstStep} :: verify:${verification}`,
+    `${second} :: verify:${verification}`
+  );
 }
 
 const startCorrectionRun = (tool: CallTool, firstStep: string, second: string, gates?: string[]) =>
@@ -1205,8 +1209,7 @@ const MISSING_SECTION_CASES = [
       expect(passed.text).not.toContain('BODY-gp');
       expectOwed();
 
-      // The skip accepted the first answer only; the command runs again on the corrected one.
-      writeFileSync(retryMarker(runtimeRoot), 'ready');
+      // The command would still fail: a skipped check stays skipped for its step.
       const corrected = await resume({ user_response: FULL_REACT, gate_verdict: PASS });
       expect(corrected.text).toContain('BODY-gp PREV[');
     },
@@ -1214,12 +1217,10 @@ const MISSING_SECTION_CASES = [
   {
     name: 'a last step whose shell check fails first cannot finish without its sections',
     check: async (tool: CallTool, runtimeRoot: string) => {
-      const marker = retryMarker(runtimeRoot);
-      writeFileSync(marker, 'ready');
+      rmSync(retryMarker(runtimeRoot), { force: true });
       const last = `^ReACT >>g1 :: verify:"${retryCommand(runtimeRoot)}" max:1`;
       const { chainId, resume } = await openRun(tool, `>>u1${ARROW}${last}`);
       await resume({ user_response: FULL_REACT, gate_verdict: PASS });
-      rmSync(marker);
       await resume({ user_response: 'done', gate_verdict: PASS });
       await resume({ gate_action: 'skip' });
 
@@ -1271,12 +1272,10 @@ const MISSING_SECTION_CASES = [
   {
     name: "a delegated step held by its shell check asks for the worker's block",
     check: async (tool: CallTool, runtimeRoot: string) => {
-      const marker = retryMarker(runtimeRoot);
-      writeFileSync(marker, 'ready');
+      rmSync(retryMarker(runtimeRoot), { force: true });
       const command = `>>u1 ==> >>g1 :: verify:"${retryCommand(runtimeRoot)}"`;
       const { resume } = await openRun(tool, command);
       await resume({ user_response: 'ONE' });
-      rmSync(marker);
       const held = await resume({ user_response: 'TWO\n\nHANDOFF RESULT\nnode: n2' });
       expect(held.text).toContain('**Exit Code:** 1');
       expect(held.text).toContain('`HANDOFF RESULT`, then `node: n2`');

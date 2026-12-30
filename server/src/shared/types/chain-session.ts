@@ -363,6 +363,12 @@ export class RunOperationRefusedError extends Error {
   }
 }
 
+/** The node ids one `replace` remainder removed from the run, and the ids it put in their place. */
+export interface StepReplacement {
+  readonly removed: readonly string[];
+  readonly added: readonly string[];
+}
+
 export interface ChainSession {
   conversationPause?: ConversationPause;
   sessionId: string;
@@ -393,6 +399,8 @@ export interface ChainSession {
    * these ids. The blueprint keeps the recorded ids. Absent when every gate kept its recorded id.
    */
   gateRemap?: Record<string, string>;
+  /** Each `replace` remainder the run took, in order: whatever was bound to a removed step reads it. */
+  replacedSteps?: StepReplacement[];
   /** Pending shell verification state for bounce-back resume across MCP requests. */
   pendingShellVerification?: PendingShellVerificationSnapshot;
   blueprint?: SessionBlueprint;

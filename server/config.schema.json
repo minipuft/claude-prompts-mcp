@@ -290,7 +290,7 @@
             "description": "A reminder subject an installation's harness already covers. Spellings are copied from the Subject column of `resources/gates/_index.md`.",
             "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
           },
-          "description": "Reminder subjects this installation's harness already covers (its own rules or hooks). A reminder gate whose `subject` is listed is not rendered; checks are never suppressed.",
+          "description": "Reminder subjects this installation's harness already covers (its own rules or hooks). A reminder gate whose `subject` is listed is not applied: neither shown nor graded. Checks are never suppressed.",
           "default": []
         },
         "reminderTokenBudget": {

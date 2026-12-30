@@ -11,6 +11,7 @@ import {
   renderPausedMintRefusal,
   renderPausedRefusal,
 } from './conversation-control-response.js';
+import { stepCheckLine, verdictRequestLines } from './step-grading-lines.js';
 import {
   declaresFrameworkSections,
   renderDeclaredSections,
@@ -31,13 +32,12 @@ import { rerunCommandText } from '../parsers/command-parser.js';
 import { formatShellVerifyToken } from '../parsers/symbolic-operator-parser.js';
 import {
   afterForm,
-  answerSlotLine,
   buildVerdictForm,
   CORRECTED_ANSWER_SLOT,
+  describeSpentAttempts,
   OVERALL_VERDICT_GUIDE,
   PASS_NOT_SETTLED,
   SECTION_CHECK_FAILED,
-  semanticResumePointer,
   semanticReviewResume,
 } from '../pipeline/decisions/gates/describe-review-for-render.js';
 import { projectFrozenReview } from '../pipeline/decisions/gates/semantic-review-context.js';
@@ -543,21 +543,13 @@ export class ResponseAssembler {
       // review leaves the saved answer in place, so asking for another answer would be misleading.
     } else if (hasPendingReview || this.renderAsksVerdict(context)) {
       // Gate review, or a gated step's render: every render of a gated step asks for its verdict
-      // the same way (R171) — only when not delegating. A semantic review's resume is one line
-      // here: the review call to action above carries its instructions and full resume fence,
-      // and a reply renders them once. The fallback offers the object form, the only shape
-      // `gate_verdict` accepts and the object a semantic report extends (`per_gate[i].evaluation`).
-      const workerToken = workerTokenFor(
-        context.state.session.delegatedStep,
-        sessionContext.pendingReview?.nodeId
-      );
-      lines.push(
-        semanticResumePointer(sessionContext.pendingReview, chainIdentifier, workerToken) ??
-          `Next: chain_id="${chainIdentifier}", user_response="${answerSlotLine('<your step output>', workerToken)}", gate_verdict={"overall": "PASS|FAIL", "rationale": "<why>"}`
-      );
+      // the same way (R171), and only when not delegating.
+      lines.push(...verdictRequestLines(context, chainIdentifier));
     } else if (sessionContext.currentStep && sessionContext.totalSteps) {
       lines.push(`Next: chain_id="${chainIdentifier}", user_response="<your step output>"`);
     }
+
+    lines.push(...stepCheckLine(context));
 
     return lines.join('\n');
   }
@@ -1436,7 +1428,7 @@ export class ResponseAssembler {
 
     // An exhausted review refuses every verdict (R9): offer the moves it accepts, no template.
     if (pendingReview.phase === 'exhausted') {
-      lines.push('**Review Retry Limit Reached**', '', `**Gates**: ${gateIds.join(', ')}`, '');
+      lines.push('**Review Retry Limit Reached**', '', describeSpentAttempts(pendingReview), '');
       lines.push(EXHAUSTED_REVIEW_CHOICE, '', exhaustedReviewMoves(chainId));
       return true;
     }
@@ -1496,8 +1488,7 @@ export class ResponseAssembler {
    *
    * The preset table in the README claims `:fast` = 1 try/30s, `:full` = 5/5min, `:extended` =
    * 10/10min, and until this line existed none of it was observable: the presets expand inside
-   * `InlineGateProcessor.setupShellVerification`, which logs the resolved values and stores them on
-   * `state.gates.pendingShellVerification`, but nothing rendered them. `:fast` and `:extended`
+   * `armShellCheck`, whose result is stored on `state.gates.pendingShellVerification`, but nothing rendered them. `:fast` and `:extended`
    * therefore produced BYTE-IDENTICAL responses, so a conformance scenario for either could assert
    * nothing beyond "the syntax parsed" — three published numbers with no way to check them (plan
    * row 0.5.22).

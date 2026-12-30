@@ -76,6 +76,11 @@ export interface GateResolutionInput {
    */
   readonly knownFrameworkGateIds?: readonly string[] | undefined;
   /**
+   * Reminder gates this installation already covers (`gates.harnessCovers`, ruling B2), loaded by
+   * the caller. Withheld at every rank, an explicit request included.
+   */
+  readonly coveredGateIds?: readonly string[] | undefined;
+  /**
    * Artifact kinds this run declares (ruling B13), derived by the caller from the prompt's
    * `artifacts` block and the parsed arguments (`resolveDeclaredArtifacts`). Forwarded verbatim
    * into the registry's selection query at rank 20; absent means the caller could not say, which
@@ -466,6 +471,16 @@ export class GateSetResolver {
         // supplied at rank 80/90/100.
         bindsUpToRank: RANK['prompt-config'],
         rejects: (gateId) => excluded.has(gateId),
+      });
+    }
+
+    const covered = new Set(input.coveredGateIds ?? []);
+    if (covered.size > 0) {
+      vetoes.push({
+        name: 'harness-covered',
+        // Operator configuration, like the framework switch: coverage outranks a request (B2).
+        bindsUpToRank: RANK['inline-operator'],
+        rejects: (gateId) => covered.has(gateId),
       });
     }
 

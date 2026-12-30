@@ -1,19 +1,19 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-30T02:39:23.087Z",
+  "generatedAt": "2026-12-30T12:51:11.183Z",
   "project": "tsconfig.test.json",
   "scope": "tests/",
   "totals": {
-    "errors": 269
+    "errors": 267
   },
   "byCode": {
-    "TS18046": 3,
+    "TS18046": 2,
     "TS18048": 2,
     "TS2305": 21,
     "TS2307": 1,
     "TS2322": 44,
     "TS2339": 22,
-    "TS2345": 70,
+    "TS2345": 69,
     "TS2353": 15,
     "TS2367": 1,
     "TS2416": 1,
@@ -77,7 +77,7 @@
     "tests/unit/execution/validation/command-type-discriminant.test.ts": 2,
     "tests/unit/frameworks/framework-validator.test.ts": 1,
     "tests/unit/gates/gate-review-session-continuity.test.ts": 1,
-    "tests/unit/gates/guidance/gate-guidance-renderer.test.ts": 6,
+    "tests/unit/gates/guidance/gate-guidance-renderer.test.ts": 4,
     "tests/unit/gates/services/gate-services.test.ts": 2,
     "tests/unit/gates/services/gate-shell-verify-runner.test.ts": 3,
     "tests/unit/mcp-tools/gate-manager/manager.test.ts": 1,

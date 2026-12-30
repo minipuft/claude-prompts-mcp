@@ -2383,6 +2383,10 @@ export class ChainSessionStore implements ChainSessionService {
       for (const node of removed) {
         stepStates.delete(node.id);
       }
+      session.replacedSteps = [
+        ...(session.replacedSteps ?? []),
+        { removed: removed.map(({ id }) => id), added: minted.map(({ id }) => id) },
+      ];
       this.logger.debug(
         `[ChainRemainder] Replaced ${removed.length} node(s) after ordinal ${here} with ${minted.length} in session ${sessionId} (unknown ${unknownId})`
       );

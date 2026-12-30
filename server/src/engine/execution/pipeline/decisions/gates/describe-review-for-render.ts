@@ -63,8 +63,8 @@ export interface ReviewRenderFacts {
   readonly retryHints: readonly string[];
   /** The last recorded reasoning, when it is short enough to quote. */
   readonly lastReasoning?: string;
-  /** Present once the attempts are spent: the budget and the gates that spent it. */
-  readonly exhausted?: { readonly maxAttempts: number; readonly failedGates: string };
+  /** Present once the attempts are spent: what spent them. */
+  readonly exhausted?: { readonly summary: string };
 }
 
 /** Why a review asks for the answer again, shared by every reply that does. */
@@ -103,9 +103,23 @@ export function describeReviewForRender(review: GateReview): ReviewRenderFacts {
       ? { lastReasoning: latest.reasoning }
       : {}),
     ...(review.attemptCount >= review.maxAttempts
-      ? { exhausted: { maxAttempts: review.maxAttempts, failedGates: review.gateIds.join(', ') } }
+      ? { exhausted: { summary: describeSpentAttempts(review) } }
       : {}),
   };
+}
+
+/**
+ * What spent a review's attempts: the gates its last FAIL left failing. A review stored before the
+ * verdict recorded them names every gate it holds. PURE.
+ */
+export function describeSpentAttempts(
+  review: Pick<GateReview, 'gateIds' | 'history' | 'maxAttempts'>
+): string {
+  const lastFail = review.history?.filter((entry) => entry.status === 'fail').at(-1);
+  const failed = lastFail?.failedGateIds ?? review.gateIds;
+  return failed.length > 0
+    ? `The following gates failed after ${review.maxAttempts} attempts: **${failed.join(', ')}**`
+    : `The review failed after ${review.maxAttempts} attempts. Its last verdict was FAIL and named no gate that failed.`;
 }
 
 /**
@@ -122,7 +136,7 @@ export function renderReviewSupplements(
   if (facts.exhausted !== undefined) {
     return [
       `\n## ⚠️ Retry Limit Reached\n\n` +
-        `The following gates failed after ${facts.exhausted.maxAttempts} attempts: **${facts.exhausted.failedGates}**\n\n` +
+        `${facts.exhausted.summary}\n\n` +
         `### Choose an action:\n\n` +
         `| Action | Description |\n` +
         `|--------|-------------|\n` +
@@ -491,6 +505,33 @@ export function buildVerdictForm(
 /** The reminder guide as its own paragraph below the form, or nothing. */
 export function afterForm(form: VerdictForm): string {
   return form.reminderGuide === '' ? '' : `\n\n${form.reminderGuide}`;
+}
+
+/**
+ * The one-line form for a `Next:` line, asking for the same fields as the full form. A step with
+ * reminder gates asks for `reminders` too: a line without it was sent as printed and history held
+ * nothing about them.
+ */
+export function inlineVerdictForm(asksReminders: boolean): string {
+  const reminders = asksReminders ? ', "reminders": {"satisfied": [], "not_applicable": []}' : '';
+  return `{"overall": "PASS|FAIL", "rationale": "<why>"${reminders}}`;
+}
+
+/** The ids `reminders` takes, each beside the name the step's guidance prints it under. */
+export function reminderIdLine(reminders: readonly NamedReminder[]): string {
+  const ids = reminders.map(({ id, name }) =>
+    name === '' || name === id ? `\`${id}\`` : `\`${id}\` (${name})`
+  );
+  return (
+    'Reminders: add an id to `satisfied` only if your output meets it, or to `not_applicable` ' +
+    `as \`{"id", "reason"}\`: ${ids.join(', ')}`
+  );
+}
+
+/** A reminder gate as a step's reply names it. */
+export interface NamedReminder {
+  readonly id: string;
+  readonly name: string;
 }
 
 /** The verdict object to fill in, and the text that goes with it wherever it is shown. */

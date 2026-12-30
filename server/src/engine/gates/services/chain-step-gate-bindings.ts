@@ -64,6 +64,12 @@ type TemporaryGateTargetCheck = (
   runStepView: RunStepView | undefined
 ) => boolean;
 
+/** The walk settings the chain prompt's own resolution reads. */
+interface ChainPromptGateSettings {
+  readonly frameworkGateIds: ReadonlySet<string>;
+  readonly coveredGateIds: readonly string[];
+}
+
 /**
  * The chain prompt's own gates and the run's final step (R1 to R5), or undefined when the call
  * names no chain prompt (an arrow chain, a stepless run) or no walked step is live.
@@ -76,18 +82,19 @@ type TemporaryGateTargetCheck = (
  * resolver is the caller's: `GateEnhancementService` builds it from its gate manager, loader and
  * temporary gate registry. `frameworkId` is the run's active framework (undefined when none
  * applies): registry selection reads it, so a gate declaring `framework_context` is decided
- * against the framework the chain actually runs under.
+ * against the framework the chain actually runs under. `coveredGateIds` are the reminders the
+ * installation already covers, which no step takes (B2).
  */
 export async function chainPromptGates(
   resolver: Pick<GateSetResolver, 'resolve'>,
   context: PromptRequestContext,
   steps: readonly ChainStepPrompt[],
   runStepView: RunStepView | undefined,
-  frameworkGateIds: ReadonlySet<string>,
-  frameworkId: string | undefined
+  frameworkId: string | undefined,
+  { frameworkGateIds, coveredGateIds }: ChainPromptGateSettings
 ): Promise<ChainPromptGates | undefined> {
   const finalStep = finalWalkedStep(steps, runStepView);
-  const input = chainPromptResolutionInput(context, frameworkGateIds, frameworkId);
+  const input = chainPromptResolutionInput(context, frameworkGateIds, frameworkId, coveredGateIds);
   if (finalStep === undefined || input === undefined) {
     return undefined;
   }
@@ -217,7 +224,8 @@ function finalWalkedStep(
 function chainPromptResolutionInput(
   context: PromptRequestContext,
   frameworkGateIds: ReadonlySet<string>,
-  frameworkId: string | undefined
+  frameworkId: string | undefined,
+  coveredGateIds: readonly string[]
 ): GateResolutionInput | undefined {
   const prompt = context.parsedCommand?.convertedPrompt;
   if (prompt?.chainSteps === undefined || prompt.chainSteps.length === 0) {
@@ -231,6 +239,7 @@ function chainPromptResolutionInput(
     frameworkInjected: false,
     frameworkGatesEnabled: false,
     knownFrameworkGateIds: [...frameworkGateIds],
+    coveredGateIds,
     autoAssignCategoryGates: prompt.category.length > 0,
   };
 }
