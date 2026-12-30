@@ -47,15 +47,6 @@ export function reviewSkipReceipt(context: PromptRequestContext): string[] {
     : ['Skipped the gate review.'];
 }
 
-export function savedReviewOffersVerdict(context: PromptRequestContext): boolean {
-  if (context.state.gates.shellVerificationSkip?.heldForReview === true) return true;
-  const captured = context.state.session.capturedStep;
-  return (
-    captured?.replacedResponse === true &&
-    captured.nodeId === context.sessionContext?.pendingReview?.nodeId
-  );
-}
-
 /** Show the review's outcome even when the shell reply ends the pipeline before review rendering. */
 export function shellHeldReviewReceipt(context: PromptRequestContext): string[] {
   const verdict = context.state.gates.verdictDetection;
@@ -81,8 +72,9 @@ export function shellHeldReviewReceipt(context: PromptRequestContext): string[] 
   if (pending?.phase === 'exhausted') {
     lines.push('## Review Retry Limit Reached', describeSpentAttempts(pending));
   } else if (verdict !== undefined && pending?.nodeId === verdict.nodeId) {
-    const next = attemptInHand(pending.attemptCount, pending.maxAttempts);
-    lines.push(`**Gate Review Required** (${formatAttempt(next, pending.maxAttempts)})`);
+    lines.push(
+      `The gate review is on ${formatAttempt(attemptInHand(pending.attemptCount, pending.maxAttempts), pending.maxAttempts)}. It waits until the shell check passes.`
+    );
   }
   return lines;
 }

@@ -1625,7 +1625,7 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
    * P6.72 / R165. MEASURED 2026-09-29 on `e43416c8`: a step with a blocking gate and a command
    * criterion, answered with no declared sections and failed twice, exhausted its review (2/2).
    * The exhausted render withheld the gate guidance and every criterion (P6.45), yet still said
-   * "Review … against the gate criteria", "Inline Gate Priority: … Fix them", listed the fix hints
+   * to review "against the gate criteria", "Inline Gate Priority: … Fix them", listed the fix hints
    * and quoted the last review ("misses CRIT-…", a criterion the render no longer lists). An
    * exhausted review takes only a `gate_action`: its render carries the moves and nothing that
    * asks for a fix against criteria it dropped.
@@ -1649,7 +1649,7 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
       }
     };
     const FIX_LINES = [
-      'against the gate criteria',
+      'the answer under review is',
       'Inline Gate Priority',
       'Ensure your response includes',
       'Last Review',

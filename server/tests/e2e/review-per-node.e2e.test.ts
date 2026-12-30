@@ -165,7 +165,7 @@ describe('Streamable HTTP: a gate review is a record of one node (shipped defaul
       expect(refused.isError).toBe(true);
       expect(refused.text).toContain('Step 2 has no answer yet');
       expect(refused.text).toContain('Nothing was recorded');
-      expect(refused.text).toContain('answer step 2 first');
+      expect(refused.text).toContain('Send its answer as `user_response`');
       expect(refused.text).not.toContain('→ Progress 3/3');
       expect(refused.methods).not.toContain(STEP_COMPLETE);
 

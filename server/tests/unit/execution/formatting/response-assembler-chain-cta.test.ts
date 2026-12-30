@@ -393,8 +393,10 @@ describe('ResponseAssembler – chain-path CTA methods', () => {
 
       const footer = assembler.buildChainFooter(context);
 
-      expect(footer).toContain('gate_verdict');
-      expect(footer).toContain('user_response');
+      // The answer is saved, so only the verdict is owed: asking for an answer too would put a
+      // second call beside the review form's.
+      expect(footer).toMatch(/^Next: .*gate_verdict=/m);
+      expect(footer).not.toContain('user_response');
     });
 
     test('an exhausted review names the gate_action moves, no verdict and no review block (P6.23)', () => {
@@ -541,9 +543,9 @@ describe('ResponseAssembler – chain-path CTA methods', () => {
       const result = assembler.formatBlockedResponse(context);
 
       // "Attempt 1/1" is not a budget, and the review footer has always omitted it in this
-      // state. Positive control for the absence: the reply IS a block and DOES carry a resume.
+      // state. Positive control for the absence: the reply IS a block and DOES carry a call to send.
       expect(result).toContain('Response Blocked');
-      expect(result).toContain('Resume:');
+      expect(result).toContain('```\nchain_id="chain-blocked#1"\ngate_verdict=');
       expect(result).not.toMatch(/attempt 1(\/| of )1/i);
     });
 

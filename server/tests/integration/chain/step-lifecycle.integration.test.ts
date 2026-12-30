@@ -1749,8 +1749,10 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
 
       expect(reply.isError).toBe(true);
       expect(textOf(reply)).toContain(
-        'gate_action "retry" or "skip"; to stop the run, use gate_action "abort" with chain_id.'
+        'takes no verdict. Send `gate_action:"retry"`, then answer the step. To stop the run, use gate_action "abort" with chain_id.'
       );
+      // No answer is saved, so there is nothing for a `skip` to go on with, and it is not offered.
+      expect(textOf(reply)).not.toContain('skip');
       expect(reviews()['draft']?.attemptCount).toBe(2);
     });
   });

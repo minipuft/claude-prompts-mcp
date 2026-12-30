@@ -110,7 +110,27 @@ from step 1 — only an explicit `force_restart` does.
 A run is not complete while a gate review on it is outstanding. When the final step's answer fails
 its section check, the reply says `→ Final step N/N — awaiting gate verdict` and carries the review;
 the run accepts the verdict on the next call, and the reply to a PASS says `✓ Chain complete`. A
-completed run's reply, and a final step awaiting its verdict, carry no `Next:` line.
+completed run's reply, and a final step awaiting its verdict, carry no `Next:` line: there the review form
+is the whole call to action.
+
+A reply about a held step asks for one call, and its review form, its `Next:` line and any notice
+above them name the same fields. Which call it is depends on where the step stands:
+
+| The step                                               | The reply asks for                                                        |
+| ------------------------------------------------------ | ------------------------------------------------------------------------- |
+| has no answer yet                                      | the answer, with its verdict when the step has gates                      |
+| failed its `:: verify:` check, attempts left           | the whole corrected answer, alone                                         |
+| failed its `:: verify:` check, none left               | `gate_action: "retry"` or `"skip"`                                        |
+| failed its review or a gate's check, or lacks sections | the whole corrected answer, with its verdict                              |
+| has used every attempt of its review                   | `gate_action: "retry"` or `"skip"`; with no answer saved, `"retry"` alone |
+| holds an answer nobody has judged                      | the verdict                                                               |
+
+A gate judged by quoted evidence takes the answer and the verdict on separate calls, so there the
+corrected answer is asked for alone. The replies to `pause`, `resume` and a claimed run name the
+same call in words, one line for each step or worker that still owes something. Where a step has been
+shown and has no review open yet, the line leaves the verdict to the step's own reply, which a call with
+`chain_id` alone shows again. Replies name a sentence typed after `::` by the sentence. Its
+generated `temp_…` id appears only in the list of ids `reminders` takes, beside the sentence.
 
 > [!NOTE]
 > Chain sessions are scoped per workspace when [Identity Scope](../guides/identity-scope.md) is configured. Each workspace sees only its own active chains.
@@ -268,11 +288,11 @@ review has the phase guard's own). The FAIL that spends the last attempt answers
 Limit Reached" block. From then on the review is exhausted: a further `gate_verdict` is refused,
 and nothing is recorded. Resolve it with `gate_action`:
 
-| `gate_action` | Effect                                                                                                                                                       |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `"retry"`     | Resets the attempt counter and reopens the review for another verdict.                                                                                       |
-| `"skip"`      | Closes the review without a verdict. If the review was the only hold, the run shows the next prompt or finishes at the end. A detached step's result stands. |
-| `"abort"`     | Stops the whole run at any time, independently of the review phase or detached routing.                                                                      |
+| `gate_action` | Effect                                                                                                                                                                                                                                   |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `"retry"`     | Resets the attempt counter and reopens the review for another verdict.                                                                                                                                                                   |
+| `"skip"`      | Closes the review without a verdict. If the review was the only hold, the run shows the next prompt or finishes at the end. A detached step's result stands. It goes on with the saved answer, so it is refused on a step that has none. |
+| `"abort"`     | Stops the whole run at any time, independently of the review phase or detached routing.                                                                                                                                                  |
 
 Abort is run control, so it is admitted before command parsing, report routing and review
 selection. `prompt_engine(chain_id:"...", gate_action:"abort")` needs no node, trailer, report,
@@ -668,7 +688,7 @@ A reply that shows the step again opens by saying the result is saved and naming
 accepts next: the verdict; the whole corrected result, after a failed typed check, missing sections
 or a failed review; or `gate_action: "retry"` or `"skip"`, once that check has no attempts left. It
 says whether the corrected result goes alone or with its verdict. `Next:` asks for the same call; a
-last step waiting only for its verdict has no `Next:` line, and a review at its retry limit lists its
+last step under review has no `Next:` line, and a review at its retry limit lists its
 own moves instead. Review retries also leave out
 the step's authored system message, and abbreviate the task to Review Context and feedback.
 
@@ -834,6 +854,8 @@ trailer is the current step's verdict.
   with the trailer and `gate_action: "retry"` (another replacement) or `"skip"` (accept the
   recorded result). Independently, `gate_action:"abort"` with `chain_id` stops the whole run
   without the trailer, report or retry exhaustion.
+- **Missing sections:** a PASS cannot accept a result that lacks its framework's required sections,
+  so the review offers only the FAIL that asks the worker for a replacement.
 - **Shell and script checks** (`shell_verify`, `script_tool`) run when the verdict arrives, against
   the step's recorded result, never against the text of the call that carries the verdict. A PASS
   over a failing check is refused, exactly as on any review.

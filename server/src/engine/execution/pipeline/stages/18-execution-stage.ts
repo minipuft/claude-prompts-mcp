@@ -2,10 +2,11 @@
 import { recordedStep } from '../../capture/step-capture-service.js';
 import {
   collectDetachedNodeFacts,
-  collectRunHolds,
   describeHeldRun,
+  heldRunNextLine,
 } from '../../delegation/detached.js';
 import { planNodeDrivenRender, steplessBaseStep } from '../../operators/node-step-projection.js';
+import { collectRunHolds } from '../decisions/gates/saved-step.js';
 import { BasePipelineStage } from '../stage.js';
 
 import type { Logger } from '#infra/logging/index.js';
@@ -184,11 +185,10 @@ export class StepExecutionStage extends BasePipelineStage {
       context.getScopeOptions()
     );
     if (session === undefined || !isRunHeldOpen(session)) return false;
+    const detachedNodes = collectDetachedNodeFacts(context.parsedCommand?.steps, session);
     context.executionResults = {
-      content: describeHeldRun(
-        collectDetachedNodeFacts(context.parsedCommand?.steps, session),
-        collectRunHolds(session)
-      ),
+      content: describeHeldRun(detachedNodes, collectRunHolds(session)),
+      metadata: { heldRun: true, heldRunNext: heldRunNextLine(detachedNodes, session.chainId) },
       generatedAt: Date.now(),
     };
     return true;
@@ -455,7 +455,7 @@ export class StepExecutionStage extends BasePipelineStage {
         nextStepDelegated: renderResult.nextStepDelegated,
         currentStepDelegated: renderResult.currentStepDelegated,
         currentStepDetached: renderResult.currentStepDetached,
-        savedResult: renderResult.savedResult,
+        standing: renderResult.standing,
         asksVerdict: renderResult.asksVerdict,
         reminders: renderResult.reminders,
       },

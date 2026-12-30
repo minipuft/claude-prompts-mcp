@@ -483,7 +483,9 @@ describe.each(['stdio', 'http'] as const)('shipped tool checks over %s (P4.140)'
     writeFileSync(marker, 'ok');
     const review = await resume({ user_response: 'resent answer' });
     const verdict = await resume(pass);
+    // The reason is the script's missing result; the call is the one the typed check takes.
     expect(uncheckedVerdict).toContain('missing check results');
+    expect(uncheckedVerdict).toContain('Send the whole corrected answer as `user_response`');
     expect(verdict).toContain('recorded a failing check');
     expect(review).toContain('Shipped Script — FAILED');
     expect(readFileSync(checkedAnswers, 'utf8')).toBe('resent answer\n');
