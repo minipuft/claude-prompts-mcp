@@ -2,7 +2,7 @@
 /**
  * Test Database Helpers
  *
- * Reduces boilerplate for tests that need a real SqliteEngine + ResourceIndexer.
+ * Reduces boilerplate for tests that need a real SqliteEngine.
  * Each helper creates isolated temp directories with automatic cleanup.
  */
 
@@ -11,9 +11,8 @@ import * as path from 'node:path';
 
 import { jest } from '@jest/globals';
 
-import { SqliteEngine, createResourceIndexer } from '../../src/infra/database/index.js';
+import { SqliteEngine } from '../../src/infra/database/index.js';
 
-import type { ResourceIndexer } from '../../src/infra/database/index.js';
 import type { Logger } from '../../src/shared/types/index.js';
 import { testScratchPath } from './scratch-path.js';
 
@@ -90,57 +89,4 @@ export async function seedStateDbSchema(serverRoot: string): Promise<void> {
   });
   await engine.initialize();
   await engine.shutdown();
-}
-
-export interface TestResourceIndexerContext extends TestDatabaseContext {
-  indexer: ResourceIndexer;
-  resourcesDir: string;
-  /** Create a minimal YAML resource file on disk for indexing */
-  createResource: (
-    type: 'prompts' | 'gates' | 'frameworks' | 'styles',
-    id: string,
-    fields: Record<string, string>
-  ) => Promise<void>;
-}
-
-/**
- * Create a ResourceIndexer backed by a temp directory with helper to create resource files.
- * Call `cleanup()` in afterAll/afterEach to tear down.
- */
-export async function createTestResourceIndexer(
-  suffix: string = 'default'
-): Promise<TestResourceIndexerContext> {
-  const ctx = await createTestDatabaseManager(suffix);
-  const resourcesDir = path.join(ctx.testDir, 'resources');
-  await fs.mkdir(resourcesDir, { recursive: true });
-
-  const indexer = createResourceIndexer(ctx.dbManager, ctx.logger, { resourcesDir });
-
-  const createResource = async (
-    type: 'prompts' | 'gates' | 'frameworks' | 'styles',
-    id: string,
-    fields: Record<string, string>
-  ): Promise<void> => {
-    const yamlFileName =
-      type === 'prompts'
-        ? 'prompt.yaml'
-        : type === 'gates'
-          ? 'gate.yaml'
-          : type === 'frameworks'
-            ? 'framework.yaml'
-            : 'style.yaml';
-
-    const dir = path.join(resourcesDir, type, id);
-    await fs.mkdir(dir, { recursive: true });
-
-    const lines = Object.entries(fields).map(([k, v]) => `${k}: "${v}"`);
-    await fs.writeFile(path.join(dir, yamlFileName), lines.join('\n'), 'utf-8');
-  };
-
-  return {
-    ...ctx,
-    indexer,
-    resourcesDir,
-    createResource,
-  };
 }

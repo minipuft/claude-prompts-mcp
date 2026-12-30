@@ -22,6 +22,7 @@ describe('System Control guide action', () => {
     const text = response.content?.[0]?.text ?? '';
     expect(text).toContain('System Control Guide');
     expect(text).toContain('`framework');
+    expect(text).toContain('`gates');
   });
 
   test('tells operators when filtered operations are planned only', async () => {

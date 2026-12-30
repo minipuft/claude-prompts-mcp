@@ -88,7 +88,7 @@ const ALLOWLIST = [
   // --- it no longer does anything, which is the opposite of pinning a fold — deleting them would
   // --- remove the only evidence that the retirement took effect.
   {
-    file: 'tests/unit/infra/config/legacy-key-migration.test.ts',
+    file: 'tests/unit/infra/config/retired-config-spellings.test.ts',
     match: 'methodolog',
     closedBy: RETIREMENT.ASSERTS_RETIRED,
   },
@@ -109,11 +109,6 @@ const ALLOWLIST = [
   },
   {
     file: 'tests/unit/mcp-tools/system-control/framework-action-handler.test.ts',
-    match: 'methodolog',
-    closedBy: RETIREMENT.ASSERTS_RETIRED,
-  },
-  {
-    file: 'tests/unit/versioning/version-history-service.test.ts',
     match: 'methodolog',
     closedBy: RETIREMENT.ASSERTS_RETIRED,
   },

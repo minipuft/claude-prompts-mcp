@@ -13,7 +13,6 @@ import { RuntimeLaunchOptions, resolveRuntimeLaunchOptions } from './runtime/opt
 
 import type { Logger } from './infra/logging/index.js';
 import type { Application } from './runtime/application.js';
-import type { HealthReport } from './runtime/health.js';
 
 import { initConfig } from '#cli-shared/config-operations.js';
 import { workspaceFromEnv } from '#cli-shared/workspace-env.js';
@@ -21,38 +20,9 @@ import { initWorkspace } from '#cli-shared/workspace-init.js';
 import { selectLaunchConfigFile } from '#shared/utils/config-file-selection.js';
 import { PathSettingError } from '#shared/utils/path-setting.js';
 
-const EMPTY_HEALTH_REPORT: HealthReport = {
-  healthy: false,
-  modules: {
-    foundation: false,
-    dataLoaded: false,
-    modulesInitialized: false,
-    serverRunning: false,
-  },
-  details: {
-    promptsLoaded: 0,
-    categoriesLoaded: 0,
-    moduleStatus: {},
-  },
-  issues: ['Health not yet evaluated'],
-};
-
-interface TrackedHealth {
-  lastCheck: number;
-  report: HealthReport;
-}
-
 type DiagnosticStatus =
   | ({ available: true; timestamp: string } & ReturnType<Application['getDiagnosticInfo']>)
   | { available: false; reason: string; timestamp: string };
-
-/**
- * Application state for health monitoring and rollback
- */
-let applicationHealth: TrackedHealth = {
-  lastCheck: Date.now(),
-  report: EMPTY_HEALTH_REPORT,
-};
 
 let orchestrator: Application | null = null;
 let logger: Logger | null = null;
@@ -65,21 +35,11 @@ let healthMonitorTimer: NodeJS.Timeout | undefined;
 async function validateApplicationHealth(): Promise<boolean> {
   try {
     if (orchestrator === null) {
-      applicationHealth = {
-        lastCheck: Date.now(),
-        report: EMPTY_HEALTH_REPORT,
-      };
       return false;
     }
 
     // Use the orchestrator's comprehensive health validation
     const healthCheck = orchestrator.validateHealth();
-
-    // Update health state with detailed information
-    applicationHealth = {
-      report: healthCheck,
-      lastCheck: Date.now(),
-    };
 
     // Log health issues if any
     if (!healthCheck.healthy && logger !== null && healthCheck.issues.length > 0) {
@@ -108,12 +68,6 @@ async function rollbackStartup(error: Error): Promise<void> {
       await orchestrator.shutdown();
       orchestrator = null;
     }
-
-    // Reset health state
-    applicationHealth = {
-      lastCheck: Date.now(),
-      report: EMPTY_HEALTH_REPORT,
-    };
 
     console.error('Rollback completed');
   } catch (rollbackError) {
@@ -304,12 +258,6 @@ async function gracefulShutdown(exitCode: number = 0): Promise<void> {
         logger.info('Orchestrator shutdown completed successfully');
       }
     }
-
-    // Final health state update
-    applicationHealth = {
-      lastCheck: Date.now(),
-      report: EMPTY_HEALTH_REPORT,
-    };
 
     if (logger !== null) {
       logger.info('Graceful shutdown completed successfully');
@@ -711,13 +659,6 @@ async function main(): Promise<void> {
     // Exit with error code
     await exitAfterLogFlush(1);
   }
-}
-
-/**
- * Export health check function for external monitoring
- */
-export function getApplicationHealth(): HealthReport & { lastCheck: number } {
-  return { ...applicationHealth.report, lastCheck: applicationHealth.lastCheck };
 }
 
 /**

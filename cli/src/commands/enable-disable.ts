@@ -70,8 +70,9 @@ export async function enableDisable(options: EnableDisableOptions): Promise<numb
 
   const [configKey, description] = entry;
   const ws = resolveWorkspace(options.workspace);
-  // These keys are booleans in config.json. `setConfigValue` takes the raw string a user would
-  // type and parses it, so 'true'/'false' is what goes in; `targetState` is what comes back out.
+  // These keys are booleans in config.json. `setConfigValueRecorded` takes the raw string a user
+  // would type and parses it, so 'true'/'false' is what goes in; `targetState` is what comes back
+  // out.
   const targetState = action === 'enable';
   const targetValue = String(targetState);
 

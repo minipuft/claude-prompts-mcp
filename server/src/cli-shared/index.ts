@@ -175,7 +175,6 @@ export {
   resolveConfigPath,
   readConfig,
   getConfigValue,
-  setConfigValue,
   writeConfigAtomic,
   generateDefaultConfig,
   initConfig,

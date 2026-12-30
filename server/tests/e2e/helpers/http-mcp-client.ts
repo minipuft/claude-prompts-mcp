@@ -2,7 +2,6 @@
  * HTTP MCP Client
  *
  * Test utilities for E2E testing over the Streamable HTTP transport.
- * Avoids Jest/ESM/spawn STDIO capture issues by using HTTP endpoints.
  *
  * "SSE" below refers to `text/event-stream` *framing*, which Streamable HTTP
  * still uses for responses — not to the HTTP+SSE transport, which was removed
@@ -249,76 +248,6 @@ export async function httpPost(
     req.write(postData);
     req.end();
   });
-}
-
-/**
- * Send MCP JSON-RPC request via HTTP POST to /messages endpoint
- * Parses SSE response format if needed
- */
-export async function sendMcpRequestViaHttp(
-  baseUrl: string,
-  method: string,
-  params: Record<string, unknown> = {},
-  requestId: number = 1
-): Promise<unknown> {
-  const request = {
-    jsonrpc: '2.0',
-    id: requestId,
-    method,
-    params,
-  };
-
-  const response = await httpPost(`${baseUrl}/messages`, request);
-
-  if (response.status !== 200 && response.status !== 202) {
-    throw new Error(`HTTP ${response.status}: ${response.body}`);
-  }
-
-  // Parse response - may be JSON or SSE format
-  const body = response.body.trim();
-
-  // Try direct JSON parse first
-  try {
-    const parsed = JSON.parse(body);
-    if (parsed.error) {
-      throw new Error(parsed.error.message || JSON.stringify(parsed.error));
-    }
-    return parsed.result;
-  } catch {
-    // May be SSE format, try to find JSON in lines
-    const lines = body.split('\n');
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (trimmed.startsWith('data:')) {
-        const data = trimmed.slice(5).trim();
-        try {
-          const parsed = JSON.parse(data);
-          if (parsed.id === requestId) {
-            if (parsed.error) {
-              throw new Error(parsed.error.message || JSON.stringify(parsed.error));
-            }
-            return parsed.result;
-          }
-        } catch {
-          // Continue to next line
-        }
-      } else if (trimmed && !trimmed.startsWith('event:') && !trimmed.startsWith('id:')) {
-        try {
-          const parsed = JSON.parse(trimmed);
-          if (parsed.id === requestId) {
-            if (parsed.error) {
-              throw new Error(parsed.error.message || JSON.stringify(parsed.error));
-            }
-            return parsed.result;
-          }
-        } catch {
-          // Not JSON, skip
-        }
-      }
-    }
-
-    throw new Error(`Could not parse MCP response: ${body}`);
-  }
 }
 
 /**
@@ -635,25 +564,6 @@ async function httpDelete(
     req.on('error', reject);
     req.end();
   });
-}
-
-/**
- * Send MCP request via Streamable HTTP transport (stateless mode)
- * For quick one-off requests without session management
- */
-export async function sendMcpRequestWithStreamableHttp(
-  baseUrl: string,
-  method: string,
-  params: Record<string, unknown> = {},
-  requestId: number = 1
-): Promise<unknown> {
-  const client = new StreamableHttpMcpClient(baseUrl);
-  await client.initialize();
-  try {
-    return await client.request(method, params, requestId);
-  } finally {
-    await client.close();
-  }
 }
 
 /**

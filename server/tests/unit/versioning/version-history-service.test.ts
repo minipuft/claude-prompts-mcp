@@ -356,12 +356,12 @@ describe('VersionHistoryService', () => {
     });
 
     it('should load existing history', async () => {
-      await service.saveVersion('methodology', 'test-method', { phases: [] });
+      await service.saveVersion('framework', 'test-framework', { phases: [] });
 
-      const history = await service.loadHistory('methodology', 'test-method');
+      const history = await service.loadHistory('framework', 'test-framework');
       expect(history).not.toBeNull();
-      expect(history!.resource_type).toBe('methodology');
-      expect(history!.resource_id).toBe('test-method');
+      expect(history!.resource_type).toBe('framework');
+      expect(history!.resource_id).toBe('test-framework');
     });
   });
 
@@ -639,7 +639,10 @@ describe('VersionHistoryService', () => {
     it('should isolate history by resource type and id', async () => {
       await service.saveVersion('prompt', 'my-prompt', { template: 'x' });
       await service.saveVersion('gate', 'code-quality', { criteria: 'y' });
-      await service.saveVersion('methodology', 'CAGEERF', { phases: [] });
+      await service.saveVersion('framework', 'CAGEERF', { phases: [] });
+      // One id under two types. Every id above is unique, so without this pair a lookup that
+      // ignored the type would still pass.
+      await service.saveVersion('gate', 'CAGEERF', { criteria: 'z' });
 
       const promptHistory = await service.loadHistory('prompt', 'my-prompt');
       expect(promptHistory!.resource_type).toBe('prompt');
@@ -650,9 +653,15 @@ describe('VersionHistoryService', () => {
       expect(gateHistory!.resource_type).toBe('gate');
       expect(gateHistory!.resource_id).toBe('code-quality');
 
-      const methodHistory = await service.loadHistory('methodology', 'CAGEERF');
-      expect(methodHistory!.resource_type).toBe('methodology');
-      expect(methodHistory!.resource_id).toBe('CAGEERF');
+      const frameworkHistory = await service.loadHistory('framework', 'CAGEERF');
+      expect(frameworkHistory!.resource_type).toBe('framework');
+      expect(frameworkHistory!.resource_id).toBe('CAGEERF');
+      expect(frameworkHistory!.versions.map((entry) => entry.snapshot)).toEqual([{ phases: [] }]);
+
+      const sameIdGateHistory = await service.loadHistory('gate', 'CAGEERF');
+      expect(sameIdGateHistory!.versions.map((entry) => entry.snapshot)).toEqual([
+        { criteria: 'z' },
+      ]);
     });
 
     it('should not cross-contaminate between resource ids', async () => {
