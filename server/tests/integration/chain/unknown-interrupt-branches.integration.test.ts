@@ -35,15 +35,13 @@ import { RemainderProcessor } from '../../../src/engine/execution/capture/remain
 import { StepCaptureService } from '../../../src/engine/execution/capture/step-capture-service.js';
 import { UnknownObservationProcessor } from '../../../src/engine/execution/capture/unknown-observation-processor.js';
 import { PromptRequestContext } from '../../../src/engine/execution/context/index.js';
-import { ResponseAssembler } from '../../../src/engine/execution/formatting/response-assembler.js';
 import { UNKNOWN_INTERRUPT_GATE_ID } from '../../../src/engine/execution/pipeline/decisions/index.js';
 import { StepResponseCaptureStage } from '../../../src/engine/execution/pipeline/stages/16-response-capture-stage.js';
-import { ResponseFormattingStage } from '../../../src/engine/execution/pipeline/stages/21-formatting-stage.js';
+import { recordRunEnds } from '../../../src/engine/execution/capture/run-end-records.js';
 import {
   GateVerdictProcessor,
   addressedReview,
 } from '../../../src/engine/gates/services/gate-verdict-processor.js';
-import { ResponseFormatter } from '../../../src/mcp/tools/prompt-engine/processors/response-formatter.js';
 import { ExecutionRecordStore } from '../../../src/modules/chains/execution-record-store.js';
 import { ChainSessionStore } from '../../../src/modules/chains/manager.js';
 import { DEFAULT_WORKFLOW_CAPS } from '../../../src/modules/workflow-ir/node-schema.js';
@@ -194,18 +192,7 @@ describe('row 4.1 — the three branches of a blocking-unknown interrupt', () =>
 
   /** Drive the run to its terminal record, which is where the D-8 counters are stamped. */
   const finishRun = async (): Promise<void> => {
-    const stage = new ResponseFormattingStage(
-      new ResponseFormatter(createLogger()),
-      new ResponseAssembler(),
-      createLogger(),
-      recordStore,
-      store
-    );
-    const terminal = context({});
-    terminal.executionPlan = { strategy: 'chain', gates: [] } as never;
-    terminal.executionResults = { content: 'final output' } as never;
-    terminal.state.session.chainComplete = true;
-    await stage.execute(terminal);
+    await store.transitionRunStatus(SESSION, 'completed');
   };
 
   const counters = (): { interrupts_raised: number; remainders_accepted: number } =>
@@ -243,6 +230,7 @@ describe('row 4.1 — the three branches of a blocking-unknown interrupt', () =>
     store = new ChainSessionStore(createLogger(), new StubTextReferenceStore() as never, {
       cleanupIntervalMs: 60_000,
     });
+    recordRunEnds(store, () => recordStore);
     await store.createSession(SESSION, 'chain-branch#1', 3, {}, { nodes: NODES });
   });
 

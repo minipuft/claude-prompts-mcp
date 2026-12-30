@@ -291,8 +291,8 @@ FAIL src/auth.test.ts
 ```
 
 **Choose an action using `gate_action` parameter:**
-- `retry` - Reset attempts and try again
-- `skip` - Continue without verification
+- `retry` - Reset attempts so the next answer runs the check.
+- `skip` - Bypass the shell check. A pending gate review still holds the step.
 - `abort` - Stop execution
 ```
 
@@ -302,7 +302,7 @@ FAIL src/auth.test.ts
 # Reset attempt count and try again
 prompt_engine(chain_id:"chain-abc", gate_action:"retry")
 
-# Skip verification and continue
+# Skip the shell check
 prompt_engine(chain_id:"chain-abc", gate_action:"skip")
 
 # Abort the chain
@@ -373,24 +373,32 @@ git restore . && git clean -fd
 
 ## Scope and Chain Behavior
 
-### Global Scope in Chains
+### A Check Belongs to Its Step
 
-When `:: verify` is used on a chain command, it applies to the **first execution** of the chain — not to a specific step. The verification runs during the initial pipeline execution before any steps complete.
+`:: verify` checks the answer to the step it is typed after, and no other. That step's reply names the command on a `Check:` line before you answer.
 
 ```bash
-# :: verify applies to the FIRST pipeline execution, not just step 2
+# step1 is not checked; step2 must pass npm test
 >>step1 --> >>step2 :: verify:"npm test" :fast
+
+# each step runs its own command
+>>step1 :: verify:"npm run lint" --> >>step2 :: verify:"npm test"
 ```
 
-To verify a specific step, run the chain without `:: verify` and add verification as a separate follow-up call.
+On a prompt that is itself a chain, `>>my-chain :: verify:"npm test"` checks every step of that prompt, each with its own attempts.
 
-### One-Shot Behavior
+A step you append while the chain runs has no check. When a `remainder` replaces a checked step, the check moves to the new steps: one check goes to the last of them, and several keep their order, counted back from the last. A step holds one check, so if there are fewer new steps than checks, the earliest checks are dropped. A gate typed on a replaced step moves the same way, and none is dropped: see [Gates](gates.md#gates-on-a-replaced-step).
+
+A step the run skips, because an unknown about it was resolved as `irrelevant`, takes its check with it, and the run can finish without that command having run. The reply names every dropped check, from a skip or a replacement, on a `Check dropped:` line.
+
+`gate_action: "skip"` skips the check for that step only. It does not run again there, even if a gate review still holds the step and you send a corrected answer.
+
+### Resuming
 
 `:: verify` is parsed from the inline command syntax only on the **first call**. When resuming a chain with `chain_id` and `user_response`, the inline operators are not re-parsed — the resumed execution uses the persisted chain session state.
 
 This means:
 
-- Verification runs once during initial execution
 - After a bounce-back (failed verification), submitting a fix via `chain_id` + `user_response` resumes with the persisted `pendingShellVerification` state
 - The `:: verify` syntax itself is not re-evaluated on resume
 

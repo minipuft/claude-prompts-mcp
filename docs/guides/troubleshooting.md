@@ -133,7 +133,7 @@ does not establish database compatibility.
 4. Test the intended compatible engine on a separate copy under its own `MCP_RUNTIME_ROOT`, with
    resources and configuration resolved independently. A forward upgrade preserves known durable
    rows through the engine-owned transition; it rebuilds derived tables and discards declared
-   ephemeral state, including chain runs, execution records and `kv_state` settings/argument history.
+   ephemeral state, including chain runs, execution records and `kv_state` settings.
    Compare durable values and scope, required columns, and a real prompt execution before accepting
    the result. Do not delete the original database or patch only the column named by an error.
 5. Coordinate owners before changing the shared file: stop writers and stale clients, account for

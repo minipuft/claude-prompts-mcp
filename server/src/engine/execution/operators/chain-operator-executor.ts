@@ -1,5 +1,9 @@
 // @lifecycle canonical - Executes chain operator steps within the pipeline.
-import { declaresFrameworkSections } from '../../frameworks/declared-sections.js';
+import { resolveStepInputs } from './step-inputs.js';
+import {
+  declaresFrameworkSections,
+  renderRequiredSections,
+} from '../../frameworks/declared-sections.js';
 import { hasFrameworkGuidance } from '../../frameworks/utils/framework-detection.js';
 import {
   buildDelegatedStepLines,
@@ -7,12 +11,16 @@ import {
   withoutHandoffEnvelope,
 } from '../delegation/brief.js';
 import { handoffNodeToken } from '../delegation/handoff-contract.js';
+import { hasSavedAnswer, isUnanswered, resolveHandoff } from '../delegation/saved-result.js';
 import { withResponseStyle } from '../formatting/response-style.js';
 import {
+  describeOpenReview,
   describeReviewForRender,
   renderReviewSupplements,
   renderFallbackGateGuidance,
+  RETRY_TASK_POINTER,
 } from '../pipeline/decisions/gates/describe-review-for-render.js';
+import { resolveStepStanding } from '../pipeline/decisions/gates/step-standing.js';
 import { isFrameworkInjected } from '../pipeline/decisions/injection/index.js';
 import { decideVisibility } from '../pipeline/decisions/visibility/index.js';
 
@@ -33,16 +41,13 @@ import type {
 import type { DeclaredSection } from '../../frameworks/declared-sections.js';
 import type { BriefHistoryEntry, TemplateRender } from '../delegation/brief.js';
 import type { ReviewRenderFacts } from '../pipeline/decisions/gates/describe-review-for-render.js';
+import type { StepStanding } from '../pipeline/decisions/gates/step-standing.js';
 import type { InjectionState } from '../pipeline/decisions/injection/types.js';
 import type { VisibilityDecision } from '../pipeline/decisions/visibility/index.js';
 import type { ConvertedPrompt } from '../types.js';
 
 import { Logger } from '#infra/logging/index.js';
-import {
-  DEFAULT_FRAMEWORK_ID,
-  NAMED_OUTPUT_NAMESPACE,
-  UNANSWERED_STEPS,
-} from '#shared/utils/constants.js';
+import { DEFAULT_FRAMEWORK_ID, NAMED_OUTPUT_NAMESPACE } from '#shared/utils/constants.js';
 import { PromptError } from '#shared/utils/index.js';
 import { processTemplate, processTemplateWithRefs } from '#shared/utils/jsonUtils.js';
 
@@ -146,7 +151,11 @@ export class ChainOperatorExecutor {
     const convertedPrompt =
       targetStep?.convertedPrompt ??
       this.convertedPrompts.find((p) => p.id === targetStep?.promptId);
-    const systemMessage = this.reviewSystemMessage(targetStep, chainContext, isRetry);
+    const standing = this.resolveStanding(targetStep, chainContext, input);
+    const handoff = resolveHandoff(targetStep, standing, describeOpenReview(input.review));
+    // Whether this review still has to hand its step to a worker (see `reviewBriefLines`).
+    const workerOwed = handoff.workerOwed;
+    const systemMessage = this.reviewSystemMessage(targetStep, chainContext, isRetry, workerOwed);
     const systemMessageLines = (systemMessage ?? '') === '' ? [] : [`> ${systemMessage}`];
 
     const reviewedTask = await this.renderReviewedTask({
@@ -172,7 +181,7 @@ export class ChainOperatorExecutor {
     // Retry hints, the last review and the retry-limit prompt, read off the review record.
     // Attempt display and a semantic review's instructions are rendered once, by
     // ResponseAssembler.buildGateReviewCTA(); this render carries a one-line pointer to them.
-    const supplementalSections = renderReviewSupplements(review, hasInlineGateFocus);
+    const supplementalSections = renderReviewSupplements(review, hasInlineGateFocus, standing);
 
     // Framework guidance for the review, whenever the call's decision injects it — retries
     // included (R152): a FAIL re-render is the step's render for this call, and a step carries the
@@ -211,7 +220,7 @@ export class ChainOperatorExecutor {
             ? review.gateIds.length
             : false,
       },
-      declaredSections
+      workerOwed ? [] : declaredSections
     );
 
     // Assemble in proper order: Framework → Warning → Content → Gates → Metadata → Format
@@ -224,13 +233,14 @@ export class ChainOperatorExecutor {
     // outside for the parent, who ratifies the verdict (R-2) — including the review CTA the
     // assembler appends from the pending review itself.
     //
-    // Two conditions, both about what the parent can act on rather than about safety. The step
+    // Three conditions, all about what the parent can act on rather than about safety. The step
     // under review must be DELEGATED — a normal step's review is the parent's own work and needs
-    // no worker. And it must be the FIRST attempt: a retry already abbreviates the task body to
+    // no worker. It must be the FIRST attempt: a retry already abbreviates the task body to
     // "review the original task above", so a brief there would hand a worker a task the retry is
-    // not asking anyone to redo. The retry path is left exactly as it was.
+    // not asking anyone to redo. And the worker's result must not be saved yet: once it is, the
+    // review asks for a verdict on it, and a second handoff would ask for the same work again.
     const reviewBriefLines =
-      targetStep?.delegated === true && !isRetry
+      targetStep !== undefined && workerOwed
         ? buildDelegatedStepLines({
             step: targetStep,
             totalSteps: stepPrompts.length,
@@ -244,14 +254,19 @@ export class ChainOperatorExecutor {
               render: reviewedTask.render,
             }),
             manifest: reviewVisibility.manifest,
-            workerLines: [frameworkGuidance, ...systemMessageLines, reviewPrompt].filter(
-              (part) => part.trim().length > 0
-            ),
+            workerLines: [
+              frameworkGuidance,
+              ...systemMessageLines,
+              reviewPrompt,
+              renderRequiredSections(declaredSections),
+            ].filter((part) => part.trim().length > 0),
             gateGuidanceEnabled,
+            verdictAfterResult: review.protocol.submission !== 'verdict-only',
           })
         : null;
 
     const contentParts = [
+      handoff.notice,
       ...(reviewBriefLines ?? [frameworkGuidance, ...systemMessageLines, reviewPrompt]),
       gateGuidance,
       supplementalSections.join('\n\n'),
@@ -266,6 +281,7 @@ export class ChainOperatorExecutor {
       promptId: '__gate_review__',
       promptName: 'Quality Gate Validation',
       content: reviewContent,
+      standing: this.recordedStanding(targetStep, standing),
       // What this review told the model, for the node it reviewed (P4.115). A gated step's review
       // IS that step's render — stage 18 skips it — so without these the reviewed node recorded no
       // declaration and stage 19 graded it against the run's union instead of its own headers.
@@ -281,19 +297,21 @@ export class ChainOperatorExecutor {
   /**
    * The step's system message a first-attempt review carries, as the step's normal render does
    * (R180): the review grades work that message shaped. A retry abbreviates the task to "review
-   * the original task above" and carries none. A delegated review hands the step's own copy to the
-   * worker inside the brief, as its normal delegated render does. Any other review is the parent's,
-   * and quotes the AUTHOR's text from the catalog: on a run's first call the step's copy also
-   * carries the injected framework guidance, which the review shows in its own framework block.
+   * the original task above" and carries none. A review that still owes a worker hands it the
+   * step's own copy inside the brief, as its normal delegated render does. Any other review is the
+   * parent's, and quotes the AUTHOR's text from the catalog: on a run's first call the step's copy
+   * also carries the injected framework guidance, which the review shows in its own framework
+   * block.
    */
   private reviewSystemMessage(
     step: ChainStepPrompt | undefined,
     chainContext: Record<string, unknown>,
-    isRetry: boolean
+    isRetry: boolean,
+    workerOwed: boolean
   ): string | undefined {
     if (step === undefined || isRetry) return undefined;
     const authored = this.convertedPrompts.find((p) => p.id === step.promptId);
-    return step.delegated === true
+    return workerOwed
       ? this.withRenderedStepStyle((step.convertedPrompt ?? authored)?.systemMessage, chainContext)
       : (authored ?? step.convertedPrompt)?.systemMessage;
   }
@@ -321,9 +339,7 @@ export class ChainOperatorExecutor {
     // An exhausted review offers only gate actions; its omitted criteria cannot be reviewed.
     if (isRetry && reviewExhausted) return { content: '' };
     if (isRetry) {
-      const content =
-        '## Review Context\n\nReview the original task and your output above against the gate criteria.\n\n---\n';
-      return { content };
+      return { content: `${RETRY_TASK_POINTER}\n\n---\n` };
     }
     // The catalog may have moved after execution; a review still renders without a task quote.
     if (targetStep === undefined || convertedPrompt === undefined) {
@@ -332,8 +348,16 @@ export class ChainOperatorExecutor {
     const ownArgs =
       (chainContext['currentStepArgs'] as Record<string, unknown> | undefined) ?? targetStep.args;
     const stepArgs = this.normalizeStepArgs(ownArgs ?? {}, convertedPrompt);
-    const templateContext: Record<string, unknown> = { ...chainContext, ...stepArgs };
-    this.applyWithheldToTemplateContext(templateContext, reviewWithheld, stepPrompts, targetIndex);
+    const held: Record<string, unknown> = { ...chainContext, ...stepArgs };
+    if (reviewWithheld.has('chain_history')) this.stripChainHistory(held);
+    const inputs = resolveStepInputs({
+      stepPrompts,
+      stepIndex: targetIndex,
+      context: held,
+      run: chainContext,
+      withheld: reviewWithheld,
+    });
+    const templateContext = inputs.context;
     const renderedTemplate = await this.renderTemplateString(
       convertedPrompt.userMessageTemplate,
       templateContext,
@@ -349,6 +373,7 @@ export class ChainOperatorExecutor {
       '',
       ...(intent === null ? [] : [intent, '']),
       ...(unknowns === null ? [] : [unknowns, '']),
+      ...(inputs.missingNotice === undefined ? [] : [inputs.missingNotice, '']),
       renderedTemplate,
       '',
       '---',
@@ -358,6 +383,7 @@ export class ChainOperatorExecutor {
       source: convertedPrompt.userMessageTemplate,
       context: templateContext,
       rendered: renderedTemplate,
+      inputMapping: inputs.mappedFrom,
     };
     return { content, render };
   }
@@ -481,50 +507,15 @@ export class ChainOperatorExecutor {
       this.stripChainHistory(templateContext);
     }
 
-    // Apply inputMapping to create semantic variable names
-    // e.g., { "research": "step1_result" } allows template to use {{research}} instead of {{step1_result}}
-    if (step.inputMapping) {
-      for (const [semanticName, sourceVar] of Object.entries(step.inputMapping)) {
-        if (templateContext[sourceVar] !== undefined) {
-          templateContext[semanticName] = templateContext[sourceVar];
-          this.logger.debug(
-            `[SymbolicChain] Applied inputMapping: ${semanticName} <- ${sourceVar}`
-          );
-        }
-      }
-    }
-
     const totalSteps = stepPrompts.length;
-    const previousStepIndex = currentStepIndex - 1;
-
-    if (currentStepIndex === 0) {
-      templateContext['previous_step_output'] =
-        '**[CONTEXT INSTRUCTION]**: This is the first step. Begin the workflow here.';
-      templateContext['previous_step_result'] = templateContext['previous_step_output'];
-    } else if (withheld.has('previous_step_output')) {
-      // A prior step withheld its output from this one. The stored result is never read, so it
-      // never enters the template context — this is the withhold, not a formatting choice.
-      const instruction = this.buildWithheldOutputInstruction(stepPrompts, currentStepIndex);
-      templateContext['previous_step_output'] = instruction;
-      templateContext['previous_step_result'] = instruction;
-    } else {
-      const previousStep = stepPrompts[previousStepIndex];
-      const storedOutput = previousStep
-        ? this.getStoredStepResult(chainContext, previousStep.stepNumber)
-        : undefined;
-
-      if (storedOutput) {
-        templateContext['previous_step_output'] = storedOutput;
-        templateContext['previous_step_result'] = storedOutput;
-      } else {
-        const previousName = previousStep
-          ? this.getPromptDisplayName(previousStep)
-          : `Step ${currentStepIndex}`;
-        const instruction = `**[CONTEXT INSTRUCTION]**: Use the response you produced for Step ${currentStepIndex} (${previousName}) wherever {{previous_step_output}} is referenced.`;
-        templateContext['previous_step_output'] = instruction;
-        templateContext['previous_step_result'] = instruction;
-      }
-    }
+    const inputs = resolveStepInputs({
+      stepPrompts,
+      stepIndex: currentStepIndex,
+      context: templateContext,
+      run: chainContext,
+      withheld,
+    });
+    Object.assign(templateContext, inputs.context);
 
     const renderedTemplate = await this.renderTemplateString(
       convertedPrompt.userMessageTemplate,
@@ -569,6 +560,10 @@ export class ChainOperatorExecutor {
       lines.push(`> ${systemMessage}`);
     }
 
+    if (inputs.missingNotice !== undefined) {
+      lines.push(inputs.missingNotice);
+    }
+
     lines.push(renderedTemplate.trim());
 
     // A gated step's render names the gates it grades and asks for its verdict, every time
@@ -582,7 +577,13 @@ export class ChainOperatorExecutor {
         ? step.metadata['gateInstructions']
         : '';
     const asksVerdict = stepGateInstructions.trim() !== '';
-    if (asksVerdict && step.delegated !== true) {
+    // A delegated step whose result is saved renders again while something still holds it: the
+    // reply says what is owed on that result, never asks for a second worker on the same step.
+    const standing = this.resolveStanding(step, chainContext, input);
+    const handoff = resolveHandoff(step, standing, undefined);
+    const isCurrentDelegated = handoff.workerOwed;
+    lines.unshift(handoff.notice);
+    if (asksVerdict && !isCurrentDelegated) {
       lines.push(stepGateInstructions);
     }
 
@@ -591,8 +592,11 @@ export class ChainOperatorExecutor {
     // it. Worker-facing lines built so far move INSIDE the brief; parent-facing sections
     // (Required Response Format, footer) stay outside, because the parent ratifies and submits
     // the gate verdict (R-2) — the worker only proposes.
-    const isCurrentDelegated = step.delegated === true;
+    //
+    // The declared section headers are the worker's too: its reply is what stage 19 grades.
+    const declaredSections = await this.resolveDeclaredSections(step, input);
     if (isCurrentDelegated) {
+      lines.push(renderRequiredSections(declaredSections));
       const brief = buildDelegatedStepLines({
         step,
         totalSteps,
@@ -607,12 +611,15 @@ export class ChainOperatorExecutor {
             source: convertedPrompt.userMessageTemplate,
             context: templateContext,
             rendered: renderedTemplate,
-            inputMapping: step.inputMapping,
+            inputMapping: inputs.mappedFrom,
           },
         }),
         manifest: visibility.manifest,
-        workerLines: lines.splice(0, lines.length),
+        workerLines: lines.splice(0, lines.length).filter((line) => line !== ''),
         gateGuidanceEnabled,
+        // A step judged by quoted evidence opens its review as the run reaches it, and renders
+        // from that review instead. No other gate refuses the result and the verdict together.
+        verdictAfterResult: false,
       });
       lines.push(...brief);
     }
@@ -625,11 +632,10 @@ export class ChainOperatorExecutor {
     // saw, and the run-wide header set then blocked it on its siblings' vocabulary. Suppression
     // by FREQUENCY is a different question and deliberately does not withhold them: the step was
     // given the framework, just not a second copy of its system prompt.
-    const declaredSections = await this.resolveDeclaredSections(step, input);
     lines.push(
       this.buildResponseFormatSection(
         { coverage: asksVerdict ? 'per-gate' : false },
-        declaredSections
+        isCurrentDelegated ? [] : declaredSections
       )
     );
 
@@ -645,7 +651,9 @@ export class ChainOperatorExecutor {
       content,
       nextStepDelegated: nextStep?.delegated === true || undefined,
       ...(isCurrentDelegated ? { currentStepDelegated: true } : {}),
-      ...(asksVerdict ? { asksVerdict: true } : {}),
+      ...(isCurrentDelegated && step.await === 'run' ? { currentStepDetached: true } : {}),
+      standing: this.recordedStanding(step, standing),
+      ...(asksVerdict ? { asksVerdict: true, reminders: step.reminders ?? [] } : {}),
       // What this render actually told the model. Reported rather than re-derived: the
       // verification stage may only block on a header the prompt named, and asking phases.yaml
       // after the fact cannot answer that — it is the same source the guard already reads.
@@ -886,14 +894,17 @@ export class ChainOperatorExecutor {
     withheld: ReadonlySet<VisibilityItem>;
     render: TemplateRender | undefined;
   }): BriefHistoryEntry[] {
-    const unanswered = (Reflect.get(chainContext, UNANSWERED_STEPS) ?? []) as readonly number[];
     const entries: BriefHistoryEntry[] = [];
     for (let i = 0; i < currentStepIndex; i++) {
       const prior = stepPrompts[i];
       const isPrevious = i === currentStepIndex - 1;
       const item = isPrevious ? 'previous_step_output' : 'chain_history';
-      // A placeholder is the server's own line, chain id included, not a step's answer.
-      if (prior === undefined || withheld.has(item) || unanswered.includes(prior.stepNumber)) {
+      // What an unanswered step holds is the server's own line, not a step's answer.
+      if (
+        prior === undefined ||
+        withheld.has(item) ||
+        isUnanswered(chainContext, prior.stepNumber)
+      ) {
         continue;
       }
       const output = this.getStoredStepResult(chainContext, prior.stepNumber);
@@ -1013,48 +1024,6 @@ export class ChainOperatorExecutor {
   }
 
   /**
-   * Neutral stand-in for a withheld previous-step output, mirroring the voice of the
-   * `**[CONTEXT INSTRUCTION]**` fallback used when the output exists but was not stored.
-   * The step is told the output is missing and why — silence would leave the template's
-   * `{{previous_step_output}}` rendering as an empty string with no way to tell the two apart.
-   */
-  private buildWithheldOutputInstruction(
-    stepPrompts: readonly ChainStepPrompt[],
-    stepIndex: number
-  ): string {
-    const previousStep = stepPrompts[stepIndex - 1];
-    const label = previousStep === undefined ? '' : ` (${this.getPromptDisplayName(previousStep)})`;
-    return `**[CONTEXT WITHHELD]**: Step ${stepIndex}${label}'s output was withheld by its visibility declaration. Proceed without it.`;
-  }
-
-  /**
-   * Apply a withheld set to a render context: strip chain history, and replace any
-   * previous-step output already present with the neutral instruction.
-   *
-   * Used by the gate-review path, where the context is `{...chainContext, ...stepArgs}` and the
-   * previous output arrives pre-seeded from `getChainContext` rather than being assigned by an
-   * explicit branch as it is on the normal step path.
-   */
-  private applyWithheldToTemplateContext(
-    templateContext: Record<string, unknown>,
-    withheld: ReadonlySet<VisibilityItem>,
-    stepPrompts: readonly ChainStepPrompt[],
-    stepIndex: number
-  ): void {
-    if (withheld.has('chain_history')) {
-      this.stripChainHistory(templateContext);
-    }
-    // `stepIndex > 0` cannot be false in practice — an item is only withheld when a PRIOR step
-    // declared it, which requires at least one — but the instruction text names the preceding
-    // ordinal, so it is guarded rather than allowed to render "Step 0".
-    if (withheld.has('previous_step_output') && stepIndex > 0) {
-      const instruction = this.buildWithheldOutputInstruction(stepPrompts, stepIndex);
-      templateContext['previous_step_output'] = instruction;
-      templateContext['previous_step_result'] = instruction;
-    }
-  }
-
-  /**
    * Build the Original Request Intent section: the request this step must satisfy.
    *
    * A node's OWN args win (P6.41). The run's `original_args` are its invocation args, which a
@@ -1158,20 +1127,8 @@ export class ChainOperatorExecutor {
       '',
     ];
 
-    // Declared section headers — derived from the framework's phases.yaml, which is the same
-    // source `19-phase-guard-verification-stage` grades this response against. Emitting the
-    // vocabulary (not a fill-in skeleton) is what makes the guard satisfiable.
-    if (declaredSections.length > 0) {
-      lines.push(
-        '**Required Sections** — emit these headers verbatim; they are graded structurally:'
-      );
-      for (const section of declaredSections) {
-        const qualifier = section.required ? 'required' : 'optional';
-        const criteria = section.criteria.length > 0 ? `; ${section.criteria.join('; ')}` : '';
-        lines.push(`- \`${section.header}\` (${qualifier}${criteria})`);
-      }
-      lines.push('');
-    }
+    const requiredSections = renderRequiredSections(declaredSections);
+    if (requiredSections !== '') lines.push(requiredSections, '');
 
     if (request.coverage === 'per-gate') {
       lines.push(
@@ -1191,6 +1148,31 @@ export class ChainOperatorExecutor {
     }
 
     return lines.join('\n');
+  }
+
+  /** Where `step` stands, read off this render's input and the run's context. */
+  private resolveStanding(
+    step: ChainStepPrompt | undefined,
+    chainContext: Record<string, unknown>,
+    input: ChainStepExecutionInput
+  ): StepStanding {
+    return resolveStepStanding({
+      nodeId: step?.nodeId,
+      answered: hasSavedAnswer(chainContext, step?.stepNumber),
+      pendingCheck: input.pendingCheck,
+      review: isGateReviewInput(input) ? describeOpenReview(input.review) : undefined,
+    });
+  }
+
+  /**
+   * The standing the footer and the review form read. A reported detached step records none: its
+   * verdict is routed by the trailer its own review shows.
+   */
+  private recordedStanding(
+    step: ChainStepPrompt | undefined,
+    standing: StepStanding
+  ): StepStanding | undefined {
+    return step?.await === 'run' && standing !== 'answer-due' ? undefined : standing;
   }
 
   private isInlineGateId(gateId: string): boolean {

@@ -6,7 +6,7 @@
  *
  * MEASURED on `e9a17633` (2026-09-25): the second node's brief listed `task: row one` and
  * `row_id: R1` under that heading, and the first step rendered no such section at all (the run's
- * args are read from the argument history, which is empty until a step is captured).
+ * args were then read from a store that held nothing until a step was captured).
  *
  * Rule: a node's own args render under the heading; the run's args are the fallback for a node
  * that has none. Control: a YAML chain gives every step the command's args, so every step still

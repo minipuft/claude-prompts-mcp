@@ -52,6 +52,7 @@ import { StepExecutionStage } from '../../../src/engine/execution/pipeline/stage
 import { PhaseGuardVerificationStage } from '../../../src/engine/execution/pipeline/stages/19-phase-guard-verification-stage.js';
 import { GateReviewStage } from '../../../src/engine/execution/pipeline/stages/20-gate-review-stage.js';
 import { GateLoader } from '../../../src/engine/gates/core/gate-loader.js';
+import { recordRunEnds } from '../../../src/engine/execution/capture/run-end-records.js';
 import { ResponseFormattingStage } from '../../../src/engine/execution/pipeline/stages/21-formatting-stage.js';
 import { StepCaptureService } from '../../../src/engine/execution/capture/step-capture-service.js';
 import { UnknownObservationProcessor } from '../../../src/engine/execution/capture/unknown-observation-processor.js';
@@ -64,7 +65,6 @@ import { ResponseFormatter } from '../../../src/mcp/tools/prompt-engine/processo
 import { ExecutionRecordStore } from '../../../src/modules/chains/execution-record-store.js';
 import { ChainSessionStore } from '../../../src/modules/chains/manager.js';
 import { TextReferenceStore } from '../../../src/modules/text-refs/index.js';
-import { ArgumentHistoryTracker } from '../../../src/modules/text-refs/argument-history-tracker.js';
 import { ExecutionHistoryActionHandler } from '../../../src/mcp/tools/system-control/handlers/execution-history-action-handler.js';
 
 import type { GateVerdictSubmission } from '../../../src/shared/types/gate-evaluation.js';
@@ -362,6 +362,9 @@ const buildPipeline = (options: {
       {
         gateEnhancementService,
         gradeAnswer: (context) => phaseGuardVerificationStage.gradeAnswer(context),
+        gradeCorrection: (context, target) =>
+          phaseGuardVerificationStage.gradeCorrection(context, target),
+        settleCorrectionGrade: (context) => phaseGuardVerificationStage.settleCorrection(context),
       }
     ),
     StepExecution: new StepExecutionStage(
@@ -387,7 +390,6 @@ const buildPipeline = (options: {
       new ResponseFormatter(logger),
       new ResponseAssembler(),
       logger,
-      recordStore,
       sessionStore
     ),
   };
@@ -526,6 +528,7 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
     sessionStore = new ChainSessionStore(logger, new TextReferenceStore(logger), {
       cleanupIntervalMs: 60_000,
     });
+    recordRunEnds(sessionStore, () => recordStore);
     gateRegistry = new TemporaryGateRegistry(logger, { isCanonicalGateId: () => false });
 
     pipeline = buildPipeline({
@@ -664,12 +667,12 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
    * advertises — `user_response` and `gate_verdict` in one call, which is what
    * `driveToFinalStep` does.
    */
-  const completedVerdicts = (sessionId: string): string[] =>
+  const capturedVerdicts = (sessionId: string): string[] =>
     (
       db
         .prepare(
           `SELECT gate_verdicts_json FROM execution_records
-           WHERE session_id = ? AND status = 'completed' ORDER BY execution_id ASC`
+           WHERE session_id = ? AND status != 'working' ORDER BY execution_id ASC`
         )
         .all(sessionId) as Array<{ gate_verdicts_json: string }>
     ).map((row) => row.gate_verdicts_json);
@@ -712,8 +715,8 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
 
   /**
    * P4.86: the SPLIT shape — the step is answered on one call and its verdict submitted on the
-   * next, which is what the retry prompt asks for after a failed review. The step's `completed`
-   * row was already written by the first call, so `captureStep` takes its early return and no
+   * next, which is what the retry prompt asks for after a failed review. The step's row was
+   * already written by the first call, so `captureStep` takes its early return and no
    * append fired at all on the verdict call: the verdict, and its per-gate entries, reached no
    * record. The verdict now gets its OWN row for the same step, appended rather than merged
    * into the first, since the ledger is append-only per step.
@@ -746,10 +749,10 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
     const sessionId = await driveAnswerThenVerdict(passVerdict);
 
     const rows = stepRows(sessionId);
-    // Two rows for step 1, in order: what it produced, then what was submitted about it. The
-    // first is left exactly as it was written — the ledger appends, it does not rewrite.
+    // Two rows for step 1, in order: what it produced, held while its review was open, then what
+    // was submitted about it. The first is left exactly as it was written — the ledger appends.
     expect(rows.map((row) => [row.step_number, row.status])).toEqual([
-      [1, 'completed'],
+      [1, 'input_required'],
       [1, 'completed'],
     ]);
     expect(rows[0]?.gate_verdicts_json).toBe('[]');
@@ -772,7 +775,7 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
 
     const rows = stepRows(sessionId);
     expect(rows.map((row) => [row.step_number, row.status])).toEqual([
-      [1, 'completed'],
+      [1, 'input_required'],
       [1, 'input_required'],
     ]);
     const parsed = JSON.parse(rows[1]?.gate_verdicts_json ?? '[]') as Array<
@@ -814,8 +817,11 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
       expect(text.match(/ step 1\b/g)).toHaveLength(1);
     });
 
-    test('CONTROL: the series still holds the completed row the verdict superseded', async () => {
-      await driveAnswerThenVerdict(failVerdict);
+    test('CONTROL: the series still holds the held row a PASS superseded', async () => {
+      const sessionId = await driveAnswerThenVerdict(passVerdict);
+      expect(await readHistory({ operation: 'steps', session_id: sessionId })).not.toContain(
+        '`input_required` step 1'
+      );
 
       const text = await readHistory({ operation: 'list' });
 
@@ -835,12 +841,12 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
   });
 
   /**
-   * P6.161 / R72 (as of 2026-09-27 · flips when a record reader needs held-ness without a verdict
-   * row). A held review's step records what its call SENT: an answer with no verdict keeps the
-   * `completed` row (P4.86 — the verdict appends the next row), while an answer carrying a FAIL
-   * leaves `input_required` (R66). One test holds both, so neither half can move alone.
+   * P6.161, flipped 2026-12-30. R72 (planner, 2026-09-27) kept `completed` for a step answered
+   * with no verdict while its review was open, "until a record reader needs held-ness without a
+   * verdict row". A driven sweep found that reader: `execution_history` listed a held step as
+   * `completed`. A held step now reads `input_required` however its review was answered.
    */
-  test('P6.161: an answer-only call on a held review records completed; a FAIL records input_required', async () => {
+  test('P6.161: a held step records input_required, answered alone or with a FAIL', async () => {
     const failVerdict: GateVerdictSubmission = {
       overall: 'FAIL',
       rationale: 'the gate is not met',
@@ -856,10 +862,9 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
     await pipeline.execute({ command: `>>draft --> >>review` });
     const answered = newestSession();
     await pipeline.execute({ chain_id: answered.chainId, user_response: 'step 1 output' } as any);
-    // Positive control: the review still holds step 1, so the `completed` row is R72's reading
-    // of a held step, not the row of a step nothing held.
+    // Positive control: the review holds step 1.
     expect(Object.keys(newestSession().reviews ?? {})).not.toHaveLength(0);
-    expect(stepRows(answered.sessionId).map((row) => row.status)).toEqual(['completed']);
+    expect(stepRows(answered.sessionId).map((row) => row.status)).toEqual(['input_required']);
 
     await pipeline.execute({ command: `>>draft --> >>review` });
     const failed = newestSession();
@@ -880,7 +885,7 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
     await pipeline.execute({ chain_id: chainId, user_response: 'step 1 output' } as any);
     await pipeline.execute({ chain_id: chainId } as any);
 
-    expect(stepRows(onlySession().sessionId).map((row) => row.status)).toEqual(['completed']);
+    expect(stepRows(onlySession().sessionId).map((row) => row.status)).toEqual(['input_required']);
   });
 
   test("positive control: a step answered with no verdict leaves its row's column at '[]'", async () => {
@@ -890,7 +895,7 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
     const chainId = onlySession().chainId;
     await pipeline.execute({ chain_id: chainId, user_response: 'step 1 output' } as any);
 
-    expect(completedVerdicts(onlySession().sessionId)).toEqual(['[]']);
+    expect(capturedVerdicts(onlySession().sessionId)).toEqual(['[]']);
   });
 
   test('step 1 is ledgered on the chain-start call', async () => {
@@ -1305,7 +1310,7 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
       '## Context\nThe situation, stated.\n\n## Analysis\nThe options, weighed.';
     const reviews = () => (onlySession() as unknown as ChainSession).reviews ?? {};
 
-    test("a bare PASS on step 1's held structural review lands on step 2, not past it", async () => {
+    test("a verdict on step 1's held structural review lands on step 1, and skip on step 2", async () => {
       parsedSteps = parsedFrameworkChain;
       activeFramework = 'cageerf';
       blockingGates = false;
@@ -1316,7 +1321,15 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
       expect(onlySession().state.currentNodeId).toBe('draft');
       expect(Object.keys(reviews())).toEqual(['draft']);
 
+      // The section check is the server's, so a PASS alone spends an attempt and holds (sweep 7).
       await pipeline.execute({ chain_id: chainId, gate_verdict: passOnly } as any);
+      expect(reviews()['draft']?.attemptCount).toBe(1);
+      expect(onlySession().state.currentNodeId).toBe('draft');
+
+      while (reviews()['draft']?.phase !== 'exhausted') {
+        await pipeline.execute({ chain_id: chainId, gate_verdict: passOnly } as any);
+      }
+      await pipeline.execute({ chain_id: chainId, gate_action: 'skip' } as any);
 
       expect(reviews()).toEqual({});
       expect(onlySession().state.currentNodeId).toBe('review');
@@ -1422,7 +1435,7 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
       const calls: Array<Record<string, unknown>> = [
         { user_response: 'one line' },
         { gate_verdict: passOnly },
-        { user_response: 'one line' },
+        { user_response: sectionedAnswer, gate_verdict: passOnly },
         { user_response: sectionedAnswer, gate_verdict: passOnly },
       ];
       const observed = [];
@@ -1433,7 +1446,7 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
 
       expect(observed).toEqual([
         { current: 'draft', reviews: { draft: 'structural' }, behind: [] },
-        { current: 'analyze', reviews: { analyze: 'gate' }, behind: [] },
+        { current: 'draft', reviews: { draft: 'structural' }, behind: [] },
         { current: 'analyze', reviews: { analyze: 'gate' }, behind: [] },
         { current: 'review', reviews: {}, behind: [] },
       ]);
@@ -1576,19 +1589,13 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
     });
 
     /**
-     * Row 3.15: a PASS closing step N's structural review names THAT node, and stage 19 skips
-     * grading only it. Its two tests sent step 2's answer with step 1's PASS while step 1's review
-     * was open behind the run, which only the unwired grade produced (P6.308); graded before the
-     * advance, the run stands on step 1, so the answer on that call is step 1's re-answer, the
-     * case this control pins.
+     * A structural finding stands until an answer passes its section check, so the reviewer's PASS
+     * on an answer still missing its sections spends an attempt and holds the step. Row 3.15 had
+     * pinned the opposite here (the PASS closed the review); decided with the open-faults work of
+     * 2026-12-30, sweep 7. A PASS closes the review once an answer has its sections, below.
      */
-    describe('a verdict closing a structural review leaves the next step graded (row 3.15)', () => {
-      const stage19Exit = () =>
-        (logger.debug as jest.Mock).mock.calls
-          .filter((call) => call[0] === '[PhaseGuardVerification] Complete')
-          .at(-1)?.[1];
-
-      test("CONTROL: a PASS on step 1's held review with its own re-answer grades nothing", async () => {
+    describe('a verdict on a structural review never stands in for the missing sections', () => {
+      const heldOnDraft = async (): Promise<string> => {
         parsedSteps = parsedFrameworkChain;
         activeFramework = 'cageerf';
         await pipeline.execute({ command: `>>draft --> >>review` });
@@ -1596,6 +1603,11 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
         await pipeline.execute({ chain_id: chainId, user_response: 'one line' });
         expect(onlySession().state.currentNodeId).toBe('draft');
         expect(reviews()['draft']?.gateIds).toEqual([GATE_ID, '__phase_guard__']);
+        return chainId;
+      };
+
+      test('a PASS with the same one-line answer holds the step and spends an attempt', async () => {
+        const chainId = await heldOnDraft();
 
         await pipeline.execute({
           chain_id: chainId,
@@ -1603,11 +1615,24 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
           gate_verdict: passVerdict,
         } as any);
 
+        expect(onlySession().state.currentNodeId).toBe('draft');
+        expect(reviews()['draft']).toMatchObject({
+          gateIds: [GATE_ID, '__phase_guard__'],
+          attemptCount: 1,
+        });
+      });
+
+      test('CONTROL: the same PASS with an answer that has its sections closes it', async () => {
+        const chainId = await heldOnDraft();
+
+        await pipeline.execute({
+          chain_id: chainId,
+          user_response: '## Context\nThe situation, stated.\n\n## Analysis\nThe options, weighed.',
+          gate_verdict: passVerdict,
+        } as any);
+
         expect(reviews()).toEqual({});
         expect(onlySession().state.currentNodeId).toBe('review');
-        expect(stage19Exit()).toEqual({
-          skipped: 'Phase guard review cleared by verdict this turn',
-        });
       });
     });
 
@@ -1724,65 +1749,12 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
 
       expect(reply.isError).toBe(true);
       expect(textOf(reply)).toContain(
-        'gate_action "retry" or "skip"; to stop the run, use gate_action "abort" with chain_id.'
+        'takes no verdict. Send `gate_action:"retry"`, then answer the step. To stop the run, use gate_action "abort" with chain_id.'
       );
+      // No answer is saved, so there is nothing for a `skip` to go on with, and it is not offered.
+      expect(textOf(reply)).not.toContain('skip');
       expect(reviews()['draft']?.attemptCount).toBe(2);
     });
-  });
-
-  /**
-   * P6.145 PIN (R67; as of 2026-09-27 · flips when `persistStepResult` passes a step's prompt id to
-   * `trackExecution`, or argument history gains a per-step reader). Argument history answers "what
-   * did this RUN receive", so `ChainSessionStore.persistStepResult` keys every captured step by the
-   * run's chain id, by design; the prompt a step ran is the execution record's to name (R66), and
-   * re-keying argument history per step would make two stores answer one question. CONTROL: the
-   * execution record of the same capture names the step's prompt.
-   */
-  test('P6.145: argument history keys a captured step by the run, its record by the prompt', async () => {
-    const tracker = new ArgumentHistoryTracker(logger, 10);
-    const tracked = jest.spyOn(tracker, 'trackExecution').mockResolvedValue('entry');
-    const trackedStore = new ChainSessionStore(
-      logger,
-      new StubTextReferenceStore() as any,
-      { cleanupIntervalMs: 60_000 },
-      tracker
-    );
-    const trackedPipeline = buildPipeline({
-      sessionStore: trackedStore,
-      recordStore,
-      logger,
-      steps: () => parsedSteps(),
-      blockingGates: () => false,
-      activeFramework: () => activeFramework,
-    });
-    try {
-      await trackedPipeline.execute({ command: `>>draft --> >>review` });
-      const session = Array.from(
-        (
-          trackedStore as unknown as { activeSessions: Map<string, ChainSession> }
-        ).activeSessions.values()
-      )[0] as ChainSession;
-      await trackedPipeline.execute({
-        chain_id: session.chainId,
-        user_response: 'step 1 output',
-      } as any);
-
-      expect(tracked).toHaveBeenCalledTimes(1);
-      expect(tracked.mock.calls[0]?.[0]).toMatchObject({
-        promptId: session.chainId,
-        nodeId: 'draft',
-        stepNumber: 1,
-      });
-      const record = db
-        .prepare(
-          `SELECT node_id, prompt_id FROM execution_records
-           WHERE session_id = ? AND status = 'completed'`
-        )
-        .all(session.sessionId);
-      expect(record).toEqual([{ node_id: 'draft', prompt_id: 'draft' }]);
-    } finally {
-      await trackedStore.cleanup();
-    }
   });
 });
 
@@ -1928,6 +1900,7 @@ describe('a mutated run survives a cold load (P4 row 4.2 / F10)', () => {
     const store = newStore();
     await awaitInit(store);
     const recordStore = new ExecutionRecordStore(engine, logger);
+    recordRunEnds(store, () => recordStore);
     const pipeline = buildPipeline({
       sessionStore: store,
       recordStore,

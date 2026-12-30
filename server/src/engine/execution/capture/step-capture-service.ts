@@ -5,10 +5,18 @@ import { handoffNodeToken, resolveHandoffEvidenceReason } from '../delegation/ha
 import { planNodeDrivenRender } from '../operators/node-step-projection.js';
 import { requiredToolReviewGateIds } from '../pipeline/decisions/gates/ground-truth-coverage.js';
 import { hasSemanticReviewRequirements } from '../pipeline/decisions/gates/semantic-review-context.js';
+import {
+  hasStructuralFinding,
+  standingStructuralFailures,
+} from '../pipeline/decisions/gates/structural-review-composition.js';
+import { isUnknownInterruptPending } from '../pipeline/decisions/mutation/interrupt-policy.js';
 import { buildPipelineHookContext } from '../pipeline/hook-context.js';
 
 import type { Logger } from '#infra/logging/index.js';
-import type { ExecutionRecordStore } from '#modules/chains/execution-record-store.js';
+import type {
+  ExecutionRecordAppendInput,
+  ExecutionRecordStore,
+} from '#modules/chains/execution-record-store.js';
 import type { GateReview, InputRequiredReason } from '#shared/types/chain-execution.js';
 import type {
   ChainSession,
@@ -130,7 +138,7 @@ export class StepCaptureService {
     private readonly chainSessionStore: ChainSessionService,
     private readonly logger: Logger,
     /**
-     * Ledger writer for the capture-time `completed` step row (S8). Optional, matching the
+     * Ledger writer for the step rows (S8). Optional, matching the
      * pipeline stages that hold the same store: absent, capture still happens, just unledgered.
      */
     private readonly executionRecordStore: ExecutionRecordStore | null = null,
@@ -170,14 +178,16 @@ export class StepCaptureService {
       return undefined;
     }
 
-    // A review at its retry limit still takes a step's first answer, which `skip` needs; it
-    // never takes a replacement.
-    const exhausted = session.reviews?.[target.nodeId]?.phase === 'exhausted';
     const existingState = this.chainSessionStore.getStepState(sessionId, target.nodeId);
     const hasSavedAnswer = existingState?.state === 'completed' && !existingState.isPlaceholder;
     if (
-      hasSavedAnswer &&
-      (exhausted || !this.canReplaceCompletedResponse(context, session, target.nodeId, input))
+      this.refusesCorrection(
+        context,
+        session,
+        target,
+        { ...input, userResponse: captureResponse },
+        hasSavedAnswer
+      )
     ) {
       return undefined;
     }
@@ -227,22 +237,87 @@ export class StepCaptureService {
     }
   }
 
+  private refusesCorrection(
+    context: PromptRequestContext,
+    session: ChainSession,
+    target: StepTarget,
+    input: StepCaptureInput,
+    hasSavedAnswer: boolean
+  ): boolean {
+    if (this.keepsAnswerForExhaustedShell(context, session, target, input.userResponse))
+      return true;
+
+    // An exhausted review can keep its first answer for skip and refuses replacements.
+    if (!hasSavedAnswer || this.canReplaceCompletedResponse(context, session, target, input)) {
+      return false;
+    }
+    this.acknowledgeKeptAnswer(context, session, target, input.userResponse);
+    return true;
+  }
+
+  private keepsAnswerForExhaustedShell(
+    context: PromptRequestContext,
+    session: ChainSession,
+    target: StepTarget,
+    submitted: string | undefined
+  ): boolean {
+    const check = session.pendingShellVerification;
+    if (
+      submitted === undefined ||
+      check?.nodeId !== target.nodeId ||
+      check.attemptCount < check.maxAttempts
+    ) {
+      return false;
+    }
+    if (context.mcpRequest.gate_action === undefined) {
+      context.state.session.keptAnswerOrdinal = target.ordinal;
+    }
+    return true;
+  }
+
+  private acknowledgeKeptAnswer(
+    context: PromptRequestContext,
+    session: ChainSession,
+    target: StepTarget,
+    submitted: string | undefined
+  ): void {
+    const saved = context.state.session.chainContext?.['step_results'] as
+      Record<number, string> | undefined;
+    if (
+      submitted !== undefined &&
+      submitted !== saved?.[target.ordinal] &&
+      session.reviews?.[target.nodeId] !== undefined &&
+      context.mcpRequest.gate_action === undefined
+    ) {
+      context.state.session.keptAnswerOrdinal = target.ordinal;
+      // Those checks graded the submitted replacement, while the review kept the saved answer.
+      if (context.state.gates.verdictCheckOutput?.nodeId === target.nodeId) {
+        delete context.state.gates.verdictCheckOutput;
+      }
+    }
+  }
+
   private canReplaceCompletedResponse(
     context: PromptRequestContext,
     session: ChainSession,
-    nodeId: string,
+    target: StepTarget,
     input: StepCaptureInput
   ): boolean {
     if (input.userResponse === undefined || input.userResponse.length === 0) return false;
     // Text sent with a gate_action is a note on the action, never a replacement answer.
     if (context.mcpRequest.gate_action !== undefined) return false;
     if (input.passClearedThisCall) return true;
-    const review = this.chainSessionStore.getReview(session.sessionId, nodeId);
+    const review = this.chainSessionStore.getReview(session.sessionId, target.nodeId);
+    if (review?.phase === 'exhausted') return false;
     const issued = review?.semanticContext;
+    const saved = context.state.session.chainContext?.['step_results'] as
+      Record<number, string> | undefined;
     return (
-      (issued?.nodeId === nodeId && issued.target === undefined) ||
+      (issued?.nodeId === target.nodeId && issued.target === undefined) ||
+      this.acceptsShellRetry(session, target.nodeId) ||
       this.acceptsCheckRetry(context, review) ||
-      this.acceptsShellRetry(session, nodeId)
+      (input.userResponse !== saved?.[target.ordinal] &&
+        this.acceptsReviewCorrection(context, review))
     );
   }
 
@@ -252,7 +327,24 @@ export class StepCaptureService {
     return check?.nodeId === nodeId && check.attemptCount < check.maxAttempts;
   }
 
-  /** An answer-only replacement addresses an active review with tool checks. */
+  /** Reminder and structural reviews can take a correction separately from its verdict. */
+  private acceptsReviewCorrection(
+    context: PromptRequestContext,
+    review: GateReview | undefined
+  ): boolean {
+    if (review === undefined || review.kind === 'detached' || review.phase !== 'awaiting-verdict') {
+      return false;
+    }
+    if (isUnknownInterruptPending(review)) return false;
+    const semantic = review.semanticContext;
+    const alone = context.getGateVerdict() === undefined;
+    // A judged output is replaced only while its section check still fails: nothing was judged yet.
+    if (semantic !== undefined && hasSemanticReviewRequirements(semantic)) {
+      return alone && standingStructuralFailures(review).length > 0;
+    }
+    return hasStructuralFinding(review) || alone;
+  }
+
   private acceptsCheckRetry(
     context: PromptRequestContext,
     review: GateReview | undefined
@@ -261,7 +353,6 @@ export class StepCaptureService {
       review?.kind === 'gate' &&
       review.phase === 'awaiting-verdict' &&
       context.getGateVerdict() === undefined &&
-      context.mcpRequest.gate_action === undefined &&
       requiredToolReviewGateIds(review).length > 0
     );
   }
@@ -338,9 +429,7 @@ export class StepCaptureService {
     });
     if (!completed) throw new Error(`Output completion refused for node '${target.nodeId}'`);
     await this.bindCapturedReview(context, sessionId, review, reply);
-    this.ledgerCapturedStep(context, sessionId, session.chainId, target, reply, {
-      holdable: false,
-    });
+    this.ledgerCapturedStep(context, sessionId, session.chainId, target, reply);
     await this.announceStepComplete(context, session.chainId, target, reply);
   }
 
@@ -378,8 +467,10 @@ export class StepCaptureService {
       originalReview,
       responseContent,
       // A verdict in the same call has already graded this text: its check results stay.
-      this.acceptsCheckRetry(context, originalReview) ||
-        (context.getGateVerdict() === undefined && this.acceptsShellRetry(session, target.nodeId))
+      context.getGateVerdict() === undefined &&
+        (this.acceptsReviewCorrection(context, originalReview) ||
+          this.acceptsCheckRetry(context, originalReview) ||
+          this.acceptsShellRetry(session, target.nodeId))
     );
     if (review !== undefined && review !== originalReview) {
       // Invalidate evidence before writing a replacement, even if inline verification stops
@@ -408,9 +499,7 @@ export class StepCaptureService {
     if (!completed) throw new Error(`Output completion refused for node '${target.nodeId}'`);
     await this.bindCapturedReview(context, sessionId, review, responseContent);
 
-    this.ledgerCapturedStep(context, sessionId, chainId, target, responseContent, {
-      holdable: true,
-    });
+    this.ledgerCapturedStep(context, sessionId, chainId, target, responseContent);
 
     // Publish which step this call GRADED, for the stages that run after the advance (row 2.11).
     // Here rather than at either call site because this is the one place a non-placeholder
@@ -459,7 +548,12 @@ export class StepCaptureService {
     if (review?.semanticContext === undefined) return;
     const authority = context.gateEnforcement;
     if (authority === undefined) throw new Error('Server review authority is unavailable');
-    await this.chainSessionStore.setReview(sessionId, authority.bindReviewOutput(review, response));
+    const verdict = context.state.gates.verdictDetection;
+    const failed = verdict?.verdict === 'FAIL' && verdict.nodeId === review.nodeId;
+    await this.chainSessionStore.setReview(
+      sessionId,
+      authority.bindReviewOutput(review, response, failed)
+    );
   }
 
   /**
@@ -506,7 +600,11 @@ export class StepCaptureService {
   }
 
   /**
-   * Append the capture-time `completed` row for the step whose real output was just captured.
+   * Queue the capture-time row for the step whose real output was just captured. Its status is
+   * not decided here: the shell check, the gate review and the section check have not run yet, so
+   * {@link StepRecordSettlement} writes `input_required` for a step the run still holds and
+   * `completed` otherwise. (R72 kept `completed` for a held step until a record reader needed to
+   * know it was held without a verdict row; `execution_history` and `status` are that reader.)
    * This is the moment the handoff-evidence fact exists and the only writer that binds
    * `handoff_evidence`: the reason a delegated step's resume was or was not acceptable, bound
    * for EVERY delegated step and in both evidence modes, NULL only when the step was not
@@ -534,26 +632,12 @@ export class StepCaptureService {
     sessionId: string,
     chainId: string,
     target: StepTarget,
-    responseContent: string,
-    options: { readonly holdable: boolean }
+    responseContent: string
   ): void {
     if (this.executionRecordStore === null) return;
 
     const session = this.chainSessionStore.getSession(sessionId, context.getScopeOptions());
     const { step, promptId } = recordedStep(context, session, target.nodeId, target.ordinal);
-    // A verdict on this call that left a review holding this step leaves the step waiting on the
-    // submitter (R66): a FAIL sent with the answer keeps the review open, and the record says so
-    // rather than `completed` — the outcome test `ledgerSubmittedVerdict` applies to the same
-    // verdict sent alone. Stage 16 processed it before the capture, so the store's reviews are
-    // current. An answer sent with NO verdict keeps its `completed` row (P4.86: the record of what
-    // the step produced; its verdict appends the next row). A detached report is never held here —
-    // it answers a node the run already passed.
-    const detection = context.state.gates.verdictDetection;
-    const heldBy =
-      options.holdable && detection !== undefined && detection.outcome !== 'cleared'
-        ? session
-        : undefined;
-    const held = heldBy !== undefined && reviewHolding(heldBy, target.nodeId) !== undefined;
 
     // The token is derived from the step the same way the brief derived it — one exported
     // derivation, so "what the brief printed" and "what the record measures the reply against"
@@ -570,22 +654,46 @@ export class StepCaptureService {
     const gateVerdicts = context.state.gates.perGateVerdicts;
 
     const capturedAt = Date.now();
-    this.executionRecordStore.append({
+    this.writeStepRecord(context, {
       sessionId,
       chainId,
       stepNumber: target.ordinal,
       nodeId: target.nodeId,
       ...(promptId !== undefined ? { promptId } : {}),
-      status: held ? 'input_required' : 'completed',
       substate: { respondedAt: capturedAt },
       startedAt: capturedAt,
-      ...(held
-        ? { inputRequired: describeOutstandingReview(heldBy, target) }
-        : { completedAt: capturedAt }),
       ...(handoffEvidence !== undefined ? { handoffEvidence } : {}),
       ...(gateVerdicts !== undefined ? { gateVerdicts } : {}),
       scope: context.getScopeOptions(),
     });
+  }
+
+  /**
+   * Write a step's row now, with what is known now, and leave its status to be settled at the end
+   * of the call ({@link StepRecordSettlement}): the checks that decide it have not all run.
+   */
+  private writeStepRecord(
+    context: PromptRequestContext,
+    record: Omit<ExecutionRecordAppendInput, 'status' | 'inputRequired' | 'completedAt'> & {
+      readonly nodeId: string;
+    }
+  ): void {
+    if (this.executionRecordStore === null) return;
+
+    const { sessionId, nodeId } = record;
+    const session = this.chainSessionStore.getSession(sessionId, context.getScopeOptions());
+    const hold = session === undefined ? undefined : holdBeforeChecks(session, nodeId);
+    const capturedAt = record.startedAt ?? Date.now();
+    const shownAt = this.executionRecordStore.shownAt(sessionId, nodeId, record.scope);
+    const executionId = this.executionRecordStore.append({
+      ...record,
+      startedAt: shownAt ?? capturedAt,
+      ...stepOutcome(hold, capturedAt),
+    });
+    context.state.session.unsettledStepRecords = [
+      ...(context.state.session.unsettledStepRecords ?? []),
+      { executionId, sessionId, nodeId, capturedAt },
+    ];
   }
 
   /** Persist authorized bypass custody before a caller may advance or complete the held run. */
@@ -602,15 +710,14 @@ export class StepCaptureService {
       throw new Error(`Skipped review node '${receipt.nodeId}' is not in the run`);
     const { promptId } = recordedStep(context, session, receipt.nodeId, ordinal);
     const gateVerdicts = projectBypassSummaries(receipt);
-    this.executionRecordStore.append({
+    // A skipped review releases the step only if nothing else holds it, so the status is settled.
+    this.writeStepRecord(context, {
       sessionId,
       chainId: session.chainId,
       nodeId: receipt.nodeId,
       stepNumber: ordinal,
       ...(promptId !== undefined ? { promptId } : {}),
-      status: 'completed',
       startedAt: receipt.at,
-      completedAt: receipt.at,
       substate: { respondedAt: receipt.at },
       gateVerdicts,
       scope: context.getScopeOptions(),
@@ -650,9 +757,8 @@ export class StepCaptureService {
    * is not always the step the run stands on: a PASS sent alone for step 1's structural review
    * while the run waits on a delegated step 2 records step 1, and step 2 gets no row (R27).
    *
-   * `status` is the STEP's lifecycle as this call leaves it, not the verdict's wording: a
-   * cleared review means the step is done, an uncleared one means the run is waiting on the
-   * submitter, which is what `input_required` says.
+   * `status` is the STEP's lifecycle as this call leaves it, not the verdict's wording, and
+   * {@link StepRecordSettlement} decides it from what the run holds once the call is over.
    */
   ledgerSubmittedVerdict(
     context: PromptRequestContext,
@@ -682,18 +788,14 @@ export class StepCaptureService {
     const gateVerdicts = context.state.gates.perGateVerdicts;
     const submittedAt = Date.now();
 
-    this.executionRecordStore.append({
+    this.writeStepRecord(context, {
       sessionId,
       chainId: session.chainId,
       stepNumber: target.ordinal,
       nodeId: target.nodeId,
       ...(promptId !== undefined ? { promptId } : {}),
-      status: detection.outcome === 'cleared' ? 'completed' : 'input_required',
       substate: { respondedAt: submittedAt },
       startedAt: submittedAt,
-      ...(detection.outcome === 'cleared'
-        ? { completedAt: submittedAt }
-        : { inputRequired: describeOutstandingReview(session, target) }),
       ...(gateVerdicts !== undefined ? { gateVerdicts } : {}),
       scope: context.getScopeOptions(),
     });
@@ -905,6 +1007,52 @@ export function reviewHolding(session: ChainSession, nodeId: string): GateReview
 }
 
 /**
+ * Whether the run holds step `nodeId`: an open review of it (or of an earlier step, which holds
+ * the advance — {@link reviewHolding}), or a shell check that names it and has not passed (a
+ * check names the step whose answer it grades; one only armed for a later answer names none). PURE.
+ */
+export function holdOn(session: ChainSession, nodeId: string): InputRequiredReason | undefined {
+  const review = session.reviews?.[nodeId] ?? reviewHolding(session, nodeId);
+  if (review !== undefined) {
+    const gateId = review.gateIds[0];
+    return gateId === undefined
+      ? { kind: 'awaiting_response' }
+      : { kind: 'gate_review', gateId, attempt: review.attemptCount };
+  }
+  const check = session.pendingShellVerification;
+  return check?.nodeId === nodeId ? shellHold(check.shellVerify.command) : undefined;
+}
+
+/**
+ * What holds step `nodeId` when its answer has just been taken: also a check armed and not yet
+ * naming a step, which is about to grade this answer. PURE.
+ */
+function holdBeforeChecks(session: ChainSession, nodeId: string): InputRequiredReason | undefined {
+  const check = session.pendingShellVerification;
+  return (
+    holdOn(session, nodeId) ??
+    (check !== undefined && check.nodeId === undefined
+      ? shellHold(check.shellVerify.command)
+      : undefined)
+  );
+}
+
+const shellHold = (command: string | string[]): InputRequiredReason => ({
+  kind: 'shell_verification',
+  commands: [typeof command === 'string' ? command : command.join(' ')],
+});
+
+/** The status half of a step's row, from what holds the step. PURE. */
+export function stepOutcome(
+  hold: InputRequiredReason | undefined,
+  at: number
+): Pick<ExecutionRecordAppendInput, 'status' | 'inputRequired' | 'completedAt'> {
+  return hold === undefined
+    ? { status: 'completed', completedAt: at }
+    : { status: 'input_required', inputRequired: hold };
+}
+
+/**
  * The step an execution record describes, and the prompt the record names (R66). PURE.
  *
  * One resolution for every step-level record writer (this service's two, stage 20's first-render
@@ -949,19 +1097,4 @@ export function recordedStep(
     ledger: session?.unknownsLedger,
   }).steps[index];
   return { step, promptId: step?.promptId };
-}
-
-/**
- * Why a verdict-time record says the step is still waiting on its submitter.
- *
- * Read off the review the run is holding on, so the row names the gate and the attempt rather
- * than restating the status in a second vocabulary. A run whose review was cleared between the
- * snapshot and this call answers the generic reason instead of inventing a gate id.
- */
-function describeOutstandingReview(session: ChainSession, target: StepTarget): InputRequiredReason {
-  const review = reviewHolding(session, target.nodeId);
-  const gateId = review?.gateIds[0];
-  return gateId === undefined || review === undefined
-    ? { kind: 'awaiting_response' }
-    : { kind: 'gate_review', gateId, attempt: review.attemptCount };
 }

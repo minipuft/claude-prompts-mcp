@@ -5,9 +5,17 @@ import { ActionHandler } from '../core/action-handler-base.js';
 import type { ChainSession, ToolResponse } from '#shared/types/index.js';
 
 import { describePausedRun } from '#engine/execution/formatting/conversation-control-response.js';
-import { isConversationPaused } from '#shared/types/chain-session.js';
+import {
+  formatRunStanding,
+  isConversationPaused,
+  isEndedStanding,
+  runStandingOf,
+} from '#shared/types/chain-session.js';
 import { attemptInHand, formatAttempt } from '#shared/utils/attempt-number.js';
 import { currentOrdinal, ordinalOf, totalOf } from '#shared/utils/node-order.js';
+
+/** `clear` removes what a run needs to go on. The ledger is append-only and is not part of that. */
+const RECORDS_KEPT = 'Its step records stay in `execution_history`.';
 
 export class SessionActionHandler extends ActionHandler {
   async execute(args: any): Promise<ToolResponse> {
@@ -60,7 +68,8 @@ export class SessionActionHandler extends ActionHandler {
 
   private async listSessions(args: any): Promise<ToolResponse> {
     const manager = this.context.chainSessionStore!;
-    // The caller's workspace only: a run started under one workspace header is not listed under
+    // Every retained run is listed, ended ones included (`clear` needs them), each under what it
+    // is now. The caller's workspace only: a run started under one workspace header is not listed under
     // another (P4.131). `clear` below already reads through this scope.
     const sessions = manager.listActiveSessions(undefined, this.requestScope);
 
@@ -71,7 +80,8 @@ export class SessionActionHandler extends ActionHandler {
       );
     }
 
-    let response = `📋 **Active Sessions** (${sessions.length})\n\n`;
+    const ended = sessions.filter((session) => isEndedStanding(session.standing)).length;
+    let response = `📋 **Sessions** (${sessions.length - ended} live, ${ended} ended)\n\n`;
 
     sessions.forEach((session) => {
       const startTime = new Date(session.startTime).toLocaleString();
@@ -82,8 +92,7 @@ export class SessionActionHandler extends ActionHandler {
       response += `**Chain**: \`${session.chainId}\`${promptInfo}\n`;
       response += `**Progress**: Step ${session.currentStep}/${session.totalSteps}\n`;
       const paused = this.pausedRun(session.sessionId, session.chainId);
-      const status = session.pendingReview ? '⚠️ Awaiting Review' : '🟢 Active';
-      response += `**Status**: ${paused !== undefined ? '⏸️ Paused' : status}\n`;
+      response += `**Status**: ${formatRunStanding(session.standing)}\n`;
       if (paused !== undefined) response += `${describePausedRun(paused)}\n`;
 
       if (args.show_details) {
@@ -142,7 +151,7 @@ export class SessionActionHandler extends ActionHandler {
         );
       }
       return this.createMinimalSystemResponse(
-        `✅ **Session Cleared**: \`${sessionId}\`\n\nAll state and artifacts for this session have been removed.`,
+        `✅ **Session Cleared**: \`${sessionId}\`\n\nRun state and artifacts for this session have been removed. ${RECORDS_KEPT}`,
         'session_clear'
       );
     }
@@ -153,7 +162,7 @@ export class SessionActionHandler extends ActionHandler {
       await manager.clearSessionsForChain(sessionId, this.requestScope);
       return this.createMinimalSystemResponse(
         `✅ **Chain Sessions Cleared**: \`${sessionId}\`\n\n` +
-          `${matchingChain.length} session(s) and their history have been removed.`,
+          `Run state for ${matchingChain.length} session(s) has been removed. ${RECORDS_KEPT}`,
         'session_clear'
       );
     }
@@ -175,17 +184,27 @@ export class SessionActionHandler extends ActionHandler {
       throw new Error('session_id parameter is required for inspect operation');
     }
 
-    const session = manager.getSession(sessionId, this.requestScope);
+    // Either name the list shows: the session id, else the chain id.
+    const session =
+      manager.getSession(sessionId, this.requestScope) ??
+      manager.getSessionByChainIdentifier(sessionId, {
+        ...this.requestScope,
+        includeDormant: true,
+        promoteDormant: false,
+      });
     if (!session) {
       throw new Error(`Session not found: ${sessionId}`);
     }
 
-    const context = manager.getChainContext(sessionId);
+    const context = manager.getChainContext(session.sessionId);
 
-    let response = `🔍 **Session Inspection: \`${sessionId}\`**\n\n`;
+    let response = `🔍 **Session Inspection: \`${session.sessionId}\`**\n\n`;
     response += `**Chain ID**: \`${session.chainId}\`\n`;
     response += `**Prompt**: \`${session.blueprint?.parsedCommand?.promptId || 'unknown'}\`\n`;
-    response += `**Step**: ${currentOrdinal(session.state.nodes, session.state.currentNodeId)} / ${totalOf(session.state.nodes)}\n`;
+    const total = totalOf(session.state.nodes);
+    const step = Math.min(currentOrdinal(session.state.nodes, session.state.currentNodeId), total);
+    response += `**Step**: ${step} / ${total}\n`;
+    response += `**Status**: ${formatRunStanding(runStandingOf(session))}\n`;
     response += `**Started**: ${new Date(session.startTime).toLocaleString()}\n`;
     response += `**Last Activity**: ${new Date(session.lastActivity).toLocaleString()}\n`;
     response += `**Lifecycle**: \`${session.lifecycle}\`\n\n`;

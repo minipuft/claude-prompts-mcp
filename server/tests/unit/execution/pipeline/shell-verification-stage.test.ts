@@ -13,6 +13,7 @@ import type {
   ShellVerifyExecutor,
   VerifyActiveStateStore,
 } from '../../../../src/engine/gates/shell/index.js';
+import type { GateEnhancementService } from '../../../../src/engine/gates/services/gate-enhancement-service.js';
 import type { GateVerdictProcessor } from '../../../../src/engine/gates/services/gate-verdict-processor.js';
 import type { ChainSessionService } from '../../../../src/shared/types/chain-session.js';
 import type { Logger } from '../../../../src/infra/logging/index.js';
@@ -56,6 +57,7 @@ const createMockSessionService = (): ChainSessionService =>
     getPendingShellVerification: jest.fn().mockReturnValue(undefined),
     clearPendingShellVerification: jest.fn().mockResolvedValue(undefined),
     getSession: jest.fn().mockReturnValue(undefined),
+    isStepComplete: jest.fn().mockReturnValue(false),
     // The store's namespace is unscoped here, so a run's stored scope is its continuity alone.
     getConversationControlScope: (continuityScopeId: string) => ({
       organizationId: null,
@@ -71,6 +73,13 @@ const createAdvanceOwner = () => ({
     .mockResolvedValue(undefined),
 });
 
+/** Opens the review of the step a release reaches (`GateEnhancementService`). */
+const createReviewOpener = () => ({
+  ensurePostAdvanceReview: jest
+    .fn<GateEnhancementService['ensurePostAdvanceReview']>()
+    .mockResolvedValue(undefined),
+});
+
 describe('ShellVerificationStage', () => {
   test('sets shellVerifyPassedForGates when verification passes with sourceGateIds', async () => {
     const executor = createMockExecutor(true);
@@ -80,6 +89,7 @@ describe('ShellVerificationStage', () => {
       stateManager,
       createMockSessionService(),
       createAdvanceOwner(),
+      createReviewOpener(),
       createLogger()
     );
 
@@ -110,6 +120,7 @@ describe('ShellVerificationStage', () => {
       stateManager,
       createMockSessionService(),
       createAdvanceOwner(),
+      createReviewOpener(),
       createLogger()
     );
 
@@ -139,6 +150,7 @@ describe('ShellVerificationStage', () => {
       stateManager,
       createMockSessionService(),
       createAdvanceOwner(),
+      createReviewOpener(),
       createLogger()
     );
 
@@ -169,6 +181,7 @@ describe('ShellVerificationStage', () => {
       stateManager,
       createMockSessionService(),
       createAdvanceOwner(),
+      createReviewOpener(),
       createLogger()
     );
 
@@ -199,6 +212,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
       const context = new PromptRequestContext({ command: '>>chain :: verify:"npm test"' });
@@ -226,6 +240,7 @@ describe('ShellVerificationStage', () => {
         stateManager,
         createMockSessionService(),
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
       const armed = new PromptRequestContext({ chain_id: 'chain-x#1' });
@@ -253,6 +268,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
       const context = new PromptRequestContext({ chain_id: 'chain-test#1', user_response: 'done' });
@@ -278,6 +294,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
       const context = new PromptRequestContext({
@@ -354,6 +371,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
       const context = replyCall({ user_response: 'one more try' });
@@ -386,6 +404,7 @@ describe('ShellVerificationStage', () => {
         stateManager,
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
       const context = replyCall({ user_response: 'one more try' });
@@ -434,6 +453,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
 
@@ -466,6 +486,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         advanceOwner,
+        createReviewOpener(),
         createLogger()
       );
       const context = replyCall({ user_response: 'my answer', gate_action: 'skip' });
@@ -484,7 +505,8 @@ describe('ShellVerificationStage', () => {
     });
   });
 
-  // P6.52 / R32: a chain-level check grades every step's answer, not only the first held one.
+  // A check grades each step it was typed on: every step of a chain prompt, one step of an arrow
+  // chain. A command that lists no check (these first cases) keeps the saved one.
   describe('the check stands again for the next step (P6.52)', () => {
     const passingRun = (standsOn: string | null) => {
       const sessionService = createMockSessionService();
@@ -500,6 +522,7 @@ describe('ShellVerificationStage', () => {
         stateManager,
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
       const context = new PromptRequestContext({
@@ -542,6 +565,49 @@ describe('ShellVerificationStage', () => {
       expect(stateManager.releaseRunState).not.toHaveBeenCalled();
     });
 
+    const typedOn = (gateId: string, command: string, ...nodeIds: string[]) => ({
+      gateId,
+      criteria: [],
+      nodeIds,
+      shellVerify: { command },
+    });
+    const withChecks = (context: PromptRequestContext, ...checks: unknown[]) => {
+      context.parsedCommand = {
+        promptId: 'chain',
+        namedInlineGates: checks,
+      } as unknown as PromptRequestContext['parsedCommand'];
+    };
+
+    test('a check typed on step one is cleared once the run stands on step two', async () => {
+      const { stage, context, sessionService, stateManager } = passingRun('node-2');
+      withChecks(context, typedOn('shell-verify-inline', 'npm test', 'node-1'));
+
+      await stage.execute(context);
+
+      expect(sessionService.clearPendingShellVerification).toHaveBeenCalled();
+      expect(sessionService.setPendingShellVerification).not.toHaveBeenCalled();
+      expect(stateManager.releaseRunState).toHaveBeenCalledWith('chain-test#1', 'test-session');
+    });
+
+    test('step two is armed with the check typed on it, not the one step one passed', async () => {
+      const { stage, context, sessionService } = passingRun('node-2');
+      withChecks(
+        context,
+        typedOn('shell-verify-inline', 'npm test', 'node-1'),
+        typedOn('shell-verify-second', 'npm run lint', 'node-2')
+      );
+
+      await stage.execute(context);
+
+      const saves = (sessionService.setPendingShellVerification as jest.Mock).mock.calls;
+      expect(saves).toHaveLength(1);
+      expect(saves[0]?.[1]).toMatchObject({
+        gateId: 'shell-verify-second',
+        shellVerify: { command: 'npm run lint' },
+        attemptCount: 0,
+      });
+    });
+
     test('control: the pass that completes the run leaves the check cleared', async () => {
       const { stage, context, sessionService, stateManager } = passingRun(null);
 
@@ -572,6 +638,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         advanceOwner,
+        createReviewOpener(),
         createLogger()
       );
       const context = new PromptRequestContext({
@@ -641,6 +708,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         advanceOwner,
+        createReviewOpener(),
         createLogger()
       );
       const context = new PromptRequestContext({
@@ -701,6 +769,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
 
@@ -758,6 +827,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
 
@@ -790,6 +860,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         advanceOwner,
+        createReviewOpener(),
         createLogger()
       );
 
@@ -811,6 +882,46 @@ describe('ShellVerificationStage', () => {
     });
 
     /**
+     * Stage 16 opens the next step's review after its own advances; the advance a check held back
+     * lands here, so this stage opens it. Without it a step judged by quoted evidence rendered with
+     * no review and asked for the result and the verdict together, which is refused.
+     */
+    test.each([
+      ['moves the run', 'node-2', 1],
+      ['leaves it where it stood', 'node-1', 0],
+    ])('a release that %s opens the review of the step it reached', async (_, reached, opened) => {
+      const sessionService = createMockSessionService();
+      (sessionService.getPendingShellVerification as jest.Mock).mockReturnValue({
+        nodeId: 'node-1',
+      });
+      const advanceOwner = createAdvanceOwner();
+      advanceOwner.applyDeferredAdvance.mockImplementation(async (moved) => {
+        moved.sessionContext = { ...moved.sessionContext!, currentNodeId: reached };
+      });
+      const reviewOpener = createReviewOpener();
+      const stage = new ShellVerificationStage(
+        createMockExecutor(true),
+        createMockStateManager(),
+        sessionService,
+        advanceOwner,
+        reviewOpener,
+        createLogger()
+      );
+      const context = createEscalatedContext('skip');
+      context.sessionContext = {
+        sessionId: 'test-session',
+        isChainExecution: true,
+        currentStep: 1,
+        currentNodeId: 'node-1',
+        totalSteps: 2,
+      };
+
+      await stage.execute(context);
+
+      expect(reviewOpener.ensurePostAdvanceReview).toHaveBeenCalledTimes(opened);
+    });
+
+    /**
      * P6.56: one call acts once. When the step's exhausted review already answered this call's
      * `gate_action` (stage 16), the check does not act on it too: it keeps holding the step.
      */
@@ -825,6 +936,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         advanceOwner,
+        createReviewOpener(),
         createLogger()
       );
       const context = createEscalatedContext('skip');
@@ -845,6 +957,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
       const context = createEscalatedContext('retry');
@@ -866,6 +979,7 @@ describe('ShellVerificationStage', () => {
         createMockStateManager(),
         sessionService,
         advanceOwner,
+        createReviewOpener(),
         createLogger()
       );
 
@@ -901,6 +1015,7 @@ describe('ShellVerificationStage', () => {
         stateManager,
         createMockSessionService(),
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
 
@@ -936,6 +1051,7 @@ describe('ShellVerificationStage', () => {
         stateManager,
         createMockSessionService(),
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
 
@@ -969,6 +1085,7 @@ describe('ShellVerificationStage', () => {
         stateManager,
         createMockSessionService(),
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
 
@@ -1044,6 +1161,7 @@ describe('ShellVerificationStage', () => {
         stateManager,
         store,
         createAdvanceOwner(),
+        createReviewOpener(),
         createLogger()
       );
       const context = new PromptRequestContext({ chain_id: run.chainId });

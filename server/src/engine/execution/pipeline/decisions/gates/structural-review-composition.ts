@@ -108,8 +108,7 @@ function mergeFinding(open: PendingGateReview, finding: StructuralFinding): Pend
       .join('\n\n---\n\n'),
     gateIds: [...new Set([...open.gateIds, finding.gateId])],
     structuralGateIds: structuralMembership(open, finding.gateId),
-    // Structural hints first: they name what is missing from THIS answer, and the renderer
-    // shows only the first three.
+    // Structural hints first: they name what is missing from THIS answer.
     retryHints: [...finding.retryHints, ...(open.retryHints ?? [])],
     previousResponse: finding.previousResponse,
     metadata: {
@@ -148,6 +147,43 @@ export function hasStructuralFinding(review: PendingGateReview | undefined): boo
 }
 
 /**
+ * What the saved answer still fails of its section check, one line per failure. Empty when the
+ * review holds no structural finding, or when a later answer passed the check and the review only
+ * waits for its verdict (`withoutStructuralFinding` dropped the failed phases).
+ */
+export function standingStructuralFailures(
+  review: PendingGateReview | undefined
+): readonly string[] {
+  if (review === undefined || !hasStructuralFinding(review)) return [];
+  const failedPhases = review.metadata?.['failedPhases'];
+  if (!Array.isArray(failedPhases) || failedPhases.length === 0) return [];
+  return partitionReviewHints(review.retryHints ?? []).structural;
+}
+
+/** The section check of the answer a verdict call brought; `failure` is absent when it passed. */
+export interface StructuralGrade {
+  readonly nodeId: string;
+  readonly failure?: string;
+}
+
+/**
+ * Why `review` cannot be settled by a verdict yet, or undefined when its sections are in order.
+ *
+ * An answer graded on this call decides; otherwise the saved answer is what the verdict is about,
+ * and what the review recorded of it stands. A PASS is the reviewer's word about the content, so
+ * it never overrules the server's own check, as it never overrules a failing shell or script check.
+ */
+export function standingSectionFailure(
+  review: PendingGateReview,
+  graded: StructuralGrade | undefined
+): string | undefined {
+  if (!hasStructuralFinding(review)) return undefined;
+  if (graded !== undefined && graded.nodeId === review.nodeId) return graded.failure;
+  const failures = standingStructuralFailures(review);
+  return failures.length === 0 ? undefined : failures.join(' ');
+}
+
+/**
  * Select tool-runner work only; the complete gateIds and structural hold remain unchanged.
  * Kind/source labels and prefixes confer no exception. Legacy reviews without the server marker
  * keep every id; a frozen authored definition wins over structural membership on an id collision.
@@ -173,6 +209,7 @@ export function withoutStructuralFinding(review: GateReview): GateReview {
     failedPhases: _phases,
     mode: _mode,
     source: _source,
+    phaseGuardContext: passSummary,
     ...metadata
   } = review.metadata ?? {};
   if (_source !== undefined && _source !== 'phase-guard-verification') metadata['source'] = _source;
@@ -182,8 +219,21 @@ export function withoutStructuralFinding(review: GateReview): GateReview {
       ? [...review.gateIds]
       : review.gateIds.filter((gateId) => gateId !== PHASE_GUARD_GATE_ID),
     structuralGateIds: review.structuralGateIds?.filter((gateId) => gateId !== PHASE_GUARD_GATE_ID),
-    combinedPrompt: '',
+    combinedPrompt:
+      review.kind === 'detached'
+        ? ''
+        : withoutStructuralFeedback(review.combinedPrompt, passSummary !== undefined),
     retryHints: [...partitionReviewHints(review.retryHints ?? []).semantic],
     metadata,
   };
+}
+
+function withoutStructuralFeedback(prompt: string, prefixedSummary: boolean): string {
+  if (prefixedSummary && prompt.startsWith('## Structural Verification: PASS')) {
+    const separator = prompt.indexOf('\n\n---\n\n');
+    return separator === -1 ? '' : prompt.slice(separator + '\n\n---\n\n'.length);
+  }
+  const separator = prompt.lastIndexOf('\n\n---\n\n## Phase Guard Failures');
+  if (separator !== -1) return prompt.slice(0, separator);
+  return prompt.startsWith('## Phase Guard Failures') ? '' : prompt;
 }

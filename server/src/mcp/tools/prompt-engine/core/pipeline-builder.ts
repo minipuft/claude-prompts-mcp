@@ -399,6 +399,7 @@ export class PipelineBuilder {
       // step-target lookup needs, and nothing about it is per-call state.
       {
         gateEnhancementService,
+        temporaryGates: temporaryGateRegistry,
         remainderProcessor,
         // A getter, not a resolved value: `config.json` hot-reloads, and the identity stage
         // above reads its config the same way for the same reason. Resolving once here would
@@ -419,6 +420,9 @@ export class PipelineBuilder {
         // R170: the same stage 19 instance grades the answer before this stage decides the
         // advance; stage 19 then opens its review from that grade, never grading twice.
         gradeAnswer: (context) => phaseGuardVerificationStage.gradeAnswer(context),
+        gradeCorrection: (context, target) =>
+          phaseGuardVerificationStage.gradeCorrection(context, target),
+        settleCorrectionGrade: (context) => phaseGuardVerificationStage.settleCorrection(context),
       }
     );
 
@@ -430,6 +434,7 @@ export class PipelineBuilder {
       verifyActiveStateStore,
       deps.chainSessionStore,
       gateVerdictProcessor,
+      gateEnhancementService,
       deps.logger
     );
 
@@ -480,7 +485,6 @@ export class PipelineBuilder {
       deps.responseFormatter,
       responseAssembler,
       deps.logger,
-      deps.executionRecordStore,
       deps.chainSessionStore
     );
     // A run's temporary gates live as long as the run (R47): the pipeline hands a call's gates

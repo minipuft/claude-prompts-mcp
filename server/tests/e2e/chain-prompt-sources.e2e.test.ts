@@ -18,7 +18,7 @@
  * and no reply carried it.
  *
  * Now (R37) the builder folds a command's anonymous, canonical and named non-shell gates onto
- * every projected step; a shell verification stays the command-level check (R32).
+ * every projected step; a shell verification stays one check, run on each step's answer.
  */
 import { afterAll, beforeAll, describe, expect, test } from '@jest/globals';
 
@@ -1625,7 +1625,7 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
    * P6.72 / R165. MEASURED 2026-09-29 on `e43416c8`: a step with a blocking gate and a command
    * criterion, answered with no declared sections and failed twice, exhausted its review (2/2).
    * The exhausted render withheld the gate guidance and every criterion (P6.45), yet still said
-   * "Review … against the gate criteria", "Inline Gate Priority: … Fix them", listed the fix hints
+   * to review "against the gate criteria", "Inline Gate Priority: … Fix them", listed the fix hints
    * and quoted the last review ("misses CRIT-…", a criterion the render no longer lists). An
    * exhausted review takes only a `gate_action`: its render carries the moves and nothing that
    * asks for a fix against criteria it dropped.
@@ -1649,7 +1649,7 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
       }
     };
     const FIX_LINES = [
-      'against the gate criteria',
+      'the answer under review is',
       'Inline Gate Priority',
       'Ensure your response includes',
       'Last Review',
@@ -2037,7 +2037,7 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
         expect(runState(again.chainId).args).toEqual(runState(run.chainId).args);
       }
       expect(runState(plain.chainId).steps).toEqual(['n1:sv_a:[]', 'n2:sv_b:[]']);
-      expect(runState(plain.chainId).args).toEqual([{ topic: 'T194' }, { topic: '' }]);
+      expect(runState(plain.chainId).args).toEqual([{ topic: 'T194' }, { topic: 'T194' }]);
     }, 120000);
 
     /**
@@ -2056,7 +2056,7 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
       const again = await start({ command: rerun(done) ?? '' });
       expect(runState(again.chainId).steps).toEqual(runState(run.chainId).steps);
       expect(runState(again.chainId).args).toEqual(runState(run.chainId).args);
-      expect(runState(run.chainId).args).toEqual([{ topic: 'T222' }, { topic: '' }]);
+      expect(runState(run.chainId).args).toEqual([{ topic: 'T222' }, { topic: 'T222' }]);
     }, 120000);
 
     /**
@@ -2074,7 +2074,7 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
       await run.call({ user_response: 'A' });
       const done = await run.call({ user_response: 'B' });
       expect(done).toContain('Chain execution complete');
-      expect(runState(run.chainId).args).toEqual([{ topic: 'T233' }, { topic: '' }]);
+      expect(runState(run.chainId).args).toEqual([{ topic: 'T233' }, { topic: 'T233' }]);
       expect(done).not.toContain('Re-run:');
     }, 120000);
 
@@ -3841,12 +3841,14 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
     });
 
     /**
-     * P6.160 / R71. MEASURED 2026-09-27 on `0900e73d`: a `replace` remainder dropping the planned
-     * `n2` (bound to `sv-drop`) ran its `sv_chain` steps with reviews `[sv-drop, sv-block]` — the
-     * joined steps were walked AFTER every parse step, so they accumulated the gate of a step the
-     * run no longer has. The walk now follows the run's node order.
+     * P6.160. MEASURED 2026-09-27 on `0900e73d`: a `replace` remainder dropping the planned
+     * `n2` (bound to `sv-drop`) ran every `sv_chain` step with reviews `[sv-drop, sv-block]`.
+     * R71 (planner) set the run-order walk, which stands, and let `sv-drop` go with its step. Since
+     * 2026-12-30 it moves to the last new step instead: the maker's choice, read from the owner's
+     * R194 on another question, and not ruled on by the owner. The steps before the last still
+     * take nothing.
      */
-    test('P6.160 (b) a replace remainder walks in run order: the dropped step contributes nothing', async () => {
+    test('P6.160 (b) a replace remainder walks in run order: the typed gate of the dropped step reviews the last new one', async () => {
       const run = await start({ command: `>>sv_a${ARROW}>>sv_b :: sv-drop` });
       expect(runState(run.chainId).steps).toEqual(['n1:sv_a:[]', 'n2:sv_b:["sv-drop"]']);
       await run.call({ user_response: 'A out', ...blockingUnknown });
@@ -3876,7 +3878,7 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
       expect(sequence).toEqual([
         { 'r1-a': ['sv-block'] },
         { 'r1-b': ['sv-block'] },
-        { 'r1-c': ['sv-block'] },
+        { 'r1-c': ['sv-block', 'sv-drop'] },
       ]);
     }, 120000);
 
@@ -4031,7 +4033,7 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
       expect(second).not.toContain('EXTRA-CRIT-78');
     }, 120000);
 
-    test('(c) a shell verification stays the command-level check and folds onto no step', async () => {
+    test('(c) a shell verification joins no step gate list and runs on the answer', async () => {
       const run = await start({ command: '>>sv_chain :: verify:"false"' });
       const state = runState(run.chainId);
       expect(state.steps).toEqual([

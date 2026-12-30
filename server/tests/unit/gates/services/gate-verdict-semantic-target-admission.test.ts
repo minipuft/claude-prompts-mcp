@@ -185,7 +185,7 @@ function facts(held = review()) {
     reviews: { a: held },
     currentStep: { nodeId: 'a', stepNumber: 1 },
     detachedNodes: [],
-    holds: { reviews: [] },
+    holds: [],
     actionPresent: false,
   };
 }

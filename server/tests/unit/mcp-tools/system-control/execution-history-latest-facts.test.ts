@@ -21,6 +21,7 @@ const record = (overrides: Partial<ExecutionRecord>): ExecutionRecord =>
     nodeId: 'n1',
     stepNumber: 1,
     status: 'completed',
+    recordedAt: 0,
     startedAt: 0,
     gateVerdicts: [],
     ...overrides,

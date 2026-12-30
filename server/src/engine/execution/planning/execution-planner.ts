@@ -25,6 +25,11 @@ type GateOverrideOptions = {
 export interface ExecutionPlannerOptions {
   parsedCommand?: ParsedCommand;
   convertedPrompt: ConvertedPrompt;
+  /**
+   * The arguments this prompt is rendered with. A chain passes each step's own, because
+   * `parsedCommand.promptArgs` holds the first step's. Omitted, the run's arguments are read.
+   */
+  promptArgs?: Record<string, unknown>;
   frameworkEnabled?: boolean;
   gateOverrides?: GateOverrideOptions;
   /** Whether the call itself requested a gate, in any spelling (`callerRequestedGates`). */
@@ -86,6 +91,7 @@ export class ExecutionPlanner {
     const {
       parsedCommand,
       convertedPrompt,
+      promptArgs = parsedCommand?.promptArgs,
       frameworkEnabled = false,
       gateOverrides,
       gatesRequested = false,
@@ -110,15 +116,13 @@ export class ExecutionPlanner {
 
     // Gate resolution is owned by GateSetResolver (ADR 0001) — this stage only supplies inputs
     // and reads the result. Do not reintroduce gate logic here.
-    // B13: what this run says it touches. `produces` comes from the prompt, the rest is
+    // B13: what this prompt says it touches. `produces` comes from the prompt, the rest is
     // classified out of the argument the prompt's `fromArgument` names — so the author declares
     // the shape and the invocation supplies the paths. Empty when the prompt declares nothing,
     // which leaves every artifact-scoped gate off and every category gate untouched.
-    const declaredArtifacts = resolveDeclaredArtifacts(
-      convertedPrompt.artifacts,
-      parsedCommand?.promptArgs
-    );
+    const declaredArtifacts = resolveDeclaredArtifacts(convertedPrompt.artifacts, promptArgs);
 
+    const callerGateIds = collectStringGateIds(gateOverrides);
     const resolution = await this.buildGateSetResolver().resolve({
       prompt: convertedPrompt,
       category: categoryInfo.category,
@@ -128,7 +132,7 @@ export class ExecutionPlanner {
         modifiers: modifierResolution.modifiers,
         promptInjection: convertedPrompt.injection,
       }),
-      callerGateIds: collectStringGateIds(gateOverrides),
+      callerGateIds,
       declaredArtifacts,
     });
 
@@ -161,6 +165,10 @@ export class ExecutionPlanner {
         new Set(resolution.gateIds)
       ),
     };
+    const requestedGates = resolution.gateIds.filter((gateId) => callerGateIds.includes(gateId));
+    if (requestedGates.length > 0) {
+      plan.requestedGates = requestedGates;
+    }
     if (categoryInfo.category !== undefined) {
       plan.category = categoryInfo.category;
     }
@@ -205,15 +213,16 @@ export class ExecutionPlanner {
     const chainPlan = await this.createPlan(chainPlanOptions);
 
     const stepPlans: ExecutionPlan[] = [];
-    for (const step of steps) {
-      if (!step?.convertedPrompt) {
-        throw new Error(
-          `Chain step ${step?.promptId ?? 'unknown'} missing converted prompt for planning`
-        );
+    // Read off `options`: the array check above narrows `steps` to `any[]`.
+    for (const step of options.steps) {
+      if (step.convertedPrompt === undefined) {
+        throw new Error(`Chain step ${step.promptId} missing converted prompt for planning`);
       }
 
       const stepPlanOptions: ExecutionPlannerOptions = {
         convertedPrompt: step.convertedPrompt,
+        // The step's own arguments, so a gate its files switch on is planned on this step alone.
+        promptArgs: step.args ?? {},
       };
       if (parsedCommand !== undefined) {
         stepPlanOptions.parsedCommand = parsedCommand;

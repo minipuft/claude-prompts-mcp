@@ -7,7 +7,8 @@
  */
 
 import type { GateTierSource } from '#engine/gates/core/gate-tier.js';
-import type { ChainSession } from '#shared/types/chain-session.js';
+import type { ChainState } from '#shared/types/chain-execution.js';
+import type { ChainSession, RunStanding } from '#shared/types/chain-session.js';
 import type { Logger } from '#shared/types/index.js';
 import type { McpServer } from '@modelcontextprotocol/server';
 
@@ -90,6 +91,7 @@ export interface SessionResourceMetadata extends ResourceListItem {
   chainId: string;
   currentStep: number;
   totalSteps: number;
+  standing: RunStanding;
   pendingReview: boolean;
   lastActivity: number;
   /** Present only while the run holds a conversation pause; `runId` is the run's UUID. */
@@ -104,6 +106,9 @@ export type SessionPauseFacts = Pick<
   Partial<ChainSession>,
   'conversationPause' | 'continuityScopeId' | 'runStatus'
 >;
+
+/** The holds a session resource reads to report the run's standing. */
+export type SessionHoldFacts = Pick<Partial<ChainSession>, 'pendingShellVerification'>;
 
 /**
  * Dependencies required by resource handlers.
@@ -196,6 +201,7 @@ export interface ResourceDependencies {
       chainId: string;
       currentStep: number;
       totalSteps: number;
+      standing: RunStanding;
       pendingReview: boolean;
       lastActivity: number;
       startTime: number;
@@ -209,13 +215,14 @@ export interface ResourceDependencies {
           state: {
             currentNodeId: string | null;
             nodes: Array<{ id: string }>;
-            stepStates?: Map<string, unknown>;
+            stepStates?: ChainState['stepStates'];
           };
           startTime: number;
           lastActivity: number;
           originalArgs: Record<string, unknown>;
           reviews?: Readonly<Record<string, SessionReviewFacts>>;
-        } & SessionPauseFacts)
+        } & SessionPauseFacts &
+          SessionHoldFacts)
       | undefined;
     /** Lookup by user-facing chainId (e.g., chain-quick_decision#1); resources never promote. */
     getSessionByChainIdentifier(
@@ -228,13 +235,14 @@ export interface ResourceDependencies {
           state: {
             currentNodeId: string | null;
             nodes: Array<{ id: string }>;
-            stepStates?: Map<string, unknown>;
+            stepStates?: ChainState['stepStates'];
           };
           startTime: number;
           lastActivity: number;
           originalArgs: Record<string, unknown>;
           reviews?: Readonly<Record<string, SessionReviewFacts>>;
-        } & SessionPauseFacts)
+        } & SessionPauseFacts &
+          SessionHoldFacts)
       | undefined;
     getSessionStats(): {
       totalSessions: number;

@@ -2,10 +2,11 @@
 import { recordedStep } from '../../capture/step-capture-service.js';
 import {
   collectDetachedNodeFacts,
-  collectRunHolds,
   describeHeldRun,
+  heldRunNextLine,
 } from '../../delegation/detached.js';
 import { planNodeDrivenRender, steplessBaseStep } from '../../operators/node-step-projection.js';
+import { collectRunHolds } from '../decisions/gates/saved-step.js';
 import { BasePipelineStage } from '../stage.js';
 
 import type { Logger } from '#infra/logging/index.js';
@@ -184,11 +185,10 @@ export class StepExecutionStage extends BasePipelineStage {
       context.getScopeOptions()
     );
     if (session === undefined || !isRunHeldOpen(session)) return false;
+    const detachedNodes = collectDetachedNodeFacts(context.parsedCommand?.steps, session);
     context.executionResults = {
-      content: describeHeldRun(
-        collectDetachedNodeFacts(context.parsedCommand?.steps, session),
-        collectRunHolds(session)
-      ),
+      content: describeHeldRun(detachedNodes, collectRunHolds(session)),
+      metadata: { heldRun: true, heldRunNext: heldRunNextLine(detachedNodes, session.chainId) },
       generatedAt: Date.now(),
     };
     return true;
@@ -284,6 +284,7 @@ export class StepExecutionStage extends BasePipelineStage {
       },
       additionalGateIds: executionPlan.gates,
       scope: scopeOptions,
+      pendingCheck: run?.pendingShellVerification,
       ...(executionPlan.modifiers !== undefined ? { runModifiers: executionPlan.modifiers } : {}),
       // The run's framework decision, which a contributed step renders under (R88).
       ...(context.frameworkAuthority.getCachedFrameworkId() !== undefined
@@ -299,11 +300,9 @@ export class StepExecutionStage extends BasePipelineStage {
     // branch unreachable. Written against the node id minted on the step just rendered, not
     // `session.currentNodeId`, which is the store's view and can lag by a call.
     if (renderResult.declaredSections !== undefined && currentStep.nodeId !== undefined) {
-      this.chainSessionStore.setStepState(
+      this.chainSessionStore.recordStepDeclaration(
         session.sessionId,
         currentStep.nodeId,
-        'rendered',
-        false,
         renderResult.declaredSections
       );
     }
@@ -455,7 +454,10 @@ export class StepExecutionStage extends BasePipelineStage {
         promptName: renderResult.promptName,
         nextStepDelegated: renderResult.nextStepDelegated,
         currentStepDelegated: renderResult.currentStepDelegated,
+        currentStepDetached: renderResult.currentStepDetached,
+        standing: renderResult.standing,
         asksVerdict: renderResult.asksVerdict,
+        reminders: renderResult.reminders,
       },
       generatedAt: Date.now(),
     };

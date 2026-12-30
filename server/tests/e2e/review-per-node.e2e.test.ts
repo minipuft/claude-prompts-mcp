@@ -98,7 +98,7 @@ describe('Streamable HTTP: a gate review is a record of one node (shipped defaul
 
   /**
    * Step 1's recorded output as the run's store holds it: its node row, and the answer the
-   * argument history recorded for it (`kv_state` key `arg_history`).
+   * run carries for it (`chain_runs.state`, `stepAnswers`).
    */
   function stepOneRecord(): { completed: boolean; history: string } {
     const db = new DatabaseSync(path.join(runtimeRoot, 'runtime-state', 'state.db'));
@@ -108,11 +108,12 @@ describe('Streamable HTTP: a gate review is a record of one node (shipped defaul
           'SELECT completed_at, is_placeholder FROM chain_run_nodes ORDER BY position LIMIT 1'
         )
         .get() as { completed_at: number | null; is_placeholder: number | null } | undefined;
-      const history = db.prepare("SELECT state FROM kv_state WHERE key = 'arg_history'").get() as
+      const run = db.prepare('SELECT state FROM chain_runs LIMIT 1').get() as
         { state: string } | undefined;
+      const answers = (JSON.parse(run?.state ?? '{}') as { stepAnswers?: unknown }).stepAnswers;
       return {
         completed: node?.completed_at != null && node.is_placeholder !== 1,
-        history: history?.state ?? '',
+        history: JSON.stringify(answers ?? {}),
       };
     } finally {
       db.close();
@@ -120,7 +121,7 @@ describe('Streamable HTTP: a gate review is a record of one node (shipped defaul
   }
 
   describe('a structural review of step 1 is answered on step 1 while the run holds on step 1', () => {
-    test('the verdict closes step 1 review and step 2 is still owed', async () => {
+    test('the corrected answer closes step 1 review and step 2 is still owed', async () => {
       const call = await startRun();
 
       // The one-line answer passes its gate review, but it is graded before the run moves
@@ -133,7 +134,7 @@ describe('Streamable HTTP: a gate review is a record of one node (shipped defaul
       expect(opened.text).not.toContain(STEP_2_BODY);
       expect(opened.text).toContain('→ Progress 1/3');
 
-      const answered = await call({ gate_verdict: PASS });
+      const answered = await call({ user_response: cageerfAnswer('Step 1'), gate_verdict: PASS });
       expect(answered.isError).toBe(false);
       expect(answered.methods).toContain(STEP_COMPLETE); // the stream is read
       expect(answered.text).not.toContain('Review Required');
@@ -164,7 +165,7 @@ describe('Streamable HTTP: a gate review is a record of one node (shipped defaul
       expect(refused.isError).toBe(true);
       expect(refused.text).toContain('Step 2 has no answer yet');
       expect(refused.text).toContain('Nothing was recorded');
-      expect(refused.text).toContain('answer step 2 first');
+      expect(refused.text).toContain('Send its answer as `user_response`');
       expect(refused.text).not.toContain('→ Progress 3/3');
       expect(refused.methods).not.toContain(STEP_COMPLETE);
 

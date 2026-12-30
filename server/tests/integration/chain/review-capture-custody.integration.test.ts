@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { StepCaptureService } from '../../../src/engine/execution/capture/step-capture-service.js';
+import { StepRecordSettlement } from '../../../src/engine/execution/capture/step-record-settlement.js';
 import { UnknownObservationProcessor } from '../../../src/engine/execution/capture/unknown-observation-processor.js';
 import { PromptRequestContext } from '../../../src/engine/execution/context/prompt-request-context.js';
 import { GateEnforcementAuthority } from '../../../src/engine/execution/pipeline/decisions/gates/gate-enforcement-authority.js';
@@ -203,13 +204,30 @@ function reviewContext(f: ReviewFixture, userResponse?: string, verdict?: GateVe
   return context;
 }
 
+/** A stage as the pipeline runs it: the call, then the step rows the call queued are written. */
+function asPipelineRuns(f: ReviewFixture, stage: StepResponseCaptureStage) {
+  const settlement = new StepRecordSettlement(f.records, f.store, f.logger);
+  return {
+    execute: async (context: PromptRequestContext): Promise<void> => {
+      try {
+        await stage.execute(context);
+      } finally {
+        settlement.settle(context, { failed: false });
+      }
+    },
+  };
+}
+
 function reviewStage(f: ReviewFixture) {
-  return new StepResponseCaptureStage(
-    new GateVerdictProcessor(f.store, f.logger),
-    new StepCaptureService(f.store, f.logger, f.records),
-    f.store,
-    new UnknownObservationProcessor(f.store, f.logger),
-    f.logger
+  return asPipelineRuns(
+    f,
+    new StepResponseCaptureStage(
+      new GateVerdictProcessor(f.store, f.logger),
+      new StepCaptureService(f.store, f.logger, f.records),
+      f.store,
+      new UnknownObservationProcessor(f.store, f.logger),
+      f.logger
+    )
   );
 }
 
@@ -749,6 +767,8 @@ describe('issued review capture and cold custody (real SQLite)', () => {
         kind: 'step_output',
         content: REVIEW_OUTPUT,
         digest: hashBytes(REVIEW_OUTPUT),
+        // The FAIL came on the same call, so the reply asks for a corrected answer.
+        failed: true,
       });
       await f.cold();
       expect(f.store.getReview('review-session', 'reviewed-node')?.semanticContext).toEqual(pins);
@@ -804,17 +824,73 @@ describe('issued review capture and cold custody (real SQLite)', () => {
     }
   });
 
-  test('unchanged completed output without renewed authority keeps the ordinary early return', async () => {
+  test('an answer is on record as soon as it is taken, before the call settles its row', async () => {
+    const f = await reviewFixture();
+    try {
+      await openReview(f);
+      // The stage alone, as a process that dies before the pipeline ends would leave it.
+      await new StepResponseCaptureStage(
+        new GateVerdictProcessor(f.store, f.logger),
+        new StepCaptureService(f.store, f.logger, f.records),
+        f.store,
+        new UnknownObservationProcessor(f.store, f.logger),
+        f.logger
+      ).execute(reviewContext(f, REVIEW_OUTPUT));
+
+      expect(
+        f.records.queryBySession('review-session', REVIEW_SCOPE).map((row) => row.status)
+      ).toEqual(['input_required']);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test('a reminder saves a changed answer and leaves identical replays and unheld answers alone', async () => {
     const f = await reviewFixture();
     try {
       await openReview(f);
       await reviewStage(f).execute(reviewContext(f, REVIEW_OUTPUT));
-      await reviewStage(f).execute(reviewContext(f, 'Unsolicited overwrite with bound review'));
-      expect(f.store.getChainContext('review-session')['step_results']?.[1]).toBe(REVIEW_OUTPUT);
+      await reviewStage(f).execute(reviewContext(f, REVIEW_OUTPUT));
       expect(f.records.queryBySession('review-session', REVIEW_SCOPE)).toHaveLength(1);
+
+      // Corrections under an open reminder are intentionally accepted (Twos, December 30).
+      const replacement = 'Corrected reminder answer';
+      const correction = reviewContext(f, replacement);
+      await reviewStage(f).execute(correction);
+      expect(correction.state.session.capturedStep?.replacedResponse).toBe(true);
+      expect(f.store.getChainContext('review-session')['step_results']?.[1]).toBe(replacement);
+      expect(f.store.getReview('review-session', 'reviewed-node')?.attemptCount).toBe(0);
+      expect(f.records.queryBySession('review-session', REVIEW_SCOPE)).toHaveLength(2);
+
       await f.store.clearReview('review-session', 'reviewed-node');
-      await reviewStage(f).execute(reviewContext(f, 'Unsolicited overwrite'));
+      await reviewStage(f).execute(reviewContext(f, 'Unsolicited overwrite without a review'));
+      expect(f.store.getChainContext('review-session')['step_results']?.[1]).toBe(replacement);
+      // Nothing was captured again. The third row releases the step the cleared review held.
+      const rows = f.records.queryBySession('review-session', REVIEW_SCOPE);
+      expect(rows.map((row) => row.status)).toEqual([
+        'input_required',
+        'input_required',
+        'completed',
+      ]);
+      expect(rows[2]?.substate).toBeUndefined();
+    } finally {
+      await f.close();
+    }
+  });
+
+  test('a bound semantic review keeps its answer when an answer-only replacement has no retry authority', async () => {
+    const f = await reviewFixture();
+    try {
+      await draftReview(f, await openReview(f));
+      await reviewStage(f).execute(reviewContext(f, REVIEW_OUTPUT));
+      const bound = f.store.getReview('review-session', 'reviewed-node')?.semanticContext;
+      expect(bound?.target?.content).toBe(REVIEW_OUTPUT);
+
+      const replacement = reviewContext(f, 'Unsolicited overwrite with bound review');
+      await reviewStage(f).execute(replacement);
+      expect(replacement.state.session.keptAnswerOrdinal).toBe(1);
       expect(f.store.getChainContext('review-session')['step_results']?.[1]).toBe(REVIEW_OUTPUT);
+      expect(f.store.getReview('review-session', 'reviewed-node')?.semanticContext).toEqual(bound);
       expect(f.records.queryBySession('review-session', REVIEW_SCOPE)).toHaveLength(1);
     } finally {
       await f.close();
@@ -853,13 +929,16 @@ describe('issued review capture and cold custody (real SQLite)', () => {
           return graded;
         }
       );
-      const stage = new StepResponseCaptureStage(
-        new GateVerdictProcessor(f.store, f.logger),
-        new StepCaptureService(f.store, f.logger, f.records),
-        f.store,
-        new UnknownObservationProcessor(f.store, f.logger),
-        f.logger,
-        { gradeLateReport: grader }
+      const stage = asPipelineRuns(
+        f,
+        new StepResponseCaptureStage(
+          new GateVerdictProcessor(f.store, f.logger),
+          new StepCaptureService(f.store, f.logger, f.records),
+          f.store,
+          new UnknownObservationProcessor(f.store, f.logger),
+          f.logger,
+          { gradeLateReport: grader }
+        )
       );
       await stage.execute(detachedContext(f, replacement));
       expect(grader).toHaveBeenCalledTimes(1);

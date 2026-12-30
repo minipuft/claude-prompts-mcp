@@ -402,7 +402,7 @@ describe('gate_action:"abort" terminates the run', () => {
     await reader.cleanup();
   });
 
-  test('refused and clear-only operations append no cancellation event', async () => {
+  test('a refused abort records nothing, and a clear records only the run it removed', async () => {
     const { executor, store } = await newExecutor();
     for (const status of ['completed', 'failed'] as const) {
       await store.createSession(status, `chain-${status}#1`, 1, {}, scope);
@@ -428,8 +428,14 @@ describe('gate_action:"abort" terminates the run', () => {
     const ended = jest.fn();
     store.onRunEnded(ended);
     await store.clearSession('clear', scope);
-    expect(ended).toHaveBeenCalledWith('clear');
-    expect(executor.getExecutionRecordStore()!.queryRecent(100, scope)).toEqual([]);
+    expect(ended).toHaveBeenCalledWith('clear', expect.objectContaining({ status: 'cancelled' }));
+    // The completed run has its own row, the cleared one was unfinished and reads cancelled, and
+    // no refused abort left a row for the run it named.
+    const rows = executor.getExecutionRecordStore()!.queryRecent(100, scope);
+    expect(rows.map((row) => [row.sessionId, row.status])).toEqual([
+      ['clear', 'cancelled'],
+      ['completed', 'completed'],
+    ]);
   });
 
   test.each(['persist', 'record'] as const)(

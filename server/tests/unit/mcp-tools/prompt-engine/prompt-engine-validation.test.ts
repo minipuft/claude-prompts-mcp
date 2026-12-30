@@ -455,7 +455,7 @@ describe('PromptEngine Validation', () => {
       expect(result.content[0].text).toBe(
         '🛑 **Chain Cancelled**: ` chain-demo#1 `\n\n' +
           'Further progression is blocked. Session state and artifacts are retained — remove ' +
-          'them with `system_control(action:"session", operation:"clear")`.'
+          'them with `system_control(action:"session", operation:"clear", session_id:"chain-demo#1")`.'
       );
       expect(result.structuredContent).toEqual({
         run_control: {
@@ -930,7 +930,9 @@ describe('PromptEngine Validation', () => {
       expect(result.isError).toBe(false);
       expect(result.content[0]!.text).toContain('Workflow Resumed');
       expect(result.content[0]!.text).toContain('Nothing was captured, graded or advanced');
-      expect(result.content[0]!.text).toContain('step 1 (node `n1`) still needs its answer');
+      expect(result.content[0]!.text).toContain(
+        'step 1 (node `n1`) is not finished: it still needs its answer'
+      );
       expect(JSON.stringify(result)).not.toContain(store().getSession(RUN)!.handoffToken!);
       expect(result.structuredContent?.['conversation_control']).toMatchObject({
         outcome: 'resumed',

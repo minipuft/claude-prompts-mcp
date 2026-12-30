@@ -7,6 +7,7 @@
 
 import { REMINDER_CHARS_PER_TOKEN } from '../constants.js';
 import { filterFrameworkGuidance, hasFrameworkSpecificContent } from './FrameworkGuidanceFilter.js';
+import { hasGeneratedGateName } from '../../execution/pipeline/criteria-guidance.js';
 import {
   deriveGateTier,
   formatCheckLine,
@@ -20,8 +21,7 @@ import type { SemanticReviewDefinitionInput } from '../../execution/pipeline/dec
 import type { GateContext } from '../core/gate-definitions.js';
 import type { GateDefinitionProvider } from '../core/gate-loader.js';
 import type { GateTierSource } from '../core/gate-tier.js';
-import type { TemporaryGateRegistry } from '../core/temporary-gate-registry.js';
-import type { GateActivationContext, LightweightGateDefinition } from '../types.js';
+import type { LightweightGateDefinition } from '../types.js';
 
 import { DEFAULT_GATES_CONFIG } from '#shared/types/core-config.js';
 
@@ -30,7 +30,6 @@ import { DEFAULT_GATES_CONFIG } from '#shared/types/core-config.js';
  * `ConfigManager.getGatesConfig()` satisfies it structurally, and a test can supply a literal.
  */
 export interface GateGuidanceConfig {
-  harnessCovers?: readonly string[];
   reminderTokenBudget?: number;
 }
 
@@ -47,11 +46,10 @@ const GATE_ADVISORY_LINE =
 
 export interface GateGuidanceRendererOptions {
   gateLoader: GateDefinitionProvider;
-  temporaryGateRegistry?: TemporaryGateRegistry;
   frameworkIdentifierProvider: () => readonly string[] | undefined;
   /**
    * Reads the live `gates` config. A provider, not a snapshot: `system_control` can change
-   * `gates.harnessCovers` / `gates.reminderTokenBudget` at runtime, and a value captured at
+   * `gates.reminderTokenBudget` at runtime, and a value captured at
    * construction would pin the renderer to the config that existed at server start. Same shape
    * as `frameworkIdentifierProvider` above and as `GatesConfigProvider` in the pipeline stages.
    */
@@ -72,7 +70,7 @@ const SEVERITY_ORDER: Record<NonNullable<LightweightGateDefinition['severity']>,
   low: 3,
 };
 
-/** A reminder gate that survived harnessCovers suppression, ready to be budgeted. */
+/** A reminder gate, ready to be budgeted. */
 type GuidanceDefinition = Omit<LightweightGateDefinition, 'pass_criteria'> & GateTierSource;
 
 interface ReminderEntry {
@@ -91,7 +89,6 @@ type GateGuidanceEntry =
   /** A mixed gate's tool check rides along as `checkLine`, rendered under `### Checks`. */
   | { kind: 'evaluation'; line: string; checkLine?: string }
   | { kind: 'reminder'; reminder: ReminderEntry }
-  | { kind: 'suppressed' }
   | { kind: 'skipped' };
 
 /**
@@ -129,7 +126,6 @@ function severityWeight(severity: LightweightGateDefinition['severity']): number
 export class GateGuidanceRenderer {
   private readonly logger: Logger;
   private readonly gateLoader: GateDefinitionProvider;
-  private readonly temporaryGateRegistry: TemporaryGateRegistry | undefined;
   private readonly frameworkIdentifierProvider: () => readonly string[] | undefined;
   private readonly gatesConfigProvider: () => GateGuidanceConfig | undefined;
   private readonly resourceListInForce: () => boolean;
@@ -141,22 +137,21 @@ export class GateGuidanceRenderer {
 
     this.logger = logger;
     this.gateLoader = options.gateLoader;
-    this.temporaryGateRegistry = options.temporaryGateRegistry;
     this.frameworkIdentifierProvider = options.frameworkIdentifierProvider;
     this.gatesConfigProvider = options.gatesConfigProvider;
     this.resourceListInForce = options.resourceListInForce ?? (() => false);
 
-    if (this.temporaryGateRegistry) {
-      this.logger.debug('[GATE GUIDANCE RENDERER] Temporary gate registry enabled');
-    }
     this.logger.debug('[GATE GUIDANCE RENDERER] Initialized with shared gate provider cache');
   }
 
   /**
    * Generate formatted gate guidance for display to users
    *
-   * @param gateIds - Array of gate IDs to render
-   * @param context - Context for gate activation and framework filtering
+   * Every id is rendered: `GateSetResolver` decided which gates apply, `gates.harnessCovers`
+   * included, and a second answer here hides a gate from the reader who is graded on it.
+   *
+   * @param gateIds - The resolved gates to render
+   * @param context - Framework filtering, explicit requests and whether criteria execute
    * @returns Formatted guidance text ready for display
    */
   async renderGuidance(
@@ -175,13 +170,12 @@ export class GateGuidanceRenderer {
       return '';
     }
 
-    const { harnessCovers, reminderTokenBudget } = this.resolveGuidanceConfig();
+    const { reminderTokenBudget } = this.resolveGuidanceConfig();
     const criteriaExecute = context.criteriaExecution === 'pipeline';
     const checkLines: string[] = [];
     const evaluationLines: string[] = [];
     const reminders: ReminderEntry[] = [];
     const explicitSet = new Set(context.explicitGateIds ?? []);
-    let suppressedCount = 0;
 
     for (const [inputOrder, gateId] of gateIds.entries()) {
       try {
@@ -190,7 +184,6 @@ export class GateGuidanceRenderer {
           inputOrder,
           context,
           explicitSet.has(gateId),
-          harnessCovers,
           frozenDefinitions
         );
         switch (entry.kind) {
@@ -203,9 +196,6 @@ export class GateGuidanceRenderer {
             break;
           case 'reminder':
             reminders.push(entry.reminder);
-            break;
-          case 'suppressed':
-            suppressedCount += 1;
             break;
           case 'skipped':
             break;
@@ -253,7 +243,6 @@ export class GateGuidanceRenderer {
       checkCount: checkLines.length,
       reminderFullCount: fullCount,
       reminderDegradedCount: degradedCount,
-      reminderSuppressedCount: suppressedCount,
       guidanceLength: supplementalGuidance.length,
     });
 
@@ -266,7 +255,6 @@ export class GateGuidanceRenderer {
     inputOrder: number,
     context: GateContext,
     isExplicit: boolean,
-    harnessCovers: readonly string[],
     frozenDefinitions?: readonly SemanticReviewDefinitionInput[]
   ): Promise<GateGuidanceEntry> {
     const gate: GuidanceDefinition | null =
@@ -275,17 +263,6 @@ export class GateGuidanceRenderer {
         : (frozenDefinitions.find((definition) => definition.id === gateId) ?? null);
     if (gate === null) {
       this.logger.debug('[GATE GUIDANCE RENDERER] Failed to load gate:', gateId);
-      return { kind: 'skipped' };
-    }
-
-    const inline = this.isInlineGate(gateId, gate) || isExplicit;
-    if (
-      frozenDefinitions === undefined &&
-      context.resolvedForStep !== true &&
-      !inline &&
-      !this.isGateActive(gate, context, isExplicit)
-    ) {
-      this.logger.debug('[GATE GUIDANCE RENDERER] Skipped gate (not applicable):', gateId);
       return { kind: 'skipped' };
     }
 
@@ -303,21 +280,6 @@ export class GateGuidanceRenderer {
     if (deriveGateTier(gate) === 'check') {
       this.logger.debug('[GATE GUIDANCE RENDERER] Added check line for gate:', gateId);
       return { kind: 'check', line: this.renderCheckLine(gate, context) };
-    }
-
-    // Harness coverage outranks explicit reminder requests (B2); a missing subject is not
-    // coverable. Checks took their separate branch above and are unaffected.
-    if (
-      gate.subject !== undefined &&
-      gate.subject.length > 0 &&
-      harnessCovers.includes(gate.subject)
-    ) {
-      this.logger.debug(
-        '[GATE GUIDANCE RENDERER] Suppressed reminder covered by harness:',
-        gateId,
-        gate.subject
-      );
-      return { kind: 'suppressed' };
     }
 
     const rendered = this.formatGateGuidance(gate, context);
@@ -349,16 +311,12 @@ export class GateGuidanceRenderer {
    * Resolve the `gates` settings this renderer reads, calling the provider on every render so a
    * runtime `system_control` config change takes effect without rebuilding the renderer.
    */
-  private resolveGuidanceConfig(): {
-    harnessCovers: readonly string[];
-    reminderTokenBudget: number;
-  } {
+  private resolveGuidanceConfig(): { reminderTokenBudget: number } {
     const gatesConfig = this.gatesConfigProvider();
     // A provider that returns nothing is not a second opinion about what the defaults are:
     // `DEFAULT_GATES_CONFIG` is the same object `ConfigManager` folds into `getGatesConfig()`,
     // so a provider returning nothing and one backed by an empty config.json render identically.
     return {
-      harnessCovers: gatesConfig?.harnessCovers ?? DEFAULT_GATES_CONFIG.harnessCovers,
       reminderTokenBudget:
         gatesConfig?.reminderTokenBudget ?? DEFAULT_GATES_CONFIG.reminderTokenBudget,
     };
@@ -406,22 +364,6 @@ export class GateGuidanceRenderer {
     return { lines, fullCount, degradedCount: ordered.length - fullCount };
   }
 
-  private isInlineGate(gateId: string, gate: GuidanceDefinition): boolean {
-    // Auto-generated inline gates
-    if (gateId.startsWith('inline_gate_')) {
-      return true;
-    }
-
-    // User-provided temporary gates (should always display, bypass activation checks)
-    if (gateId.startsWith('temp_') || this.temporaryGateRegistry?.getTemporaryGate(gateId)) {
-      return true;
-    }
-
-    // Gates explicitly named as inline quality criteria
-    const normalizedName = gate.name?.toLowerCase() ?? '';
-    return normalizedName.includes('inline quality') || normalizedName.includes('inline gate');
-  }
-
   /**
    * Load gate definition via the shared gate loader
    *
@@ -438,34 +380,6 @@ export class GateGuidanceRenderer {
     }
 
     return gate;
-  }
-
-  /**
-   * Check if gate should be activated for current context
-   *
-   * Framework gates (gate_type: "framework") bypass category checks and activate
-   * based on framework context alone. This ensures framework guidance
-   * applies universally across all categories.
-   */
-  private isGateActive(
-    gate: GuidanceDefinition,
-    context: GateContext,
-    explicit: boolean = false
-  ): boolean {
-    const activationContext: GateActivationContext = { explicitRequest: explicit };
-    if (context.category) {
-      activationContext.promptCategory = context.category;
-    }
-    if (context.framework) {
-      activationContext.framework = context.framework;
-    }
-    // B13: activation here must ask the same question the resolver asked, or an artifact-scoped
-    // gate is selected at rank 20 and then silently dropped at render.
-    if (context.artifacts !== undefined && context.artifacts.length > 0) {
-      activationContext.artifacts = context.artifacts;
-    }
-    // Frozen members bypass activation; this branch receives the live loader DTO.
-    return this.gateLoader.isGateActive(gate as LightweightGateDefinition, activationContext);
   }
 
   /**
@@ -489,7 +403,7 @@ export class GateGuidanceRenderer {
     }
 
     // Skip header for auto-generated inline gates - they're already under the section header
-    if (gate.name === 'Inline Quality Criteria' || gate.name === 'Inline Validation Criteria') {
+    if (hasGeneratedGateName(gate.name)) {
       return guidance;
     }
 

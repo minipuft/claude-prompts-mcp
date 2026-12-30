@@ -46,6 +46,18 @@ const README_IMPROVER_DIR = join(
   '../../../../resources/prompts/documentation/readme_improver'
 );
 
+const DOCUMENTATION_CHANGE_DIR = join(
+  __dirname,
+  '../../../../resources/prompts/documentation/documentation_change'
+);
+
+/** What a bundled documentation prompt declares that decides its gates. */
+interface DocumentationPromptDeclaration {
+  category: string;
+  artifacts: ArtifactDeclaration | undefined;
+  gateConfiguration: ConvertedPrompt['gateConfiguration'];
+}
+
 /** Loads the real `strategic_worker/prompt.yaml` through the real loader + schema validator. */
 function loadStrategicWorkerArtifacts(): {
   category: string;
@@ -83,11 +95,8 @@ function declaredArtifactsFor(
   return resolveDeclaredArtifacts(artifacts, { files });
 }
 
-/** Loads the real bundled `readme_improver/prompt.yaml` through the real loader + schema validator. */
-function loadReadmeImproverArtifacts(): {
-  category: string;
-  artifacts: ArtifactDeclaration | undefined;
-} {
+/** Loads a real bundled documentation `prompt.yaml` through the real loader + schema validator. */
+function loadDocumentationPrompt(promptDir: string): DocumentationPromptDeclaration {
   const logger = createLogger();
   const ctx: YamlLoadContext = {
     logger,
@@ -97,10 +106,10 @@ function loadReadmeImproverArtifacts(): {
     debug: false,
   };
 
-  const loaded = loadYamlPrompt(README_IMPROVER_DIR, undefined, ctx);
+  const loaded = loadYamlPrompt(promptDir, undefined, ctx);
   if (loaded === null) {
     throw new Error(
-      `Failed to load the real readme_improver prompt.yaml from ${README_IMPROVER_DIR} — ` +
+      `Failed to load the real prompt.yaml from ${promptDir} — ` +
         'this test asserts against that file, so a load failure here means the fixture path or ' +
         'the file itself is broken, not that the assertions below are wrong.'
     );
@@ -109,6 +118,8 @@ function loadReadmeImproverArtifacts(): {
   return {
     category: loaded.promptData.category ?? 'documentation',
     artifacts: loaded.loadedContent.artifacts,
+    gateConfiguration: loaded.loadedContent
+      .gateConfiguration as ConvertedPrompt['gateConfiguration'],
   };
 }
 
@@ -184,15 +195,44 @@ describe('Artifact-based gate activation — real registry, real strategic_worke
 describe('Artifact-based gate activation — real registry, real readme_improver prompt (B44)', () => {
   let gateManager: GateManager;
   let resolver: GateSetResolver;
-  let readmeImprover: { category: string; artifacts: ArtifactDeclaration | undefined };
+  let readmeImprover: DocumentationPromptDeclaration;
 
   beforeAll(async () => {
     const logger = createLogger();
     gateManager = new GateManager(logger);
     await gateManager.initialize();
     resolver = new GateSetResolver(logger, gateManager);
-    readmeImprover = loadReadmeImproverArtifacts();
+    readmeImprover = loadDocumentationPrompt(README_IMPROVER_DIR);
   });
+
+  /**
+   * The gate ids one run resolves to from the real registry. The defaults are a `readme_improver`
+   * run; each field replaces what that prompt declares.
+   */
+  const resolveGates = async (
+    run: Partial<DocumentationPromptDeclaration> & { declaredArtifacts?: ArtifactKind[] } = {}
+  ): Promise<readonly string[]> => {
+    const declaration = { ...readmeImprover, ...run };
+    const prompt = {
+      id: 'readme_improver',
+      name: 'Documentation Writer (Diátaxis)',
+      description: 'documentation writer',
+      category: declaration.category,
+      userMessageTemplate: '',
+      ...(declaration.gateConfiguration === undefined
+        ? {}
+        : { gateConfiguration: declaration.gateConfiguration }),
+    } as unknown as ConvertedPrompt;
+
+    const result = await resolver.resolve({
+      prompt,
+      category: declaration.category,
+      frameworkInjected: true,
+      declaredArtifacts:
+        run.declaredArtifacts ?? resolveDeclaredArtifacts(declaration.artifacts, {}),
+    });
+    return result.gateIds;
+  };
 
   test('readme_improver declares artifacts.produces: [docs, readme]', () => {
     // Guards the case below: if this drifts, the resolution test would exercise the wrong
@@ -201,26 +241,38 @@ describe('Artifact-based gate activation — real registry, real readme_improver
   });
 
   test('the declared artifacts activate all four documentation gates', async () => {
-    const declaredArtifacts = resolveDeclaredArtifacts(readmeImprover.artifacts, {});
-    const prompt = {
-      id: 'readme_improver',
-      name: 'Documentation Writer (Diátaxis)',
-      description: 'documentation writer',
-      category: readmeImprover.category,
-      userMessageTemplate: '',
-    } as unknown as ConvertedPrompt;
+    const gateIds = await resolveGates();
 
-    const result = await resolver.resolve({
-      prompt,
-      category: readmeImprover.category,
-      frameworkInjected: true,
-      declaredArtifacts,
-    });
+    expect(gateIds).toContain('information-placement');
+    expect(gateIds).toContain('product-positioning-fidelity');
+    expect(gateIds).toContain('prose-hygiene');
+    expect(gateIds).toContain('semantic-discoverability');
+  });
 
-    expect(result.gateIds).toContain('information-placement');
-    expect(result.gateIds).toContain('product-positioning-fidelity');
-    expect(result.gateIds).toContain('prose-hygiene');
-    expect(result.gateIds).toContain('semantic-discoverability');
+  test.each([
+    ['readme_improver', README_IMPROVER_DIR],
+    ['documentation_change', DOCUMENTATION_CHANGE_DIR],
+  ])('%s gets neither api-documentation nor educational-clarity', async (_promptId, promptDir) => {
+    const gateIds = await resolveGates(loadDocumentationPrompt(promptDir));
+
+    expect(gateIds).not.toContain('api-documentation');
+    expect(gateIds).not.toContain('educational-clarity');
+    // The run still resolved gates: an empty set would pass the two lines above for nothing.
+    expect(gateIds).toContain('prose-hygiene');
+  });
+
+  // The two absences above say something only while each gate can still attach. Without these
+  // two, a gate that was renamed or stopped loading would pass them as well.
+  test('educational-clarity still attaches to an education prompt', async () => {
+    const gateIds = await resolveGates({ category: 'education', declaredArtifacts: [] });
+
+    expect(gateIds).toContain('educational-clarity');
+  });
+
+  test('api-documentation attaches to a documentation prompt that names it', async () => {
+    const gateIds = await resolveGates({ gateConfiguration: { include: ['api-documentation'] } });
+
+    expect(gateIds).toContain('api-documentation');
   });
 });
 

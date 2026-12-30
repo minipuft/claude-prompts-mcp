@@ -34,6 +34,8 @@ export interface DelegationPayload {
   readonly nodeToken: string;
   /** Whether the run waits at this node (`blocking`) or continues past it (`detached`). */
   readonly mode: DelegationMode;
+  /** The step's verdict is refused on the call that carries the result; it takes a later one. */
+  readonly verdictAfterResult?: boolean;
 }
 
 /** Rendering hints for CTA construction. */

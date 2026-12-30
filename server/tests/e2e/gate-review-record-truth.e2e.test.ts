@@ -25,6 +25,8 @@ import { afterEach, describe, expect, test } from '@jest/globals';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
+import { decodeTime } from 'ulid';
+
 import { ExecutionRecordStore } from '../../src/modules/chains/execution-record-store.js';
 
 import type { DatabasePort } from '../../src/shared/types/persistence.js';
@@ -49,16 +51,17 @@ interface Session {
     nodeId: string;
     gateVerdicts: GateVerdictSummary[];
     startedAt: number;
+    /** When the row was written, read off its id. */
+    recordedAt: number;
     status: string;
   }>;
   stop(): Promise<void>;
 }
 
-/** Sections present but short: the phase guard fails them on every step. */
-const shortSections = (step: number): string =>
-  `## Context\nstep ${step}\n## Analysis\nx\n## Goals\ny\n## Execution\nz`;
+/** An answer with none of the required CAGEERF sections: the phase guard holds it. */
+const sectionless = (step: number): string => `Step ${step} is done.`;
 
-/** Every required CAGEERF section at its minimum length or more: the phase guard passes it. */
+/** Every required CAGEERF section: the phase guard passes it. */
 const fullSections = (step: number): string =>
   ['Context', 'Analysis', 'Goals', 'Execution']
     .map(
@@ -160,9 +163,10 @@ describe('Streamable HTTP: a gate review states one state', () => {
         try {
           const rows = db
             .prepare(
-              'SELECT node_id, gate_verdicts_json, started_at, status FROM execution_records ORDER BY execution_id'
+              'SELECT execution_id, node_id, gate_verdicts_json, started_at, status FROM execution_records ORDER BY execution_id'
             )
             .all() as Array<{
+            execution_id: string;
             node_id: string;
             gate_verdicts_json: string;
             started_at: number;
@@ -171,6 +175,7 @@ describe('Streamable HTTP: a gate review states one state', () => {
           return rows.map((row) => ({
             nodeId: row.node_id,
             startedAt: row.started_at,
+            recordedAt: decodeTime(row.execution_id),
             status: row.status,
             gateVerdicts: JSON.parse(row.gate_verdicts_json) as GateVerdictSummary[],
           }));
@@ -186,15 +191,15 @@ describe('Streamable HTTP: a gate review states one state', () => {
     const session = await startSession();
     const chainId = chainIdOf(await session.call({ command: '>>quick_decision topic:"latch"' }));
 
-    // Only the final answer is short. Every answer sent with a verdict is graded (row 3.15), so a
-    // short mid-run answer opens its own review, and the mid-run control below would then read a
+    // Only the final answer lacks sections. Every answer sent with a verdict is graded (row 3.15),
+    // so one mid-run opens its own review, and the mid-run control below would then read a
     // review instead of the line it pins.
     const replies: string[] = [];
     for (const step of [1, 2, 3]) {
       replies.push(
         await session.call({
           chain_id: chainId,
-          user_response: step === 3 ? shortSections(step) : fullSections(step),
+          user_response: step === 3 ? sectionless(step) : fullSections(step),
           gate_verdict: { overall: 'PASS', rationale: 'reviewed' },
         })
       );
@@ -214,7 +219,8 @@ describe('Streamable HTTP: a gate review states one state', () => {
     // The verdict it waits for is accepted — not refused as a resume of a finished run.
     const landed = await session.call({
       chain_id: chainId,
-      gate_verdict: { overall: 'PASS', rationale: 'sections expanded' },
+      user_response: fullSections(3),
+      gate_verdict: { overall: 'PASS', rationale: 'sections written' },
     });
     expect(landed).not.toContain('already complete');
     expect(landed).toContain('✓ Chain complete (3/3)');
@@ -270,6 +276,8 @@ describe('Streamable HTTP: a gate review states one state', () => {
   test('authorized skip appends server BYPASS after genuine FAILs without accepting client BYPASS', async () => {
     const session = await startSession();
     const chainId = chainIdOf(await session.call(gatedSinglePrompt));
+    // The step is shown now and held later, so a row's start and its write time differ.
+    await new Promise((resolve) => setTimeout(resolve, 25));
     await session.call({
       chain_id: chainId,
       user_response: 'review output',
@@ -328,8 +336,12 @@ describe('Streamable HTTP: a gate review states one state', () => {
     const history = await session.control({ action: 'execution_history', operation: 'list' });
     expect(history).toContain('↪ `pr-security` BYPASS');
     expect(history).toContain('Disposition: bypassed');
+    // Each row is listed at the time it was written, not the time its step was first shown.
+    const heldRows = before.filter((record) => record.status === 'input_required');
+    expect(heldRows.length).toBeGreaterThan(0);
+    for (const record of heldRows) expect(record.recordedAt).toBeGreaterThan(record.startedAt);
     for (const record of before)
-      expect(history).toContain(new Date(record.startedAt).toISOString());
+      expect(history).toContain(new Date(record.recordedAt).toISOString());
     expect(history).toContain('`input_required`');
     expect(history).toContain('second failure');
     const steps = await session.control({

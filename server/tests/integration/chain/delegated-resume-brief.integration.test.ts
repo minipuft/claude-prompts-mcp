@@ -38,6 +38,7 @@ import { StepExecutionStage } from '../../../src/engine/execution/pipeline/stage
 import { GateReviewStage } from '../../../src/engine/execution/pipeline/stages/20-gate-review-stage.js';
 import { GateLoader } from '../../../src/engine/gates/core/gate-loader.js';
 import { TemporaryGateRegistry } from '../../../src/engine/gates/core/temporary-gate-registry.js';
+import { recordRunEnds } from '../../../src/engine/execution/capture/run-end-records.js';
 import { ResponseFormattingStage } from '../../../src/engine/execution/pipeline/stages/21-formatting-stage.js';
 import { GateVerdictProcessor } from '../../../src/engine/gates/services/gate-verdict-processor.js';
 import { ResponseFormatter } from '../../../src/mcp/tools/prompt-engine/processors/response-formatter.js';
@@ -255,7 +256,6 @@ const buildPipeline = (options: {
       new ResponseFormatter(logger),
       new ResponseAssembler(),
       logger,
-      recordStore,
       sessionStore
     ),
   };
@@ -356,6 +356,7 @@ describe('a delegated step resumed through the real blueprint restore (Tier 2 ro
     sessionStore = new ChainSessionStore(logger, new StubTextReferenceStore() as any, {
       cleanupIntervalMs: 60_000,
     });
+    recordRunEnds(sessionStore, () => recordStore);
 
     pipeline = buildPipeline({ sessionStore, recordStore, logger });
     // A legacy chain with no node ids at all (P3 D10 keeps `nodeId` optional) — exercises the

@@ -1,7 +1,10 @@
 // @lifecycle canonical - Manages chain session lifecycle actions in the pipeline.
 import { randomUUID } from 'crypto';
 
+import { addStepNotices, replacedTargetNotices } from '../../capture/replaced-step-notices.js';
+import { exhaustedShellCorrectionRefusal } from '../../capture/step-correction.js';
 import { resolveShownReview } from '../decisions/gates/review-target.js';
+import { reviewSkippedForSavedAnswer } from '../decisions/gates/skipped-review.js';
 import { BasePipelineStage } from '../stage.js';
 
 import type { Logger } from '#infra/logging/index.js';
@@ -16,9 +19,10 @@ import type {
 import type { PromptRequestContext, ParsedCommand, SessionContext } from '../../context/index.js';
 import type { ExecutionPlan } from '../../types.js';
 
+import { unreportedDetachedNodeIds } from '#shared/types/chain-execution.js';
 import { isRunComplete } from '#shared/types/chain-session.js';
 import { formatChainId, nextRunNumber, stripRunNumber } from '#shared/utils/chain-id-codec.js';
-import { currentOrdinal, mintSequentialIds, totalOf } from '#shared/utils/node-order.js';
+import { currentOrdinal, mintSequentialIds, ordinalOf, totalOf } from '#shared/utils/node-order.js';
 
 /**
  * Pipeline Stage 13: Session Management
@@ -172,9 +176,10 @@ export class SessionManagementStage extends BasePipelineStage {
       context.sessionContext = sessionContext;
       context.state.session.lifecycleDecision = decision;
 
-      // Create pending gate review for chain steps with blocking gates
-      // This enables upfront enforcement: chains pause until gate_verdict is submitted
-      await this.createPendingGateReviewIfNeeded(context, sessionContext);
+      if (existingSession !== undefined) {
+        addStepNotices(context, replacedTargetNotices(context, existingSession));
+      }
+      await this.createPendingGateReviewIfNeeded(context, sessionContext, existingSession);
 
       this.logExit({
         sessionId: sessionContext.sessionId,
@@ -209,15 +214,18 @@ export class SessionManagementStage extends BasePipelineStage {
    *
    * Names the chain and the final status so a driver can tell "your run is done" apart from
    * "your chain_id was wrong" — the two were indistinguishable when the old path answered with
-   * a fresh gate review. A cancelled run is not called complete: it says so, counts only the
-   * steps it moved past (a detached step still waiting on its worker is one), and says this call
-   * saved nothing. A failed run never shows this reply: only a failed start call writes that
+   * a fresh gate review. A cancelled run is not called complete: it says so, counts the
+   * steps it moved past (a detached one whose worker is still out is named, not counted), and says this call saved nothing. A failed run never shows this reply: only a failed start call writes that
    * status, and the pipeline answers it with its own refusal (`reportPreviousFailure`).
    */
   private buildEndedRunResponse(session: ChainSession): ToolResponse {
     const totalSteps = totalOf(session.state.nodes);
     const cancelled = session.runStatus === 'cancelled';
-    const stepsPassed = cancelled ? session.executionOrder.length : totalSteps;
+    const { nodes, stepStates } = session.state;
+    const unreported = cancelled ? unreportedDetachedNodeIds(nodes, stepStates) : [];
+    const stepsPassed = cancelled
+      ? session.executionOrder.filter((nodeId) => !unreported.includes(nodeId)).length
+      : totalSteps;
     const restart = 'To run the chain again, send its command without chain_id.';
     const lines = [
       cancelled
@@ -227,6 +235,9 @@ export class SessionManagementStage extends BasePipelineStage {
       `Chain: ${session.chainId}`,
       `Status: ${session.runStatus}`,
       `Steps: ${stepsPassed}/${totalSteps}`,
+      ...unreported.map(
+        (nodeId) => `Step ${ordinalOf(nodes, nodeId)} was handed off and its worker never reported.`
+      ),
       ``,
       cancelled
         ? `This run takes no more answers. ${restart}`
@@ -241,10 +252,17 @@ export class SessionManagementStage extends BasePipelineStage {
    */
   private async createPendingGateReviewIfNeeded(
     context: PromptRequestContext,
-    sessionContext: SessionContext
+    sessionContext: SessionContext,
+    session?: ChainSession
   ): Promise<void> {
-    // Skip if no blocking gates or review already exists
-    if (!context.state.gates.hasBlockingGates || sessionContext.pendingReview) {
+    const check = session?.pendingShellVerification;
+    if (
+      context.state.gates.hasBlockingGates !== true ||
+      sessionContext.pendingReview !== undefined ||
+      reviewSkippedForSavedAnswer(check, sessionContext.currentNodeId, context.mcpRequest) ||
+      // Stage 16 refuses this call and says it recorded nothing, so it opens no review either.
+      (session !== undefined && exhaustedShellCorrectionRefusal(context, session) !== undefined)
+    ) {
       return;
     }
     // A run that walked past its last node (held open on a detached node) stands on no step, so
@@ -277,7 +295,12 @@ export class SessionManagementStage extends BasePipelineStage {
       return;
     }
 
-    const created = await authority.createReviewForStep(context, sessionContext, gateIds);
+    const created = await authority.createReviewForStep(
+      context,
+      sessionContext,
+      gateIds,
+      check?.structuralRetry
+    );
 
     context.diagnostics.info(this.name, 'Created PendingGateReview for step gates', {
       gateIds,
@@ -408,6 +431,14 @@ export class SessionManagementStage extends BasePipelineStage {
 
     const parsedClone = this.cloneParsedCommand(context.parsedCommand);
     const planClone = this.cloneExecutionPlan(context.requireExecutionPlan());
+    const requestedGates = [
+      ...(planClone.requestedGates ?? []),
+      ...registeredGatesSentAsObjects(
+        context.state.gates.requestedOverrides?.gates,
+        context.state.gates.canonicalGateIdsFromTemporary
+      ),
+    ];
+    if (requestedGates.length > 0) planClone.requestedGates = [...new Set(requestedGates)];
     // The run's framework is decided once, here at its first call (R176): every resume decides
     // from this record, so switching the active framework later moves none of the run's steps.
     const runFrameworkId = context.frameworkAuthority.getCachedFrameworkId();
@@ -466,5 +497,21 @@ function temporaryRequestGates(
   return (gates ?? []).filter((gate) => {
     const ref = reference(gate);
     return ref === undefined || !canonicalIds.includes(ref);
+  });
+}
+
+/**
+ * The registered gates a call named as `{ id }`. The planner reads the plain-string spelling only;
+ * stage 11 resolves this one to the same gate, and it applies to every step as that one does. A
+ * target sent beside the id is read by neither.
+ */
+function registeredGatesSentAsObjects(
+  gates: readonly unknown[] | undefined,
+  canonicalIds: readonly string[]
+): string[] {
+  return (gates ?? []).flatMap((gate) => {
+    const id =
+      typeof gate === 'object' && gate !== null ? (gate as { id?: unknown }).id : undefined;
+    return typeof id === 'string' && canonicalIds.includes(id.trim()) ? [id.trim()] : [];
   });
 }

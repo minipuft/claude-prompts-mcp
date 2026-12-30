@@ -11,6 +11,7 @@ import type {
 import type { AnswerGrade } from '../../frameworks/phase-guards/index.js';
 import type { PendingShellVerification, ShellVerifyResult } from '../../gates/shell/index.js';
 import type { GateEnforcementMode } from '../../gates/types.js';
+import type { DelegatedStep } from '../delegation/handoff-contract.js';
 import type { ChainStepPrompt } from '../operators/types.js';
 import type { GateSetEnforcement } from '../pipeline/decisions/gates/index.js';
 import type { InjectionState } from '../pipeline/decisions/injection/index.js';
@@ -128,6 +129,14 @@ export interface PipelineInternalState {
       readonly replacedResponse?: true;
     };
     /**
+     * The delegated step this call answers, and the token its worker's result must end with.
+     * Writer: stage 16 admission, from the step it checks that trailer on. Readers: every reply
+     * that asks for the step's answer again, so none asks for a call admission refuses.
+     */
+    delegatedStep?: DelegatedStep | undefined;
+    /** The step kept its saved answer when an open review declined a replacement. */
+    keptAnswerOrdinal?: number;
+    /**
      * The structured account a blocking unknown owes this call's caller (OQ-1).
      *
      * Written by `StepResponseCaptureStage` (row 2.1) from `decideInterrupt`, read by
@@ -140,6 +149,24 @@ export interface PipelineInternalState {
      * re-decides replaces the object, so no reader can observe a half-updated interrupt.
      */
     chainInterrupt?: ChainInterrupt;
+    /**
+     * Step rows of the execution ledger this call wrote with a provisional status. Writer:
+     * `StepCaptureService` (capture and verdict rows). Reader: `StepRecordSettlement`, which the
+     * pipeline runs after its stages: only then is it known whether the run holds the step,
+     * which decides `completed` or `input_required`.
+     */
+    unsettledStepRecords?: ReadonlyArray<{
+      readonly executionId: string;
+      readonly sessionId: string;
+      readonly nodeId: string;
+      readonly capturedAt: number;
+    }>;
+    /**
+     * The step this call's shell check let go (passed or skipped), with the ledger place of that
+     * moment. Writer: the shell-verification stage. Reader: `StepRecordSettlement`, whose row
+     * saying the step is done then sorts before what the call did after the release.
+     */
+    releasedStep?: { readonly nodeId: string; readonly executionId: string };
   };
 
   /**
@@ -238,14 +265,17 @@ export interface PipelineInternalState {
     steplessRunSteps?: ChainStepPrompt[];
     /**
      * What this call's chain gate walk resolved against (P6.170): its settings and the gates the
-     * call held before the walk. Writer: `GateEnhancementService.enhanceChainSteps` (stage 11).
-     * Reader: `GateEnhancementService.inheritedReviewGateIdsNow`, which walks the run again after
+     * call held before the walk. Writers: `GateEnhancementService.enhanceChainSteps` (stage 11), and
+     * `enhanceSinglePrompt`, for a prompt a `remainder` grows on the same call.
+     * Readers: `GateEnhancementService.gateStepsAddedByRemainder`, which gates the steps a
+     * `remainder` added on this call, and `inheritedReviewGateIdsNow`, which walks the run again after
      * stage 16 applied a `remainder`, so an inserted node's review is computed against the run the
      * remainder left (R81). Also read by `ensurePostAdvanceReview`, for `stepBindings`.
      */
     chainWalkSettings?: {
       readonly gatesConfig: GateSystemSettings | undefined;
       readonly frameworkGateIds: Set<string>;
+      readonly coveredGateIds: readonly string[];
       readonly inlineDefinitionGateIds: readonly string[];
       readonly stepDefinitionIds: ReadonlyMap<string, string>;
       readonly seedGateIds: readonly string[];
@@ -326,6 +356,8 @@ export interface PipelineInternalState {
      * guard grades changed answers and carries over the retry budget if the finding remains.
      */
     clearedStructuralReview?: GateReview;
+    /** The correction's grade reached its review before the shell stage could end the call. */
+    structuralCorrectionSettled?: boolean;
     /**
      * This call's grade of a captured answer or a shell retry, taken once (R170). Writer:
      * `PhaseGuardVerificationStage.gradeAnswer` — called by StepResponseCaptureStage before it
@@ -354,6 +386,8 @@ export interface PipelineInternalState {
       timeoutMs?: number;
       preset?: 'fast' | 'full' | 'extended';
     };
+    /** Lines on steps this call renamed, replaced or named after they were gone; every reply prints them. */
+    stepNotices?: string[];
     /**
      * Results from shell verification command executions.
      * Accumulated across multiple attempts for diagnostic display.
@@ -363,6 +397,16 @@ export interface PipelineInternalState {
      * Formatted feedback from shell verification for downstream stages.
      * Includes bounce-back messages and escalation prompts.
      */
+    /**
+     * A shell skip accepted by stage 17, for the reply that follows it and for the ledger:
+     * `bypass` is recorded on `nodeId`, the step the check held (`StepRecordSettlement`).
+     */
+    shellVerificationSkip?: {
+      readonly step?: number;
+      readonly heldForReview: boolean;
+      readonly nodeId?: string;
+      readonly bypass?: GateVerdictSummary;
+    };
     shellVerifyFeedback?: {
       type: 'bounce_back' | 'escalation';
       message: string;

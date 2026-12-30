@@ -1,10 +1,17 @@
 // @lifecycle canonical - Captures model responses and lifecycle decisions.
 import { addressedReview } from '../../../gates/services/gate-verdict-processor.js';
+import { skippedCheckNotices } from '../../../gates/shell/index.js';
+import { addStepNotices, remainderNotices } from '../../capture/replaced-step-notices.js';
 import { recordedStep } from '../../capture/step-capture-service.js';
+import {
+  exhaustedShellCorrectionRefusal,
+  gradeCapturedAnswer,
+  gradeStructuralCorrection,
+} from '../../capture/step-correction.js';
 import { UnknownObservationValidationError } from '../../capture/unknown-observation-processor.js';
 import {
   collectDetachedNodeFacts,
-  collectRunHolds,
+  collectRunPosition,
   describeDetachedResumeRoute,
   describeDetachedReview,
   describeDetachedReviewOutcome,
@@ -12,9 +19,10 @@ import {
   resolveDetachedReport,
 } from '../../delegation/detached.js';
 import {
+  delegatedStepOf,
   HANDOFF_RESULT_HEADING,
   handoffNodeToken,
-  parseHandoffTrailer,
+  resolveVerdictTrailerNode,
   resolveHandoffEvidence,
   resolveHandoffEvidenceMode,
 } from '../../delegation/handoff-contract.js';
@@ -25,6 +33,7 @@ import {
 } from '../decisions/gates/describe-review-for-render.js';
 import { gradedNodeLeftStanding } from '../decisions/gates/graded-node-left-standing.js';
 import { partitionReviewHints } from '../decisions/gates/review-hints.js';
+import { collectRunHolds } from '../decisions/gates/saved-step.js';
 import {
   decideInterrupt,
   decideMutation,
@@ -33,6 +42,7 @@ import {
   isUnknownInterruptPending,
   UNKNOWN_INTERRUPT_GATE_ID,
 } from '../decisions/index.js';
+import { describeMutation, investigationNode } from '../decisions/mutation/index.js';
 import { BasePipelineStage } from '../stage.js';
 
 import type { Logger } from '#infra/logging/index.js';
@@ -44,7 +54,7 @@ import type {
   UnknownObservation,
 } from '#shared/types/chain-session.js';
 import type { ChainSessionService, ToolResponse } from '#shared/types/index.js';
-import type { AnswerGrade } from '../../../frameworks/phase-guards/index.js';
+import type { TemporaryGateRegistry } from '../../../gates/core/temporary-gate-registry.js';
 import type { GateEnhancementService } from '../../../gates/services/gate-enhancement-service.js';
 import type {
   DeferredAdvance,
@@ -57,6 +67,7 @@ import type {
   RemainderProcessor,
 } from '../../capture/remainder-processor.js';
 import type { StepCaptureService } from '../../capture/step-capture-service.js';
+import type { CorrectionGrading } from '../../capture/step-correction.js';
 import type { UnknownObservationProcessor } from '../../capture/unknown-observation-processor.js';
 import type { PromptRequestContext, SessionContext } from '../../context/index.js';
 import type { DetachedNodeFacts } from '../../delegation/detached.js';
@@ -64,22 +75,7 @@ import type { HandoffEvidence, HandoffEvidenceMode } from '../../delegation/hand
 import type { ChainStepPrompt } from '../../operators/types.js';
 import type { ChainInterrupt, ChainMutation } from '../decisions/index.js';
 
-import { isRunHeldOpen } from '#shared/types/chain-session.js';
 import { currentOrdinal, totalOf } from '#shared/utils/node-order.js';
-
-/**
- * Prompt id of the bundled investigation step the mutation policy inserts (OQ-P4-1).
- *
- * A real registry resource rather than a synthetic promptId: node rendering resolves promptId
- * through the prompt registry, so a synthetic id would need a special case in the render path.
- * Lives under a BUNDLED category (`resources/prompts/workflow/`) — the user-prompt categories
- * are gitignored, so a prompt authored into one of those would exist only on the machine that
- * created it and every other install would insert a node pointing at nothing.
- */
-const INVESTIGATION_PROMPT_ID = 'investigate_unknown';
-
-/** Longest statement fragment carried into an inserted node's step name. */
-const INSERTED_STEP_NAME_STATEMENT_LIMIT = 60;
 
 /** What the resume was missing, in the words a client sees. */
 const HANDOFF_MISSING_PHRASE: Readonly<
@@ -153,6 +149,8 @@ export class StepResponseCaptureStage extends BasePipelineStage {
      *
      * - `gateEnhancementService` — post-advance review re-evaluation (P5-F6). Absent, this stage
      *   falls back to the pre-existing behavior (no post-advance review).
+     * - `temporaryGates` — the call's own gates, to name one whose step a remainder replaced.
+     *   Absent, none is named.
      * - `remainderProcessor` — the `remainder` parameter (row 2.3). Absent, a submitted remainder
      *   is REFUSED rather than dropped (see `applyRemainder`).
      * - `handoffEvidenceMode` — the configured delegation evidence mode, read as a GETTER so a
@@ -173,6 +171,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
      */
     private readonly collaborators: {
       readonly gateEnhancementService?: GateEnhancementService;
+      readonly temporaryGates?: Pick<TemporaryGateRegistry, 'getTemporaryGate'>;
       readonly remainderProcessor?: RemainderProcessor;
       readonly handoffEvidenceMode?: () => HandoffEvidenceMode;
       readonly gradeLateReport?: (
@@ -186,8 +185,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
         context: PromptRequestContext,
         position: { readonly currentStep: number; readonly currentNodeId: string }
       ) => void;
-      readonly gradeAnswer?: (context: PromptRequestContext) => AnswerGrade;
-    } = {}
+    } & CorrectionGrading = {}
   ) {
     super(logger);
   }
@@ -230,7 +228,11 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     const targetAdmission = this.verdictProcessor.admitSemanticTargetResponse(context, session, {
       currentStepAtStart,
       evidenceMode: this.resolveEvidenceMode(),
-      trailerNodeId: this.resolveVerdictTrailer(context, currentNodeIdAtStart, currentStepAtStart),
+      trailerNodeId: resolveVerdictTrailerNode(
+        context.mcpRequest.user_response ?? '',
+        this.resolveResumeStep(context, currentNodeIdAtStart, currentStepAtStart),
+        context.parsedCommand?.steps
+      ),
     });
     if (targetAdmission.kind === 'refused') {
       context.setResponse(this.buildErrorResponse(targetAdmission.message));
@@ -282,13 +284,26 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       return;
     }
 
+    const reviewSession = await this.joinSentGates(context, session);
+    const correction = gradeStructuralCorrection(
+      context,
+      reviewSession,
+      currentStepAtStart,
+      this.collaborators.gradeCorrection
+    );
+
     // Answer the review this call's verdict addresses — one path, one recorded attempt (P4.116).
     const verdictResult = await this.verdictProcessor.processReviewVerdict(
       context,
-      await this.joinSentGates(context, session),
+      reviewSession,
       sessionContext,
       context.mcpRequest.user_response?.trim(),
-      this.resolveVerdictTrailer(context, currentNodeIdAtStart, currentStepAtStart)
+      resolveVerdictTrailerNode(
+        context.mcpRequest.user_response ?? '',
+        this.resolveResumeStep(context, currentNodeIdAtStart, currentStepAtStart),
+        context.parsedCommand?.steps
+      ),
+      correction?.structuralGrade
     );
     if (verdictResult.earlyExit) {
       await this.raiseInterrupt(context, sessionId, false);
@@ -319,7 +334,12 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     // The answer is graded BEFORE the run moves (R170): one that fails its phase guard holds the
     // run on the step it answered, whatever the verdict said — the verdict is recorded, the
     // advance is not taken, and stage 19 opens the structural review from the same grade.
-    const heldNodeId = this.gradeAnswer(context);
+    const heldNodeId = await gradeCapturedAnswer(
+      context,
+      this.chainSessionStore,
+      this.collaborators,
+      correction?.grade
+    );
     await this.raiseInterrupt(context, sessionId, false, heldNodeId !== undefined);
     const advance = captured ?? resolvedAdvance;
     if (advance !== undefined && advance.nodeId !== heldNodeId) {
@@ -423,28 +443,6 @@ export class StepResponseCaptureStage extends BasePipelineStage {
   }
 
   /**
-   * The node a verdict's `HANDOFF RESULT` trailer addresses, when it names one other than the
-   * step the run stands on — that one is the step's own handoff evidence, not an address. A
-   * token resolves to its step's node id; a token naming no step is passed through as named, so
-   * the verdict path refuses it by name rather than answering some other review.
-   */
-  private resolveVerdictTrailer(
-    context: PromptRequestContext,
-    currentNodeIdAtStart: string | null,
-    currentStepAtStart: number
-  ): string | undefined {
-    const named = parseHandoffTrailer(context.mcpRequest.user_response ?? '').node;
-    const current = this.resolveResumeStep(context, currentNodeIdAtStart, currentStepAtStart);
-    if (named === null || (current !== undefined && handoffNodeToken(current) === named)) {
-      return undefined;
-    }
-    const step = context.parsedCommand?.steps?.find(
-      (candidate) => handoffNodeToken(candidate) === named
-    );
-    return step?.nodeId ?? named;
-  }
-
-  /**
    * Close out this call's verdict handling, in the one order the two halves require.
    *
    * 1. **Ledger** the submitted verdict — a no-op unless this call carried one and captured
@@ -508,6 +506,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     const sessionId = sessionContext.sessionId;
     const reply = context.mcpRequest.user_response?.trim() ?? '';
     const current = this.resolveResumeStep(context, currentNodeIdAtStart, currentStepAtStart);
+    context.state.session.delegatedStep = delegatedStepOf(currentNodeIdAtStart, current);
     const decision = resolveDetachedReport({
       reply,
       mode: this.resolveEvidenceMode(),
@@ -553,9 +552,17 @@ export class StepResponseCaptureStage extends BasePipelineStage {
         );
         return true;
       case 'review-pending':
-        return true;
-      case 'not-detached':
-        return this.runHandoffEvidencePhase(context, currentNodeIdAtStart, currentStepAtStart);
+      case 'not-detached': {
+        const refusal = exhaustedShellCorrectionRefusal(context, session);
+        if (refusal !== undefined) {
+          context.setResponse(this.buildErrorResponse(refusal));
+          return false;
+        }
+        return (
+          decision.kind === 'review-pending' ||
+          this.runHandoffEvidencePhase(context, currentNodeIdAtStart, currentStepAtStart)
+        );
+      }
     }
   }
 
@@ -617,10 +624,12 @@ export class StepResponseCaptureStage extends BasePipelineStage {
         : semanticReviewResume(review, after.chainId, describeDetachedResumeRoute(node));
     const hints = partitionReviewHints(review?.retryHints ?? []);
     const text = describeLandedReport(node, {
-      runCompleted,
-      held: isRunHeldOpen(after),
-      detachedNodes: collectDetachedNodeFacts(context.parsedCommand?.steps, after),
-      holds: collectRunHolds(after),
+      ...collectRunPosition(
+        context.parsedCommand?.steps,
+        after,
+        runCompleted,
+        collectRunHolds(after)
+      ),
       replaced: replaces,
       ...(review !== null
         ? {
@@ -688,10 +697,12 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       this.chainSessionStore.getSession(sessionId, context.getScopeOptions()) ?? session;
     const text = describeDetachedReviewOutcome(node, {
       ...result,
-      runCompleted,
-      held: isRunHeldOpen(after),
-      detachedNodes: collectDetachedNodeFacts(context.parsedCommand?.steps, after),
-      holds: collectRunHolds(after),
+      ...collectRunPosition(
+        context.parsedCommand?.steps,
+        after,
+        runCompleted,
+        collectRunHolds(after)
+      ),
     });
     // Only a review still awaiting a verdict has a verdict call to offer. After a FAIL the
     // outcome names the replacement report, and at the retry limit the gate_action.
@@ -850,6 +861,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     if (remainder.kind === 'applied') {
       this.refreshTotals(context, sessionId, context.getScopeOptions());
       await this.reviewInsertedNodeAfterRemainder(context, sessionId, sessionContext);
+      await this.collaborators.gateEnhancementService?.gateStepsAddedByRemainder(context);
     }
 
     const resolution = await this.resolveInterrupt(context, sessionId, sessionContext, remainder);
@@ -933,19 +945,6 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       await service.ensurePostAdvanceReview(context, context.sessionContext);
     }
     this.redecideInjection(context);
-  }
-
-  /**
-   * Grade the answer this call captured, through the phase guard's grader the builder wires
-   * (`PhaseGuardVerificationStage.gradeAnswer`, R170). The grade and every rule in it are the
-   * phase guard's; this stage reads only the node it holds.
-   *
-   * @returns the node the run must stay on, or undefined when nothing holds it (no grader wired,
-   *   nothing graded, the answer passed, `warn` mode, or no captured node).
-   */
-  private gradeAnswer(context: PromptRequestContext): string | undefined {
-    const grade = this.collaborators.gradeAnswer?.(context);
-    return grade?.kind === 'evaluated' ? grade.holdsNodeId : undefined;
   }
 
   /**
@@ -1092,6 +1091,10 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     if (applied) {
       this.refreshTotals(context, sessionId, scopeOptions);
     }
+    if (applied && decision.kind === 'skip_node') {
+      const typed = context.parsedCommand?.namedInlineGates;
+      addStepNotices(context, skippedCheckNotices(typed, session.replacedSteps, decision.nodeId));
+    }
 
     // Only an INSERTION is reported back, not any applied mutation: the caller uses this to
     // decide whether to raise the hard pause (D-2), and the pause point is the inserted
@@ -1128,7 +1131,12 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     if (session === undefined) {
       return { kind: 'refused', message: 'remainder refused: the run is no longer active.' };
     }
-    return await processor.apply(sessionId, session, submission);
+    const application = await processor.apply(sessionId, session, submission);
+    if (application.kind === 'applied') {
+      const gates = this.collaborators.temporaryGates;
+      addStepNotices(context, remainderNotices(application, session, context, gates));
+    }
+    return application;
   }
 
   /**
@@ -1290,12 +1298,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       const inserted = await this.chainSessionStore.insertNodeAfter(
         sessionId,
         decision.afterNodeId,
-        {
-          stepName: buildInvestigationStepName(decision.statement),
-          promptId: INVESTIGATION_PROMPT_ID,
-          origin: 'inserted',
-          unknownId: decision.unknownId,
-        }
+        investigationNode(decision)
       );
       return inserted !== null;
     }
@@ -1338,10 +1341,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
   }
 
   private buildErrorResponse(message: string): ToolResponse {
-    return {
-      content: [{ type: 'text', text: message }],
-      isError: true,
-    };
+    return { content: [{ type: 'text', text: message }], isError: true };
   }
 
   /**
@@ -1446,27 +1446,6 @@ function buildUnknownInterruptReview(
       affectedStepIds: interrupt.affectedStepIds,
     },
   };
-}
-
-/** Human-legible step name for an inserted investigation node, statement truncated. */
-function buildInvestigationStepName(statement: string): string {
-  const trimmed = statement.trim();
-  const fragment =
-    trimmed.length > INSERTED_STEP_NAME_STATEMENT_LIMIT
-      ? `${trimmed.slice(0, INSERTED_STEP_NAME_STATEMENT_LIMIT - 1)}…`
-      : trimmed;
-  return `Investigate: ${fragment}`;
-}
-
-/** One-line description of a decision, including the named reason when nothing fired. */
-function describeMutation(decision: ChainMutation): string {
-  if (decision.kind === 'insert_investigation') {
-    return `insert_investigation after ${decision.afterNodeId} for unknown ${decision.unknownId}`;
-  }
-  if (decision.kind === 'skip_node') {
-    return `skip_node ${decision.nodeId} for unknown ${decision.unknownId}`;
-  }
-  return `none (${decision.reason})`;
 }
 
 /** Whether two gate lists hold the same ids, in any order. PURE. */

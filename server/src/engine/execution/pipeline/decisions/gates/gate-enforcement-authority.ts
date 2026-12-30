@@ -17,7 +17,11 @@ import { parseGateVerdict } from '../../../../gates/core/gate-verdict-contract.j
 import { summarizeCriteriaGuidance } from '../../criteria-guidance.js';
 
 import type { Logger } from '#infra/logging/index.js';
-import type { GateReview, GateReviewKind } from '#shared/types/chain-execution.js';
+import type {
+  GateReview,
+  GateReviewKind,
+  PendingShellVerificationSnapshot,
+} from '#shared/types/chain-execution.js';
 import type { GateVerdictSubmission } from '#shared/types/gate-evaluation.js';
 import type {
   ChainSessionService,
@@ -214,7 +218,13 @@ export class GateEnforcementAuthority {
     options: CreateReviewOptions,
     definitions: readonly LightweightGateDefinition[]
   ): PendingGateReview {
-    const { gateIds, instructions, maxAttempts = DEFAULT_RETRY_LIMIT, metadata } = options;
+    const {
+      gateIds,
+      instructions,
+      maxAttempts = DEFAULT_RETRY_LIMIT,
+      metadata,
+      retryBudget,
+    } = options;
 
     const prompts = this.buildReviewPrompts(definitions);
 
@@ -223,10 +233,10 @@ export class GateEnforcementAuthority {
       gateIds: [...gateIds],
       prompts,
       createdAt: Date.now(),
-      attemptCount: 0,
-      maxAttempts,
+      attemptCount: retryBudget?.attemptCount ?? 0,
+      maxAttempts: retryBudget?.maxAttempts ?? maxAttempts,
       retryHints: [],
-      history: [],
+      history: retryBudget?.history ?? [],
     };
 
     if (metadata) {
@@ -273,12 +283,19 @@ export class GateEnforcementAuthority {
     return review;
   }
 
-  /** Later capture wiring supplies actual output; submitted evaluation reports never enter here. */
-  bindReviewOutput(review: GateReview, actualResponse: string): GateReview {
+  /**
+   * Later capture wiring supplies actual output; submitted evaluation reports never enter here.
+   * `failed` marks an answer whose own call was graded FAIL, even where its verdict said PASS (an
+   * answer that lacks required sections). The next answer's binding drops the mark.
+   */
+  bindReviewOutput(review: GateReview, actualResponse: string, failed = false): GateReview {
     const authority = review.semanticContext;
     if (authority === undefined) return review;
     if (authority.nodeId !== review.nodeId) throw new Error('Review authority names another node');
-    return { ...review, semanticContext: bindSemanticReviewTarget(authority, actualResponse) };
+    return {
+      ...review,
+      semanticContext: bindSemanticReviewTarget(authority, actualResponse, failed),
+    };
   }
 
   /** A retry may recheck captured tool output. Semantic reports always need a fresh target. */
@@ -334,7 +351,8 @@ export class GateEnforcementAuthority {
   async createReviewForStep(
     context: PromptRequestContext,
     sessionContext: SessionContext,
-    gateIds: string[]
+    gateIds: string[],
+    structuralRetry?: PendingShellVerificationSnapshot['structuralRetry']
   ): Promise<GateReview | null> {
     if (gateIds.length === 0) {
       return null;
@@ -362,6 +380,7 @@ export class GateEnforcementAuthority {
       gateIds,
       instructions: context.gateInstructions ?? '',
       ...(maxAttempts !== undefined ? { maxAttempts } : {}),
+      retryBudget: structuralRetry?.nodeId === nodeId ? structuralRetry : undefined,
       metadata: { sessionId: sessionContext.sessionId, stepNumber: currentStepNumber },
     });
     sessionContext.pendingReview = pendingReview;

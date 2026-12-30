@@ -13,6 +13,7 @@ import { describeFrozenJudgeReview } from '../decisions/gates/describe-review-fo
 import { physicalReviewDefinitionIndex } from '../decisions/gates/frozen-review-definitions.js';
 import { resolveGroundTruthCoverage } from '../decisions/gates/ground-truth-coverage.js';
 import { resolveShownReview } from '../decisions/gates/review-target.js';
+import { readSavedStep } from '../decisions/gates/saved-step.js';
 import {
   projectFrozenReview,
   assertFrozenReviewAvailable,
@@ -66,6 +67,18 @@ export interface GateReviewCollaborators {
    * first cut of this wiring reintroduced here.
    */
   shellVerifyExecutor?: ShellVerifyExecutor;
+}
+
+/**
+ * Whether this call has the review's checks run on the answer it already holds: a bare resume, or a
+ * `skip` past a typed check that leaves the step to this review. Without that a verdict sent next
+ * is refused for results nobody recorded. Text beside a `gate_action` is a note, never an answer.
+ */
+function gradesSavedAnswer(context: PromptRequestContext, response: string | undefined): boolean {
+  const { command, gate_action: action } = context.mcpRequest;
+  if (context.getRequestedChainId() === undefined || command !== undefined) return false;
+  if (context.getGateVerdict() !== undefined) return false;
+  return action === undefined ? response === undefined : action === 'skip';
 }
 
 /**
@@ -269,12 +282,7 @@ export class GateReviewStage extends BasePipelineStage {
       captured === undefined || context.state.gates.verdictDetection?.nodeId === captured.nodeId
         ? undefined
         : { nodeId: captured.nodeId, content: response },
-      !inlineHeld &&
-        context.getRequestedChainId() !== undefined &&
-        context.mcpRequest.command === undefined &&
-        response === undefined &&
-        context.getGateVerdict() === undefined &&
-        context.mcpRequest.gate_action === undefined
+      !inlineHeld && gradesSavedAnswer(context, response)
     );
     if (answer === undefined) {
       return { shellResults: [], scriptResults: [], section: '', checkResults: [] };
@@ -289,6 +297,23 @@ export class GateReviewStage extends BasePipelineStage {
     );
   }
 
+  /**
+   * A gated single prompt has no chain step to render again, so its review is shown under the
+   * prompt itself. Where that prompt stands is read off the run: a FAIL can open the review before
+   * any answer came, and the form then asks for the answer too.
+   */
+  private recordSinglePromptStanding(
+    context: PromptRequestContext,
+    sessionId: string,
+    nodeId: string | undefined
+  ): void {
+    const run = this.chainSessionStore.getSession(sessionId, context.getScopeOptions());
+    const results = context.executionResults;
+    if (nodeId === undefined || run === undefined || results === undefined) return;
+    const { standing } = readSavedStep(run, nodeId);
+    context.executionResults = { ...results, metadata: { ...results.metadata, standing } };
+  }
+
   async execute(context: PromptRequestContext): Promise<void> {
     this.logEntry(context);
 
@@ -301,6 +326,7 @@ export class GateReviewStage extends BasePipelineStage {
 
     const steps = context.parsedCommand?.steps;
     if (!Array.isArray(steps) || steps.length === 0) {
+      this.recordSinglePromptStanding(context, sessionId, sessionContext.pendingReview.nodeId);
       this.logExit({ skipped: 'No chain steps available for gate review rendering' });
       return;
     }
@@ -414,6 +440,7 @@ export class GateReviewStage extends BasePipelineStage {
         review: reviewForRender,
         additionalGateIds: reviewForRender.gateIds,
         scope: context.getScopeOptions(),
+        pendingCheck: run?.pendingShellVerification,
         ...(context.executionPlan?.modifiers !== undefined
           ? { runModifiers: context.executionPlan.modifiers }
           : {}),
@@ -436,6 +463,7 @@ export class GateReviewStage extends BasePipelineStage {
           totalSteps: renderResult.totalSteps,
           promptId: renderResult.promptId,
           promptName: renderResult.promptName,
+          standing: renderResult.standing,
           gateReview: {
             gateIds: pendingReview.gateIds,
             attemptCount: pendingReview.attemptCount,

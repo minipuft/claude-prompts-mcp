@@ -12,4 +12,4 @@ activation:
   artifacts:
     - docs
     - readme
-  explicit_request: false
+  explicit_request: true

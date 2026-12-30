@@ -25,6 +25,7 @@ const record = (overrides: Partial<ExecutionRecord> = {}): ExecutionRecord =>
     nodeId: 'n1',
     stepNumber: 1,
     status: 'completed',
+    recordedAt: 0,
     startedAt: 0,
     gateVerdicts: [],
     ...overrides,
@@ -115,6 +116,22 @@ describe('execution_history empty states', () => {
   });
 });
 
+describe('execution_history steps: whether the run ended', () => {
+  const step = record({ executionId: '1', status: 'input_required' });
+  const runRow = (status: ExecutionRecord['status']): ExecutionRecord =>
+    record({ executionId: '2', nodeId: undefined, stepNumber: undefined, status });
+  const stepsWith = (history: ExecutionRecord[]): Promise<string> =>
+    text({ operation: 'steps', session_id: 'sess-1' }, { latest: [step], history });
+
+  test('a cancellation of the run is named', async () => {
+    expect(await stepsWith([step, runRow('cancelled')])).toContain('Run ended: 🚫 `cancelled`');
+  });
+
+  test('a call that failed is not the end of the run, which may go on', async () => {
+    expect(await stepsWith([step, runRow('failed')])).not.toContain('Run ended');
+  });
+});
+
 describe('execution_history list', () => {
   test('passes a numeric limit and the request scope to the store, and drops a non-numeric limit', async () => {
     const scope = { workspaceId: 'ws' };
@@ -139,6 +156,7 @@ describe('execution_history list', () => {
             promptId: 'p1',
             startedAt: 1000,
             completedAt: 1250,
+            recordedAt: 3000,
             status: 'failed',
             errorMessage: 'boom',
           }),
@@ -152,7 +170,8 @@ describe('execution_history list', () => {
     expect(out).toContain('### ❌ sess-a `chain-a`');
     expect(out).toContain('### ✅ sess-b');
     expect(out).not.toContain('### ✅ sess-b `');
-    expect(out).toContain('`failed` step 2 · p1 · 1970-01-01T00:00:01.000Z · 250ms · ⚠️ boom');
+    // The time is when the row was written; the duration is shown to done.
+    expect(out).toContain('`failed` step 2 · p1 · 1970-01-01T00:00:03.000Z · 250ms · ⚠️ boom');
     expect(out).toContain('`completed` chain · 1970-01-01T00:00:00.000Z');
   });
 
@@ -479,23 +498,24 @@ describe('execution_history steps', () => {
     expect(out).toContain('- ⏸️ `input_required` step ?');
   });
 
-  test('queries the run scoped to the request and reads history once per distinct session', async () => {
+  test('queries the run scoped to the request and reads the history of one run of the id', async () => {
     const scope = { workspaceId: 'ws' };
     const { store, handler } = build({
       scope,
       latest: [
-        record({ sessionId: 's1', stepNumber: 1 }),
-        record({ sessionId: 's1', stepNumber: 2 }),
-        record({ sessionId: 's2', stepNumber: 1 }),
+        record({ executionId: '1', sessionId: 's1', stepNumber: 1 }),
+        record({ executionId: '2', sessionId: 's2', stepNumber: 1 }),
+        record({ executionId: '3', sessionId: 's2', stepNumber: 2 }),
       ],
     });
 
-    await handler.execute({ operation: 'steps', session_id: 'run-1' });
+    const out = JSON.stringify(await handler.execute({ operation: 'steps', session_id: 'run-1' }));
 
     expect(store.queryLatestPerStep).toHaveBeenCalledWith('run-1', scope);
-    expect(store.queryBySession).toHaveBeenCalledTimes(2);
-    expect(store.queryBySession).toHaveBeenCalledWith('s1', scope);
+    expect(store.queryBySession).toHaveBeenCalledTimes(1);
     expect(store.queryBySession).toHaveBeenCalledWith('s2', scope);
+    expect(out).toContain('1 earlier run(s) had this id too');
+    expect(out).toContain('`s1`');
   });
 
   test('gate facts of another step of the same session are not shown under this step', async () => {

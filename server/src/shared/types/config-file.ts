@@ -293,7 +293,8 @@ interface ConfigFileGates {
   evaluation?: ConfigFileGateEvaluation;
   /**
    * Reminder subjects this installation's harness already covers (its own rules or hooks). A
-   * reminder gate whose `subject` is listed is not rendered; checks are never suppressed.
+   * reminder gate whose `subject` is listed is not applied: neither shown nor graded. Checks are
+   * never suppressed.
    *
    * @default []
    */

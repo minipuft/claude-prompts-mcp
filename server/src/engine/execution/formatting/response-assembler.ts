@@ -1,29 +1,45 @@
 // @lifecycle canonical - Assembles response content for pipeline formatting stage.
+import { correctionReceipt, reviewSkipReceipt } from './chain-action-receipts.js';
 import {
-  EXHAUSTED_REVIEW_CHOICE,
   renderConversationControl,
   renderPausedCustody,
   renderPausedMintRefusal,
   renderPausedRefusal,
 } from './conversation-control-response.js';
-import { declaresFrameworkSections } from '../../frameworks/declared-sections.js';
+import { buildHandoffFooterLines } from './handoff-footer-lines.js';
+import {
+  heldRunLines,
+  heldStepLines,
+  renderReviewForm,
+  spentReviewLines,
+  standingOf,
+} from './held-step-call.js';
+import { stepCheckLine, verdictRequestLines } from './step-grading-lines.js';
+import {
+  declaresFrameworkSections,
+  renderRequiredSections,
+} from '../../frameworks/declared-sections.js';
 import { JUDGE_OUTPUT_PLACEHOLDER } from '../../gates/core/review-utils.js';
 import { liveNodeIds } from '../../gates/services/run-step-view.js';
 import { formatGateShellVerifySection } from '../../gates/shell/shell-verify-message-formatter.js';
 import { SHELL_VERIFY_DEFAULT_MAX_ITERATIONS } from '../../gates/shell/types.js';
-import { handoffNodeToken } from '../delegation/handoff-contract.js';
+import { handoffNodeToken, workerTokenFor } from '../delegation/handoff-contract.js';
 import { DelegationRenderer } from '../delegation/renderer.js';
-import { getHandoffFooterInstruction } from '../delegation/strategy.js';
 import { rerunCommandText } from '../parsers/command-parser.js';
 import { formatShellVerifyToken } from '../parsers/symbolic-operator-parser.js';
 import {
   afterForm,
   buildVerdictForm,
+  describeSpentAttempts,
+  gateLabels,
   OVERALL_VERDICT_GUIDE,
-  semanticResumePointer,
   semanticReviewResume,
 } from '../pipeline/decisions/gates/describe-review-for-render.js';
 import { projectFrozenReview } from '../pipeline/decisions/gates/semantic-review-context.js';
+import {
+  describeSpentReviewChoice,
+  isHeldByCheck,
+} from '../pipeline/decisions/gates/step-standing.js';
 import { hasStructuralFinding } from '../pipeline/decisions/gates/structural-review-composition.js';
 import { isUnknownInterruptPending } from '../pipeline/decisions/index.js';
 import { isFrameworkInjected } from '../pipeline/decisions/injection/index.js';
@@ -49,6 +65,7 @@ import type {
 import type { PromptRequestContext } from '../context/index.js';
 import type { DelegationPayload } from '../delegation/types.js';
 import type { GateOperator } from '../parsers/types/operator-types.js';
+import type { StepStanding } from '../pipeline/decisions/gates/step-standing.js';
 import type { ConvertedPrompt, ExecutionModifiers } from '../types.js';
 
 import { attemptInHand, formatAttempt } from '#shared/utils/attempt-number.js';
@@ -262,7 +279,7 @@ export class ResponseAssembler {
       '',
       'Response content has been suppressed due to gate failure.',
       '',
-      `**Blocking gates**: ${blockedGateIds.length > 0 ? blockedGateIds.join(', ') : 'unknown'}`,
+      `**Blocking gates**: ${blockedGateIds.length > 0 ? this.gateLabelsOf(context, blockedGateIds).join(', ') : 'unknown'}`,
       '',
     ];
 
@@ -272,7 +289,7 @@ export class ResponseAssembler {
     const failedVerdicts = this.resolveFailedGateVerdicts(context);
     if (failedVerdicts.size > 0) {
       for (const [gateId, rationale] of failedVerdicts) {
-        sections.push(`- \`${gateId}\` — ${rationale}`);
+        sections.push(`- ${this.gateLine(context, gateId)} — ${rationale}`);
       }
       sections.push('');
     }
@@ -304,7 +321,7 @@ export class ResponseAssembler {
     const exhausted = context.sessionContext?.pendingReview?.phase === 'exhausted';
     sections.push(
       exhausted
-        ? `**To proceed**: ${EXHAUSTED_REVIEW_CHOICE}`
+        ? `**To proceed**: ${describeSpentReviewChoice(standingOf(context))}`
         : '**To proceed**: Address the gate criteria and resubmit with `gate_verdict`.'
     );
 
@@ -327,7 +344,9 @@ export class ResponseAssembler {
     if (chainId !== undefined && chainId !== '') {
       sections.push('');
       sections.push(
-        exhausted ? exhaustedReviewMoves(chainId) : this.buildBlockedResubmitBlock(context, chainId)
+        exhausted
+          ? spentReviewLines(chainId, standingOf(context))
+          : this.buildBlockedResubmitBlock(context, chainId)
       );
     }
 
@@ -370,7 +389,8 @@ export class ResponseAssembler {
       return `Resume: \`chain_id="${chainId}", gate_verdict={"overall": "PASS"|"FAIL", "rationale": "<reason>"}\``;
     }
 
-    const semantic = semanticReviewResume(pendingReview, chainId);
+    const workerToken = workerTokenFor(context.state.session.delegatedStep, pendingReview.nodeId);
+    const semantic = semanticReviewResume(pendingReview, chainId, undefined, workerToken);
     if (semantic !== undefined) return semantic;
 
     const form = buildVerdictForm(
@@ -381,10 +401,8 @@ export class ResponseAssembler {
       projectFrozenReview(pendingReview)
     );
 
-    return (
-      `Resume:\n\n\`\`\`\nchain_id="${chainId}"\ngate_verdict=${form.template}\n\`\`\`\n\n` +
-      `${OVERALL_VERDICT_GUIDE}${afterForm(form)}`
-    );
+    const standing = standingOf(context) ?? 'unjudged';
+    return renderReviewForm(form, { chainId, standing, workerToken, sentPass: false });
   }
 
   /**
@@ -458,6 +476,26 @@ export class ResponseAssembler {
     return context.state.session.chainComplete === true;
   }
 
+  /** Where the run is: complete, on its last step awaiting a verdict, or under way. */
+  private progressLines(
+    context: PromptRequestContext,
+    standing: StepStanding | undefined
+  ): string[] {
+    const { currentStep, totalSteps, pendingReview } = context.sessionContext ?? {};
+    if (!currentStep || !totalSteps) return [];
+    const normalizedStep = Math.min(currentStep, totalSteps);
+    const progress = `${normalizedStep}/${totalSteps}`;
+    if (this.isRunLatchedComplete(context)) return [`✓ Chain complete (${progress})`];
+    const reviewTakesVerdict = context.hasPendingReview() && pendingReview?.phase !== 'exhausted';
+    const verdictOwed = standing !== 'answer-due' && !isHeldByCheck(standing);
+    // The one state whose text changes: still the final step, still owing a verdict.
+    // "step N/N" keeps the downstream step-indicator regexes matching (hooks/lib
+    // /session_state.py and the opencode mirror both key on step|progress + N/N).
+    return normalizedStep === totalSteps && reviewTakesVerdict && verdictOwed
+      ? [`→ Final step ${progress} — awaiting gate verdict`]
+      : [`→ Progress ${progress}`];
+  }
+
   /**
    * Builds chain footer with session and progress tracking.
    */
@@ -478,25 +516,9 @@ export class ResponseAssembler {
     // printed "✓ Chain complete (N/N) · No user_response needed" while the run was still
     // `working`, so a client that obeyed the banner never sent the call that finished it.
     const isComplete = this.isRunLatchedComplete(context);
-    lines.push(...this.buildCorrectionReceipt(context, isComplete));
-    let awaitingFinalVerdict = false;
-
-    if (sessionContext.currentStep && sessionContext.totalSteps) {
-      const normalizedStep = Math.min(sessionContext.currentStep, sessionContext.totalSteps);
-      const progress = `${normalizedStep}/${sessionContext.totalSteps}`;
-      const onFinalStep = normalizedStep === sessionContext.totalSteps;
-      awaitingFinalVerdict = !isComplete && onFinalStep && hasPendingReview && !reviewExhausted;
-      if (isComplete) {
-        lines.push(`✓ Chain complete (${progress})`);
-      } else if (awaitingFinalVerdict) {
-        // The one state whose text changes: still the final step, still owing a verdict.
-        // "step N/N" keeps the downstream step-indicator regexes matching (hooks/lib
-        // /session_state.py and the opencode mirror both key on step|progress + N/N).
-        lines.push(`→ Final step ${progress} — awaiting gate verdict`);
-      } else {
-        lines.push(`→ Progress ${progress}`);
-      }
-    }
+    lines.push(...correctionReceipt(context, isComplete), ...reviewSkipReceipt(context));
+    const standing = standingOf(context);
+    lines.push(...this.progressLines(context, standing));
 
     // Handoff footer requires the CURRENT step's brief to be IN this response (S7) — a
     // `nextStepDelegated`-only response carries the one-line advisory, not a handoff, so it
@@ -505,7 +527,12 @@ export class ResponseAssembler {
 
     if (currentStepDelegated) {
       // Handoff takes priority — gate enforcement passes to sub-agent
-      lines.push(this.buildHandoffFooterLine(context, chainIdentifier));
+      lines.push(
+        ...buildHandoffFooterLines(context, chainIdentifier, {
+          profile: this.resolveClientProfile(context)?.delegationProfile,
+          asksVerdict: this.renderAsksVerdict(context),
+        })
+      );
     } else if (isUnknownInterruptPending(sessionContext.pendingReview)) {
       // A hard-paused blocking unknown holds the run WITHOUT issuing a step, so the gate-review
       // line below would be wrong twice in one sentence: there is no step output to report, and
@@ -516,46 +543,24 @@ export class ResponseAssembler {
         `Next: chain_id="${chainIdentifier}", gate_action="resume" | gate_action="accept_alternative" (with remainder) | gate_action="abort"`
       );
     } else if (reviewExhausted) {
-      lines.push(exhaustedReviewMoves(chainIdentifier));
-    } else if (isComplete || awaitingFinalVerdict) {
-      // One payload states one state (R96). A finished run has no next step, and a run holding
-      // its FINAL step for a verdict has none either: the review above says how to answer it,
-      // and a `Next:` asking for more step output would invite a step the run does not have.
+      lines.push(spentReviewLines(chainIdentifier, standing));
+    } else if (context.executionResults?.metadata?.['heldRun'] === true) {
+      lines.push(...heldRunLines(context));
+    } else if (isComplete) {
+      // A finished run offers no next step (R96).
+    } else if (standing !== undefined && standing !== 'answer-due') {
+      lines.push(...heldStepLines(context, chainIdentifier, standing));
     } else if (hasPendingReview || this.renderAsksVerdict(context)) {
       // Gate review, or a gated step's render: every render of a gated step asks for its verdict
-      // the same way (R171) — only when not delegating. A semantic review's resume is one line
-      // here: the review call to action above carries its instructions and full resume fence,
-      // and a reply renders them once. The fallback offers the object form, the only shape
-      // `gate_verdict` accepts and the object a semantic report extends (`per_gate[i].evaluation`).
-      lines.push(
-        semanticResumePointer(sessionContext.pendingReview, chainIdentifier) ??
-          `Next: chain_id="${chainIdentifier}", user_response="<your step output>", gate_verdict={"overall": "PASS|FAIL", "rationale": "<why>"}`
-      );
+      // the same way (R171), and only when not delegating.
+      lines.push(...verdictRequestLines(context, chainIdentifier));
     } else if (sessionContext.currentStep && sessionContext.totalSteps) {
       lines.push(`Next: chain_id="${chainIdentifier}", user_response="<your step output>"`);
     }
 
+    lines.push(...stepCheckLine(context));
+
     return lines.join('\n');
-  }
-
-  private buildCorrectionReceipt(context: PromptRequestContext, isComplete: boolean): string[] {
-    const captured = context.state.session.capturedStep;
-    const verdict = context.state.gates.verdictDetection;
-    if (
-      captured?.replacedResponse !== true ||
-      verdict?.verdict !== 'PASS' ||
-      verdict.outcome !== 'cleared' ||
-      verdict.nodeId !== captured.nodeId
-    ) {
-      return [];
-    }
-
-    const lines = [`Saved the corrected answer for step ${captured.ordinal}.`];
-    const nextStep = context.sessionContext?.currentStep;
-    if (!isComplete && nextStep !== undefined && nextStep > captured.ordinal) {
-      lines.push(`Answer step ${nextStep} in a separate call.`);
-    }
-    return lines;
   }
 
   /**
@@ -633,12 +638,6 @@ export class ResponseAssembler {
   private resolveClientProfile(context: PromptRequestContext): RequestClientProfile | undefined {
     const identityContext = context.state.identity.context;
     return identityContext?.clientProfile ?? identityContext?.identity.clientProfile;
-  }
-
-  private buildHandoffFooterLine(context: PromptRequestContext, chainIdentifier: string): string {
-    const delegationProfile = this.resolveClientProfile(context)?.delegationProfile;
-    const prefix = getHandoffFooterInstruction(delegationProfile);
-    return `Next: ${prefix} (see instructions above), then: chain_id="${chainIdentifier}", user_response="<sub-agent result>"`;
   }
 
   /** A pause, resume or control refusal: `conversation-control-response.ts` renders it (T2.3). */
@@ -913,6 +912,9 @@ export class ResponseAssembler {
     if (pendingReview.phase === 'exhausted') {
       return null;
     }
+    // A failed typed check wants the answer again first; a verdict form here would be refused.
+    const standing = standingOf(context) ?? 'unjudged';
+    if (isHeldByCheck(standing)) return null;
 
     const chainId = context.sessionContext?.chainId ?? '';
     // Same counter the blocked reply reads (`resolveAttemptCounter`), through the same
@@ -927,19 +929,8 @@ export class ResponseAssembler {
       (projectFrozenReview(pendingReview).definitions?.length ?? 0) > 0 ||
       (pendingReview.gateIds?.some((id) => id !== PHASE_GUARD_GATE_ID) ?? false);
 
-    let header: string;
-    let gatesLine: string;
-
-    if (isPhaseGuardReview && !hasOtherGates) {
-      header = 'Structural Review Required';
-      gatesLine = 'phase guards';
-    } else if (isPhaseGuardReview && hasOtherGates) {
-      header = 'Structural + Gate Review Required';
-      gatesLine = '';
-    } else {
-      header = 'Gate Review Required';
-      gatesLine = '';
-    }
+    const structural = hasOtherGates ? 'Structural + Gate' : 'Structural';
+    const header = `${isPhaseGuardReview ? structural : 'Gate'} Review Required`;
 
     const form = buildVerdictForm(
       pendingReview.gateIds ?? [],
@@ -952,11 +943,14 @@ export class ResponseAssembler {
     const judgeSection = this.buildJudgeReviewSection(context);
     const judgeBlock = judgeSection !== '' ? `\n\n${judgeSection}` : '';
 
-    const semantic = semanticReviewResume(pendingReview, chainId);
+    const workerToken = workerTokenFor(context.state.session.delegatedStep, pendingReview.nodeId);
+    const semantic = semanticReviewResume(pendingReview, chainId, undefined, workerToken);
     if (semantic !== undefined)
       return `\n---\n\n**${header}**${attemptInfo}\n\n${judgeBlock}\n\n${semantic}`;
 
-    return `\n---\n\n**${header}**${attemptInfo}\n\n${gatesLine}${this.buildFailedGateSummary(context)}${judgeBlock}\n\nReview your output above against the gates, then submit:\n\n\`\`\`\nchain_id="${chainId}"\ngate_verdict=${form.template}\n\`\`\`\n\n${OVERALL_VERDICT_GUIDE}${afterForm(form)}`;
+    const sentPass = context.getGateVerdict()?.overall === 'PASS';
+    const reviewForm = renderReviewForm(form, { chainId, standing, workerToken, sentPass });
+    return `\n---\n\n**${header}**${attemptInfo}${this.buildFailedGateSummary(context)}${judgeBlock}\n\n${reviewForm}`;
   }
 
   /**
@@ -976,7 +970,7 @@ export class ResponseAssembler {
     }
 
     const captured = context.sessionContext?.pendingReview?.semanticContext?.target !== undefined;
-    const gates = judge.judgeGateIds.map((id) => `\`${id}\``).join(', ');
+    const gates = judge.judgeGateIds.map((id) => this.gateLine(context, id)).join(', ');
     const model = judge.modelHint !== undefined ? ` (suggested model: ${judge.modelHint})` : '';
     return [
       `**Independent judge required** for ${gates} — do not grade ${judge.judgeGateIds.length === 1 ? 'this gate' : 'these gates'} yourself.`,
@@ -1028,8 +1022,21 @@ export class ResponseAssembler {
       return '';
     }
 
-    const lines = [...failed].map(([gateId, rationale]) => `- \`${gateId}\` — ${rationale}`);
+    const lines = [...failed].map(
+      ([gateId, rationale]) => `- ${this.gateLine(context, gateId)} — ${rationale}`
+    );
     return `\n\n**Gates you marked FAIL:**\n\n${lines.join('\n')}`;
+  }
+
+  /** What a reply calls each gate, from the open review's own prompts. */
+  private gateLabelsOf(context: PromptRequestContext, gateIds: readonly string[]): string[] {
+    return gateLabels(gateIds, context.sessionContext?.pendingReview?.prompts);
+  }
+
+  /** One gate at the head of a list line: an id as code, a sentence or the section check as is. */
+  private gateLine(context: PromptRequestContext, gateId: string): string {
+    const label = this.gateLabelsOf(context, [gateId])[0] ?? gateId;
+    return label === gateId ? `\`${gateId}\`` : label;
   }
 
   /**
@@ -1046,7 +1053,8 @@ export class ResponseAssembler {
   private resolveFailedGateVerdicts(context: PromptRequestContext): ReadonlyMap<string, string> {
     const failed = new Map<string, string>();
     for (const entry of context.state.gates.perGateVerdicts ?? []) {
-      if (entry.verdict !== 'FAIL') {
+      // The section check is the server's own finding, listed under "Improvements Needed".
+      if (entry.verdict !== 'FAIL' || entry.gateId === PHASE_GUARD_GATE_ID) {
         continue;
       }
       const rationale = entry.rationale ?? '';
@@ -1224,25 +1232,11 @@ export class ResponseAssembler {
    * Renders the declared-header vocabulary for the framework active on this single-prompt
    * execution, or `null` when there is nothing to declare — no provider wired, no session (an
    * ungated single prompt never reaches stage 19), no framework resolves, or the framework
-   * declares no guarded phases. Mirrors `buildResponseFormatSection`'s "Required Sections" block
-   * in `chain-operator-executor.ts` verbatim rather than reimplementing the format, so the two
-   * declaration surfaces cannot drift from each other.
+   * declares no guarded phases.
    */
   private buildDeclaredSectionsBlock(context: PromptRequestContext): string | null {
-    const declaredSections = this.resolveDeclaredSections(context);
-    if (declaredSections.length === 0) {
-      return null;
-    }
-
-    const lines: string[] = [
-      '**Required Sections** — emit these headers verbatim; they are graded structurally:',
-    ];
-    for (const section of declaredSections) {
-      const qualifier = section.required ? 'required' : 'optional';
-      const criteria = section.criteria.length > 0 ? `; ${section.criteria.join('; ')}` : '';
-      lines.push(`- \`${section.header}\` (${qualifier}${criteria})`);
-    }
-    return lines.join('\n');
+    const block = renderRequiredSections(this.resolveDeclaredSections(context));
+    return block === '' ? null : block;
   }
 
   /**
@@ -1433,11 +1427,13 @@ export class ResponseAssembler {
 
     // An exhausted review refuses every verdict (R9): offer the moves it accepts, no template.
     if (pendingReview.phase === 'exhausted') {
-      lines.push('**Review Retry Limit Reached**', '', `**Gates**: ${gateIds.join(', ')}`, '');
-      lines.push(EXHAUSTED_REVIEW_CHOICE, '', exhaustedReviewMoves(chainId));
+      lines.push('**Review Retry Limit Reached**', '', describeSpentAttempts(pendingReview), '');
+      const spent = standingOf(context);
+      lines.push(describeSpentReviewChoice(spent), '', spentReviewLines(chainId, spent));
       return true;
     }
-    const semantic = semanticReviewResume(pendingReview, chainId);
+    const workerToken = workerTokenFor(context.state.session.delegatedStep, pendingReview.nodeId);
+    const semantic = semanticReviewResume(pendingReview, chainId, undefined, workerToken);
     if (semantic !== undefined) {
       lines.push('**Review Required**', '', semantic);
       return true;
@@ -1452,10 +1448,11 @@ export class ResponseAssembler {
       projectFrozenReview(pendingReview)
     );
 
-    lines.push('**Review Required**');
-    lines.push('');
-    lines.push(`**Gates**: ${gateIds.join(', ')}`);
-    lines.push('');
+    const gates = gateLabels(gateIds, pendingReview.prompts).join(', ');
+    lines.push('**Review Required**', '', `**Gates**: ${gates}`, '');
+    // A FAIL can open the review before any answer came; a verdict alone is then refused.
+    const answerDue = standingOf(context) === 'answer-due';
+    if (answerDue) lines.push('No answer is saved yet. Send your output with the verdict.', '');
     // Names what the two halves of the template are for. "Review your output against the gate
     // criteria" asked for a self-grade on every gate, which is what produced five "not
     // applicable" rationales per run and no caught defect (ruling B4).
@@ -1464,11 +1461,9 @@ export class ResponseAssembler {
         ? 'Recorded check results appear in the template; attest reminders in one field, then submit:'
         : 'No criterion results are recorded for this review; attest reminders in one field, then submit:'
     );
-    lines.push('');
-    lines.push('```');
-    lines.push(`chain_id="${chainId}"`);
-    lines.push(`gate_verdict=${form.template}`);
-    lines.push('```');
+    lines.push('', '```', `chain_id="${chainId}"`);
+    if (answerDue) lines.push('user_response="<your output>"');
+    lines.push(`gate_verdict=${form.template}`, '```');
     lines.push('', `${OVERALL_VERDICT_GUIDE}${afterForm(form)}`);
     return true;
   }
@@ -1492,8 +1487,7 @@ export class ResponseAssembler {
    *
    * The preset table in the README claims `:fast` = 1 try/30s, `:full` = 5/5min, `:extended` =
    * 10/10min, and until this line existed none of it was observable: the presets expand inside
-   * `InlineGateProcessor.setupShellVerification`, which logs the resolved values and stores them on
-   * `state.gates.pendingShellVerification`, but nothing rendered them. `:fast` and `:extended`
+   * `armShellCheck`, whose result is stored on `state.gates.pendingShellVerification`, but nothing rendered them. `:fast` and `:extended`
    * therefore produced BYTE-IDENTICAL responses, so a conformance scenario for either could assert
    * nothing beyond "the syntax parsed" — three published numbers with no way to check them (plan
    * row 0.5.22).
@@ -1625,15 +1619,21 @@ export class ResponseAssembler {
 
     const MAX_DISPLAY = 4;
     const args = prompt.arguments;
+    // The parsed arguments name every declared one: an omitted typed argument as `undefined`, an
+    // omitted text argument as ''. Neither was chosen by anyone, so a long list shows only what
+    // carries a value, and no line ever spells `undefined`.
+    const passed = Object.fromEntries(
+      Object.entries(userArgs ?? {}).filter(([, value]) => value !== undefined && value !== null)
+    );
     const displayArgs =
       args.length > MAX_DISPLAY
-        ? args.filter((a) => a.required || (userArgs != null && a.name in userArgs))
+        ? args.filter((a) => a.required || (a.name in passed && passed[a.name] !== ''))
         : args;
 
     if (displayArgs.length === 0) return '';
 
     const parts = displayArgs
-      .map((arg) => this.formatArgForCTA(arg, userArgs))
+      .map((arg) => this.formatArgForCTA(arg, passed))
       .filter((part): part is string => part != null);
 
     return parts.length > 0 ? ' ' + parts.join(' ') : '';
@@ -1642,15 +1642,18 @@ export class ResponseAssembler {
   /** Formats a single argument for CTA display. */
   private formatArgForCTA(
     arg: { name: string; required: boolean; defaultValue?: unknown },
-    userArgs?: Record<string, unknown>
+    passed: Record<string, unknown>
   ): string | null {
     // JSON quoting is the escape set the argument parser decodes (`parseQuotedValue`), so a value
     // carrying a quote or a backslash re-parses to itself (P6.178, R89).
-    if (userArgs != null && arg.name in userArgs) {
-      return `${arg.name}:${JSON.stringify(String(userArgs[arg.name]))}`;
+    // An array or object is written as its JSON, which the parser reads back.
+    const spell = (value: unknown): string =>
+      JSON.stringify(typeof value === 'object' ? JSON.stringify(value) : String(value));
+    if (arg.name in passed) {
+      return `${arg.name}:${spell(passed[arg.name])}`;
     }
-    if (arg.defaultValue !== undefined) {
-      return `${arg.name}:${JSON.stringify(String(arg.defaultValue))}`;
+    if (arg.defaultValue !== undefined && arg.defaultValue !== null) {
+      return `${arg.name}:${spell(arg.defaultValue)}`;
     }
     if (arg.required) {
       return `${arg.name}:"<${arg.name}>"`;
@@ -1681,9 +1684,4 @@ export class ResponseAssembler {
 
     return parts.join(', ') || '(none)';
   }
-}
-
-/** Review-scoped next actions and the independent run-level stop action. */
-function exhaustedReviewMoves(chainId: string): string {
-  return `Next: chain_id="${chainId}", gate_action="retry" | gate_action="skip"\nStop the whole run at any time: chain_id="${chainId}", gate_action="abort". No node, trailer or report is required.`;
 }
