@@ -77,10 +77,8 @@ export interface PreviousStep {
 }
 
 /**
- * Where a render context publishes the previous step's answer. `step{N}_result` is one above the
- * step it holds (`TextReferenceStore.buildChainVariables`). On a step asked again after it
- * answered, `previous_step_result` holds that step's own answer instead, which loses nothing.
- * A place missing here costs a repeated answer, never a lost one.
+ * Where a render context publishes the previous step's answer. A place missing here costs a
+ * repeated answer, never a lost one.
  */
 function previousAnswerPaths({ stepNumber, outputMapping }: PreviousStep): readonly string[] {
   return [
@@ -88,7 +86,7 @@ function previousAnswerPaths({ stepNumber, outputMapping }: PreviousStep): reado
     'previous_step_result',
     `step_results.${stepNumber}`,
     `previous_step_results.${stepNumber}`,
-    `step${stepNumber + 1}_result`,
+    `step${stepNumber}_result`,
     ...Object.keys(outputMapping ?? {}).map((name) => `outputs.${name}`),
   ];
 }

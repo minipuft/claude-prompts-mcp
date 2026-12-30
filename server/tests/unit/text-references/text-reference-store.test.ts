@@ -21,7 +21,7 @@ describe('TextReferenceStore.buildChainVariables', () => {
     expect(variables.step2_result).toBe('final answer');
     expect(variables.previous_step_result).toBe('final answer');
     expect(variables.chain_id).toBe('chain-1');
-    expect(variables.step_results).toEqual({ 0: 'draft summary', 1: 'final answer' });
+    expect(variables.step_results).toEqual({ 1: 'draft summary', 2: 'final answer' });
   });
 
   test('the supplied ordinal, not insertion order, names the step variables', () => {
@@ -33,12 +33,28 @@ describe('TextReferenceStore.buildChainVariables', () => {
 
     const variables = manager.buildChainVariables('chain-2', 'chain-2');
 
-    // `step${ordinal + 1}_result` reproduces the pre-node-identity naming exactly, where the
-    // container key WAS the 1-based ordinal. (That it starts at step2_result for step 1 is a
-    // pre-existing quirk this deliberately preserves rather than silently renumbering.)
-    expect(variables.step2_result).toBe('drafted');
-    expect(variables.step3_result).toBe('reviewed');
+    expect(variables.step1_result).toBe('drafted');
+    expect(variables.step2_result).toBe('reviewed');
+    expect(variables.step3_result).toBeUndefined();
     expect(variables.step_results).toEqual({ 1: 'drafted', 2: 'reviewed' });
+  });
+
+  test('a step with no answer is not quoted as the server line stored for it', () => {
+    const manager = new TextReferenceStore(logger);
+    manager.storeChainStepResult(
+      'chain-3',
+      'gather',
+      'Step 1/2 for chain "chain-3" marked complete',
+      { isPlaceholder: true },
+      1
+    );
+
+    const variables = manager.buildChainVariables('chain-3', 'chain-3');
+    const notice =
+      '**[CONTEXT PENDING]**: Step 1 has not reported an answer yet. Proceed without it.';
+    expect(variables.step1_result).toBe(notice);
+    expect(variables.previous_step_result).toBe(notice);
+    expect(variables.step_results).toEqual({ 1: notice });
   });
 
   // A third test here drove `getChainStepMetadata`, deleted with its only caller
