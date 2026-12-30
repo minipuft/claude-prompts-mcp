@@ -391,7 +391,7 @@ export class ShellVerificationStage extends BasePipelineStage {
     const next =
       pending.attemptCount >= pending.maxAttempts
         ? exhaustedResumeHint(chainId)
-        : `\n\nSubmit the corrected answer to rerun verification, or send \`gate_action: "skip"\` to skip the check.${this.answerAgainHint(context, chainId)}`;
+        : this.answerAgainHint(context, chainId);
     context.setResponse({
       content: [
         {

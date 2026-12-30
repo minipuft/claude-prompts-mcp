@@ -8,8 +8,6 @@ import { standingStructuralFailures } from '../pipeline/decisions/gates/structur
 
 import type { PromptRequestContext } from '../context/index.js';
 
-import { attemptInHand, formatAttempt } from '#shared/utils/attempt-number.js';
-
 /** The receipt follows the captured replacement, including replies that end at shell verification. */
 export function correctionReceipt(context: PromptRequestContext, isComplete: boolean): string[] {
   const captured = context.state.session.capturedStep;
@@ -72,8 +70,9 @@ export function shellHeldReviewReceipt(context: PromptRequestContext): string[] 
   if (pending?.phase === 'exhausted') {
     lines.push('## Review Retry Limit Reached', describeSpentAttempts(pending));
   } else if (verdict !== undefined && pending?.nodeId === verdict.nodeId) {
-    const next = attemptInHand(pending.attemptCount, pending.maxAttempts);
-    lines.push(`**Gate Review Required** (${formatAttempt(next, pending.maxAttempts)})`);
+    lines.push(
+      `The gate review has used ${pending.attemptCount} of its ${pending.maxAttempts} attempts. It waits until the shell check passes.`
+    );
   }
   return lines;
 }

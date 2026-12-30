@@ -136,6 +136,7 @@ export function describeOpenReview(review: PendingGateReview): OpenReviewFacts {
     answerDue:
       review.phase === 'awaiting-replacement' ||
       (holdsNoAnswer && (failedBefore || oneAtATime)) ||
+      issued?.target?.failed === true ||
       missingReviewCheckEvidence(review).length > 0 ||
       (review.checkResults ?? []).some((result) => !result.passed),
     oneAtATime,

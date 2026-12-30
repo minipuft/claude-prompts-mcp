@@ -2,11 +2,11 @@
 import { recordedStep } from '../../capture/step-capture-service.js';
 import {
   collectDetachedNodeFacts,
-  collectRunHolds,
   describeHeldRun,
   heldRunNextLine,
 } from '../../delegation/detached.js';
 import { planNodeDrivenRender, steplessBaseStep } from '../../operators/node-step-projection.js';
+import { collectRunHolds } from '../decisions/gates/saved-step.js';
 import { BasePipelineStage } from '../stage.js';
 
 import type { Logger } from '#infra/logging/index.js';

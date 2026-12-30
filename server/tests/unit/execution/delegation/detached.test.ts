@@ -10,7 +10,6 @@ import { describe, expect, test } from '@jest/globals';
 
 import {
   collectDetachedNodeFacts,
-  collectRunHolds,
   describeDetachedResumeRoute,
   describeDetachedReview,
   describeDetachedReviewOutcome,
@@ -312,7 +311,7 @@ describe('describeHeldRun', () => {
         { token: 'b', nodeId: 'b', stepNumber: 3, spawned: true, reported: false },
         { token: 'c', nodeId: 'c', stepNumber: 4, spawned: true, reported: true },
       ],
-      { reviews: [] }
+      []
     );
     expect(text).toContain('a (step 2), b (step 3)');
     expect(text).not.toContain('c (step 4)');
@@ -422,7 +421,7 @@ describe('describeHeldRun: reviews still open', () => {
           review: 'awaiting-verdict',
         },
       ],
-      { reviews: [] }
+      []
     );
     expect(text).toContain('until its detached review(s) are answered');
     expect(text).toContain('Gate review still open on reported detached node(s): a (step 2)');
@@ -435,7 +434,7 @@ describe('describeHeldRun: reviews still open', () => {
     ['exhausted', 'gate_action "retry" or "skip"', false],
   ] as const)('%s: only the move that phase takes is offered', (review, move, resultDue) => {
     const node = { token: 'a', nodeId: 'a', stepNumber: 2, spawned: true, reported: true, review };
-    const text = describeHeldRun([node], { reviews: [] });
+    const text = describeHeldRun([node], []);
     expect(text).toContain(move);
     expect(text.includes('answer each with gate_verdict')).toBe(review === 'awaiting-verdict');
     expect(heldRunNextLine([node], 'chain-x#1') !== undefined).toBe(resultDue);
@@ -456,60 +455,46 @@ describe('describeHeldRun: every open hold kind, each with its move (P6.30)', ()
     reported: false,
   };
 
-  test('(a) a shell check alone names the verification, its step and user_response', () => {
-    const text = describeHeldRun([], { reviews: [], shellStep: 2 });
+  const OPEN = { why: 'its saved answer awaits a verdict', call: 'your verdict' };
+  const move = `Step 2 is not finished: ${OPEN.why}. Resume with chain_id and ${OPEN.call}.`;
+
+  test('(a) a shell check alone names the verification, its step and its call', () => {
+    const text = describeHeldRun([], [{ stepNumber: 2, shellCheck: true, ...OPEN }]);
     expect(text).toContain('until its shell verification of step 2 passes');
-    expect(text).toContain('user_response');
+    expect(text).toContain(move);
     expect(text).not.toMatch(/detached/);
     expect(text).not.toMatch(/[Cc]hain complete|Execution complete/);
   });
 
-  test('(b) an open step review names the step and gate_verdict, or gate_action once exhausted', () => {
-    const open = describeHeldRun([], {
-      reviews: [{ stepNumber: 2, kind: 'gate', phase: 'awaiting-verdict' }],
-    });
-    expect(open).toContain('until its gate review of step 2 is answered');
-    expect(open).toContain(
-      'The gate review of step 2 is still open: resume with chain_id and gate_verdict'
+  test('(b) an open step review names its kind, the step and its call; a check on it adds no second', () => {
+    const open = describeHeldRun(
+      [],
+      [{ stepNumber: 2, review: 'gate', shellCheck: false, ...OPEN }]
     );
+    expect(open).toContain('until its gate review of step 2 is answered');
+    expect(open).toContain(move);
     expect(open).not.toMatch(/detached|shell/);
-    const spent = describeHeldRun([], {
-      reviews: [{ stepNumber: 2, kind: 'structural', phase: 'exhausted' }],
-    });
-    expect(spent).toContain('The structural review of step 2 has spent its retries');
-    expect(spent).toContain('gate_action "retry" or "skip"');
-    expect(spent).toContain('send chain_id and gate_action "abort"');
+    expect(open).toContain('send chain_id and gate_action "abort"');
+    const both = describeHeldRun(
+      [],
+      [{ stepNumber: 2, review: 'structural', shellCheck: true, ...OPEN }]
+    );
+    expect(both).toContain('until its structural review of step 2 is answered');
+    expect(both).toContain('until its shell verification of step 2 passes');
+    expect(both.split('is not finished')).toHaveLength(2);
   });
 
   test('(c) an owed report and a step review: both, each with its own move', () => {
-    const text = describeHeldRun([owedNode], {
-      reviews: [{ stepNumber: 2, kind: 'gate', phase: 'awaiting-verdict' }],
-    });
+    const text = describeHeldRun(
+      [owedNode],
+      [{ stepNumber: 2, review: 'gate', shellCheck: false, ...OPEN }]
+    );
     expect(text).toContain(
       'until its detached node(s) report: w (step 1); and until its gate review of step 2 is answered'
     );
     expect(text).toContain('node: w');
-    expect(text).toContain('The gate review of step 2 is still open');
+    expect(text).toContain(move);
     expect(text).not.toMatch(/shell/);
-  });
-
-  test('collectRunHolds reads step reviews and the shell node, never a detached review', () => {
-    const holds = collectRunHolds({
-      state: { nodes: [{ id: 'n1' }, { id: 'n2' }, { id: 'n3' }] },
-      reviews: {
-        n2: { kind: 'structural', phase: 'awaiting-verdict' },
-        n1: { kind: 'detached', phase: 'awaiting-verdict' },
-      },
-      pendingShellVerification: { nodeId: 'n3' },
-    });
-    expect(holds).toEqual({
-      reviews: [{ stepNumber: 2, kind: 'structural', phase: 'awaiting-verdict' }],
-      shellStep: 3,
-    });
-    // A snapshot with no nodeId holds nothing (the render's save, P6.27), so it names no step.
-    expect(collectRunHolds({ state: { nodes: [] }, pendingShellVerification: {} })).toEqual({
-      reviews: [],
-    });
   });
 });
 

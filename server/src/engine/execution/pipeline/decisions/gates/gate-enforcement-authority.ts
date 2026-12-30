@@ -283,12 +283,18 @@ export class GateEnforcementAuthority {
     return review;
   }
 
-  /** Later capture wiring supplies actual output; submitted evaluation reports never enter here. */
-  bindReviewOutput(review: GateReview, actualResponse: string): GateReview {
+  /**
+   * Later capture wiring supplies actual output; submitted evaluation reports never enter here.
+   * `failed` marks an answer whose own call failed it; the next answer's binding drops the mark.
+   */
+  bindReviewOutput(review: GateReview, actualResponse: string, failed = false): GateReview {
     const authority = review.semanticContext;
     if (authority === undefined) return review;
     if (authority.nodeId !== review.nodeId) throw new Error('Review authority names another node');
-    return { ...review, semanticContext: bindSemanticReviewTarget(authority, actualResponse) };
+    return {
+      ...review,
+      semanticContext: bindSemanticReviewTarget(authority, actualResponse, failed),
+    };
   }
 
   /** A retry may recheck captured tool output. Semantic reports always need a fresh target. */

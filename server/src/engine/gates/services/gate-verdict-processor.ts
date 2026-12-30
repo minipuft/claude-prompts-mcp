@@ -2,6 +2,7 @@
 import { gradeReviewChecks, withoutGrading } from './gate-review-grading.js';
 import {
   describeRefusal,
+  describeLoneVerdictRefusal,
   describeMissingReview,
   describeGatelessStep,
   describeInBudgetAction,
@@ -22,11 +23,12 @@ import {
   reviewHolding,
   resolveCompletedCaptureAdvance,
 } from '../../execution/capture/step-capture-service.js';
-import { collectDetachedNodeFacts, collectRunHolds } from '../../execution/delegation/detached.js';
+import { collectDetachedNodeFacts } from '../../execution/delegation/detached.js';
 import { workerTokenFor } from '../../execution/delegation/handoff-contract.js';
 import { gateLabels } from '../../execution/pipeline/decisions/gates/describe-review-for-render.js';
 import { advanceReview } from '../../execution/pipeline/decisions/gates/review-lifecycle.js';
 import { resolveReviewTarget } from '../../execution/pipeline/decisions/gates/review-target.js';
+import { collectRunHolds } from '../../execution/pipeline/decisions/gates/saved-step.js';
 import {
   projectRenewedSemanticCapture,
   resolveSemanticTargetResponseAdmission,
@@ -709,7 +711,7 @@ export class GateVerdictProcessor {
         ? this.gatelessStepOrdinal(context, session, trailerNodeId)
         : undefined;
     if (gateless !== undefined) {
-      return { kind: 'refused', message: describeGatelessStep(gateless) };
+      return { kind: 'refused', message: describeGatelessStep(session, gateless) };
     }
     const bare = !hasResponse && verdict.verdict === 'PASS';
     const unanswered = bare ? this.unansweredReviewNode(session, trailerNodeId) : undefined;
@@ -717,7 +719,7 @@ export class GateVerdictProcessor {
       return { kind: 'refused', message: describeUnansweredStep(session, unanswered) };
     }
     const authority = context.gateEnforcement;
-    return this.answerReview(context, session, {
+    const answer = await this.answerReview(context, session, {
       event: { type: 'verdict', verdict, at: Date.now() },
       answerless: !hasResponse,
       structuralGrade,
@@ -756,6 +758,12 @@ export class GateVerdictProcessor {
           }
         : {}),
     });
+    if (hasResponse || answer.kind !== 'refused') return answer;
+    const due = this.unansweredReviewNode(session, trailerNodeId);
+    return {
+      kind: 'refused',
+      message: describeLoneVerdictRefusal(answer.message, session, trailerNodeId, due),
+    };
   }
 
   /**
@@ -840,9 +848,7 @@ export class GateVerdictProcessor {
     const currentNodeId = session.state.currentNodeId;
     const found = await this.findAddressedReview(session, entry, target);
     if (found === undefined) {
-      const ordinal = currentNodeId === null ? -1 : ordinalOf(session.state.nodes, currentNodeId);
-      const message = describeMissingReview(target, trailerNodeId, ordinal);
-      return { kind: 'refused', message };
+      return { kind: 'refused', message: describeMissingReview(target, trailerNodeId, session) };
     }
     const { review, section } = await (entry.grade ?? withoutGrading)(found);
     context.state.gates.verdictCheckOutput = { nodeId: review.nodeId, section };
@@ -1139,7 +1145,7 @@ export class GateVerdictProcessor {
     const gateIds = advisory && failedGateIds.length > 0 ? [...failedGateIds] : [...review.gateIds];
     if (advisory) {
       context.state.gates.advisoryWarnings.push(
-        `Gate ${gateIds.join(', ')} failed: ${verdictPayload.rationale}`
+        `Gate ${gateLabels(gateIds, review.prompts).join(', ')} failed: ${verdictPayload.rationale}`
       );
       context.diagnostics.warn('GateVerdictProcessor', 'Gate FAIL - advisory mode, continuing', {
         rationale: verdictPayload.rationale,

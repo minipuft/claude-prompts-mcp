@@ -33,9 +33,9 @@ import type { StepStanding } from '../pipeline/decisions/gates/step-standing.js'
 const NEW_ANSWER_SLOT = '<your step output>';
 
 /**
- * Where the rendered step stands. A reply that shows a review without rendering its step (a gated
- * single prompt, a blocked response) records none; its review was opened over an answer, so the
- * review itself says what that answer owes.
+ * Where the rendered step stands. A reply that shows a review without rendering its step (a blocked
+ * response) records none; its review was opened over an answer, so the review itself says what that
+ * answer owes.
  */
 export function standingOf(context: PromptRequestContext): StepStanding | undefined {
   const recorded = context.executionResults?.metadata?.['standing'] as StepStanding | undefined;
@@ -85,15 +85,19 @@ export function heldRunLines(context: PromptRequestContext): string[] {
   return typeof next === 'string' ? [next] : [];
 }
 
-/** What a review form says before its fence, for each standing that has a form. */
-function formLead(standing: StepStanding, sentPass: boolean): string {
+/**
+ * What a review form says before its fence, for each standing that has a form. `block` names the
+ * worker's block a handed-off answer ends with; it stands before the sentence that leads into the
+ * fence.
+ */
+function formLead(standing: StepStanding, sentPass: boolean, block: string): string {
   switch (standing) {
     case 'answer-due':
-      return 'Answer the step, review your answer against the gates, then submit both:';
+      return `${block} Answer the step, review your answer against the gates, then submit both:`.trim();
     case 'sections-missing':
-      return `${sentPass ? `${PASS_NOT_SETTLED} ` : ''}${SECTION_CHECK_FAILED} Send the whole corrected answer; its sections are checked again before the verdict counts. A verdict without it accepts nothing and can spend an attempt.`;
+      return `${sentPass ? `${PASS_NOT_SETTLED} ` : ''}${SECTION_CHECK_FAILED} Send the whole corrected answer; its sections are checked again before the verdict counts. A verdict without it accepts nothing and can spend an attempt.${block}`;
     case 'correction-due':
-      return 'The saved answer has not passed its review. Send the whole corrected answer with your verdict on it:';
+      return `The saved answer has not passed its review.${block} Send the whole corrected answer with your verdict on it:`;
     default:
       return 'Review the saved answer against the gates, then submit:';
   }
@@ -119,5 +123,5 @@ export function renderReviewForm(
     `gate_verdict=${form.template}`,
   ].join('\n');
   const trailer = answer === undefined ? '' : describeHandoffTrailer(workerToken);
-  return `${formLead(standing, call.sentPass)}${trailer}\n\n\`\`\`\n${fence}\n\`\`\`\n\n${OVERALL_VERDICT_GUIDE}${afterForm(form)}`;
+  return `${formLead(standing, call.sentPass, trailer)}\n\n\`\`\`\n${fence}\n\`\`\`\n\n${OVERALL_VERDICT_GUIDE}${afterForm(form)}`;
 }

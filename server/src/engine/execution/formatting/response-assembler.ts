@@ -1437,10 +1437,11 @@ export class ResponseAssembler {
       projectFrozenReview(pendingReview)
     );
 
-    lines.push('**Review Required**');
-    lines.push('');
-    lines.push(`**Gates**: ${gateLabels(gateIds, pendingReview.prompts).join(', ')}`);
-    lines.push('');
+    const gates = gateLabels(gateIds, pendingReview.prompts).join(', ');
+    lines.push('**Review Required**', '', `**Gates**: ${gates}`, '');
+    // A FAIL can open the review before any answer came; a verdict alone is then refused.
+    const answerDue = standingOf(context) === 'answer-due';
+    if (answerDue) lines.push('No answer is saved yet. Send your output with the verdict.', '');
     // Names what the two halves of the template are for. "Review your output against the gate
     // criteria" asked for a self-grade on every gate, which is what produced five "not
     // applicable" rationales per run and no caught defect (ruling B4).
@@ -1449,11 +1450,9 @@ export class ResponseAssembler {
         ? 'Recorded check results appear in the template; attest reminders in one field, then submit:'
         : 'No criterion results are recorded for this review; attest reminders in one field, then submit:'
     );
-    lines.push('');
-    lines.push('```');
-    lines.push(`chain_id="${chainId}"`);
-    lines.push(`gate_verdict=${form.template}`);
-    lines.push('```');
+    lines.push('', '```', `chain_id="${chainId}"`);
+    if (answerDue) lines.push('user_response="<your output>"');
+    lines.push(`gate_verdict=${form.template}`, '```');
     lines.push('', `${OVERALL_VERDICT_GUIDE}${afterForm(form)}`);
     return true;
   }

@@ -7,6 +7,10 @@
  * name; a call fails when a reply asked for it and the server refused it. A new kind of gate is one
  * more row in `GATES`.
  *
+ * Replies that name what a step owes without showing it are held to the step's own reply: at every
+ * stop the run is paused, claimed and resumed, and a verdict no reply asked for is sent. Whichever
+ * call those texts name has to be the one the step's reply asks for.
+ *
  * MEASURED on `17a3285f1` (2026-12-30), by the longer walk this was cut from: of 8,686 calls, 173
  * that a reply asked for were refused, 168 of them a verdict on a step with no answer yet.
  */
@@ -75,6 +79,14 @@ function callsAskedFor(text: string): Map<string, string[]> {
   }
   return asked;
 }
+
+/** The fields a sentence asks for, read from its words; a field it rules out does not count. */
+const fieldsNamed = (sentence: string): string =>
+  FIELDS.filter((field) =>
+    new RegExp(`\\b${field}\\b`).test(
+      sentence.replace(/with no `gate_verdict`|\(no gate_verdict\)/g, '')
+    )
+  ).join('+');
 
 /** The verdict a reply's form asks for, filled in; a judged report quotes the shown answer. */
 function filledVerdict(text: string, overall: 'PASS' | 'FAIL'): Args {
@@ -213,6 +225,28 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
     return [...body, ...block].join('\n\n');
   };
 
+  /** What the pause, claim and resume replies ask for, against the call the step's reply asked for. */
+  const faultsWhilePaused = async (
+    send: (args: Args) => Promise<Reply>,
+    asked: string,
+    block: string | undefined
+  ): Promise<string[]> => {
+    const paused = await send({ gate_action: 'pause' });
+    const token = /Recovery token: `([^`]+)`/.exec(paused.text)?.[1];
+    const claimed = await call({ claim_token: token });
+    const resumed = await send({ gate_action: 'resume' });
+    const faults: string[] = [];
+    for (const [verb, reply] of Object.entries({ paused, claimed, resumed })) {
+      if (reply.refused) faults.push(`${verb}: refused: ${reply.text.slice(0, 200)}`);
+      const owed = reply.text.split('\n').filter((line) => line.startsWith('- '));
+      const same = owed.find((line) => fieldsNamed(line) === asked);
+      if (same === undefined) faults.push(`${verb}: does not ask for ${asked}: ${owed.join(' ')}`);
+      else if (block !== undefined && !same.includes(`node: ${block}`))
+        faults.push(`${verb}: leaves out the worker's block: ${same}`);
+    }
+    return faults;
+  };
+
   /** Each way to fill in the calls a reply asks for. */
   function movesFrom(reply: string, node: string | undefined): Array<[string, () => Args]> {
     const verdicts = /"overall": "PASS\|FAIL"|"evaluation"/.test(reply)
@@ -231,6 +265,7 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
         for (const v of verdicts)
           moves.push([v, () => ({ gate_verdict: filledVerdict(reply, v) })]);
       } else if (fields === 'user_response') {
+        moves.push([UNASKED, () => ({ gate_verdict: { overall: 'FAIL', rationale: 'poor' } })]);
         for (const good of [true, false]) {
           moves.push([
             good ? 'good' : 'poor',
@@ -256,6 +291,8 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
     return moves;
   }
 
+  const PASS = { overall: 'PASS', rationale: 'reviewed' };
+  const UNASKED = 'a FAIL nobody asked for';
   const FRAMED = '^CAGEERF ';
   const CHECK = ':: verify:"test -f MARKER" max:1';
   // [what holds the step, command, the handed-off node, steps answered before the walk]
@@ -290,15 +327,22 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
           reply = await call({ chain_id: id, ...args });
         };
         for (let i = 0; i < answered; i++) {
-          await send({ user_response: answer(true, '', undefined) });
+          await send({ user_response: answer(true, '', undefined), gate_verdict: PASS });
         }
+        let before = '';
         for (const label of trail) {
+          before = [...callsAskedFor(reply.text).keys()].join();
           const move = movesFrom(reply.text, node).find(([name]) => name === label);
           if (move === undefined) throw new Error(`${trail.join(' > ')}: ${label} is gone`);
           await send(move[1]());
           taken++;
         }
         const at = trail.join(' > ') || 'start';
+        if (reply.refused && trail.at(-1) === UNASKED) {
+          const named = fieldsNamed(/\bSend (.*)$/m.exec(reply.text)?.[1] ?? '');
+          if (named !== before) faults.push(`${at}: names ${named}, not ${before}: ${reply.text}`);
+          return;
+        }
         if (reply.refused) {
           faults.push(`${at}: refused, though asked for: ${reply.text.slice(0, 200)}`);
           return;
@@ -306,12 +350,23 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
         if (/Chain (run already )?complete/.test(reply.text)) return;
         faults.push(...faultsIn(reply.text).map((fault) => `${at}: ${fault}`));
         const moves = movesFrom(reply.text, node);
+        const shown = reply.text;
         // An empty call shows where the run stands; that reply is held to the same rules.
         if (trail.length > 0 && !callsAskedFor(reply.text).has('chain_id')) {
           await send({});
           // A run held for a worker refuses it (documented); no reply asked for it.
           const seen = reply.refused ? [] : faultsIn(reply.text);
           faults.push(...seen.map((fault) => `${at} > empty call: ${fault}`));
+        }
+        const [asked] = callsAskedFor(shown).keys();
+        if (asked !== undefined && asked !== 'chain_id') {
+          const block = asked.includes('user_response') && /node: ([\w-]+)>?"$/m.exec(shown)?.[1];
+          const wrong = await faultsWhilePaused(
+            async (args) => call({ chain_id: id, ...args }),
+            asked,
+            block || undefined
+          );
+          faults.push(...wrong.map((fault) => `${at} > ${fault}`));
         }
         if (trail.length === DEPTH) return;
         for (const [label] of moves) await follow([...trail, label]);
@@ -334,8 +389,6 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
     const asked = [...callsAskedFor(reply.text).keys()];
     return asked.length === 1 ? asked[0]! : JSON.stringify(asked);
   };
-  const PASS = { overall: 'PASS', rationale: 'reviewed' };
-
   test('a PASS sent alone says the failed typed check still holds the step', async () => {
     const run = await start(
       `>>oc_say :: "${SENTENCE}" ${CHECK.replace('max:1', 'max:2')} --> oc_after`

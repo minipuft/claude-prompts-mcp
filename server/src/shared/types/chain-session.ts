@@ -125,6 +125,8 @@ export interface ParsedCommandSnapshot {
      * Do not introduce a third state here.
      */
     nodeId?: string;
+    /** The step is handed to a worker, so its answer must end with the worker's block. */
+    delegated?: boolean;
     inlineGateIds?: string[];
     args?: Record<string, unknown>;
     /** Additive only (P5 Tier 1) — no consumer reads this yet. */

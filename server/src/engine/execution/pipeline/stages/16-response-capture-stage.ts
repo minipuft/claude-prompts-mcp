@@ -11,7 +11,6 @@ import {
 import { UnknownObservationValidationError } from '../../capture/unknown-observation-processor.js';
 import {
   collectDetachedNodeFacts,
-  collectRunHolds,
   collectRunPosition,
   describeDetachedResumeRoute,
   describeDetachedReview,
@@ -34,6 +33,7 @@ import {
 } from '../decisions/gates/describe-review-for-render.js';
 import { gradedNodeLeftStanding } from '../decisions/gates/graded-node-left-standing.js';
 import { partitionReviewHints } from '../decisions/gates/review-hints.js';
+import { collectRunHolds } from '../decisions/gates/saved-step.js';
 import {
   decideInterrupt,
   decideMutation,
@@ -624,7 +624,12 @@ export class StepResponseCaptureStage extends BasePipelineStage {
         : semanticReviewResume(review, after.chainId, describeDetachedResumeRoute(node));
     const hints = partitionReviewHints(review?.retryHints ?? []);
     const text = describeLandedReport(node, {
-      ...collectRunPosition(context.parsedCommand?.steps, after, runCompleted),
+      ...collectRunPosition(
+        context.parsedCommand?.steps,
+        after,
+        runCompleted,
+        collectRunHolds(after)
+      ),
       replaced: replaces,
       ...(review !== null
         ? {
@@ -692,7 +697,12 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       this.chainSessionStore.getSession(sessionId, context.getScopeOptions()) ?? session;
     const text = describeDetachedReviewOutcome(node, {
       ...result,
-      ...collectRunPosition(context.parsedCommand?.steps, after, runCompleted),
+      ...collectRunPosition(
+        context.parsedCommand?.steps,
+        after,
+        runCompleted,
+        collectRunHolds(after)
+      ),
     });
     // Only a review still awaiting a verdict has a verdict call to offer. After a FAIL the
     // outcome names the replacement report, and at the retry limit the gate_action.

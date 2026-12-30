@@ -122,10 +122,12 @@ above them name the same fields. Which call it is depends on where the step stan
 | failed its `:: verify:` check, attempts left           | the whole corrected answer, alone                    |
 | failed its `:: verify:` check, none left               | `gate_action: "retry"` or `"skip"`                   |
 | failed its review or a gate's check, or lacks sections | the whole corrected answer, with its verdict         |
+| has used every attempt of its review                   | `gate_action: "retry"` or `"skip"`                   |
 | holds an answer nobody has judged                      | the verdict                                          |
 
 A gate judged by quoted evidence takes the answer and the verdict on separate calls, so there the
-corrected answer is asked for alone. Replies name a sentence typed after `::` by the sentence. Its
+corrected answer is asked for alone. The replies to `pause`, `resume` and a claimed run name the
+same call in words, one line for each step or worker that still owes something. Replies name a sentence typed after `::` by the sentence. Its
 generated `temp_…` id appears only in the list of ids `reminders` takes, beside the sentence.
 
 > [!NOTE]

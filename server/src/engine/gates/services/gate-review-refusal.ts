@@ -7,6 +7,10 @@ import {
   SECTION_CHECK_FAILED,
 } from '../../execution/pipeline/decisions/gates/describe-review-for-render.js';
 import { missingReviewCheckEvidence } from '../../execution/pipeline/decisions/gates/ground-truth-coverage.js';
+import {
+  describeSavedStep,
+  readSavedStep,
+} from '../../execution/pipeline/decisions/gates/saved-step.js';
 import { projectFrozenReview } from '../../execution/pipeline/decisions/gates/semantic-review-context.js';
 
 import type { GateReview } from '#shared/types/chain-execution.js';
@@ -83,7 +87,7 @@ export function describePassOverSections(
 export function describeMissingReview(
   target: ReturnType<typeof resolveReviewTarget>,
   trailerNodeId: string | undefined,
-  currentOrdinal: number
+  session: ChainSession
 ): string {
   if (target.kind === 'refuse' && target.reason === 'unknown-node') {
     return `❌ The reply names node '${trailerNodeId}', which this run does not have. Nothing was recorded.`;
@@ -92,18 +96,58 @@ export function describeMissingReview(
     const named = target.nodeIds.map((nodeId) => `'${nodeId}'`).join(', ');
     return `❌ Gate reviews are open on nodes ${named}; name the one this call answers with a HANDOFF RESULT trailer (\`node: <id>\`). Nothing was recorded.`;
   }
-  const answerFirst = currentOrdinal > 0 ? `; answer step ${currentOrdinal} first` : '';
-  return trailerNodeId === undefined
-    ? `❌ No gate review is open on this run, so there is nothing for this call to answer${answerFirst}. Nothing was recorded.`
-    : `❌ No gate review is open for node '${trailerNodeId}'. Nothing was recorded.`;
+  if (trailerNodeId !== undefined) {
+    return `❌ No gate review is open for node '${trailerNodeId}'. Nothing was recorded.`;
+  }
+  const nothingOpen =
+    '❌ No gate review is open on this run, so there is nothing for this call to answer';
+  const owed = describeFailedCheck(session);
+  if (owed !== undefined) return `${nothingOpen}. ${owed} Nothing was recorded.`;
+  const { nodes, currentNodeId } = session.state;
+  const ordinal = currentNodeId === null ? -1 : ordinalOf(nodes, currentNodeId);
+  return `${nothingOpen}${ordinal > 0 ? `; answer step ${ordinal} first` : ''}. Nothing was recorded.`;
+}
+
+/**
+ * What a refused verdict sent alone reads. A step with no answer yet, or one a failed shell check
+ * holds, takes another call first, so the reply names that call and not the one the review would
+ * take after it. Any other refusal, and an exhausted review's, keeps its own words.
+ */
+export function describeLoneVerdictRefusal(
+  refusal: string,
+  session: ChainSession,
+  trailerNodeId: string | undefined,
+  unansweredNodeId: string | undefined
+): string {
+  const spent = (nodeId: string): boolean => session.reviews?.[nodeId]?.phase === 'exhausted';
+  if (unansweredNodeId !== undefined && !spent(unansweredNodeId)) {
+    return describeUnansweredStep(session, unansweredNodeId);
+  }
+  const checked = session.pendingShellVerification?.nodeId;
+  const owed = describeFailedCheck(session);
+  if (checked === undefined || owed === undefined) return refusal;
+  const reviewed = session.reviews?.[checked] !== undefined;
+  const elsewhere = trailerNodeId !== undefined && trailerNodeId !== checked;
+  return !reviewed || spent(checked) || elsewhere
+    ? refusal
+    : `❌ Gate verdict refused: the shell check comes before the gate review. ${owed} Nothing was recorded.`;
+}
+
+/** What the step a failed shell check holds owes; undefined when no check holds one. */
+function describeFailedCheck(session: ChainSession): string | undefined {
+  const nodeId = session.pendingShellVerification?.nodeId;
+  if (nodeId === undefined) return undefined;
+  const step = readSavedStep(session, nodeId);
+  return `Step ${step.stepNumber} is not finished: ${describeSavedStep(step)}. Send ${step.call}.`;
 }
 
 /** The sentence a FAIL reads on a step with no gates: there is nothing for it to fail. */
-export function describeGatelessStep(ordinal: number): string {
-  return (
-    `❌ Step ${ordinal} carries no gates, so a FAIL verdict has nothing to grade; send its ` +
-    'output as user_response without a gate_verdict. Nothing was recorded.'
-  );
+export function describeGatelessStep(session: ChainSession, ordinal: number): string {
+  const nothingToGrade = `❌ Step ${ordinal} carries no gates, so a FAIL verdict has nothing to grade`;
+  const owed = describeFailedCheck(session);
+  return owed === undefined
+    ? `${nothingToGrade}; send its output as user_response without a gate_verdict. Nothing was recorded.`
+    : `${nothingToGrade}. ${owed} Nothing was recorded.`;
 }
 
 /** The sentence a `gate_action` reads on a review that still has attempts left. */
@@ -112,20 +156,20 @@ export function describeInBudgetAction(
   review: GateReview,
   session: ChainSession
 ): string {
-  const ordinal = ordinalOf(session.state.nodes, review.nodeId);
+  const { stepNumber, call } = readSavedStep(session, review.nodeId);
   return (
     `❌ gate_action "${action}" is accepted only on an exhausted review; the review of step ` +
-    `${ordinal} is on ${formatAttempt(attemptInHand(review.attemptCount, review.maxAttempts), review.maxAttempts)} — answer it or send ` +
-    'a gate_verdict. Nothing was recorded.'
+    `${stepNumber} is on ${formatAttempt(attemptInHand(review.attemptCount, review.maxAttempts), review.maxAttempts)}. ` +
+    `Send ${call} instead. Nothing was recorded.`
   );
 }
 
 /** The sentence a response-less PASS reads when the step its review grades has no answer. */
 export function describeUnansweredStep(session: ChainSession, nodeId: string): string {
-  const ordinal = ordinalOf(session.state.nodes, nodeId);
+  const { stepNumber, call } = readSavedStep(session, nodeId);
   return (
-    `❌ Step ${ordinal} has no answer yet, so a gate_verdict alone has nothing to grade; answer ` +
-    `step ${ordinal} first (send its output as user_response with the verdict). Nothing was recorded.`
+    `❌ Step ${stepNumber} has no answer yet, so a gate_verdict alone has nothing to grade. ` +
+    `Send ${call}. Nothing was recorded.`
   );
 }
 

@@ -1,8 +1,9 @@
 // @lifecycle canonical - Where a held step stands, and the one call it takes next.
 /**
  * A reply asks for its next call in up to three places: a sentence at the top, the review form and
- * the `Next:` line. All three read one {@link StepStanding}, so none can ask for a call another
- * rules out, or for one the server refuses.
+ * the `Next:` line. All three read one {@link StepStanding}, and so does a reply that names what a
+ * step owes without showing it (`saved-step.ts`), so none can ask for a call another rules out, or
+ * for one the server refuses.
  *
  * Pure functions over plain data.
  */
@@ -17,7 +18,8 @@ import type { PendingShellVerificationSnapshot } from '#shared/types/chain-execu
  * - `answer-due`: the run holds no answer from this step.
  * - `check-failed`: a corrected answer, sent alone, runs the typed check again.
  * - `check-spent`: the typed check has no attempts left, so only a `gate_action` moves it.
- * - `correction-due`: the review was failed or reopened and holds no answer it can pass.
+ * - `correction-due`: the review was failed or reopened and no answer came since, so a corrected
+ *   one is asked for. A PASS sent alone is still accepted unless a gate's own check is missing.
  * - `sections-missing`: the saved answer fails its section check, which no verdict can settle.
  * - `review-open`: a verdict moves it, and so does a corrected answer with its verdict.
  * - `unjudged`: the verdict is all that is owed.
@@ -37,7 +39,7 @@ export interface OpenReviewFacts {
   readonly exhausted: boolean;
   /** An attempt was used. */
   readonly attempted: boolean;
-  /** It holds no answer a PASS could accept: none since it failed, or a check has not passed it. */
+  /** An answer is due before the verdict: none came since a FAIL, or a gate's check has not passed. */
   readonly answerDue: boolean;
   /** It takes an answer and a verdict on separate calls only. */
   readonly oneAtATime: boolean;

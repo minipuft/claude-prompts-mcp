@@ -745,7 +745,8 @@ const SHELL_RETRY_CASES = [
       await resume({ user_response: 'ORIGINAL' });
       const first = await resume({ gate_verdict: FAIL });
       expect(first.text).toContain('Gate verdict FAIL recorded.');
-      expect(first.text).toContain('Gate Review Required** (attempt 2/2)');
+      expect(first.text).toContain('The gate review has used 1 of its 2 attempts.');
+      expect(first.text).not.toContain('Gate Review Required');
       expect(first.text).toContain('Bypass this shell check');
       const last = await resume({ gate_verdict: FAIL });
       expect(last.text).toContain('Gate verdict FAIL recorded.');

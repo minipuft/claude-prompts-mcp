@@ -10,6 +10,12 @@ const assembler = new ResponseAssembler();
 const SCOPE = { organizationId: null, workspaceId: 'ws-a', continuityScopeId: 'cont-a' };
 const TOKEN = 'hnd_SECRET_CREDENTIAL';
 const BASE_REVIEW = { nodeId: 'n2', kind: 'gate', phase: 'awaiting-verdict', gateIds: ['g'] };
+/** Step 2 holds a saved answer, as it does whenever anything but the answer itself is owed. */
+const answered = {
+  ...{ currentNodeId: 'n2' as string | null, lastUpdated: 1 },
+  nodes: ['n1', 'n2', 'n3'].map((id) => ({ id, promptId: id, stepName: id })),
+  stepStates: new Map([['n2', { state: 'completed' as const, isPlaceholder: false }]]),
+};
 const review = (extra: Partial<GateReview> = {}): Record<string, GateReview> => ({
   n2: { ...BASE_REVIEW, prompts: [], createdAt: 1, attemptCount: 0, ...extra } as GateReview,
 });
@@ -43,7 +49,12 @@ describe('conversation-control packet and text agree with one run snapshot', () 
     ['n3', { state: 'pending' as const, isPlaceholder: true, spawnedAt: 2 }],
   ]);
   test.each([
-    ['ordinary review', run({ reviews: review() }), 'review', 'awaits a `gate_verdict`'],
+    [
+      'ordinary review',
+      run({ reviews: review(), state: answered as never }),
+      'review',
+      'awaits a `gate_verdict`',
+    ],
     [
       'blocking unknown',
       run({ reviews: review({ gateIds: [UNKNOWN_INTERRUPT_GATE_ID] }) }),
@@ -60,7 +71,7 @@ describe('conversation-control packet and text agree with one run snapshot', () 
       'shell verification',
       run({ pendingShellVerification: { nodeId: 'n2', gateId: 'g' } as never }),
       'shell-verification',
-      'shell verification of step 2',
+      'its answer is saved, but its shell check has not passed',
     ],
     [
       'owed detached report, past the last node',
