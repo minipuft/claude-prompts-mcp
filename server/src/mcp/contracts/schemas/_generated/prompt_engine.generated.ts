@@ -130,7 +130,7 @@ export const prompt_engineParameters: ToolParameter[] = [
     name: 'force_restart',
     type: 'boolean',
     description:
-      "Start a new execution instead of resuming one. Cannot be combined with 'chain_id' (that pair is rejected). Redundant with a plain 'command', which already starts a new chain; it matters only when the command text itself carries a chain id. Distinct from gate_action:'abort': force_restart abandons the current run and immediately begins a new one, while abort ends it and starts nothing.",
+      "Start a new execution instead of resuming one. Cannot be combined with 'chain_id' (that pair is rejected). Redundant with a plain 'command', which already starts a new chain; it matters only when the command text itself carries a chain id. Distinct from gate_action:'abort': force_restart begins a new run and leaves the current one as it is, unfinished and still answerable, while abort ends it and starts nothing.",
     status: 'working',
   },
   {

@@ -2,10 +2,8 @@
 
 import { ActionHandler } from '../core/action-handler-base.js';
 
-import type { ChainSessionSummary, RunTerminalFact } from '#shared/types/chain-session.js';
 import type { ChainSession, ToolResponse } from '#shared/types/index.js';
 
-import { RunEndRecorder } from '#engine/execution/capture/run-end-records.js';
 import { describePausedRun } from '#engine/execution/formatting/conversation-control-response.js';
 import {
   formatRunStanding,
@@ -18,10 +16,6 @@ import { currentOrdinal, ordinalOf, totalOf } from '#shared/utils/node-order.js'
 
 /** `clear` removes what a run needs to go on. The ledger is append-only and is not part of that. */
 const RECORDS_KEPT = 'Its step records stay in `execution_history`.';
-
-type LiveRun = Pick<ChainSessionSummary, 'sessionId' | 'chainId' | 'promptId'> & {
-  readonly telemetry?: RunTerminalFact['telemetry'];
-};
 
 export class SessionActionHandler extends ActionHandler {
   async execute(args: any): Promise<ToolResponse> {
@@ -150,14 +144,12 @@ export class SessionActionHandler extends ActionHandler {
     if (target !== undefined) {
       const paused = this.pausedRun(sessionId, target.chainId);
       if (paused !== undefined) return this.refuseClearOfPaused(sessionId, [paused]);
-      const live = this.liveRuns([target]);
       if (!(await manager.clearSession(sessionId, this.requestScope))) {
         return this.createMinimalSystemResponse(
           `⚠️ **Nothing Cleared**: the store did not remove \`${sessionId}\`. Nothing was removed.`,
           'session_clear'
         );
       }
-      this.recordCleared(live);
       return this.createMinimalSystemResponse(
         `✅ **Session Cleared**: \`${sessionId}\`\n\nRun state and artifacts for this session have been removed. ${RECORDS_KEPT}`,
         'session_clear'
@@ -167,9 +159,7 @@ export class SessionActionHandler extends ActionHandler {
     if (matchingChain.length > 0) {
       const pausedRuns = matchingChain.flatMap((s) => this.pausedRun(s.sessionId, s.chainId) ?? []);
       if (pausedRuns.length > 0) return this.refuseClearOfPaused(sessionId, pausedRuns);
-      const live = this.liveRuns(matchingChain);
       await manager.clearSessionsForChain(sessionId, this.requestScope);
-      this.recordCleared(live);
       return this.createMinimalSystemResponse(
         `✅ **Chain Sessions Cleared**: \`${sessionId}\`\n\n` +
           `Run state for ${matchingChain.length} session(s) has been removed. ${RECORDS_KEPT}`,
@@ -184,39 +174,6 @@ export class SessionActionHandler extends ActionHandler {
         `workspace.\n\nUse \`operation: "list"\` to see what is active. Nothing was removed.`,
       'session_clear'
     );
-  }
-
-  /** The runs among `targets` still unfinished, with what their closing record needs. */
-  private liveRuns(targets: readonly ChainSessionSummary[]): LiveRun[] {
-    const manager = this.context.chainSessionStore;
-    if (manager === undefined || this.context.executionRecordStore === undefined) return [];
-    return targets
-      .filter((run) => !isEndedStanding(run.standing))
-      .map(({ sessionId, chainId, promptId }) => {
-        const telemetry = manager.getRunTelemetry(sessionId, this.requestScope);
-        return {
-          sessionId,
-          chainId,
-          ...(promptId !== undefined ? { promptId } : {}),
-          ...(telemetry !== undefined ? { telemetry } : {}),
-        };
-      });
-  }
-
-  /** Clearing an unfinished run ends it: its record says so, as an abort's does. */
-  private recordCleared(runs: readonly LiveRun[]): void {
-    const records = this.context.executionRecordStore;
-    if (records === undefined) return;
-    const recorder = new RunEndRecorder(records);
-    const completedAt = Date.now();
-    for (const { sessionId, ...run } of runs) {
-      recorder.record(sessionId, {
-        ...run,
-        status: 'cancelled',
-        completedAt,
-        ...(this.requestScope !== undefined ? { scope: this.requestScope } : {}),
-      });
-    }
   }
 
   private async inspectSession(args: any): Promise<ToolResponse> {

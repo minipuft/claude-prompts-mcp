@@ -210,7 +210,7 @@ function formatRecordLines(record: ExecutionRecord): string[] {
       : '';
   const error = record.errorMessage !== undefined ? ` · ⚠️ ${record.errorMessage}` : '';
   return [
-    `- \`${record.status}\` ${step}${prompt} · ${new Date(record.startedAt).toISOString()}${elapsed}${error}`,
+    `- \`${record.status}\` ${step}${prompt} · ${new Date(record.recordedAt).toISOString()}${elapsed}${error}`,
     ...formatGateVerdictLines(record),
   ];
 }

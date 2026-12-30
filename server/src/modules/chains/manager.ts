@@ -234,9 +234,11 @@ const MAX_RUN_HISTORY = 10;
 /** What a removal released, queued until its persist returns (R93): see `releaseRemovedRuns`. */
 interface RunRelease {
   sessionIds: string[];
+  /** Of those, the runs the removal ENDED: unfinished, and gone rather than another server's. */
+  ended: Map<string, RunTerminalFact>;
 }
 
-const emptyRunRelease = (): RunRelease => ({ sessionIds: [] });
+const emptyRunRelease = (): RunRelease => ({ sessionIds: [], ended: new Map() });
 
 /**
  * Chain Session Store
@@ -440,9 +442,12 @@ export class ChainSessionStore implements ChainSessionService {
   /**
    * Register a callback invoked once a run ENDS: it reached a terminal status (completed, failed,
    * cancelled — {@link announceRunTerminal}) or its session was removed (clear, prune, stale
-   * sweep, eviction after another server's claim — {@link releaseRemovedRuns}, once the removal persisted). A removed run may already have ended, so a callback
-   * must tolerate a second call for the same session. Used to release what lives as long as a
-   * run, such as its temporary gates (R47).
+   * sweep, eviction after another server's claim — {@link releaseRemovedRuns}, once the removal
+   * persisted). The second argument is the fact of the run's end: given on a terminal transition
+   * and on the removal of an unfinished run (`cancelled`), absent when the removed run had already
+   * ended or another server claimed it. A removed run may already have ended, so a callback must
+   * tolerate a second call for the same session. Used to release what lives as long as a run,
+   * such as its temporary gates (R47), and to write the run's own ledger row.
    */
   onRunEnded(callback: RunEndedCallback): void {
     this.runEndedCallbacks.push(callback);
@@ -1606,7 +1611,9 @@ export class ChainSessionStore implements ChainSessionService {
     for (const sessionId of sessionIds) {
       const session = this.activeSessions.get(sessionId);
       if (session === undefined) continue;
-      this.removeSessionArtifacts(sessionId, release);
+      // Not `discardSession`: the run has not ended, it is the claiming server's now.
+      release.sessionIds.push(sessionId);
+      this.activeSessions.delete(sessionId);
       this.removeSessionFromRun(sessionId, session.chainId);
       this.logger.info(
         `[Handoff] Session ${sessionId} (${session.chainId}) claimed by another server; evicted`
@@ -1850,6 +1857,37 @@ export class ChainSessionStore implements ChainSessionService {
   }
 
   /**
+   * The fact of a run's end. The request's workspace and organization go on it only when they are
+   * the run's own; a completion or a removal has no request scope to give.
+   */
+  private terminalFact(
+    session: ChainSession,
+    status: RunTerminalFact['status'],
+    completedAt: number,
+    requestScope?: StateStoreOptions
+  ): RunTerminalFact {
+    const matchingScope =
+      session.continuityScopeId !== DEFAULT_IDENTITY_SCOPE_ID &&
+      requestScope !== undefined &&
+      resolveContinuityScopeId(requestScope) === session.continuityScopeId;
+    const scope = buildIdentityScope({
+      continuityScopeId: session.continuityScopeId,
+      ...(matchingScope
+        ? { workspaceId: requestScope.workspaceId, organizationId: requestScope.organizationId }
+        : {}),
+    });
+    const promptId = session.blueprint?.parsedCommand.promptId;
+    return Object.freeze({
+      chainId: session.chainId,
+      status,
+      completedAt,
+      ...(promptId !== undefined ? { promptId } : {}),
+      telemetry: Object.freeze(this.readRunTelemetry(session)),
+      ...(scope !== undefined ? { scope: Object.freeze(scope) } : {}),
+    });
+  }
+
+  /**
    * Announce that a run reached a terminal status, to hook consumers and to the client.
    *
    * Called from the two methods that WRITE `runStatus` — `transitionRunStatus` and
@@ -1872,29 +1910,10 @@ export class ChainSessionStore implements ChainSessionService {
     requestScope?: StateStoreOptions
   ): Promise<void> {
     if (!isTerminalRunStatus(status)) return;
-    const matchingScope =
-      session.continuityScopeId !== DEFAULT_IDENTITY_SCOPE_ID &&
-      requestScope !== undefined &&
-      resolveContinuityScopeId(requestScope) === session.continuityScopeId;
-    const scope = buildIdentityScope({
-      continuityScopeId: session.continuityScopeId,
-      ...(matchingScope
-        ? { workspaceId: requestScope.workspaceId, organizationId: requestScope.organizationId }
-        : {}),
-    });
     this.notifyRunEnded(
       session.sessionId,
-      Object.freeze({
-        chainId: session.chainId,
-        status: status as RunTerminalFact['status'],
-        // Both transition writers stamp this field before the durable persist.
-        completedAt,
-        ...(session.blueprint?.parsedCommand.promptId !== undefined
-          ? { promptId: session.blueprint.parsedCommand.promptId }
-          : {}),
-        telemetry: Object.freeze(this.readRunTelemetry(session)),
-        ...(scope !== undefined ? { scope: Object.freeze(scope) } : {}),
-      })
+      // Both transition writers stamp `completedAt` before the durable persist.
+      this.terminalFact(session, status as RunTerminalFact['status'], completedAt, requestScope)
     );
     if (this.hookRegistry === undefined && this.notificationEmitter === undefined) return;
 
@@ -2952,7 +2971,7 @@ export class ChainSessionStore implements ChainSessionService {
     if (isConversationPaused(session)) throw new Error('Abort paused run before clearing it');
     const snapshot = this.snapshotRunMembership();
     const release = emptyRunRelease();
-    this.removeSessionArtifacts(sessionId, release);
+    this.discardSession(sessionId, release);
 
     this.removeSessionFromRun(sessionId, session.chainId);
 
@@ -3093,7 +3112,7 @@ export class ChainSessionStore implements ChainSessionService {
 
     if (sessionIds) {
       for (const sessionId of sessionIds) {
-        this.removeSessionArtifacts(sessionId, release);
+        this.discardSession(sessionId, release);
         removedSessions.push(sessionId);
       }
       this.chainSessionMapping.delete(chainId);
@@ -3121,7 +3140,11 @@ export class ChainSessionStore implements ChainSessionService {
    * the persist returns ({@link releaseRemovedRuns}), because a snapshot restores membership but
    * cannot take back a callback that fired or history that was cleared (R93, P6.190).
    */
-  private removeSessionArtifacts(sessionId: string, release: RunRelease): void {
+  private discardSession(sessionId: string, release: RunRelease): void {
+    const session = this.activeSessions.get(sessionId);
+    if (session !== undefined && !isTerminalRunStatus(session.runStatus)) {
+      release.ended.set(sessionId, this.terminalFact(session, 'cancelled', Date.now()));
+    }
     release.sessionIds.push(sessionId);
     this.activeSessions.delete(sessionId);
   }
@@ -3136,7 +3159,7 @@ export class ChainSessionStore implements ChainSessionService {
    */
   private async releaseRemovedRuns(release: RunRelease): Promise<void> {
     for (const sessionId of release.sessionIds) {
-      this.notifyRunEnded(sessionId);
+      this.notifyRunEnded(sessionId, release.ended.get(sessionId));
     }
     for (const sessionId of release.sessionIds) {
       this.textReferenceStore.clearChainStepResults(sessionId);
@@ -3476,7 +3499,7 @@ export class ChainSessionStore implements ChainSessionService {
       for (const sessionId of [...sessionIds]) {
         const session = this.activeSessions.get(sessionId);
         if (session && this.matchesScope(session, scopeFilter)) {
-          this.removeSessionArtifacts(sessionId, release);
+          this.discardSession(sessionId, release);
           sessionIds.delete(sessionId);
           removedSessions.push(sessionId);
         }

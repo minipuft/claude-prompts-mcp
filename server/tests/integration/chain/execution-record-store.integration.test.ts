@@ -336,6 +336,38 @@ describe('ExecutionRecordStore (integration)', () => {
     expect(warnLogger.warn).toHaveBeenCalled();
   });
 
+  test("a failed run's open steps end as failed, in the run's workspace", () => {
+    const scope = { continuityScopeId: 'ws', workspaceId: 'ws', organizationId: 'org' };
+    store.append({
+      sessionId: 'sess-failed',
+      chainId: 'chain-x#1',
+      nodeId: 'n1',
+      stepNumber: 1,
+      status: 'working',
+      startedAt: 10,
+      scope,
+    });
+
+    // As the store tells it: a continuity scope, and no request's workspace.
+    new RunEndRecorder(store).record('sess-failed', {
+      chainId: 'chain-x#1',
+      status: 'failed',
+      completedAt: 20,
+      telemetry: {} as never,
+      scope: { continuityScopeId: 'ws' },
+    });
+
+    const rows = store.queryBySession('sess-failed', scope);
+    expect(rows.map((row) => row.status)).toEqual(['working', 'failed']);
+    expect(rows[1]).toMatchObject({
+      nodeId: 'n1',
+      startedAt: 10,
+      completedAt: 20,
+      workspaceId: 'ws',
+      organizationId: 'org',
+    });
+  });
+
   describe('queryRecent', () => {
     test('returns records newest-first by ULID order', () => {
       store.append({ sessionId: 'sess-a', status: 'working', startedAt: 1 });

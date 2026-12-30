@@ -389,6 +389,65 @@ describe('the records of a run agree with the run', () => {
     expect(await standing(chainId)).toEqual(['1 input_required']);
   });
 
+  test('each listed row keeps the time it was written', async () => {
+    const chainId = await start(`>>ra :: 'be brief' --> >>rb`);
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 60));
+    await wait();
+    const failed = { overall: 'FAIL', rationale: 'not brief' };
+    await engine({ chain_id: chainId, user_response: 'one', gate_verdict: failed });
+    await wait();
+    const passed = { overall: 'PASS', rationale: 'brief' };
+    await engine({ chain_id: chainId, user_response: 'two', gate_verdict: passed });
+
+    const times = [...(await series(chainId)).matchAll(/step 1 · ra · (\S+Z)/g)].map(
+      (match) => match[1]
+    );
+    // Shown, held, done: three moments, newest first.
+    expect(times).toHaveLength(3);
+    expect(new Set(times).size).toBe(3);
+    expect([...times].sort().reverse()).toEqual(times);
+  });
+
+  test('a run the limit of runs per chain drops reads cancelled', async () => {
+    await text('resource_manager', {
+      resource_type: 'prompt',
+      action: 'create',
+      id: 'rc',
+      category: 'general',
+      name: 'rc',
+      description: 'fixture',
+      user_message_template: 'BODY-rc',
+      gate_configuration: { framework_gates: false, exclude: ['content-structure'] },
+    });
+    const first = await start('>>rc --> >>rb');
+    for (let run = 0; run < 9; run += 1) await start('>>rc --> >>rb');
+    // Ten are kept: the first is still among them.
+    expect(await standing(first)).toEqual(['1 working']);
+
+    await start('>>rc --> >>rb');
+
+    expect(await standing(first)).toEqual(['1 cancelled']);
+    expect(await steps(first)).toContain('Run ended: 🚫 `cancelled`');
+  });
+
+  test('every record names the workspace and organization of its run', async () => {
+    const chainId = await start('>>ra --> >>rb');
+    await engine({ chain_id: chainId, user_response: 'one' });
+    await engine({ chain_id: chainId, user_response: 'two' });
+    expect(await steps(chainId)).toContain('Run ended: ✅ `completed`');
+
+    // Over every run of this file: finished, detached, aborted, cleared and dropped.
+    const unscoped = database((db) =>
+      db
+        .prepare(
+          `SELECT chain_id, status, node_id FROM execution_records
+           WHERE workspace_id IS NULL OR organization_id IS NULL`
+        )
+        .all()
+    );
+    expect(unscoped).toEqual([]);
+  });
+
   test('a Re-run line holds only what was passed, and runs as printed', async () => {
     const reply = await engine({ command: '>>create_prompt' });
     const line = /Re-run: `([^`]*)`/.exec(reply)?.[1];
