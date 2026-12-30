@@ -182,7 +182,7 @@ export class StepCaptureService {
     const hasSavedAnswer = existingState?.state === 'completed' && !existingState.isPlaceholder;
     if (
       hasSavedAnswer &&
-      (exhausted || !this.canReplaceCompletedResponse(context, session, target.nodeId, input))
+      (exhausted || !this.canReplaceCompletedResponse(context, session, target, input))
     ) {
       return undefined;
     }
@@ -235,19 +235,23 @@ export class StepCaptureService {
   private canReplaceCompletedResponse(
     context: PromptRequestContext,
     session: ChainSession,
-    nodeId: string,
+    target: StepTarget,
     input: StepCaptureInput
   ): boolean {
     if (input.userResponse === undefined || input.userResponse.length === 0) return false;
     // Text sent with a gate_action is a note on the action, never a replacement answer.
     if (context.mcpRequest.gate_action !== undefined) return false;
     if (input.passClearedThisCall) return true;
-    const review = this.chainSessionStore.getReview(session.sessionId, nodeId);
+    const review = this.chainSessionStore.getReview(session.sessionId, target.nodeId);
     const issued = review?.semanticContext;
+    const saved = context.state.session.chainContext?.['step_results'] as
+      Record<number, string> | undefined;
     return (
-      (issued?.nodeId === nodeId && issued.target === undefined) ||
-      this.acceptsReviewCorrection(context, review) ||
-      this.acceptsShellRetry(session, nodeId)
+      (issued?.nodeId === target.nodeId && issued.target === undefined) ||
+      this.acceptsShellRetry(session, target.nodeId) ||
+      this.acceptsCheckRetry(context, review) ||
+      (input.userResponse !== saved?.[target.ordinal] &&
+        this.acceptsReviewCorrection(context, review))
     );
   }
 
@@ -267,10 +271,20 @@ export class StepCaptureService {
     }
     if (isUnknownInterruptPending(review)) return false;
     const semantic = review.semanticContext;
-    if (semantic !== undefined && hasSemanticReviewRequirements(semantic)) {
-      return context.getGateVerdict() === undefined && requiredToolReviewGateIds(review).length > 0;
-    }
+    if (semantic !== undefined && hasSemanticReviewRequirements(semantic)) return false;
     return hasStructuralFinding(review) || context.getGateVerdict() === undefined;
+  }
+
+  private acceptsCheckRetry(
+    context: PromptRequestContext,
+    review: GateReview | undefined
+  ): boolean {
+    return (
+      review?.kind === 'gate' &&
+      review.phase === 'awaiting-verdict' &&
+      context.getGateVerdict() === undefined &&
+      requiredToolReviewGateIds(review).length > 0
+    );
   }
 
   /**
@@ -387,6 +401,7 @@ export class StepCaptureService {
       // A verdict in the same call has already graded this text: its check results stay.
       context.getGateVerdict() === undefined &&
         (this.acceptsReviewCorrection(context, originalReview) ||
+          this.acceptsCheckRetry(context, originalReview) ||
           this.acceptsShellRetry(session, target.nodeId))
     );
     if (review !== undefined && review !== originalReview) {
