@@ -1,11 +1,11 @@
 // @lifecycle canonical - Captures model responses and lifecycle decisions.
 import { addressedReview } from '../../../gates/services/gate-verdict-processor.js';
+import { recordedStep } from '../../capture/step-capture-service.js';
 import {
+  exhaustedShellCorrectionRefusal,
   gradeCapturedAnswer,
   gradeStructuralCorrection,
-  exhaustedShellCorrectionRefusal,
 } from '../../capture/step-correction.js';
-import { recordedStep } from '../../capture/step-capture-service.js';
 import { UnknownObservationValidationError } from '../../capture/unknown-observation-processor.js';
 import {
   collectDetachedNodeFacts,
@@ -19,7 +19,7 @@ import {
 import {
   HANDOFF_RESULT_HEADING,
   handoffNodeToken,
-  parseHandoffTrailer,
+  resolveVerdictTrailerNode,
   resolveHandoffEvidence,
   resolveHandoffEvidenceMode,
 } from '../../delegation/handoff-contract.js';
@@ -30,7 +30,6 @@ import {
 } from '../decisions/gates/describe-review-for-render.js';
 import { gradedNodeLeftStanding } from '../decisions/gates/graded-node-left-standing.js';
 import { partitionReviewHints } from '../decisions/gates/review-hints.js';
-
 import {
   decideInterrupt,
   decideMutation,
@@ -441,26 +440,16 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     return target.kind === 'review' ? session.reviews?.[target.nodeId] : undefined;
   }
 
-  /**
-   * The node a verdict's `HANDOFF RESULT` trailer addresses, when it names one other than the
-   * step the run stands on — that one is the step's own handoff evidence, not an address. A
-   * token resolves to its step's node id; a token naming no step is passed through as named, so
-   * the verdict path refuses it by name rather than answering some other review.
-   */
   private resolveVerdictTrailer(
     context: PromptRequestContext,
-    currentNodeIdAtStart: string | null,
-    currentStepAtStart: number
+    nodeId: string | null,
+    ordinal: number
   ): string | undefined {
-    const named = parseHandoffTrailer(context.mcpRequest.user_response ?? '').node;
-    const current = this.resolveResumeStep(context, currentNodeIdAtStart, currentStepAtStart);
-    if (named === null || (current !== undefined && handoffNodeToken(current) === named)) {
-      return undefined;
-    }
-    const step = context.parsedCommand?.steps?.find(
-      (candidate) => handoffNodeToken(candidate) === named
+    return resolveVerdictTrailerNode(
+      context.mcpRequest.user_response ?? '',
+      this.resolveResumeStep(context, nodeId, ordinal),
+      context.parsedCommand?.steps
     );
-    return step?.nodeId ?? named;
   }
 
   /**

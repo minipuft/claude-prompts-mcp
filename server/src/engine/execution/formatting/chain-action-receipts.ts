@@ -4,7 +4,10 @@ import type { PromptRequestContext } from '../context/index.js';
 /** The receipt follows the captured replacement, including replies that end at shell verification. */
 export function correctionReceipt(context: PromptRequestContext, isComplete: boolean): string[] {
   const captured = context.state.session.capturedStep;
-  if (captured?.replacedResponse !== true) return [];
+  if (captured?.replacedResponse !== true) {
+    const kept = context.state.session.keptAnswerOrdinal;
+    return kept === undefined ? [] : [`Step ${kept} kept its saved answer.`];
+  }
 
   const lines = [`Saved the corrected answer for step ${captured.ordinal}.`];
   const grade = context.state.gates.answerGrade;

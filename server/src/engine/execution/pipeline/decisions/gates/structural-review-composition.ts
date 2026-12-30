@@ -197,7 +197,7 @@ function withoutStructuralFeedback(prompt: string, prefixedSummary: boolean): st
     const separator = prompt.indexOf('\n\n---\n\n');
     return separator === -1 ? '' : prompt.slice(separator + '\n\n---\n\n'.length);
   }
-  if (prompt.startsWith('## Phase Guard Failures')) return '';
   const separator = prompt.lastIndexOf('\n\n---\n\n## Phase Guard Failures');
-  return separator === -1 ? prompt : prompt.slice(0, separator);
+  if (separator !== -1) return prompt.slice(0, separator);
+  return prompt.startsWith('## Phase Guard Failures') ? '' : prompt;
 }

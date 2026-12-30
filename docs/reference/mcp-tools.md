@@ -432,6 +432,7 @@ Notes:
   `PASS` with changed text submits a correction to that step. The reply names the saved
   correction and asks for the next step's answer in a separate call once the run advances.
   [Bound semantic reviews](#bound-semantic-report-acceptance) require their own submission sequence.
+  When a bound review keeps its saved answer, the reply tells you which step kept it.
 - On PASS without an existing review, the chain continues; on FAIL, a review screen is created
   with context.
 - The FAIL that spends a review's last attempt answers with a "Retry Limit Reached" block

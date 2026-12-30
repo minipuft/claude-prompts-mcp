@@ -177,6 +177,7 @@ export class StepCaptureService {
     const existingState = this.chainSessionStore.getStepState(sessionId, target.nodeId);
     const hasSavedAnswer = existingState?.state === 'completed' && !existingState.isPlaceholder;
     if (hasSavedAnswer && !this.canReplaceCompletedResponse(context, session, target, input)) {
+      this.acknowledgeKeptAnswer(context, session, target, captureResponse);
       return undefined;
     }
 
@@ -222,6 +223,25 @@ export class StepCaptureService {
         this.logger.error(`Failed to capture previous step result: ${error.message}`);
       }
       throw error;
+    }
+  }
+
+  private acknowledgeKeptAnswer(
+    context: PromptRequestContext,
+    session: ChainSession,
+    target: StepTarget,
+    submitted: string | undefined
+  ): void {
+    const saved = context.state.session.chainContext?.['step_results'] as
+      Record<number, string> | undefined;
+    if (
+      submitted !== undefined &&
+      submitted !== saved?.[target.ordinal] &&
+      session.reviews?.[target.nodeId] !== undefined &&
+      context.getGateVerdict() === undefined &&
+      context.mcpRequest.gate_action === undefined
+    ) {
+      context.state.session.keptAnswerOrdinal = target.ordinal;
     }
   }
 

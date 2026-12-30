@@ -1,5 +1,4 @@
 // @lifecycle canonical - Processes gate verdicts, actions, and hook events for chain sessions.
-import { adjudicateReviewEvent, applyStructuralFailure } from './gate-verdict-adjudication.js';
 import { gradeReviewChecks } from './gate-review-grading.js';
 import {
   describeRefusal,
@@ -8,6 +7,7 @@ import {
   describeInBudgetAction,
   describeUnansweredStep,
 } from './gate-review-refusal.js';
+import { adjudicateReviewEvent, applyStructuralFailure } from './gate-verdict-adjudication.js';
 import {
   failedReviewGateIds,
   projectGateVerdictSummaries,

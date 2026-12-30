@@ -127,6 +127,8 @@ export interface PipelineInternalState {
       /** Capture changed an already saved real answer. Read by the phase guard and reply. */
       readonly replacedResponse?: true;
     };
+    /** The step kept its saved answer when an open review declined a replacement. */
+    keptAnswerOrdinal?: number;
     /**
      * The structured account a blocking unknown owes this call's caller (OQ-1).
      *

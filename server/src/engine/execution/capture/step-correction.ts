@@ -2,9 +2,9 @@
 import { hasStructuralFinding } from '../pipeline/decisions/gates/structural-review-composition.js';
 
 import type { ChainSession, ChainSessionService } from '#shared/types/index.js';
+import type { StepTarget } from './step-capture-service.js';
 import type { AnswerGrade } from '../../frameworks/phase-guards/index.js';
 import type { PromptRequestContext } from '../context/index.js';
-import type { StepTarget } from './step-capture-service.js';
 
 type EvaluatedGrade = Extract<AnswerGrade, { kind: 'evaluated' }>;
 type ReviewFailure = { readonly nodeId: string; readonly feedback: string };

@@ -301,9 +301,15 @@ async function startReactShellChain(
   return startCorrectionRun(tool, `^ReACT >>${firstStep} :: verify:${verification}`, second);
 }
 
-async function startCorrectionRun(tool: CallTool, firstStep: string, second: string) {
+async function startCorrectionRun(
+  tool: CallTool,
+  firstStep: string,
+  second: string,
+  gates?: string[]
+) {
   const first = await tool('prompt_engine', {
     command: [firstStep, `>>${second}`].join(ARROW),
+    ...(gates === undefined ? {} : { gates }),
   });
   expect(first.isError).toBe(false);
   expect(first.text).not.toContain(SHELL_PASS);
@@ -368,6 +374,19 @@ const SHELL_RETRY_CASES = [
       expect(saved.text).not.toContain('user_response="<your step output>"');
       const passed = await resume({ gate_verdict: PASS });
       expect(passed.text).toContain('BODY-gp PREV[CORRECTED]');
+    },
+  },
+  {
+    name: 'a bound judgment says which saved answer it kept when a replacement is declined',
+    check: async (tool: CallTool) => {
+      const { resume } = await startCorrectionRun(tool, '>>u1', 'gp', ['judged']);
+      const first = await resume({ user_response: 'FIRST-CAPTURE' });
+      expect(first.text).toContain('FIRST-CAPTURE');
+      const replacement = await resume({ user_response: 'SECOND-CAPTURE' });
+      expect(replacement.text).toContain('Step 1 kept its saved answer.');
+      expect(replacement.text).toContain('FIRST-CAPTURE');
+      expect(replacement.text).not.toContain('SECOND-CAPTURE');
+      expect(replacement.text).not.toContain('BODY-gp');
     },
   },
   {
