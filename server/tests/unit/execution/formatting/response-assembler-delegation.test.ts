@@ -133,6 +133,16 @@ describe('ResponseAssembler – delegation detection from parsed steps', () => {
     const footer = assembler.buildChainFooter(context);
 
     expect(footer).toContain('Handoff via Codex agent capability (spawn_agent preferred)');
+    expect(footer).toContain('user_response="<sub-agent result>"');
+
+    // A detached step is not waited on, so its resume line asks for no result.
+    context.executionResults.metadata = {
+      ...context.executionResults.metadata,
+      currentStepDetached: true,
+    };
+    const detachedFooter = assembler.buildChainFooter(context);
+    expect(detachedFooter).toContain('without waiting for it: chain_id="chain-codex#1"');
+    expect(detachedFooter).not.toContain('user_response');
   });
 
   test('gemini client profile selects the gemini handoff footer for a delegated CURRENT step', () => {

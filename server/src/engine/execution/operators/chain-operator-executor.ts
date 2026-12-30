@@ -146,7 +146,12 @@ export class ChainOperatorExecutor {
     const convertedPrompt =
       targetStep?.convertedPrompt ??
       this.convertedPrompts.find((p) => p.id === targetStep?.promptId);
-    const systemMessage = this.reviewSystemMessage(targetStep, chainContext, isRetry);
+    const firstDelegatedReview = targetStep?.delegated === true && !isRetry;
+    const resultSaved =
+      firstDelegatedReview && this.hasSavedAnswer(chainContext, targetStep.stepNumber);
+    // Whether this review still has to hand its step to a worker (see `reviewBriefLines`).
+    const workerOwed = firstDelegatedReview && !resultSaved;
+    const systemMessage = this.reviewSystemMessage(targetStep, chainContext, isRetry, workerOwed);
     const systemMessageLines = (systemMessage ?? '') === '' ? [] : [`> ${systemMessage}`];
 
     const reviewedTask = await this.renderReviewedTask({
@@ -211,7 +216,7 @@ export class ChainOperatorExecutor {
             ? review.gateIds.length
             : false,
       },
-      declaredSections
+      workerOwed ? [] : declaredSections
     );
 
     // Assemble in proper order: Framework → Warning → Content → Gates → Metadata → Format
@@ -224,13 +229,14 @@ export class ChainOperatorExecutor {
     // outside for the parent, who ratifies the verdict (R-2) — including the review CTA the
     // assembler appends from the pending review itself.
     //
-    // Two conditions, both about what the parent can act on rather than about safety. The step
+    // Three conditions, all about what the parent can act on rather than about safety. The step
     // under review must be DELEGATED — a normal step's review is the parent's own work and needs
-    // no worker. And it must be the FIRST attempt: a retry already abbreviates the task body to
+    // no worker. It must be the FIRST attempt: a retry already abbreviates the task body to
     // "review the original task above", so a brief there would hand a worker a task the retry is
-    // not asking anyone to redo. The retry path is left exactly as it was.
+    // not asking anyone to redo. And the worker's result must not be saved yet: once it is, the
+    // review asks for a verdict on it, and a second handoff would ask for the same work again.
     const reviewBriefLines =
-      targetStep?.delegated === true && !isRetry
+      targetStep !== undefined && workerOwed
         ? buildDelegatedStepLines({
             step: targetStep,
             totalSteps: stepPrompts.length,
@@ -244,14 +250,21 @@ export class ChainOperatorExecutor {
               render: reviewedTask.render,
             }),
             manifest: reviewVisibility.manifest,
-            workerLines: [frameworkGuidance, ...systemMessageLines, reviewPrompt].filter(
-              (part) => part.trim().length > 0
-            ),
+            workerLines: [
+              frameworkGuidance,
+              ...systemMessageLines,
+              reviewPrompt,
+              this.renderRequiredSections(declaredSections),
+            ].filter((part) => part.trim().length > 0),
             gateGuidanceEnabled,
+            verdictAfterResult: review.protocol.submission !== 'verdict-only',
           })
         : null;
 
     const contentParts = [
+      resultSaved
+        ? `The sub-agent's result for step ${targetStep.stepNumber} is saved. Do not hand the step off again; review that result.`
+        : '',
       ...(reviewBriefLines ?? [frameworkGuidance, ...systemMessageLines, reviewPrompt]),
       gateGuidance,
       supplementalSections.join('\n\n'),
@@ -281,19 +294,21 @@ export class ChainOperatorExecutor {
   /**
    * The step's system message a first-attempt review carries, as the step's normal render does
    * (R180): the review grades work that message shaped. A retry abbreviates the task to "review
-   * the original task above" and carries none. A delegated review hands the step's own copy to the
-   * worker inside the brief, as its normal delegated render does. Any other review is the parent's,
-   * and quotes the AUTHOR's text from the catalog: on a run's first call the step's copy also
-   * carries the injected framework guidance, which the review shows in its own framework block.
+   * the original task above" and carries none. A review that still owes a worker hands it the
+   * step's own copy inside the brief, as its normal delegated render does. Any other review is the
+   * parent's, and quotes the AUTHOR's text from the catalog: on a run's first call the step's copy
+   * also carries the injected framework guidance, which the review shows in its own framework
+   * block.
    */
   private reviewSystemMessage(
     step: ChainStepPrompt | undefined,
     chainContext: Record<string, unknown>,
-    isRetry: boolean
+    isRetry: boolean,
+    workerOwed: boolean
   ): string | undefined {
     if (step === undefined || isRetry) return undefined;
     const authored = this.convertedPrompts.find((p) => p.id === step.promptId);
-    return step.delegated === true
+    return workerOwed
       ? this.withRenderedStepStyle((step.convertedPrompt ?? authored)?.systemMessage, chainContext)
       : (authored ?? step.convertedPrompt)?.systemMessage;
   }
@@ -591,8 +606,12 @@ export class ChainOperatorExecutor {
     // it. Worker-facing lines built so far move INSIDE the brief; parent-facing sections
     // (Required Response Format, footer) stay outside, because the parent ratifies and submits
     // the gate verdict (R-2) — the worker only proposes.
+    //
+    // The declared section headers are the worker's too: its reply is what stage 19 grades.
+    const declaredSections = await this.resolveDeclaredSections(step, input);
     const isCurrentDelegated = step.delegated === true;
     if (isCurrentDelegated) {
+      lines.push(this.renderRequiredSections(declaredSections));
       const brief = buildDelegatedStepLines({
         step,
         totalSteps,
@@ -611,8 +630,10 @@ export class ChainOperatorExecutor {
           },
         }),
         manifest: visibility.manifest,
-        workerLines: lines.splice(0, lines.length),
+        workerLines: lines.splice(0, lines.length).filter((line) => line !== ''),
         gateGuidanceEnabled,
+        // No review is open on a normal render, so nothing here refuses the two together.
+        verdictAfterResult: false,
       });
       lines.push(...brief);
     }
@@ -625,11 +646,10 @@ export class ChainOperatorExecutor {
     // saw, and the run-wide header set then blocked it on its siblings' vocabulary. Suppression
     // by FREQUENCY is a different question and deliberately does not withhold them: the step was
     // given the framework, just not a second copy of its system prompt.
-    const declaredSections = await this.resolveDeclaredSections(step, input);
     lines.push(
       this.buildResponseFormatSection(
         { coverage: asksVerdict ? 'per-gate' : false },
-        declaredSections
+        isCurrentDelegated ? [] : declaredSections
       )
     );
 
@@ -645,6 +665,7 @@ export class ChainOperatorExecutor {
       content,
       nextStepDelegated: nextStep?.delegated === true || undefined,
       ...(isCurrentDelegated ? { currentStepDelegated: true } : {}),
+      ...(isCurrentDelegated && step.await === 'run' ? { currentStepDetached: true } : {}),
       ...(asksVerdict ? { asksVerdict: true } : {}),
       // What this render actually told the model. Reported rather than re-derived: the
       // verification stage may only block on a header the prompt named, and asking phases.yaml
@@ -1158,20 +1179,8 @@ export class ChainOperatorExecutor {
       '',
     ];
 
-    // Declared section headers — derived from the framework's phases.yaml, which is the same
-    // source `19-phase-guard-verification-stage` grades this response against. Emitting the
-    // vocabulary (not a fill-in skeleton) is what makes the guard satisfiable.
-    if (declaredSections.length > 0) {
-      lines.push(
-        '**Required Sections** — emit these headers verbatim; they are graded structurally:'
-      );
-      for (const section of declaredSections) {
-        const qualifier = section.required ? 'required' : 'optional';
-        const criteria = section.criteria.length > 0 ? `; ${section.criteria.join('; ')}` : '';
-        lines.push(`- \`${section.header}\` (${qualifier}${criteria})`);
-      }
-      lines.push('');
-    }
+    const requiredSections = this.renderRequiredSections(declaredSections);
+    if (requiredSections !== '') lines.push(requiredSections, '');
 
     if (request.coverage === 'per-gate') {
       lines.push(
@@ -1191,6 +1200,31 @@ export class ChainOperatorExecutor {
     }
 
     return lines.join('\n');
+  }
+
+  /**
+   * Declared section headers — derived from the framework's phases.yaml, which is the same source
+   * `19-phase-guard-verification-stage` grades the answer against. Emitting the vocabulary (not a
+   * fill-in skeleton) is what makes the guard satisfiable, so whoever writes the answer reads it:
+   * the parent in the response format, a delegated step's worker inside its brief.
+   */
+  private renderRequiredSections(declaredSections: readonly DeclaredSection[]): string {
+    if (declaredSections.length === 0) return '';
+    return [
+      '**Required Sections** — emit these headers verbatim; they are graded structurally:',
+      ...declaredSections.map((section) => {
+        const qualifier = section.required ? 'required' : 'optional';
+        const criteria = section.criteria.length > 0 ? `; ${section.criteria.join('; ')}` : '';
+        return `- \`${section.header}\` (${qualifier}${criteria})`;
+      }),
+    ].join('\n');
+  }
+
+  /** Whether the run holds the step's own answer, not the server's placeholder for one. */
+  private hasSavedAnswer(chainContext: Record<string, unknown>, stepNumber: number): boolean {
+    const unanswered = (Reflect.get(chainContext, UNANSWERED_STEPS) ?? []) as readonly number[];
+    const results = chainContext['step_results'] as Record<string, string> | undefined;
+    return results?.[String(stepNumber)] !== undefined && !unanswered.includes(stepNumber);
   }
 
   private isInlineGateId(gateId: string): boolean {

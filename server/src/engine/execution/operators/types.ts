@@ -171,6 +171,8 @@ export interface ChainStepRenderResult {
    * than answer inline.
    */
   currentStepDelegated?: boolean;
+  /** True when that delegated step is detached (`await: run`): the footer must not ask to wait. */
+  currentStepDetached?: boolean;
   /**
    * True when THIS rendered step carries gates, so the render named them and asked for the step's
    * verdict (R171). Read by the footer, whose `Next:` line then names `gate_verdict` too.

@@ -638,7 +638,14 @@ export class ResponseAssembler {
   private buildHandoffFooterLine(context: PromptRequestContext, chainIdentifier: string): string {
     const delegationProfile = this.resolveClientProfile(context)?.delegationProfile;
     const prefix = getHandoffFooterInstruction(delegationProfile);
-    return `Next: ${prefix} (see instructions above), then: chain_id="${chainIdentifier}", user_response="<sub-agent result>"`;
+    // A detached step's instructions say not to wait, so its resume line carries no result.
+    if (context.executionResults?.metadata?.['currentStepDetached'] === true) {
+      return `Next: ${prefix} (see instructions above), then, without waiting for it: chain_id="${chainIdentifier}"`;
+    }
+    const verdict = this.renderAsksVerdict(context)
+      ? ', gate_verdict={"overall": "PASS|FAIL", "rationale": "<why>"}'
+      : '';
+    return `Next: ${prefix} (see instructions above), then: chain_id="${chainIdentifier}", user_response="<sub-agent result>"${verdict}`;
   }
 
   /** A pause, resume or control refusal: `conversation-control-response.ts` renders it (T2.3). */
