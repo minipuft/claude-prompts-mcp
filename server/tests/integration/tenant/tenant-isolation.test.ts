@@ -10,7 +10,6 @@ import {
 } from '@jest/globals';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import * as os from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -19,7 +18,6 @@ import { SqliteStateStore } from '../../../src/infra/database/stores/sqlite-stor
 import { PromptRequestContext } from '../../../src/engine/execution/context/prompt-request-context.js';
 import { ChainSessionStore } from '../../../src/modules/chains/manager.js';
 import { DirectChainRunRegistry } from '../../../src/modules/chains/run-registry.js';
-import { ArgumentHistoryTracker } from '../../../src/modules/text-refs/argument-history-tracker.js';
 import { TextReferenceStore } from '../../../src/modules/text-refs/index.js';
 import { STATE_DB_BUSY_TIMEOUT_MS } from '../../../src/shared/utils/runtime-state-location.js';
 
@@ -703,7 +701,7 @@ describe('Tenant Isolation', () => {
 
     /**
      * P6.190 (R93). MEASURED 2026-09-27 on `379ca04a`: a `clearSession` whose save rejected put the
-     * run back in memory (P6.185), but the run's step results and argument history were already
+     * run back in memory (P6.185), but the run's step results were already
      * cleared and its run-ended and session-cleared callbacks had already fired: a snapshot cannot
      * undo them. They now run only once the persist returns.
      */
@@ -713,19 +711,15 @@ describe('Tenant Isolation', () => {
           code: 'ERR_SQLITE_ERROR',
           errcode: 2067,
         });
-      let tracker: ArgumentHistoryTracker;
       let store: ChainSessionStore;
       let runEnded: jest.Mock;
       let sessionCleared: jest.Mock;
 
       beforeEach(() => {
-        tracker = new ArgumentHistoryTracker(logger);
-        store = new ChainSessionStore(
-          logger,
-          textReferenceManagerStub as any,
-          { cleanupIntervalMs: 10_000, databasePort: dbManager },
-          tracker
-        );
+        store = new ChainSessionStore(logger, textReferenceManagerStub as any, {
+          cleanupIntervalMs: 10_000,
+          databasePort: dbManager,
+        });
         runEnded = jest.fn();
         sessionCleared = jest.fn();
         store.onRunEnded(runEnded);
@@ -738,12 +732,10 @@ describe('Tenant Isolation', () => {
 
       const seed = async (sessionId: string, chainId: string) => {
         await store.createSession(sessionId, chainId, 2);
-        await tracker.trackExecution({ promptId: 'p190', sessionId, originalArgs: { topic: 'T' } });
-        expect(tracker.getSessionHistory(sessionId)).toHaveLength(1);
         textReferenceManagerStub.clearChainStepResults.mockClear();
       };
 
-      test('(a) a rejected clear keeps step results, history and callbacks; the retry releases once', async () => {
+      test('(a) a rejected clear keeps step results and callbacks; the retry releases once', async () => {
         await seed('p190-a', 'chain-p190a#1');
         const spy = jest
           .spyOn(store as any, 'persistSessionsOrThrow')
@@ -754,14 +746,12 @@ describe('Tenant Isolation', () => {
           spy.mockRestore();
         }
         expect(store.getSession('p190-a')?.sessionId).toBe('p190-a');
-        expect(tracker.getSessionHistory('p190-a')).toHaveLength(1);
         expect(textReferenceManagerStub.clearChainStepResults).not.toHaveBeenCalled();
         expect(runEnded).not.toHaveBeenCalled();
         expect(sessionCleared).not.toHaveBeenCalled();
 
         await expect(store.clearSession('p190-a')).resolves.toBe(true);
         expect(store.getSession('p190-a')).toBeUndefined();
-        expect(tracker.getSessionHistory('p190-a')).toHaveLength(0);
         expect(textReferenceManagerStub.clearChainStepResults.mock.calls).toEqual([['p190-a']]);
         expect(runEnded.mock.calls).toEqual([['p190-a']]);
         expect(sessionCleared).toHaveBeenCalledTimes(1);
@@ -778,13 +768,11 @@ describe('Tenant Isolation', () => {
           spy.mockRestore();
         }
         expect(store.getSession('p190-c')?.sessionId).toBe('p190-c');
-        expect(tracker.getSessionHistory('p190-c')).toHaveLength(1);
         expect(textReferenceManagerStub.clearChainStepResults).not.toHaveBeenCalled();
         expect(runEnded).not.toHaveBeenCalled();
 
         await store.clearSessionsForChain('chain-p190c');
         expect(store.getSession('p190-c')).toBeUndefined();
-        expect(tracker.getSessionHistory('p190-c')).toHaveLength(0);
         expect(runEnded.mock.calls).toEqual([['p190-c']]);
       });
 
@@ -805,18 +793,16 @@ describe('Tenant Isolation', () => {
           spy.mockRestore();
         }
         expect(store.getSession('p190-d1')?.sessionId).toBe('p190-d1');
-        expect(tracker.getSessionHistory('p190-d1')).toHaveLength(1);
         expect(textReferenceManagerStub.clearChainStepResults).not.toHaveBeenCalled();
         expect(runEnded).not.toHaveBeenCalled();
 
         await store.createSession('p190-d11', 'chain-p190d#11', 1);
         expect(store.getSession('p190-d1')).toBeUndefined();
-        expect(tracker.getSessionHistory('p190-d1')).toHaveLength(0);
         expect(textReferenceManagerStub.clearChainStepResults.mock.calls).toEqual([['p190-d1']]);
         expect(runEnded.mock.calls).toEqual([['p190-d1']]);
       });
 
-      test('(a) a rejected step capture records no result and no history', async () => {
+      test('(a) a rejected step capture records no result', async () => {
         await store.createSession('p190-e', 'chain-p190e#1', 2);
         const nodeId = store.getSession('p190-e')!.state.nodes[0]!.id;
         textReferenceManagerStub.storeChainStepResult.mockClear();
@@ -831,18 +817,15 @@ describe('Tenant Isolation', () => {
           spy.mockRestore();
         }
         expect(textReferenceManagerStub.storeChainStepResult).not.toHaveBeenCalled();
-        expect(tracker.getSessionHistory('p190-e')).toHaveLength(0);
 
         await expect(store.updateSessionState('p190-e', nodeId, 'R-190')).resolves.toBe(true);
         expect(textReferenceManagerStub.storeChainStepResult).toHaveBeenCalledTimes(1);
-        expect(tracker.getSessionHistory('p190-e')).toHaveLength(1);
       });
 
       test('(b) control: a clean clear clears once and fires once', async () => {
         await seed('p190-b', 'chain-p190b#1');
         await expect(store.clearSession('p190-b')).resolves.toBe(true);
         expect(store.getSession('p190-b')).toBeUndefined();
-        expect(tracker.getSessionHistory('p190-b')).toHaveLength(0);
         expect(textReferenceManagerStub.clearChainStepResults.mock.calls).toEqual([['p190-b']]);
         expect(runEnded.mock.calls).toEqual([['p190-b']]);
         expect(sessionCleared).toHaveBeenCalledTimes(1);
@@ -933,6 +916,58 @@ describe('Tenant Isolation', () => {
           chain_id: 'chain-p214c#1',
           step_results: { 1: 'C-214' },
         });
+      });
+
+      test('a claim from a new server reads its own workspace answers, never the other', async () => {
+        const blueprint = {
+          parsedCommand: { promptId: 'chain-claimed' },
+          executionPlan: {
+            strategy: 'chain' as const,
+            gates: [],
+            requiresFramework: false,
+            requiresSession: true,
+          },
+        };
+        for (const [sessionId, scope, answer] of [
+          ['claimed-a', scopeA, 'ONLY-A'],
+          ['claimed-b', scopeB, 'ONLY-B'],
+        ] as const) {
+          const session = await store.createSession(
+            sessionId,
+            'chain-claimed#1',
+            2,
+            {},
+            { ...scope, blueprint }
+          );
+          await store.updateSessionState(sessionId, session.state.nodes[0]!.id, answer);
+        }
+        const minted = await store.mintHandoffToken('claimed-a');
+        const claimer = new ChainSessionStore(logger, new TextReferenceStore(logger), {
+          cleanupIntervalMs: 10_000,
+          databasePort: dbManager,
+        });
+        try {
+          await expect(claimer.claimHandoff(minted!.token, scopeB)).resolves.not.toMatchObject({
+            status: 'claimed',
+          });
+          await expect(claimer.claimHandoff(minted!.token, scopeA)).resolves.toMatchObject({
+            status: 'claimed',
+          });
+          expect(claimer.getChainContext('claimed-a')['step_results']).toEqual({ 1: 'ONLY-A' });
+        } finally {
+          await claimer.cleanup();
+        }
+      });
+
+      test('a placeholder is not an earlier answer until the real one replaces it', async () => {
+        const session = await store.createSession('held-place', 'chain-place#1', 2, {}, scopeA);
+        const nodeId = session.state.nodes[0]!.id;
+
+        await store.updateSessionState('held-place', nodeId, 'TEMPLATE', { isPlaceholder: true });
+        expect(store.getChainContext('held-place')['previous_step_results']).toBeUndefined();
+
+        await store.updateSessionState('held-place', nodeId, 'REAL');
+        expect(store.getChainContext('held-place')['previous_step_results']).toEqual({ 1: 'REAL' });
       });
 
       /**
@@ -1092,110 +1127,20 @@ describe('Tenant Isolation', () => {
       });
 
       /**
-       * P6.230 (R116 amended). MEASURED 2026-09-28 on `83a1a0f7`: the eviction drained the release
-       * a removal uses, so besides step results and named outputs it fired the run-ended callbacks
-       * (the run's temporary gates) AND cleared this process's argument history for the evicted
-       * session. An eviction now releases what the run held in this process and keeps the history
-       * (as of 2026-09-28 · flips when argument history is keyed by the run rather than read as
-       * "what this workspace's runs of this chain received").
+       * P6.230 (R116 amended): the claim moved the run, so this process releases what it held for
+       * it (run-ended callbacks, step results). The answers went with the run's row.
        */
-      test('P6.230 (a) an eviction releases the run but keeps its argument history', async () => {
-        await store.cleanup();
-        const tracker = new ArgumentHistoryTracker(logger);
+      test('P6.230 (a) an eviction releases the run', async () => {
         const runEnded = jest.fn();
-        store = new ChainSessionStore(
-          logger,
-          refs,
-          { cleanupIntervalMs: 10_000, databasePort: dbManager },
-          tracker
-        );
         store.onRunEnded(runEnded);
-        await tracker.trackExecution({
-          promptId: 'p230',
-          sessionId: 'p230a-gone',
-          originalArgs: { topic: 'T230' },
-        });
 
         await evictAfterClaim('p230a');
 
         expect(runEnded.mock.calls).toEqual([['p230a-gone']]);
-        // The seeded call and the step the store recorded both stay.
-        expect(
-          tracker
-            .getSessionHistory('p230a-gone')
-            .map((entry) => entry.stepResult ?? entry.originalArgs)
-        ).toEqual([{ topic: 'T230' }, 'GONE-220']);
         expect(refs.buildChainVariables('p230a-gone', 'chain-p230a#1')).toEqual({
           chain_id: 'chain-p230a#1',
           step_results: {},
         });
-      });
-
-      test('P6.230 (b) control: a clear still releases the argument history', async () => {
-        await store.cleanup();
-        const tracker = new ArgumentHistoryTracker(logger);
-        store = new ChainSessionStore(
-          logger,
-          refs,
-          { cleanupIntervalMs: 10_000, databasePort: dbManager },
-          tracker
-        );
-        await store.createSession('p230b', 'chain-p230b#1', 2, {}, scopeA);
-        await tracker.trackExecution({ promptId: 'p230', sessionId: 'p230b', originalArgs: {} });
-
-        await expect(store.clearSession('p230b')).resolves.toBe(true);
-
-        expect(tracker.getSessionHistory('p230b')).toHaveLength(0);
-      });
-
-      /**
-       * P6.243 (R116, third amendment). The eviction keeps the evicted session's argument history
-       * (P6.230), keyed by its SESSION id, and nothing in this process reads it: the tracker's one
-       * production reader is `ChainSessionStore.getChainContext`, which answers `{}` for a session
-       * it no longer holds before it asks the tracker. Stamped: as of 2026-09-28 · flips when a
-       * claimer loads the evictor's history or history is keyed by run.
-       */
-      test('P6.243 an evicted session keeps its history and nothing in this process reads it', async () => {
-        await store.cleanup();
-        const tracker = new ArgumentHistoryTracker(logger);
-        store = new ChainSessionStore(
-          logger,
-          refs,
-          { cleanupIntervalMs: 10_000, databasePort: dbManager },
-          tracker
-        );
-        await tracker.trackExecution({
-          promptId: 'p243',
-          sessionId: 'p243a-gone',
-          originalArgs: { topic: 'T243' },
-        });
-        await evictAfterClaim('p243a');
-        const reads = jest.spyOn(tracker, 'buildReviewContext');
-
-        // Positive control: a session this process holds IS read, through `buildReviewContext`.
-        expect(store.getChainContext('p243a-kept')['previous_step_result']).toBe('KEPT-220');
-        expect(reads.mock.calls.map((call) => call[0])).toEqual(['p243a-kept']);
-
-        // The evicted session's history is kept, and reading its context never reaches it.
-        expect(tracker.getSessionHistory('p243a-gone')).not.toHaveLength(0);
-        expect(store.getChainContext('p243a-gone')).toEqual({});
-        expect(reads.mock.calls.map((call) => call[0])).toEqual(['p243a-kept']);
-
-        // And that is the only production reader: every read of the tracker in `src/`.
-        const srcRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../src');
-        const files = (await fs.readdir(srcRoot, { recursive: true }))
-          .filter((file) => file.endsWith('.ts'))
-          .filter((file) => !file.endsWith('argument-history-tracker.ts'));
-        const readers: string[] = [];
-        for (const file of files) {
-          const text = await fs.readFile(path.join(srcRoot, file), 'utf8');
-          const pattern =
-            /argumentHistoryTracker\??\.(buildReviewContext|getSessionHistory|getChainHistory|getLatestArguments)\b/g;
-          for (const match of text.matchAll(pattern)) {
-            readers.push(`${file.split(path.sep).join('/')}:${match[1]}`);
-          }
-        }
-        expect(readers).toEqual(['modules/chains/manager.ts:buildReviewContext']);
       });
 
       test('(b) control: an unscoped clear releases every run it removed', async () => {
@@ -1359,148 +1304,6 @@ describe('Tenant Isolation', () => {
         ).resolves.toBe(true);
         expect(runStatusRow('xs-ws')).toBeUndefined();
       });
-    });
-  });
-
-  /**
-   * P6.249 (R135). MEASURED 2026-09-28 on `00b973c01`: the persisted `arg_history` blob carried
-   * `sessionToChain`, a map every write set to `(sessionId, sessionId)` — it said nothing `chains`
-   * (keyed by the same session ids) did not. It is dropped from memory and from the blob; a blob
-   * written before then still carries it, and the loader ignores it (no version bump).
-   */
-  describe('P6.249: the argument-history blob without sessionToChain', () => {
-    const scope = { workspaceId: 'ws-p249' };
-    // The composition root's store, verbatim: `kv_state`, key `arg_history`.
-    const argHistoryStore = () =>
-      new SqliteStateStore<Record<string, unknown>>(
-        dbManager,
-        {
-          tableName: 'kv_state',
-          key: 'arg_history',
-          defaultState: () => ({ version: '1.0.0', lastUpdated: 0, chains: {} }),
-        },
-        logger
-      );
-
-    test('(a) an old blob carrying sessionToChain loads with its chains intact', async () => {
-      const entry = { entryId: 'e-249', timestamp: 1, promptId: 'p249', sessionId: 's-249' };
-      await argHistoryStore().save(
-        {
-          version: '1.0.0',
-          lastUpdated: 1,
-          chains: { 's-249': [{ ...entry, originalArgs: { topic: 'T249' } }] },
-          sessionToChain: { 's-249': 's-249' },
-        },
-        scope
-      );
-
-      const tracker = new ArgumentHistoryTracker(logger, 50, argHistoryStore() as never, scope);
-      // P6.257 (R138): the load log reads the map directly; it is the one reader the deleted
-      // `getStats()` had, so the counts are asserted on the line it writes.
-      const info = jest.spyOn(logger, 'info');
-      try {
-        await tracker.initialize();
-        expect(info).toHaveBeenCalledWith('Loaded argument history: 1 sessions, 1 entries');
-      } finally {
-        info.mockRestore();
-      }
-
-      expect(tracker.getSessionHistory('s-249').map((e) => e.originalArgs)).toEqual([
-        { topic: 'T249' },
-      ]);
-    });
-
-    test('(b) the blob a write persists carries its chains and no sessionToChain', async () => {
-      const tracker = new ArgumentHistoryTracker(logger, 50, argHistoryStore() as never, {
-        workspaceId: 'ws-p249b',
-      });
-      await tracker.initialize();
-      await tracker.trackExecution({ promptId: 'p249', sessionId: 's-249b', originalArgs: {} });
-
-      const blob = await argHistoryStore().load({ workspaceId: 'ws-p249b' });
-      // Positive control: the write reached the row.
-      expect(Object.keys(blob['chains'] as object)).toEqual(['s-249b']);
-      expect(Object.keys(blob).sort()).toEqual(['chains', 'lastUpdated', 'version']);
-    });
-
-    /**
-     * P6.251 (R135). MEASURED 2026-09-28 on `e4eed34dd`: `trackExecution` keyed history by
-     * `sessionId || promptId`, so a sessionless call filed under its prompt id, pooling every such
-     * run of a prompt into one history. Its one production caller (`ChainSessionStore
-     * .persistStepResult`) always passes `session.sessionId`.
-     *
-     * P6.254 (R137): `sessionId` is required, so a sessionless call is a compile error rather than
-     * a runtime no-op. This pin is type-level and is never invoked: the tests-typecheck ratchet
-     * reads this file, and if `sessionId` became optional again the `@ts-expect-error` below would
-     * be unused, which is itself an error (TS2578) the ratchet counts.
-     */
-    test('P6.254 (a) a call without a session id does not compile', () => {
-      const tracker = new ArgumentHistoryTracker(logger, 50, argHistoryStore() as never, {
-        workspaceId: 'ws-p254',
-      });
-      const sessionless = () =>
-        // @ts-expect-error -- `sessionId` is required (R137)
-        tracker.trackExecution({ promptId: 'p254', originalArgs: { n: 2 } });
-      expect(typeof sessionless).toBe('function');
-    });
-
-    /**
-     * P6.258 (R141): the type refuses a missing session id; an empty one is the same defect the
-     * type cannot see, so it throws with the reason rather than recording nothing silently.
-     */
-    test('P6.258 (a) an empty session id throws and records nothing', async () => {
-      const tracker = new ArgumentHistoryTracker(logger, 50, argHistoryStore() as never, {
-        workspaceId: 'ws-p258',
-      });
-      await tracker.initialize();
-
-      await expect(
-        tracker.trackExecution({ promptId: 'p258', sessionId: '', originalArgs: { n: 1 } })
-      ).rejects.toThrow(/needs a session id.*an empty id names none/);
-      expect(tracker.getSessionHistory('')).toEqual([]);
-    });
-
-    test('P6.258 (b) control: a non-empty session id on the same tracker records as before', async () => {
-      const tracker = new ArgumentHistoryTracker(logger, 50, argHistoryStore() as never, {
-        workspaceId: 'ws-p258b',
-      });
-      await tracker.initialize();
-
-      await expect(
-        tracker.trackExecution({ promptId: 'p258', sessionId: '', originalArgs: { n: 1 } })
-      ).rejects.toThrow();
-      const entryId = await tracker.trackExecution({
-        promptId: 'p258',
-        sessionId: 's-258b',
-        originalArgs: { n: 2 },
-      });
-
-      expect(entryId).toMatch(/^entry_/);
-      expect(tracker.getSessionHistory('s-258b')).toEqual([
-        expect.objectContaining({ entryId, promptId: 'p258', sessionId: 's-258b' }),
-      ]);
-    });
-
-    test('P6.251 (b) control: a sessioned call records under its session as before', async () => {
-      const tracker = new ArgumentHistoryTracker(logger, 50, argHistoryStore() as never, {
-        workspaceId: 'ws-p251b',
-      });
-      await tracker.initialize();
-      const entryId = await tracker.trackExecution({
-        promptId: 'p251',
-        sessionId: 's-251b',
-        originalArgs: { topic: 'T251' },
-      });
-
-      expect(entryId).toMatch(/^entry_/);
-      expect(tracker.getSessionHistory('s-251b')).toEqual([
-        expect.objectContaining({
-          entryId,
-          promptId: 'p251',
-          sessionId: 's-251b',
-          originalArgs: { topic: 'T251' },
-        }),
-      ]);
     });
   });
 });

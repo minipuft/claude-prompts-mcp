@@ -272,8 +272,11 @@ value such as `chain_id` or `total_steps`.
 
 Saving a chain through `resource_manager` is refused when a source can never be read, a
 `chain_args` name the chain does not declare included, and the reply says what to write. A chain already on disk still loads; the step that was to receive the value
-carries a `[CONTEXT MISSING]` line naming it, except for a `chain_args` source, which gives no line:
-the step keeps what it already has.
+carries a `[CONTEXT MISSING]` line naming it. A `chain_args` source gives that line only when the step
+is left with no value and no default of its own. Free text typed after a command is not
+`chain_args.input`: name an argument the chain declares.
+
+A template that prints a whole object, such as `{{step_results}}`, shows it as JSON.
 
 A step that has not answered yet, such as a detached step that has not reported, reads as a
 `[CONTEXT PENDING]` line.
@@ -290,7 +293,8 @@ A later step's arguments come from, in this order:
 
 On a typed line the first prompt's default also fills a later argument that has no default of its
 own. Where the later argument has a default, a run value that its type, pattern or length rule
-refuses is not taken.
+refuses is not taken. A number or a yes/no sent on to a text argument is written out as text; a list
+or an object is not sent to a text argument.
 
 In a saved chain, a `chain_args` mapping whose argument nobody typed leaves the step's own value.
 A mapping beats a run value of the same name. A declared chain argument nobody typed otherwise reaches a step as a blank, in place of the step

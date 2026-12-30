@@ -41,7 +41,7 @@ function normalizeScopeValue(value: unknown): string | undefined {
  *
  * Isolation deliberately TIGHTENS as a result: state previously pooled under `'default'` is no
  * longer reachable from a workspace-scoped read. Accepted rather than migrated — these are
- * runtime preferences (gate enablement, active framework, argument history) that re-derive from
+ * runtime preferences (gate enablement, active framework) that re-derive from
  * config on first read, so the cost is a re-toggle. A startup backfill was considered and
  * rejected: it would have had to run against producers that were still truncating, which hides
  * the defect instead of fixing it, and nothing stated what would ever retire it.

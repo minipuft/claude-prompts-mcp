@@ -344,7 +344,7 @@ import {
  * three mapping dicts were a second copy of facts the sessions already carried. `chain_runs` holds
  * one row per run with the run-level facts as columns (status, current node, scope, timestamps)
  * plus a residual JSON document for the genuinely document-shaped remainder (blueprint,
- * originalArgs, unknowns ledger, pending reviews, telemetry counters, execution order).
+ * originalArgs, step answers, unknowns ledger, pending reviews, telemetry counters, execution order).
  * `chain_run_nodes` holds one row per node with its position, prompt, and step lifecycle.
  *
  * `current_node_id` is the SINGLE source for where a run stands — the residual JSON deliberately
@@ -696,6 +696,7 @@ export class SqliteEngine implements DatabasePort {
       // engine. Startup is the right moment: it is the one point where every table is reachable
       // and nothing is mid-write.
       enforceRetention(this, this.logger);
+      this.removeRetiredState();
       this.logger.info('SQLite database initialized successfully');
     } catch (error) {
       this.initialized = false;
@@ -713,6 +714,16 @@ export class SqliteEngine implements DatabasePort {
       if (reported.stack) this.logger.error(`Stack: ${reported.stack}`);
       throw reported;
     }
+  }
+
+  /**
+   * Delete `kv_state` rows nothing reads any more. `arg_history` held each run's arguments and
+   * answers, and `session clear` can no longer reach it. Every boot, not once: an older server
+   * sharing the file writes it again (as of 2026-12-30 · flips when a schema bump rebuilds
+   * `kv_state`).
+   */
+  private removeRetiredState(): void {
+    this.run(`DELETE FROM kv_state WHERE key = 'arg_history'`);
   }
 
   /**
@@ -1365,7 +1376,7 @@ export class SqliteEngine implements DatabasePort {
 
       -- One row per chain run. Replaces the chain_run_registry blob at v22.
       -- Run-level facts that anything queries are columns; the state column carries only the
-      -- genuinely document-shaped remainder (blueprint, originalArgs, unknownsLedger,
+      -- genuinely document-shaped remainder (blueprint, originalArgs, stepAnswers, unknownsLedger,
       -- reviews, pendingShellVerification, telemetry counters, executionOrder).
       -- current_node_id is NOT duplicated into that document — the column is the single
       -- source, and NULL means the run advanced past its terminal node.

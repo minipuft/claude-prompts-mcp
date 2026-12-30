@@ -36,7 +36,8 @@ export class TextReferenceStore {
    *
    * Keyed by the run's SESSION id, never its chain id (R107): two scopes can each hold a session
    * on one run chain id, and a chain-id key let them read and overwrite each other's
-   * `stepN_result`. In memory only; nothing persists or restores it.
+   * `stepN_result`. A view in memory: the run carries the answers (`ChainSession.stepAnswers`) and the
+   * session store fills this from them.
    */
   private readonly chainStepResults: Record<string, Record<string, StoredStepResult>> = {};
   /**
@@ -188,6 +189,3 @@ export class TextReferenceStore {
     this.logger.debug(`[TextReferenceStore] Cleared all step results for session ${sessionId}`);
   }
 }
-
-export { ArgumentHistoryTracker } from './argument-history-tracker.js';
-export type { ArgumentHistoryEntry, ReviewContext, PersistedArgumentHistory } from './types.js';
