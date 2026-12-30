@@ -84,7 +84,7 @@ describe('where a saved result stands', () => {
       expect(text.includes('gate_action="retry"')).toBe(action);
     }
     expect(next.includes('gate_verdict')).toBe(verdict);
-    // A result that counts only beside its verdict is asked for in one call.
+    // A result asked for along with its verdict goes in one call.
     expect(notice.includes('gate_verdict on it in the same call')).toBe(result && verdict);
     expect(notice.includes('node: n2')).toBe(result);
   });

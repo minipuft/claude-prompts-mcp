@@ -313,8 +313,10 @@ can complete without a verdict. Concretely:
 - A pending inline shell verification (`:: verify:`) holds the run like an open review. When it
   fails on the last step, the run stays `working`. A passing rerun can complete the chain and
   send `chain/complete` once no other work holds the run open. Send a corrected `user_response`
-  on its own to rerun a failed check. The correction is saved on the held step and passed to the
-  next step when the run advances.
+  on its own while check attempts remain and any open review accepts corrections. If the gate review
+  is exhausted, answer it first with `gate_action`. The reply names the step where it saved the
+  correction. The next prompt receives that answer when the run advances. Once the check is
+  out of attempts, use `retry` to reopen it or `skip` to continue with the saved answer.
 - When the shell check passes and the answer fails an enforced structural check, the reply shows
   the shell result and asks for a correction on that step. This applies to the first answer and
   to answers sent after a failed shell check. A changed answer sent with PASS to a structural
@@ -662,7 +664,7 @@ Once the worker's result is saved, no reply carries a second EXECUTION BRIEF or 
 A reply that shows the step again opens by saying the result is saved and naming a call the server
 accepts next: the verdict; the whole corrected result, after a failed typed check, missing sections
 or a failed review; or `gate_action: "retry"` or `"skip"`, once that check has no attempts left. It
-says when a corrected result and its verdict belong in one call. `Next:` asks for the same call; a
+says whether the corrected result goes alone or with its verdict. `Next:` asks for the same call; a
 last step waiting only for its verdict has no `Next:` line, and a review at its retry limit lists its
 own moves instead. Review retries also leave out
 the step's authored system message, and abbreviate the task to Review Context and feedback.

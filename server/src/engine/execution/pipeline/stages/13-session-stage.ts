@@ -5,6 +5,7 @@ import { resolveShownReview } from '../decisions/gates/review-target.js';
 import { BasePipelineStage } from '../stage.js';
 
 import type { Logger } from '#infra/logging/index.js';
+import type { PendingShellVerificationSnapshot } from '#shared/types/chain-execution.js';
 import type { GateSpecification } from '#shared/types/execution.js';
 import type {
   ChainNode,
@@ -173,9 +174,11 @@ export class SessionManagementStage extends BasePipelineStage {
       context.sessionContext = sessionContext;
       context.state.session.lifecycleDecision = decision;
 
-      // Create pending gate review for chain steps with blocking gates
-      // This enables upfront enforcement: chains pause until gate_verdict is submitted
-      await this.createPendingGateReviewIfNeeded(context, sessionContext);
+      await this.createPendingGateReviewIfNeeded(
+        context,
+        sessionContext,
+        existingSession?.pendingShellVerification?.structuralRetry
+      );
 
       this.logExit({
         sessionId: sessionContext.sessionId,
@@ -248,10 +251,13 @@ export class SessionManagementStage extends BasePipelineStage {
    */
   private async createPendingGateReviewIfNeeded(
     context: PromptRequestContext,
-    sessionContext: SessionContext
+    sessionContext: SessionContext,
+    structuralRetry?: PendingShellVerificationSnapshot['structuralRetry']
   ): Promise<void> {
-    // Skip if no blocking gates or review already exists
-    if (!context.state.gates.hasBlockingGates || sessionContext.pendingReview) {
+    if (
+      context.state.gates.hasBlockingGates !== true ||
+      sessionContext.pendingReview !== undefined
+    ) {
       return;
     }
     // A run that walked past its last node (held open on a detached node) stands on no step, so
@@ -284,7 +290,12 @@ export class SessionManagementStage extends BasePipelineStage {
       return;
     }
 
-    const created = await authority.createReviewForStep(context, sessionContext, gateIds);
+    const created = await authority.createReviewForStep(
+      context,
+      sessionContext,
+      gateIds,
+      structuralRetry
+    );
 
     context.diagnostics.info(this.name, 'Created PendingGateReview for step gates', {
       gateIds,

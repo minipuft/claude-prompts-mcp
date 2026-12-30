@@ -285,9 +285,11 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
         const failed = await call({ chain_id, user_response: workerResult('n2') });
         expect(failed).toContain('Maximum Attempts Reached');
 
+        // Asking where the run stands shows the check again, never a second handoff.
         const again = await call({ chain_id });
-        expect(nextOf(again)).toContain('gate_action="retry" | gate_action="skip"');
-        expect(again).not.toContain('send the whole corrected result');
+        expect(again).toContain('Maximum Attempts Reached');
+        expect(again).toContain('`gate_action: "retry"` or `gate_action: "skip"`');
+        expect(again).not.toMatch(/HANDOFF:|EXECUTION BRIEF|Handoff via|`user_response`/);
 
         writeFileSync(marker, '');
         const moved = await call({ chain_id, gate_action: action });
@@ -311,6 +313,36 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
         expect([gate, action, passed.includes('Progress 3/3')]).toEqual([gate, action, true]);
       }
     }
+  }, 180000);
+
+  test('a review reopened over a check with no attempts left says the check comes first', async () => {
+    const call = await connect();
+    writeFileSync(marker, '');
+    const start = await call({
+      command: `>>hr_say ==> hr_say :: hr_reminder :: verify:"test -f ${marker}" max:1 --> hr_say`,
+    });
+    const chain_id = chainIdOf(start);
+    await call({ chain_id, user_response: 'Said.' });
+    rmSync(marker);
+    const poor = { overall: 'FAIL', rationale: 'poor' };
+    await call({ chain_id, user_response: workerResult('n2'), gate_verdict: poor });
+    let spent = '';
+    for (let i = 0; i < 5 && !spent.includes('Review Retry Limit Reached'); i++) {
+      spent = await call({ chain_id, gate_verdict: poor });
+    }
+    expect(spent).toContain('Maximum Attempts Reached');
+
+    const reopened = await call({ chain_id, gate_action: 'retry' });
+    expect(savedLineOf(reopened)).toContain('has no attempts left');
+    expect(savedLineOf(reopened)).not.toContain('user_response');
+    expect(nextOf(reopened)).toContain('gate_action="retry" | gate_action="skip"');
+    // Obeying it: the second retry is the check's, which then takes a corrected result.
+    expect(await call({ chain_id, gate_action: 'retry' })).toContain('Attempts Reset');
+    writeFileSync(marker, '');
+    const corrected = await call({ chain_id, user_response: workerResult('n2') });
+    expect(corrected).not.toContain('Verification FAILED');
+    const moved = await call({ chain_id, gate_verdict: PASS });
+    expect(moved).toContain('Progress 3/3');
   }, 180000);
 
   /** Run to step 2, handed off with `gate`, and save `result` for it. */

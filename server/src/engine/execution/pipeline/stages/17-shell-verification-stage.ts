@@ -30,6 +30,10 @@ import {
   formatLastShellRun,
 } from '../../../gates/shell/index.js';
 import { reviewHolding } from '../../capture/step-capture-service.js';
+import {
+  correctionReceipt,
+  shellHeldReviewReceipt,
+} from '../../formatting/chain-action-receipts.js';
 import { BasePipelineStage } from '../stage.js';
 
 import type { Logger } from '#infra/logging/index.js';
@@ -57,6 +61,12 @@ function resumeHintFor(chainId: string | undefined): string {
   return chainId !== undefined
     ? `\n\n---\n**Resume with:** \`chain_id: "${chainId}"\` and \`user_response\` holding the step's whole corrected answer. It is checked like the first one.`
     : '';
+}
+
+function exhaustedResumeHint(chainId: string | undefined): string {
+  return chainId === undefined
+    ? ''
+    : `\n\n---\n**Resume with:** \`chain_id: "${chainId}"\` and \`gate_action: "retry"\` or \`gate_action: "skip"\`.`;
 }
 
 /**
@@ -117,6 +127,8 @@ export class ShellVerificationStage extends BasePipelineStage {
       return;
     }
 
+    if (this.replyToExhaustedHold(context, pending)) return;
+
     // The command checks an answer, so it runs only on a call that has one to grade (P6.27,
     // P6.57). The render call runs nothing and spends no attempt, even when a `user_response`
     // rides along: the run captured nothing on it. It saves the check so the resume that
@@ -125,16 +137,6 @@ export class ShellVerificationStage extends BasePipelineStage {
     if (userResponse === undefined || userResponse === '' || !this.hasAnswerToGrade(context)) {
       if (armedThisCall) await this.armOnRender(context, pending);
       this.logExit({ skipped: 'Awaiting user response before verification' });
-      return;
-    }
-
-    // Spent: only a gate_action moves an exhausted check; an answer re-renders the escalation.
-    const lastResult = pending.previousResults[pending.previousResults.length - 1];
-    if (pending.attemptCount >= pending.maxAttempts && lastResult !== undefined) {
-      // Nothing ran on this call: render the escalation again, but log no failure and leave the
-      // loop state as the call that spent the last attempt left it (P6.59).
-      this.renderFeedback(context, lastResult, pending);
-      this.logExit({ passed: false, spent: true, attemptCount: pending.attemptCount });
       return;
     }
 
@@ -252,6 +254,28 @@ export class ShellVerificationStage extends BasePipelineStage {
     });
   }
 
+  private replyToExhaustedHold(
+    context: PromptRequestContext,
+    pending: PendingShellVerification
+  ): boolean {
+    const lastResult = pending.previousResults.at(-1);
+    if (pending.attemptCount >= pending.maxAttempts && lastResult !== undefined) {
+      // A bare resume sees the exhausted check rather than rendering the step again.
+      this.renderFeedback(context, lastResult, pending);
+      this.logExit({ passed: false, spent: true, attemptCount: pending.attemptCount });
+      return true;
+    }
+    if (
+      context.sessionContext?.pendingReview?.phase === 'exhausted' &&
+      context.state.session.capturedStep === undefined
+    ) {
+      this.renderFeedback(context, undefined, pending);
+      this.logExit({ skipped: 'Gate review awaits an action' });
+      return true;
+    }
+    return false;
+  }
+
   /**
    * Short-circuit the pipeline with the bounce-back, or with the escalation once the attempts are
    * spent (flagging the call as awaiting the user's `gate_action`). Renders only: no log, no
@@ -259,25 +283,44 @@ export class ShellVerificationStage extends BasePipelineStage {
    */
   private renderFeedback(
     context: PromptRequestContext,
-    result: Awaited<ReturnType<ShellVerifyExecutor['execute']>>,
+    result: Awaited<ReturnType<ShellVerifyExecutor['execute']>> | undefined,
     pending: PendingShellVerification
   ): void {
-    if (pending.attemptCount >= pending.maxAttempts) {
+    const exhausted = pending.attemptCount >= pending.maxAttempts;
+    const reviewFirst = context.sessionContext?.pendingReview?.phase === 'exhausted';
+    const needsAction = exhausted || reviewFirst;
+    if (needsAction) {
       context.state.gates.retryLimitExceeded = true;
       context.state.gates.awaitingUserChoice = true;
-      context.state.gates.escalationSource = 'shell-verify';
-      context.state.gates.shellVerifyFeedback = createEscalationFeedback(result, pending);
-    } else {
-      context.state.gates.shellVerifyFeedback = createBounceBackFeedback(result, pending);
+      context.state.gates.escalationSource = reviewFirst ? 'gate-review' : 'shell-verify';
     }
-    const feedbackMessage = context.state.gates.shellVerifyFeedback.message;
+    const owner = reviewFirst ? 'review' : 'shell';
+    if (result !== undefined) {
+      context.state.gates.shellVerifyFeedback = exhausted
+        ? createEscalationFeedback(result, pending, owner)
+        : createBounceBackFeedback(result, pending, owner);
+    }
+    const receipt =
+      context.state.session.keptAnswerOrdinal !== undefined
+        ? 'The step kept its saved answer.'
+        : correctionReceipt(context, false).join('\n');
+    const feedbackMessage =
+      context.state.gates.shellVerifyFeedback?.message ??
+      'Resolve the exhausted gate review first. The shell check still holds the step.';
 
     // Include chain_id so the LLM can resume the chain after fixing (prefer human-readable ID)
     const chainId = context.getRequestedChainId() ?? context.state.session.resumeChainId;
-    const resumeHint = resumeHintFor(chainId);
+    const resumeHint = needsAction ? exhaustedResumeHint(chainId) : resumeHintFor(chainId);
 
     context.setResponse({
-      content: [{ type: 'text', text: feedbackMessage + resumeHint }],
+      content: [
+        {
+          type: 'text',
+          text: [receipt, ...shellHeldReviewReceipt(context), feedbackMessage + resumeHint]
+            .filter(Boolean)
+            .join('\n\n'),
+        },
+      ],
     });
   }
 
@@ -309,12 +352,15 @@ export class ShellVerificationStage extends BasePipelineStage {
     pending: PendingShellVerification
   ): void {
     const chainId = context.getRequestedChainId() ?? context.state.session.resumeChainId;
-    const resumeHint = resumeHintFor(chainId);
+    const next =
+      pending.attemptCount >= pending.maxAttempts
+        ? exhaustedResumeHint(chainId)
+        : `\n\nSubmit the corrected answer to rerun verification, or send \`gate_action: "skip"\` to skip the check.${resumeHintFor(chainId)}`;
     context.setResponse({
       content: [
         {
           type: 'text',
-          text: `## Shell Verification — Still Pending\n\nThe skip answered the step's gate review. The shell check still holds the step.\n\n**Command:** \`${String(pending.shellVerify.command)}\`\n**Last run:** ${formatLastShellRun(pending)}\n\nSubmit your fix to re-run verification, or send \`gate_action: "skip"\` again to skip the check.${resumeHint}`,
+          text: `## Shell Verification — Still Pending\n\nThe skip answered the step's gate review. The shell check still holds the step.\n\n**Command:** \`${String(pending.shellVerify.command)}\`\n**Last run:** ${formatLastShellRun(pending)}${next}`,
         },
       ],
     });
@@ -391,11 +437,21 @@ export class ShellVerificationStage extends BasePipelineStage {
     nodeId: string | undefined
   ): Promise<void> {
     const sessionId = context.getSessionId();
-    if (!sessionId) return;
+    if (sessionId === undefined) return;
 
     // An advance held on this node keeps its reason across re-saves of the same hold (P6.54)
-    const heldAdvance =
-      this.chainSessionService.getPendingShellVerification(sessionId)?.heldAdvance;
+    const saved = this.chainSessionService.getPendingShellVerification(sessionId);
+    const heldAdvance = saved?.heldAdvance;
+    const cleared = context.state.gates.clearedStructuralReview;
+    const structuralRetry =
+      cleared !== undefined && cleared.nodeId === nodeId
+        ? {
+            nodeId: cleared.nodeId,
+            attemptCount: cleared.attemptCount,
+            maxAttempts: cleared.maxAttempts,
+            history: cleared.history,
+          }
+        : saved?.structuralRetry;
     const snapshot: PendingShellVerificationSnapshot = {
       gateId: pending.gateId,
       shellVerify: pending.shellVerify,
@@ -406,6 +462,9 @@ export class ShellVerificationStage extends BasePipelineStage {
       sourceGateIds: pending.sourceGateIds,
       nodeId,
       ...(heldAdvance !== undefined && heldAdvance.nodeId === nodeId ? { heldAdvance } : {}),
+      ...(structuralRetry !== undefined && structuralRetry.nodeId === nodeId
+        ? { structuralRetry }
+        : {}),
     };
 
     await this.chainSessionService.setPendingShellVerification(sessionId, snapshot);
@@ -582,10 +641,15 @@ export class ShellVerificationStage extends BasePipelineStage {
       }
 
       case 'skip': {
+        const step = context.sessionContext?.currentStep;
         const heldNodeId = this.heldNodeId(context);
         context.state.gates.pendingShellVerification = undefined;
         await this.clearFromSession(context);
         const release = await this.releaseHeldStep(context, heldNodeId, 'gate-skip');
+        context.state.gates.shellVerificationSkip = {
+          step,
+          heldForReview: release === 'left-to-review',
+        };
         const rearmed = await this.rearmForNextStep(context, pending, heldNodeId, release);
         if (pending.shellVerify.loop === true && !rearmed) await this.releaseLoopState(context);
         context.diagnostics.warn(this.name, 'User chose to skip shell verification', {

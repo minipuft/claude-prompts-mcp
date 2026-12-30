@@ -4,7 +4,10 @@ PreToolUse hook: Validate verdict parameter shape and pending-run resolution.
 
 Blocks:
 1. Non-object gate_verdict or malformed overall/rationale fields.
-2. Chain resumes carrying NO pending-run resolution parameter while the run is HOLDING.
+2. Chain resumes carrying NEITHER an answer NOR a pending-run resolution parameter while the run
+   is HOLDING. An answer in `user_response` always reaches the server: several server replies ask
+   for the corrected answer on its own, and the server holds the run whatever this hook allows.
+   The exception is a run the server itself shows out of attempts, where no answer is checked.
    Two holds reach this check: an ordinary gate review, and the reserved
    `__unknown_interrupt__` synthetic review a blocking unknown raises under
    `budget.pauseOnBlocking`. They are denied with different prose because they accept
@@ -20,6 +23,7 @@ Allows Claude to self-correct before the tool executes.
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -31,6 +35,7 @@ from session_state import (
     UNKNOWN_INTERRUPT_LABEL,
     ChainState,
     exact_run_identity,
+    format_exhausted_exits,
     format_pause_directive,
     holds_pause_exemption,
     interrupt_exits,
@@ -54,6 +59,22 @@ def paused_instruction(state: ChainState | None, chain_id: str) -> str | None:
     if not state or identity is None or identity["chain_id"] != chain_id or not holds_pause_exemption(state, identity):
         return None
     return format_pause_directive(state)
+
+
+# A worker's report: the trailer heading with its `node:` line, as the server routes it.
+HANDOFF_REPORT = re.compile(r"^[ \t#]*HANDOFF RESULT[ \t\r]*$[\s\S]*?^[ \t]*node:[ \t]*\S", re.MULTILINE)
+
+
+def live_hold(state: ChainState, chain_id: str) -> dict | None:
+    """The run's own current hold, or None when it cannot be read.
+
+    A cached reply is not enough to speak of spent attempts: it can be older than a retry, or name a
+    detached step's review while the run waits on another step's answer.
+    """
+    identity = exact_run_identity(state.get("run_identity"))
+    if identity is None or identity["chain_id"] != chain_id:
+        return None
+    return read_run_projection(identity)
 
 
 def parse_hook_input() -> dict:
@@ -140,20 +161,9 @@ def main():
         print(json.dumps({"hookSpecificOutput": output}))
         sys.exit(0)
 
-    # An old cached review may belong to a different chain or precede
-    # semantic capture. Only the exact server run can deny this step output.
+    # A cached review may belong to a different chain.
     if state and state.get("chain_id") and state["chain_id"] != chain_id:
         state = None
-    if (
-        state
-        and state.get("chain_id")
-        and state.get("pending_gate") != UNKNOWN_INTERRUPT_LABEL
-        and tool_input.get("user_response")
-        and not tool_input.get("gate_verdict")
-    ):
-        identity = exact_run_identity(state.get("run_identity"))
-        projected = read_run_projection(identity) if identity and identity["chain_id"] == chain_id else None
-        state["pending_gate"] = projected.get("pending_gate") if projected else None
 
     # Check 2 admits pause/resume/abort through the generated verb set; handoff is custody, not a verb.
     if chain_id and tool_input.get("handoff") is not True:
@@ -164,8 +174,18 @@ def main():
             sys.exit(0)
 
         if not any(tool_input.get(name) for name in resolution_params):
-            if state and state.get("pending_gate"):
-                gate = state["pending_gate"]
+            gate = state.get("pending_gate") if state else None
+            answer = tool_input.get("user_response")
+            # A blocking-unknown hold issued no step, so there is nothing an answer could answer.
+            answered = isinstance(answer, str) and bool(answer.strip()) and gate != UNKNOWN_INTERRUPT_LABEL
+            exhausted = bool(state and state.get("retries_exhausted"))
+            live = live_hold(state, chain_id) if state else None
+            spent = bool(live and live.get("retries_exhausted"))
+            if live is not None and gate != UNKNOWN_INTERRUPT_LABEL and (exhausted or spent):
+                gate, exhausted = live.get("pending_gate"), bool(live.get("retries_exhausted"))
+                # A late worker's report may belong to an earlier step: the server decides where.
+                answered = answered and (not exhausted or bool(HANDOFF_REPORT.search(str(answer))))
+            if state and (gate or exhausted) and not answered:
                 if gate == UNKNOWN_INTERRUPT_LABEL:
                     # A blocking-unknown interrupt is NOT a gate review: the run issued no step
                     # and no gate_verdict clears it, so a message telling the caller to submit
@@ -176,6 +196,8 @@ def main():
                         "clears this hold. Resolve it with one of: "
                         f"{', '.join(interrupt_exits(state))}."
                     )
+                elif exhausted:
+                    reason = format_exhausted_exits(gate)
                 else:
                     exits = ", ".join(sorted(resolution_params - {"gate_verdict"}))
                     reason = (
