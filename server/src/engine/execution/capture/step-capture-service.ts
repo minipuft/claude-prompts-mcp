@@ -174,10 +174,10 @@ export class StepCaptureService {
     // never takes a replacement.
     const exhausted = session.reviews?.[target.nodeId]?.phase === 'exhausted';
     const existingState = this.chainSessionStore.getStepState(sessionId, target.nodeId);
+    const hasSavedAnswer = existingState?.state === 'completed' && !existingState.isPlaceholder;
     if (
-      existingState?.state === 'completed' &&
-      !existingState.isPlaceholder &&
-      (exhausted || !this.canReplaceCompletedResponse(context, sessionId, target.nodeId, input))
+      hasSavedAnswer &&
+      (exhausted || !this.canReplaceCompletedResponse(context, session, target.nodeId, input))
     ) {
       return undefined;
     }
@@ -202,11 +202,11 @@ export class StepCaptureService {
       if (captureResponse !== undefined) {
         advance = await this.captureRealAndAdvance(
           context,
-          sessionId,
           session,
           target,
           captureResponse,
-          input.passClearedThisCall
+          input.passClearedThisCall,
+          hasSavedAnswer
         );
       } else {
         await this.capturePlaceholder(
@@ -229,7 +229,7 @@ export class StepCaptureService {
 
   private canReplaceCompletedResponse(
     context: PromptRequestContext,
-    sessionId: string,
+    session: ChainSession,
     nodeId: string,
     input: StepCaptureInput
   ): boolean {
@@ -237,12 +237,19 @@ export class StepCaptureService {
     // Text sent with a gate_action is a note on the action, never a replacement answer.
     if (context.mcpRequest.gate_action !== undefined) return false;
     if (input.passClearedThisCall) return true;
-    const review = this.chainSessionStore.getReview(sessionId, nodeId);
+    const review = this.chainSessionStore.getReview(session.sessionId, nodeId);
     const issued = review?.semanticContext;
     return (
       (issued?.nodeId === nodeId && issued.target === undefined) ||
-      this.acceptsCheckRetry(context, review)
+      this.acceptsCheckRetry(context, review) ||
+      this.acceptsShellRetry(session, nodeId)
     );
+  }
+
+  /** A held inline shell check with attempts left takes a corrected answer, with or without a verdict. */
+  private acceptsShellRetry(session: ChainSession | undefined, nodeId: string): boolean {
+    const check = session?.pendingShellVerification;
+    return check?.nodeId === nodeId && check.attemptCount < check.maxAttempts;
   }
 
   /** An answer-only replacement addresses an active review with tool checks. */
@@ -365,11 +372,14 @@ export class StepCaptureService {
     outputMapping?: Record<string, string>
   ): Promise<void> {
     const originalReview = this.chainSessionStore.getReview(sessionId, target.nodeId);
+    const session = this.chainSessionStore.getSession(sessionId, context.getScopeOptions());
     const review = this.reviewForCapture(
       context,
       originalReview,
       responseContent,
-      this.acceptsCheckRetry(context, originalReview)
+      // A verdict in the same call has already graded this text: its check results stay.
+      this.acceptsCheckRetry(context, originalReview) ||
+        (context.getGateVerdict() === undefined && this.acceptsShellRetry(session, target.nodeId))
     );
     if (review !== undefined && review !== originalReview) {
       // Invalidate evidence before writing a replacement, even if inline verification stops
@@ -417,7 +427,7 @@ export class StepCaptureService {
     context: PromptRequestContext,
     review: GateReview | undefined,
     response: string,
-    replaceToolAnswer: boolean
+    acceptsReplacement: boolean
   ): GateReview | undefined {
     if (review === undefined) return undefined;
     const issued = review.semanticContext;
@@ -426,7 +436,7 @@ export class StepCaptureService {
       throw new Error('Captured review output requires the server review authority');
     }
     const changesTarget = issued?.target !== undefined && issued.target.content !== response.trim();
-    if (!replaceToolAnswer) {
+    if (!acceptsReplacement) {
       if (changesTarget && hasSemanticReviewRequirements(issued)) {
         throw new Error('A fresh semantic review attempt is required before replacing its target');
       }
@@ -746,16 +756,20 @@ export class StepCaptureService {
   }
 
   /**
-   * Capture a real response for a step that has no existing state, and optionally advance.
+   * Save a real answer and record whether it changed the previous capture before advancing.
    */
   private async captureRealAndAdvance(
     context: PromptRequestContext,
-    sessionId: string,
     session: ChainSession,
     target: StepTarget,
     captureResponse: string,
-    passClearedThisCall: boolean
+    passClearedThisCall: boolean,
+    hasSavedAnswer: boolean
   ): Promise<DeferredAdvance | undefined> {
+    const { sessionId } = session;
+    const savedResults = context.state.session.chainContext?.['step_results'] as
+      Record<number, string> | undefined;
+    const replacesAnswer = hasSavedAnswer && savedResults?.[target.ordinal] !== captureResponse;
     const outputMapping = this.getStepOutputMapping(context, session, target);
     await this.captureRealResponse(
       context,
@@ -766,6 +780,9 @@ export class StepCaptureService {
       outputMapping
     );
 
+    if (replacesAnswer) {
+      context.state.session.capturedStep = { ...target, replacedResponse: true };
+    }
     return this.advanceUnlessHeld(context, sessionId, target, passClearedThisCall);
   }
 

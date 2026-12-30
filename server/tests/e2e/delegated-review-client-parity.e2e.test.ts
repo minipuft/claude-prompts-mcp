@@ -154,7 +154,7 @@ describe('delegated review client parity over actual MCP transports', () => {
     }
   }
 
-  function nativeBrief(text: string, token: string, gated: boolean) {
+  function nativeBrief(text: string, token: string, gateNames: readonly string[]) {
     const brief = briefOf(text);
     expect(text).toContain('Tool: spawn_agent');
     expect(text).not.toContain('Tool: Task');
@@ -167,9 +167,8 @@ describe('delegated review client parity over actual MCP transports', () => {
     expect(brief).not.toContain('**Summary**:');
     expect(brief).not.toContain('**Gate Coverage**:');
     expect(text.slice(text.indexOf(BRIEF_END))).toContain('**Summary**:');
-    const parentContent = text.slice(text.indexOf(BRIEF_END));
-    if (gated) expect(parentContent).toContain('**Gate Coverage**:');
-    else expect(parentContent).not.toContain('**Gate Coverage**:');
+    expect(text.slice(text.indexOf(BRIEF_END))).toContain('**Gate Coverage**:');
+    for (const name of gateNames) expect(brief).toContain(`### ${name}`);
     return brief;
   }
 
@@ -205,7 +204,7 @@ describe('delegated review client parity over actual MCP transports', () => {
       });
       expect(start.isError).toBe(false);
       const chainId = chainOf(start.text);
-      const brief = nativeBrief(start.text, 'parity-first', true);
+      const brief = nativeBrief(start.text, 'parity-first', ['PR Security Audit']);
       const resume = (args: Record<string, unknown>) =>
         call('prompt_engine', { chain_id: chainId, ...args });
       const initial = snapshot(dbPath, chainId);
@@ -254,7 +253,14 @@ describe('delegated review client parity over actual MCP transports', () => {
       };
       const accepted = await resume({ gate_verdict: pass });
       expect(accepted.isError).toBe(false);
-      const nextBrief = nativeBrief(accepted.text, 'parity-next', false);
+      // The first step works on a source file, which puts these two in every step's review. The
+      // second worker is told so before it answers (R171). Whether a later step should be graded
+      // on them at all is an open question, not a ruling: this pins only that a step is told what
+      // it will be graded on.
+      const nextBrief = nativeBrief(accepted.text, 'parity-next', [
+        'Code Quality Standards',
+        'Security Best Practices',
+      ]);
       const advanced = snapshot(dbPath, chainId);
       expect(advanced.current_node_id).toBe('parity-next');
       expect(advanced.reviews['parity-first']).toBeUndefined();

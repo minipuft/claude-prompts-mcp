@@ -344,17 +344,15 @@ export class PipelineBuilder {
       deps.notificationEmitter,
       // A detached node's review runs its gates' checks against the node's recorded output
       // through the same runners and executor stage 20 uses.
-      async (gateIds, agentResponse, scope, issuedDefinitions) =>
-        (
-          await runGateReviewEvidence(
-            gateIds,
-            deps.lightweightGateSystem.gateLoader,
-            agentResponse,
-            { shellVerifyExecutor, scriptToolRuntime: deps.scriptToolRuntime },
-            scope,
-            issuedDefinitions
-          )
-        ).checkResults
+      (gateIds, agentResponse, scope, issuedDefinitions) =>
+        runGateReviewEvidence(
+          gateIds,
+          deps.lightweightGateSystem.gateLoader,
+          agentResponse,
+          { shellVerifyExecutor, scriptToolRuntime: deps.scriptToolRuntime },
+          scope,
+          issuedDefinitions
+        )
     );
     const stepCaptureService = new StepCaptureService(
       deps.chainSessionStore,

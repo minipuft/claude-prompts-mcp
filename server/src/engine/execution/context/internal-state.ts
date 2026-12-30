@@ -121,7 +121,12 @@ export interface PipelineInternalState {
      *
      * Assigned whole rather than mutated, per the pipeline-state rule.
      */
-    capturedStep?: { readonly nodeId: string; readonly ordinal: number };
+    capturedStep?: {
+      readonly nodeId: string;
+      readonly ordinal: number;
+      /** Capture changed an already saved real answer. Read by the phase guard and reply. */
+      readonly replacedResponse?: true;
+    };
     /**
      * The structured account a blocking unknown owes this call's caller (OQ-1).
      *
@@ -299,6 +304,13 @@ export interface PipelineInternalState {
       readonly at: number;
       readonly review: GateReview;
     };
+    /**
+     * What the reviewed step's checks printed when this call's verdict was graded. Writer:
+     * `GateVerdictProcessor`, which runs them before the verdict lands. Reader: `GateReviewStage`,
+     * which does not run them again on that answer and shows this in the review it renders for
+     * `nodeId`.
+     */
+    verdictCheckOutput?: { readonly nodeId: string; readonly section: string };
     /** Parsed verdict detection metadata from gate review processing */
     verdictDetection?: {
       verdict: 'PASS' | 'FAIL';
@@ -310,12 +322,10 @@ export interface PipelineInternalState {
       nodeId: string;
     };
     /**
-     * The node whose structural (`__phase_guard__`) review this call's PASS closed. Set by
-     * GateVerdictProcessor; PhaseGuardVerificationStage skips grading that node — or a call that
-     * captured no node — so the answer the verdict judged does not reopen its own review. A
-     * different node captured on the same call is still graded.
+     * Structural review closed by this call's PASS, set by GateVerdictProcessor. The phase
+     * guard grades changed answers and carries over the retry budget if the finding remains.
      */
-    phaseGuardReviewClearedNodeId?: string;
+    clearedStructuralReview?: GateReview;
     /**
      * This call's grade of a captured answer or a shell retry, taken once (R170). Writer:
      * `PhaseGuardVerificationStage.gradeAnswer` — called by StepResponseCaptureStage before it

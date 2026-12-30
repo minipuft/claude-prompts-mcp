@@ -1,5 +1,5 @@
 // @lifecycle canonical - Processes gate verdicts, actions, and hook events for chain sessions.
-import { gradeReviewChecks } from './gate-review-grading.js';
+import { gradeReviewChecks, withoutGrading } from './gate-review-grading.js';
 import {
   describeRefusal,
   describeMissingReview,
@@ -54,7 +54,7 @@ import type {
   HookRegistryPort,
   McpNotificationEmitterPort,
 } from '#shared/types/index.js';
-import type { ReviewCheckRunner } from './gate-review-grading.js';
+import type { GradedReview, ReviewCheckRunner } from './gate-review-grading.js';
 import type { SemanticGateSummaryFacts } from './gate-verdict-summary.js';
 import type { PromptRequestContext, SessionContext } from '../../execution/context/index.js';
 import type { HandoffEvidenceMode } from '../../execution/delegation/handoff-contract.js';
@@ -176,7 +176,7 @@ interface ReviewEntry {
    */
   readonly open?: (nodeId: string) => Promise<GateReview>;
   /** Grades the review before the event lands — a detached review's checks (R10.3). */
-  readonly grade?: (review: GateReview) => Promise<GateReview>;
+  readonly grade?: (review: GateReview) => Promise<GradedReview>;
   /** The call carries no answer; with an unanswered node, the verdict grades nothing (R26). */
   readonly answerless?: boolean;
 }
@@ -663,7 +663,7 @@ export class GateVerdictProcessor {
         { reviewedNodeId: review.nodeId }
       );
       if (hasStructuralFinding(review)) {
-        context.state.gates.phaseGuardReviewClearedNodeId = review.nodeId;
+        context.state.gates.clearedStructuralReview = review;
       }
       await this.emitGateEvents(context, 'passed', [...review.gateIds], effectiveVerdict.rationale);
     } else if (advance.review !== null && answer.enforcement === 'blocking') {
@@ -856,7 +856,8 @@ export class GateVerdictProcessor {
       const message = describeMissingReview(target, trailerNodeId, ordinal);
       return { kind: 'refused', message };
     }
-    const review = entry.grade === undefined ? found : await entry.grade(found);
+    const { review, section } = await (entry.grade ?? withoutGrading)(found);
+    context.state.gates.verdictCheckOutput = { nodeId: review.nodeId, section };
 
     const adjudicated = this.adjudicateReviewEvent(
       review,
@@ -885,7 +886,7 @@ export class GateVerdictProcessor {
       await this.chainSessionStore.setReview(session.sessionId, review);
     }
     if (advance.outcome === 'refused') {
-      return { kind: 'refused', message: describeRefusal(advance.reason, review) };
+      return { kind: 'refused', message: describeRefusal(advance.reason, review, section) };
     }
     if (event.type === 'verdict') {
       await this.chainSessionStore.recordGateReviewOutcome(session.sessionId, {

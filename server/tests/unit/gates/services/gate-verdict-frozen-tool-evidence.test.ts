@@ -155,18 +155,15 @@ function fixture(
   });
   const executed = jest.spyOn(executor, 'execute');
   type Callback = NonNullable<ConstructorParameters<typeof GateVerdictProcessor>[4]>;
-  const checks = jest.fn<Callback>(
-    async (ids, output, scope, definitions) =>
-      (
-        await runGateReviewEvidence(
-          ids,
-          provider,
-          output,
-          { shellVerifyExecutor: executor },
-          scope,
-          definitions
-        )
-      ).checkResults
+  const checks = jest.fn<Callback>(async (ids, output, scope, definitions) =>
+    runGateReviewEvidence(
+      ids,
+      provider,
+      output,
+      { shellVerifyExecutor: executor },
+      scope,
+      definitions
+    )
   );
   const processor = new GateVerdictProcessor(service, noopLogger, undefined, undefined, checks);
   return {

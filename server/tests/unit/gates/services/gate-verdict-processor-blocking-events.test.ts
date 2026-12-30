@@ -233,9 +233,10 @@ function custodyFixture(kind: 'ordinary' | 'detached', verdict: McpToolRequest['
     isChainExecution: true,
   };
   context.sessionContext = sessionContext;
-  const processor = new GateVerdictProcessor(service, logger, undefined, undefined, async () => [
-    { gateId: 'gate-a', passed: true, summary: 'Captured check passed' },
-  ]);
+  const processor = new GateVerdictProcessor(service, logger, undefined, undefined, async () => ({
+    checkResults: [{ gateId: 'gate-a', passed: true, summary: 'Captured check passed' }],
+    section: '',
+  }));
   const submit = () =>
     kind === 'detached'
       ? processor.processDetachedReviewVerdict(context, session, 'node-1')
@@ -271,7 +272,7 @@ describe('canonical structural cleared-node flag', () => {
       const result = await f.submit();
       expect(result).toMatchObject({ passClearedThisCall: true });
       expect(f.store.clearReview).toHaveBeenCalledTimes(1);
-      expect(f.context.state.gates.phaseGuardReviewClearedNodeId).toBe(
+      expect(f.context.state.gates.clearedStructuralReview?.nodeId).toBe(
         marked ? 'node-1' : undefined
       );
     }

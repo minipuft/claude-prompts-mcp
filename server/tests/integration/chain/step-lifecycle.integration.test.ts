@@ -63,6 +63,7 @@ import { createRunStepViewProvider } from '../../../src/engine/gates/services/ru
 import { ResponseFormatter } from '../../../src/mcp/tools/prompt-engine/processors/response-formatter.js';
 import { ExecutionRecordStore } from '../../../src/modules/chains/execution-record-store.js';
 import { ChainSessionStore } from '../../../src/modules/chains/manager.js';
+import { TextReferenceStore } from '../../../src/modules/text-refs/index.js';
 import { ArgumentHistoryTracker } from '../../../src/modules/text-refs/argument-history-tracker.js';
 import { ExecutionHistoryActionHandler } from '../../../src/mcp/tools/system-control/handlers/execution-history-action-handler.js';
 
@@ -522,7 +523,7 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
       .spyOn(ChainSessionStore.prototype as any, 'startCleanupScheduler')
       .mockImplementation(() => {}) as unknown as jest.SpiedFunction<() => void>;
 
-    sessionStore = new ChainSessionStore(logger, new StubTextReferenceStore() as any, {
+    sessionStore = new ChainSessionStore(logger, new TextReferenceStore(logger), {
       cleanupIntervalMs: 60_000,
     });
     gateRegistry = new TemporaryGateRegistry(logger, { isCanonicalGateId: () => false });
@@ -1094,6 +1095,24 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
     // No review means no attempt counter, and no re-rendered step.
     expect(text).not.toContain('attempt 1/');
     expect(text).not.toContain('Review Required');
+  });
+
+  test('an answer sent to a cancelled run is not told the run is complete', async () => {
+    const { chainId } = await driveToFinalStep();
+    await sessionStore.cancelChain(onlySession().sessionId);
+
+    const text = textOf(
+      await pipeline.execute({ chain_id: chainId, user_response: 'a late answer' } as any)
+    );
+
+    expect(text).toContain('Chain run was cancelled. Nothing in this call was saved.');
+    expect(text).toContain('Status: cancelled');
+    // One of the two steps was answered before the run stopped.
+    expect(text).toContain('Steps: 1/2');
+    expect(text).not.toContain('complete');
+    // force_restart beside this chain_id is refused, so the reply does not suggest it.
+    expect(text).toContain('send its command without chain_id');
+    expect(onlySession().runStatus).toBe('cancelled');
   });
 
   /**
