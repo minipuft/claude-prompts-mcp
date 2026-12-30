@@ -3,7 +3,7 @@ import { describe, expect, jest, test } from '@jest/globals';
 import { PromptRequestContext } from '../../../../src/engine/execution/context/prompt-request-context.js';
 import { StepExecutionStage } from '../../../../src/engine/execution/pipeline/stages/18-execution-stage.js';
 
-import type { ChainSessionService } from '../../../../src/modules/chains/types.js';
+import type { ChainSessionService } from '../../../../src/shared/types/chain-session.js';
 import type {
   ChainOperatorExecutor,
   ChainStepRenderResult,

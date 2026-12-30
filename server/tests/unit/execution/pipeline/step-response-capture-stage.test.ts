@@ -12,8 +12,8 @@ import {
 } from '../../../../src/engine/execution/pipeline/stages/16-response-capture-stage.js';
 import { GateVerdictProcessor } from '../../../../src/engine/gates/services/gate-verdict-processor.js';
 
-import type { ChainSessionService } from '../../../../src/modules/chains/types.js';
 import type {
+  ChainSessionService,
   SessionBlueprint,
   UnknownLedgerEntry,
   UnknownObservation,

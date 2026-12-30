@@ -1,20 +1,20 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-30T02:31:40.278Z",
+  "generatedAt": "2026-12-30T02:39:23.087Z",
   "project": "tsconfig.test.json",
   "scope": "tests/",
   "totals": {
-    "errors": 299
+    "errors": 269
   },
   "byCode": {
     "TS18046": 3,
     "TS18048": 2,
     "TS2305": 21,
-    "TS2307": 3,
+    "TS2307": 1,
     "TS2322": 44,
     "TS2339": 22,
-    "TS2345": 74,
-    "TS2353": 39,
+    "TS2345": 70,
+    "TS2353": 15,
     "TS2367": 1,
     "TS2416": 1,
     "TS2459": 14,
@@ -67,8 +67,8 @@
     "tests/unit/execution/pipeline/session-stage.test.ts": 4,
     "tests/unit/execution/pipeline/shell-verification-stage.test.ts": 5,
     "tests/unit/execution/pipeline/state/gate-enforcement-authority.test.ts": 3,
-    "tests/unit/execution/pipeline/step-execution-stage.test.ts": 13,
-    "tests/unit/execution/pipeline/step-response-capture-stage.test.ts": 8,
+    "tests/unit/execution/pipeline/step-execution-stage.test.ts": 12,
+    "tests/unit/execution/pipeline/step-response-capture-stage.test.ts": 7,
     "tests/unit/execution/pipeline/symbolic-stage.test.ts": 8,
     "tests/unit/execution/planning/execution-planner.test.ts": 2,
     "tests/unit/execution/prompt-request-context.test.ts": 2,
@@ -80,7 +80,6 @@
     "tests/unit/gates/guidance/gate-guidance-renderer.test.ts": 6,
     "tests/unit/gates/services/gate-services.test.ts": 2,
     "tests/unit/gates/services/gate-shell-verify-runner.test.ts": 3,
-    "tests/unit/mcp-tools/framework-manager/completeness-validation.test.ts": 24,
     "tests/unit/mcp-tools/gate-manager/manager.test.ts": 1,
     "tests/unit/mcp-tools/identity-policy-boundary.test.ts": 2,
     "tests/unit/mcp-tools/prompt-engine/chain-management.test.ts": 1,
@@ -92,7 +91,6 @@
     "tests/unit/mcp-tools/system-control/session-action.test.ts": 3,
     "tests/unit/prompts/hot-reload-auxiliary.test.ts": 5,
     "tests/unit/prompts/inline-gate-definitions.test.ts": 1,
-    "tests/unit/prompts/yaml-to-prompt-data.test.ts": 2,
-    "tests/unit/versioning/version-history-service.test.ts": 4
+    "tests/unit/prompts/yaml-to-prompt-data.test.ts": 2
   }
 }

@@ -17,7 +17,7 @@
  * sets almost nothing.
  *
  * Same temp-file + injected-schema-path construction as the `ConfigLoader` siblings in this
- * directory (`config-schema-warning.test.ts`, `legacy-key-migration.test.ts`).
+ * directory (`config-schema-warning.test.ts`, `gate-settings-config.test.ts`).
  */
 
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';

@@ -34,7 +34,7 @@ import { fileURLToPath } from 'url';
 
 import { ConfigLoader } from '../../../../src/infra/config/index.js';
 
-// Same resolution pattern as legacy-key-migration.test.ts / config-schema-warning.test.ts — the
+// Same resolution pattern as gate-settings-config.test.ts / config-schema-warning.test.ts — the
 // shipped config ships beside the server root, one directory shallower than this test file.
 const __filename = fileURLToPath(import.meta.url);
 const SERVER_ROOT = path.resolve(path.dirname(__filename), '..', '..', '..', '..');

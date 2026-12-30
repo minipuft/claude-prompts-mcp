@@ -5,7 +5,7 @@
  * that replaced the deleted write/get handling had no coverage at all.
  *
  * Real `ConfigLoader` against a temp `config.json` + the packaged `config.schema.json` — same
- * construction as `config-value-source.test.ts` / `legacy-key-migration.test.ts` — behind a
+ * construction as `config-value-source.test.ts` / `gate-settings-config.test.ts` — behind a
  * stubbed `SystemControlContext` (same stand-in shape as `config-action-handler.test.ts`'s
  * `makeContext`: `createMinimalSystemResponse` mirrors the `{ content, isError: false }` shape the
  * real router builds). `validateConfigInput` is a pure function, so the nested `validate` form
