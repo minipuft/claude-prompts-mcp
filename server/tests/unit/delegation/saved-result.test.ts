@@ -41,14 +41,14 @@ describe('where a saved result stands', () => {
     ['its check gate fails', { checkFailing: true }, 'review-open'],
     ['sections are missing', { sectionsMissing: true }, 'sections-missing'],
     [
-      'sections were missing, then corrected',
+      'sections are still missing after an attempt',
       { attempted: true, sectionsMissing: true },
-      'review-open',
+      'sections-missing',
     ],
     [
       'sections were missing, then failed',
       { attempted: true, answerDue: true, sectionsMissing: true },
-      'correction-due',
+      'sections-missing',
     ],
   ])('%s', (_, review, standing) => {
     const facts = review === undefined ? undefined : { ...open, ...review };
@@ -60,8 +60,8 @@ describe('where a saved result stands', () => {
   test.each<[string, ReturnType<typeof check>, SavedResultStanding]>([
     ['its check failed', check('n2', 1), 'check-failed'],
     ['its check has no attempts left', check('n2', 2), 'check-spent'],
-    ['the check waits for an answer', check(undefined, 0), 'correction-due'],
-    ['the check holds another step', check('n1', 2), 'correction-due'],
+    ['the check waits for an answer', check(undefined, 0), 'sections-missing'],
+    ['the check holds another step', check('n1', 2), 'sections-missing'],
   ])('%s, before anything the review says', (_, pendingCheck, standing) => {
     const review = { ...open, attempted: true, answerDue: true, sectionsMissing: true };
     expect(resolveSavedResultStanding({ nodeId: 'n2', pendingCheck, review })).toBe(standing);
@@ -91,7 +91,7 @@ describe('where a saved result stands', () => {
 
   test.each<[SavedResultStanding, boolean]>([
     ['correction-due', true],
-    ['sections-missing', false],
+    ['sections-missing', true],
     ['unjudged', false],
   ])('%s: a judged step is never asked for both on one call', (standing, result) => {
     const notice = savedResultNotice({ nodeId: 'n2', stepNumber: 2 }, standing, true);

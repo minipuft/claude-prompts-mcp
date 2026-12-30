@@ -5,7 +5,9 @@
  * returns the lines to print.
  */
 
+import { workerTokenFor } from '../delegation/handoff-contract.js';
 import {
+  answerSlotLine,
   inlineVerdictForm,
   reminderIdLine,
   semanticResumePointer,
@@ -41,13 +43,16 @@ export function requestedVerdict(context: PromptRequestContext): {
  * A semantic review's resume is one line here: the review call to action above carries its
  * instructions and full resume fence, and a reply renders them once. The fallback offers the object
  * form, the only shape `gate_verdict` accepts and the object a semantic report extends
- * (`per_gate[i].evaluation`).
+ * (`per_gate[i].evaluation`). A held delegated step is asked for its worker's block too, because
+ * admission refuses an answer without it.
  */
 export function verdictRequestLines(context: PromptRequestContext, chainId: string): string[] {
   const { form, reminderLines } = requestedVerdict(context);
+  const review = context.sessionContext?.pendingReview;
+  const workerToken = workerTokenFor(context.state.session.delegatedStep, review?.nodeId);
   const next =
-    semanticResumePointer(context.sessionContext?.pendingReview, chainId) ??
-    `Next: chain_id="${chainId}", user_response="<your step output>", gate_verdict=${form}`;
+    semanticResumePointer(review, chainId, workerToken) ??
+    `Next: chain_id="${chainId}", user_response="${answerSlotLine('<your step output>', workerToken)}", gate_verdict=${form}`;
   return [next, ...reminderLines];
 }
 

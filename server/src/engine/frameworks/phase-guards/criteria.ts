@@ -91,9 +91,9 @@ export const GUARD_CRITERIA: readonly GuardCriterion[] = [
             : `Section "${sectionHeader}" is too short (${len} chars). Expand to at least ${min} characters.`,
       };
     },
-    // Not declared: a length failure names its own exact threshold in retry feedback, and
-    // "write substantively" is already the default behavior a step prompt asks for.
-    declare: (): string | null => null,
+    // Declared: a minimum the prompt never states is a rule an answer first meets in its refusal.
+    declare: (guards: PhaseGuards): string | null =>
+      guards.min_length === undefined ? null : `at least ${guards.min_length} characters`,
   },
   {
     key: 'max_length',
@@ -117,8 +117,8 @@ export const GUARD_CRITERIA: readonly GuardCriterion[] = [
             : `Section "${sectionHeader}" is too long (${len} chars). Reduce to at most ${max} characters.`,
       };
     },
-    // Declared: unlike a minimum, an unstated ceiling is invisible until it is breached, and the
-    // model cannot shorten what it has already been asked to produce without a second turn.
+    // Declared: an unstated ceiling is invisible until it is breached, and the model cannot
+    // shorten what it has already been asked to produce without a second turn.
     declare: (guards: PhaseGuards): string | null =>
       guards.max_length === undefined ? null : `at most ${guards.max_length} characters`,
   },

@@ -19,6 +19,7 @@ const call = (
 ): PromptRequestContext =>
   ({
     hasPendingReview: () => gateTiers !== undefined,
+    state: { session: {} },
     sessionContext: gateTiers === undefined ? {} : { pendingReview: { gateTiers } },
     executionResults: { metadata: { reminders } },
   }) as unknown as PromptRequestContext;
@@ -41,6 +42,20 @@ describe('the lines that say how an answer is graded', () => {
     expect(verdictRequestLines(call(undefined, { g: 'reminder' }), 'c#1')).toEqual([
       NEXT + WITH_REMINDERS,
     ]);
+  });
+
+  test("a held delegated step's answer slot ends with its worker's block", () => {
+    const held = (nodeId: string): PromptRequestContext =>
+      ({
+        ...call(undefined, { g: 'judgement' }),
+        state: { session: { delegatedStep: { nodeId: 'n2', token: 'n2' } } },
+        sessionContext: { pendingReview: { nodeId, gateTiers: { g: 'judgement' } } },
+      }) as unknown as PromptRequestContext;
+
+    const [asked] = verdictRequestLines(held('n2'), 'c#1');
+    expect(asked).toContain('HANDOFF RESULT');
+    expect(asked).toContain('node: n2');
+    expect(verdictRequestLines(held('n1'), 'c#1')).toEqual([NEXT + PLAIN]);
   });
 
   const armed = (

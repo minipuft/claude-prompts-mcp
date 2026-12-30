@@ -417,11 +417,10 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
         expect([gate, moved]).toEqual([gate, expect.stringContaining('After it: ## Context')]);
         continue;
       }
-      // A judged step takes the report first, then the corrected result alone.
-      expect(asked).not.toContain('user_response');
-      expect(nextOf(saved)).not.toContain('user_response');
-      const failed = await call({ chain_id, gate_verdict: failingForm(saved) });
-      expect(savedLineOf(failed)).toContain('with no gate_verdict');
+      // A judged step takes the corrected result alone; the report on it follows.
+      expect(asked).toContain('with no gate_verdict');
+      expect(nextOf(saved)).toContain('ending with HANDOFF RESULT and node: n2>"');
+      expect(nextOf(saved)).not.toContain('gate_verdict');
       const kept = await call(fixed);
       expect(kept).toMatch(/output under review:\n`+\n## Context/);
       expect(savedLineOf(kept)).not.toContain('user_response');

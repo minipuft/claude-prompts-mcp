@@ -1,5 +1,6 @@
 // @lifecycle canonical - The footer's `Next:` lines for a handed-off step whose result is saved.
 import { requestedVerdict } from './step-grading-lines.js';
+import { workerTokenFor } from '../delegation/handoff-contract.js';
 import { savedResultNext } from '../delegation/saved-result.js';
 import { semanticResumePointer } from '../pipeline/decisions/gates/describe-review-for-render.js';
 
@@ -24,5 +25,9 @@ export function buildSavedResultLines(
   const { currentStep, totalSteps, pendingReview } = context.sessionContext ?? {};
   const verdictWouldDo = standing === 'unjudged' || standing === 'review-open';
   if (verdictWouldDo && currentStep === totalSteps) return undefined;
-  return [semanticResumePointer(pendingReview, chainIdentifier) ?? next, ...reminderLines];
+  const workerToken = workerTokenFor(context.state.session.delegatedStep, pendingReview?.nodeId);
+  return [
+    semanticResumePointer(pendingReview, chainIdentifier, workerToken) ?? next,
+    ...reminderLines,
+  ];
 }

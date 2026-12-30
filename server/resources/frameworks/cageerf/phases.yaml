@@ -12,7 +12,6 @@ processingSteps:
     section_header: '## Context'
     guards:
       required: true
-      min_length: 100
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
 
   - id: systematic_analysis
@@ -24,7 +23,6 @@ processingSteps:
     section_header: '## Analysis'
     guards:
       required: true
-      min_length: 100
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
 
   - id: goal_definition
@@ -36,7 +34,6 @@ processingSteps:
     section_header: '## Goals'
     guards:
       required: true
-      min_length: 80
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
 
   - id: execution_planning
@@ -48,7 +45,6 @@ processingSteps:
     section_header: '## Execution'
     guards:
       required: true
-      min_length: 100
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
 
   - id: evaluation_setup
@@ -59,7 +55,6 @@ processingSteps:
     required: false
     section_header: '## Evaluation'
     guards:
-      min_length: 50
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
 
   - id: refinement_preparation
@@ -70,7 +65,6 @@ processingSteps:
     required: false
     section_header: '## Refinement'
     guards:
-      min_length: 50
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
 
 # Execution steps used in step guidance

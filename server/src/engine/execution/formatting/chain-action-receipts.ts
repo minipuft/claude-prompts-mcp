@@ -1,5 +1,10 @@
 // @lifecycle canonical - Formats acknowledgements for accepted changes to a chain step.
-import { describeSpentAttempts } from '../pipeline/decisions/gates/describe-review-for-render.js';
+import {
+  describeSpentAttempts,
+  PASS_NOT_SETTLED,
+  SECTION_CHECK_FAILED,
+} from '../pipeline/decisions/gates/describe-review-for-render.js';
+import { standingStructuralFailures } from '../pipeline/decisions/gates/structural-review-composition.js';
 
 import type { PromptRequestContext } from '../context/index.js';
 
@@ -55,13 +60,23 @@ export function savedReviewOffersVerdict(context: PromptRequestContext): boolean
 export function shellHeldReviewReceipt(context: PromptRequestContext): string[] {
   const verdict = context.state.gates.verdictDetection;
   const pending = context.sessionContext?.pendingReview;
+  const failures = standingStructuralFailures(pending);
+  // A PASS over missing sections settles nothing, whether or not a review was open to count it.
+  const overruled =
+    verdict !== undefined && context.getGateVerdict()?.overall === 'PASS' && failures.length > 0;
   const lines: string[] = [];
-  if (verdict?.verdict === 'PASS') {
+  if (verdict?.verdict === 'PASS' && !overruled) {
     lines.push(
       'Gate review accepted PASS for this answer. The shell check still holds the step. A resumed review may ask for another verdict.'
     );
-  } else if (verdict?.verdict === 'FAIL') {
+  } else if (verdict?.verdict === 'FAIL' && !overruled) {
     lines.push('Gate verdict FAIL recorded.');
+  }
+  if (failures.length > 0) {
+    lines.push(
+      `${overruled ? `${PASS_NOT_SETTLED} ` : ''}${SECTION_CHECK_FAILED}`,
+      failures.map((failure) => `- ${failure}`).join('\n')
+    );
   }
   if (pending?.phase === 'exhausted') {
     lines.push('## Review Retry Limit Reached', describeSpentAttempts(pending));

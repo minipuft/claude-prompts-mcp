@@ -5,7 +5,10 @@ import { handoffNodeToken, resolveHandoffEvidenceReason } from '../delegation/ha
 import { planNodeDrivenRender } from '../operators/node-step-projection.js';
 import { requiredToolReviewGateIds } from '../pipeline/decisions/gates/ground-truth-coverage.js';
 import { hasSemanticReviewRequirements } from '../pipeline/decisions/gates/semantic-review-context.js';
-import { hasStructuralFinding } from '../pipeline/decisions/gates/structural-review-composition.js';
+import {
+  hasStructuralFinding,
+  standingStructuralFailures,
+} from '../pipeline/decisions/gates/structural-review-composition.js';
 import { isUnknownInterruptPending } from '../pipeline/decisions/mutation/interrupt-policy.js';
 import { buildPipelineHookContext } from '../pipeline/hook-context.js';
 
@@ -334,8 +337,12 @@ export class StepCaptureService {
     }
     if (isUnknownInterruptPending(review)) return false;
     const semantic = review.semanticContext;
-    if (semantic !== undefined && hasSemanticReviewRequirements(semantic)) return false;
-    return hasStructuralFinding(review) || context.getGateVerdict() === undefined;
+    const alone = context.getGateVerdict() === undefined;
+    // A judged output is replaced only while its section check still fails: nothing was judged yet.
+    if (semantic !== undefined && hasSemanticReviewRequirements(semantic)) {
+      return alone && standingStructuralFailures(review).length > 0;
+    }
+    return hasStructuralFinding(review) || alone;
   }
 
   private acceptsCheckRetry(

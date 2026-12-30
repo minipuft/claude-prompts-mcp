@@ -99,9 +99,9 @@ describe('declarability', () => {
     ]);
   });
 
-  it('declares a maximum length but not a minimum', () => {
+  it('declares both length limits', () => {
     expect(declareCriteria({ max_length: 400 })).toEqual(['at most 400 characters']);
-    expect(declareCriteria({ min_length: 100 })).toEqual([]);
+    expect(declareCriteria({ min_length: 100 })).toEqual(['at least 100 characters']);
   });
 
   it('never declares a negative criterion', () => {
@@ -117,12 +117,10 @@ describe('declarability', () => {
     }
   });
 
-  it('declares nothing for the guard shape every shipped framework actually uses', () => {
-    // CAGEERF and five others configure only min_length + forbidden_terms: one deliberately
-    // undeclared, one structurally undeclarable. The header alone carries the declaration.
+  it('declares a minimum and leaves the forbidden terms beside it unspoken', () => {
     expect(
       declareCriteria({ required: true, min_length: 100, forbidden_terms: PLACEHOLDERS })
-    ).toEqual([]);
+    ).toEqual(['at least 100 characters']);
   });
 
   it('treats absent guards as declaring nothing', () => {

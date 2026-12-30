@@ -20,7 +20,7 @@ import { UNANSWERED_STEPS } from '#shared/utils/constants.js';
  * - `check-failed`: a corrected result, sent alone, runs the check again.
  * - `check-spent`: the check has no attempts left, so only a `gate_action` moves it.
  * - `correction-due`: the review was failed or reopened and holds no answer it can pass.
- * - `sections-missing`: the review lists sections the result lacked when it was graded.
+ * - `sections-missing`: the saved result fails its section check, which no verdict can settle.
  * - `review-open`: a verdict moves it, and so does a corrected result with its verdict.
  * - `unjudged`: the verdict is all that is owed.
  */
@@ -44,6 +44,7 @@ export interface OpenReviewFacts {
   readonly oneAtATime: boolean;
   /** A check recorded on the answer it holds is failing, so a PASS sent alone is refused. */
   readonly checkFailing: boolean;
+  /** The answer it holds fails its section check, so a PASS sent alone settles nothing. */
   readonly sectionsMissing: boolean;
 }
 
@@ -65,9 +66,8 @@ export function resolveSavedResultStanding(facts: {
     return pendingCheck.attemptCount >= pendingCheck.maxAttempts ? 'check-spent' : 'check-failed';
   }
   if (review === undefined) return 'unjudged';
+  if (review.sectionsMissing) return 'sections-missing';
   if (review.answerDue) return 'correction-due';
-  // Once an attempt is used the sections named may be those of an earlier result, not this one.
-  if (review.sectionsMissing && !review.attempted) return 'sections-missing';
   const takesBoth = !review.oneAtATime && (review.attempted || review.checkFailing);
   return takesBoth ? 'review-open' : 'unjudged';
 }
@@ -151,9 +151,7 @@ export function savedResultNotice(
     case 'correction-due':
       return `${saved}, but its review did not pass. ${again} send ${whole}, ${oneAtATime ? alone : together}.`;
     case 'sections-missing':
-      return oneAtATime
-        ? `${saved}, but its review lists missing sections. ${again} review that result first. A corrected result is a separate call, after a FAIL.`
-        : `${saved}, but its review lists missing sections. ${again} send ${whole}, ${together}.`;
+      return `${saved}, but its review lists missing sections. ${again} send ${whole}, ${oneAtATime ? alone : together}.`;
     case 'review-open':
       return `${saved} and its review is still open. ${again} send your gate_verdict on it, or ${whole}, ${together}.`;
     case 'unjudged':

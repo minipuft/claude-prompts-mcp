@@ -1,12 +1,12 @@
 // @lifecycle canonical - Adjudicates server-owned findings within a review verdict.
-import { describeMissingSemanticReport } from './gate-review-refusal.js';
+import { describeMissingSemanticReport, describePassOverSections } from './gate-review-refusal.js';
 import { physicalReviewDefinitionIndex } from '../../execution/pipeline/decisions/gates/frozen-review-definitions.js';
 import { formatSemanticGateHint } from '../../execution/pipeline/decisions/gates/review-hints.js';
 import {
   readSemanticReviewCriteria,
   resolvePinnedSemanticContext,
 } from '../../execution/pipeline/decisions/gates/semantic-review-context.js';
-import { hasStructuralFinding } from '../../execution/pipeline/decisions/gates/structural-review-composition.js';
+import { PHASE_GUARD_GATE_ID } from '../../execution/pipeline/decisions/gates/structural-review-composition.js';
 import {
   evaluateSemanticEvaluation,
   semanticAttributionFaults,
@@ -33,11 +33,69 @@ type AdjudicatedReviewEvent =
     }
   | { readonly kind: 'refused'; readonly message: string };
 
-/** One adjudication seam for ordinary and detached verdicts; report data supplies no authority. */
+/**
+ * One adjudication seam for ordinary and detached verdicts; report data supplies no authority.
+ * `sectionFailure` is what the answer still fails of its section check (`standingSectionFailure`);
+ * `workerToken` is the trailer token of a delegated step, for the reply that asks for it again.
+ */
 export function adjudicateReviewEvent(
   review: GateReview,
-  event: ReviewEvent
+  event: ReviewEvent,
+  sectionFailure?: string,
+  workerToken?: string
 ): AdjudicatedReviewEvent {
+  const judged = adjudicateJudgment(review, event);
+  return sectionFailure === undefined
+    ? judged
+    : holdForSections(review, event, judged, sectionFailure, workerToken);
+}
+
+/**
+ * The verdict on a review whose sections still fail: a FAIL that spends one attempt, whatever the
+ * reviewer said of the content, so repeating it reaches the retry limit and its `skip`. A written
+ * judgment that came with it is kept.
+ *
+ * Where the review needs a written judgment and none came that grades, a PASS is refused and
+ * spends nothing, as it is once the sections are in order. A FAIL needs none: no rubric is shown
+ * while the answer is due again, and FAIL is the way to that retry limit.
+ *
+ * A PASS over a failing shell or script check, or on a review past its last attempt, is left as it
+ * is: the lifecycle refuses it and names the reason.
+ */
+function holdForSections(
+  review: GateReview,
+  submitted: ReviewEvent,
+  judged: AdjudicatedReviewEvent,
+  failure: string,
+  workerToken: string | undefined
+): AdjudicatedReviewEvent {
+  const checksPass = (review.checkResults ?? []).every((result) => result.passed);
+  const refusesPass =
+    judged.kind === 'refused' &&
+    submitted.type === 'verdict' &&
+    submitted.verdict.verdict === 'PASS' &&
+    checksPass &&
+    review.phase === 'awaiting-verdict';
+  if (refusesPass) {
+    return { kind: 'refused', message: describePassOverSections(review, failure, workerToken) };
+  }
+  const base =
+    judged.kind === 'accepted'
+      ? judged
+      : { kind: judged.kind, event: submitted, review, failedGateIds: [] };
+  const { event } = base;
+  const overruled = event.type === 'verdict' && event.verdict.verdict === 'PASS' && checksPass;
+  return {
+    ...base,
+    kind: 'accepted',
+    failedGateIds: [...base.failedGateIds, PHASE_GUARD_GATE_ID],
+    event: overruled
+      ? { ...event, verdict: { ...event.verdict, verdict: 'FAIL', rationale: failure } }
+      : event,
+  };
+}
+
+function adjudicateJudgment(review: GateReview, event: ReviewEvent): AdjudicatedReviewEvent {
   if (event.type !== 'verdict') return { kind: 'accepted', event, review, failedGateIds: [] };
   const issued = review.semanticContext;
   if (issued === undefined) {
@@ -124,38 +182,5 @@ function adjudicateSemanticGate(
           `held by explicit per-gate FAIL: ${claim?.rationale ?? verdict.rationale}`
         )
       : formatSemanticGateHint(gateId, `failed: ${semanticFailureReasons(result).join('; ')}`),
-  };
-}
-
-/** The proposed answer failed the structural review of this node. */
-export interface StructuralReviewFailure {
-  readonly nodeId: string;
-  readonly feedback: string;
-}
-
-export function applyStructuralFailure(
-  review: GateReview,
-  event: ReviewEvent,
-  failure: StructuralReviewFailure | undefined
-): { readonly event: ReviewEvent; readonly structuralFailure?: string } {
-  if (
-    event.type !== 'verdict' ||
-    failure?.nodeId !== review.nodeId ||
-    !hasStructuralFinding(review)
-  ) {
-    return { event };
-  }
-  if (
-    event.verdict.verdict === 'FAIL' ||
-    review.checkResults?.some((result) => !result.passed) === true
-  ) {
-    return { event, structuralFailure: failure.feedback };
-  }
-  return {
-    event: {
-      ...event,
-      verdict: { ...event.verdict, verdict: 'FAIL', rationale: failure.feedback },
-    },
-    structuralFailure: failure.feedback,
   };
 }

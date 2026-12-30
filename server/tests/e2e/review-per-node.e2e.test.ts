@@ -120,7 +120,7 @@ describe('Streamable HTTP: a gate review is a record of one node (shipped defaul
   }
 
   describe('a structural review of step 1 is answered on step 1 while the run holds on step 1', () => {
-    test('the verdict closes step 1 review and step 2 is still owed', async () => {
+    test('the corrected answer closes step 1 review and step 2 is still owed', async () => {
       const call = await startRun();
 
       // The one-line answer passes its gate review, but it is graded before the run moves
@@ -133,7 +133,7 @@ describe('Streamable HTTP: a gate review is a record of one node (shipped defaul
       expect(opened.text).not.toContain(STEP_2_BODY);
       expect(opened.text).toContain('→ Progress 1/3');
 
-      const answered = await call({ gate_verdict: PASS });
+      const answered = await call({ user_response: cageerfAnswer('Step 1'), gate_verdict: PASS });
       expect(answered.isError).toBe(false);
       expect(answered.methods).toContain(STEP_COMPLETE); // the stream is read
       expect(answered.text).not.toContain('Review Required');

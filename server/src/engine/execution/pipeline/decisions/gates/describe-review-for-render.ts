@@ -18,13 +18,21 @@
 
 import { missingReviewCheckEvidence } from './ground-truth-coverage.js';
 import { projectFrozenReview } from './semantic-review-context.js';
-import { hasStructuralFinding } from './structural-review-composition.js';
+import {
+  PHASE_GUARD_GATE_ID,
+  standingStructuralFailures,
+} from './structural-review-composition.js';
 import {
   composeJudgeReviewPrompt,
   JUDGE_OUTPUT_PLACEHOLDER,
 } from '../../../../gates/core/review-utils.js';
 import { GATE_ATTESTATION_LINE } from '../../../../gates/guidance/GateGuidanceRenderer.js';
 import { renderSemanticReviewPrompt } from '../../../../gates/judge/judge-prompt-builder.js';
+import {
+  describeHandoffTrailer,
+  HANDOFF_RESULT_HEADING,
+  withHandoffTrailer,
+} from '../../../delegation/handoff-contract.js';
 
 import type {
   GateReview,
@@ -53,13 +61,20 @@ export interface ReviewRenderFacts {
   readonly explicitGateIds: readonly string[];
   /** A previous attempt was graded: the render abbreviates the task it already showed. */
   readonly isRetry: boolean;
-  /** At most three retry hints, in recorded order. */
+  /** Every section the saved answer still fails, else at most three retry hints, in order. */
   readonly retryHints: readonly string[];
   /** The last recorded reasoning, when it is short enough to quote. */
   readonly lastReasoning?: string;
   /** Present once the attempts are spent: what spent them. */
   readonly exhausted?: { readonly summary: string };
 }
+
+/** Why a review asks for the answer again, shared by every reply that does. */
+export const SECTION_CHECK_FAILED = 'The saved answer does not pass its section check.';
+/** What a PASS over missing sections is told, since the review counts it as a FAIL. */
+export const PASS_NOT_SETTLED = 'Your PASS did not settle this step.';
+/** The slot a resume fence shows where that answer goes. */
+export const CORRECTED_ANSWER_SLOT = '<the whole corrected answer>';
 
 const MAX_RENDERED_HINTS = 3;
 const MAX_QUOTED_REASONING = 200;
@@ -80,7 +95,10 @@ export function describeReviewForRender(review: GateReview): ReviewRenderFacts {
       ...inlineGateIdsOf(review.metadata),
     ].filter(isGateId),
     isRetry: review.attemptCount > 0,
-    retryHints: (review.retryHints ?? []).slice(0, MAX_RENDERED_HINTS),
+    retryHints: (review.retryHints ?? []).slice(
+      0,
+      Math.max(MAX_RENDERED_HINTS, standingStructuralFailures(review).length)
+    ),
     ...(latest?.reasoning !== undefined &&
     latest.reasoning.length > 0 &&
     latest.reasoning.length < MAX_QUOTED_REASONING
@@ -109,7 +127,7 @@ export function describeOpenReview(review: GateReview): OpenReviewFacts {
     oneAtATime:
       review.kind === 'detached' || projectFrozenReview(review).submission !== 'verdict-only',
     checkFailing: (review.checkResults ?? []).some((result) => !result.passed),
-    sectionsMissing: hasStructuralFinding(review),
+    sectionsMissing: standingStructuralFailures(review).length > 0,
   };
 }
 
@@ -200,7 +218,8 @@ export function describeFrozenJudgeReview(
   if (
     protocol.definitions === undefined ||
     protocol.submission === 'unavailable' ||
-    protocol.submission === 'capture-first'
+    protocol.submission === 'capture-first' ||
+    protocol.submission === 'correct-first'
   )
     return undefined;
   const gates = protocol.definitions
@@ -237,6 +256,8 @@ function semanticReviewAction(protocol: FrozenReviewProjection): string | undefi
       return `Semantic review unavailable: ${protocol.reason ?? 'issued authority unavailable'}. No verdict can be accepted. Restore valid server review authority.`;
     case 'capture-first':
       return 'Capture the node output with user_response alone, without a verdict. Then submit the report against the server-issued captured binding.';
+    case 'correct-first':
+      return `${SECTION_CHECK_FAILED} Send the whole corrected answer as user_response alone, without a verdict. It replaces the saved answer and spends no attempt; its content is reviewed once the sections pass.`;
     case 'report':
       return 'Submit the structured gate_verdict report only. Omit user_response, or repeat identical canonical whole bytes. To change work, submit FAIL against the captured output first, then capture the replacement in a separate call after renewal.';
   }
@@ -254,13 +275,21 @@ function semanticReviewPointer(protocol: FrozenReviewProjection): string | undef
   return '**Semantic review:** its instructions and resume call are in the review section below.';
 }
 
+/** An answer slot on the footer's one line, where a delegated step's block cannot be shown whole. */
+export function answerSlotLine(slot: string, workerToken: string | undefined): string {
+  return workerToken === undefined
+    ? slot
+    : slot.replace(/>$/, `, ending with ${HANDOFF_RESULT_HEADING} and node: ${workerToken}>`);
+}
+
 /**
  * The chain footer's resume line for a semantic review: one line, because the review call to
  * action in the same reply carries the instructions and the full resume fence. PURE.
  */
 export function semanticResumePointer(
   review: PendingGateReview | undefined,
-  chainId: string
+  chainId: string,
+  workerToken?: string
 ): string | undefined {
   if (review === undefined) return undefined;
   const protocol = projectFrozenReview(review);
@@ -270,6 +299,8 @@ export function semanticResumePointer(
   switch (protocol.submission) {
     case 'capture-first':
       return `Next: chain_id=${JSON.stringify(chainId)}, user_response="<complete node output>"`;
+    case 'correct-first':
+      return `Next: chain_id=${JSON.stringify(chainId)}, user_response="${answerSlotLine(CORRECTED_ANSWER_SLOT, workerToken)}"`;
     case 'report':
       return `Next: chain_id=${JSON.stringify(chainId)}, gate_verdict=<the structured report from the Resume block above>`;
     default:
@@ -294,13 +325,19 @@ export interface ReviewResumeRoute {
   readonly captureAction: string;
 }
 
-/** The admitted next action, worded for `route` when one is given. PURE. */
+/** The admitted next action, worded for `route` or a delegated step's worker. PURE. */
 function routedReviewAction(
   protocol: FrozenReviewProjection,
-  route: ReviewResumeRoute | undefined
+  route: ReviewResumeRoute | undefined,
+  workerToken: string | undefined
 ): string | undefined {
   const action = semanticReviewAction(protocol);
-  if (route === undefined || action === undefined || protocol.exhausted === true) return action;
+  if (action === undefined || protocol.exhausted === true) return action;
+  if (route === undefined) {
+    const asksForAnswer =
+      protocol.submission === 'correct-first' || protocol.submission === 'capture-first';
+    return asksForAnswer ? `${action}${describeHandoffTrailer(workerToken)}` : action;
+  }
   if (protocol.submission === 'report') return route.reportAction;
   if (protocol.submission === 'capture-first') return route.captureAction;
   return action;
@@ -311,7 +348,8 @@ function renderFrozenReviewInstructions(
   action = semanticReviewAction(protocol)
 ): string {
   if (action === undefined) return '';
-  if (protocol.exhausted === true) return action;
+  // Nothing is judged until the sections are there, so the rubric waits for the corrected answer.
+  if (protocol.exhausted === true || protocol.submission === 'correct-first') return action;
   const requested =
     protocol.definitions?.map((gate) => ({ gate_id: gate.id, evaluation: gate.evaluation })) ?? [];
   return [
@@ -331,16 +369,20 @@ function renderFrozenReviewInstructions(
 /**
  * A semantic review's instructions and resume fence, for the one review call to action a reply
  * carries: the ordinary review, the blocked reply, the single-prompt gate action, or a detached
- * node's reply. A detached node passes its `route`, so its one fence carries the routing trailer.
+ * node's reply. A detached node passes its `route`, so its one fence carries the routing trailer;
+ * a delegated step the run waits on passes its `workerToken`, so a request for its answer names the
+ * block that answer ends with. The capture slot itself stays bare: `hooks/lib/session_state.py`
+ * matches it to tell that a capture is due.
  */
 export function semanticReviewResume(
   review: PendingGateReview | undefined,
   chainId: string,
-  route?: ReviewResumeRoute
+  route?: ReviewResumeRoute,
+  workerToken?: string
 ): string | undefined {
   if (review === undefined) return undefined;
   const protocol = projectFrozenReview(review);
-  const action = routedReviewAction(protocol, route);
+  const action = routedReviewAction(protocol, route, workerToken);
   if (action === undefined) return undefined;
   if (protocol.exhausted === true) return action;
   if (protocol.submission === 'unavailable') return action;
@@ -352,12 +394,14 @@ export function semanticReviewResume(
     protocol
   );
   const args =
-    protocol.submission === 'capture-first'
-      ? `user_response="${route?.captureResponse ?? '<complete node output>'}"`
-      : [
-          `gate_verdict=${form.template}`,
-          ...(route === undefined ? [] : [`user_response="${route.verdictResponse}"`]),
-        ].join('\n');
+    protocol.submission === 'correct-first'
+      ? `user_response="${withHandoffTrailer(CORRECTED_ANSWER_SLOT, workerToken)}"`
+      : protocol.submission === 'capture-first'
+        ? `user_response="${route?.captureResponse ?? '<complete node output>'}"`
+        : [
+            `gate_verdict=${form.template}`,
+            ...(route === undefined ? [] : [`user_response="${route.verdictResponse}"`]),
+          ].join('\n');
   return `${renderFrozenReviewInstructions(protocol, action)}\n\nResume:\n\n\`\`\`\nchain_id=${JSON.stringify(chainId)}\n${args}\n\`\`\`${afterForm(form)}`;
 }
 
@@ -400,6 +444,7 @@ export function buildVerdictForm(
   if (
     protocol?.exhausted === true ||
     protocol?.submission === 'capture-first' ||
+    protocol?.submission === 'correct-first' ||
     protocol?.submission === 'unavailable'
   ) {
     return { template: '', reminderGuide: '' };
@@ -427,6 +472,8 @@ export function buildVerdictForm(
     if (semantic === undefined && entries.length >= MAX_GATE_VERDICT_ENTRIES) {
       return;
     }
+    // The server grades the section check; the reviewer has nothing to answer for it.
+    if (gateId === PHASE_GUARD_GATE_ID && semantic === undefined && !promptMap.has(gateId)) return;
 
     const prompt = promptMap.get(gateId);
     const label = prompt?.gateName ?? gateId;
