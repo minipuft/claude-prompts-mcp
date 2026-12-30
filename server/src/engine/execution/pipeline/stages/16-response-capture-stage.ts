@@ -509,11 +509,6 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     currentNodeIdAtStart: string | null,
     currentStepAtStart: number
   ): Promise<boolean> {
-    const refusal = exhaustedShellCorrectionRefusal(context, session);
-    if (refusal !== undefined) {
-      context.setResponse(this.buildErrorResponse(refusal));
-      return false;
-    }
     const sessionId = sessionContext.sessionId;
     const reply = context.mcpRequest.user_response?.trim() ?? '';
     const current = this.resolveResumeStep(context, currentNodeIdAtStart, currentStepAtStart);
@@ -562,9 +557,17 @@ export class StepResponseCaptureStage extends BasePipelineStage {
         );
         return true;
       case 'review-pending':
-        return true;
-      case 'not-detached':
-        return this.runHandoffEvidencePhase(context, currentNodeIdAtStart, currentStepAtStart);
+      case 'not-detached': {
+        const refusal = exhaustedShellCorrectionRefusal(context, session);
+        if (refusal !== undefined) {
+          context.setResponse(this.buildErrorResponse(refusal));
+          return false;
+        }
+        return (
+          decision.kind === 'review-pending' ||
+          this.runHandoffEvidencePhase(context, currentNodeIdAtStart, currentStepAtStart)
+        );
+      }
     }
   }
 

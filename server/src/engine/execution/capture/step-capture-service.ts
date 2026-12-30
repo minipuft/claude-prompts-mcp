@@ -172,6 +172,10 @@ export class StepCaptureService {
       return undefined;
     }
 
+    if (this.keepsAnswerForExhaustedShell(context, session, target, captureResponse)) {
+      return undefined;
+    }
+
     // A review at its retry limit still takes a step's first answer, which `skip` needs; it
     // never takes a replacement.
     const existingState = this.chainSessionStore.getStepState(sessionId, target.nodeId);
@@ -226,6 +230,26 @@ export class StepCaptureService {
     }
   }
 
+  private keepsAnswerForExhaustedShell(
+    context: PromptRequestContext,
+    session: ChainSession,
+    target: StepTarget,
+    submitted: string | undefined
+  ): boolean {
+    const check = session.pendingShellVerification;
+    if (
+      submitted === undefined ||
+      check?.nodeId !== target.nodeId ||
+      check.attemptCount < check.maxAttempts
+    ) {
+      return false;
+    }
+    if (context.mcpRequest.gate_action === undefined) {
+      context.state.session.keptAnswerOrdinal = target.ordinal;
+    }
+    return true;
+  }
+
   private acknowledgeKeptAnswer(
     context: PromptRequestContext,
     session: ChainSession,
@@ -238,7 +262,6 @@ export class StepCaptureService {
       submitted !== undefined &&
       submitted !== saved?.[target.ordinal] &&
       session.reviews?.[target.nodeId] !== undefined &&
-      context.getGateVerdict() === undefined &&
       context.mcpRequest.gate_action === undefined
     ) {
       context.state.session.keptAnswerOrdinal = target.ordinal;
@@ -254,8 +277,6 @@ export class StepCaptureService {
     if (input.userResponse === undefined || input.userResponse.length === 0) return false;
     // Text sent with a gate_action is a note on the action, never a replacement answer.
     if (context.mcpRequest.gate_action !== undefined) return false;
-    const check = session.pendingShellVerification;
-    if (check?.nodeId === target.nodeId && check.attemptCount >= check.maxAttempts) return false;
     if (input.passClearedThisCall) return true;
     const review = this.chainSessionStore.getReview(session.sessionId, target.nodeId);
     if (review?.phase === 'exhausted') return false;

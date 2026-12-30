@@ -121,6 +121,14 @@ export class ShellVerificationStage extends BasePipelineStage {
       return;
     }
 
+    const lastResult = pending.previousResults.at(-1);
+    if (pending.attemptCount >= pending.maxAttempts && lastResult !== undefined) {
+      // A bare resume also sees the exhausted check rather than rendering the step again.
+      this.renderFeedback(context, lastResult, pending);
+      this.logExit({ passed: false, spent: true, attemptCount: pending.attemptCount });
+      return;
+    }
+
     // The command checks an answer, so it runs only on a call that has one to grade (P6.27,
     // P6.57). The render call runs nothing and spends no attempt, even when a `user_response`
     // rides along: the run captured nothing on it. It saves the check so the resume that
@@ -129,16 +137,6 @@ export class ShellVerificationStage extends BasePipelineStage {
     if (userResponse === undefined || userResponse === '' || !this.hasAnswerToGrade(context)) {
       if (armedThisCall) await this.armOnRender(context, pending);
       this.logExit({ skipped: 'Awaiting user response before verification' });
-      return;
-    }
-
-    // Spent: only a gate_action moves an exhausted check; an answer re-renders the escalation.
-    const lastResult = pending.previousResults[pending.previousResults.length - 1];
-    if (pending.attemptCount >= pending.maxAttempts && lastResult !== undefined) {
-      // Nothing ran on this call: render the escalation again, but log no failure and leave the
-      // loop state as the call that spent the last attempt left it (P6.59).
-      this.renderFeedback(context, lastResult, pending, this.heldNodeId(context) !== undefined);
-      this.logExit({ passed: false, spent: true, attemptCount: pending.attemptCount });
       return;
     }
 
@@ -264,8 +262,7 @@ export class ShellVerificationStage extends BasePipelineStage {
   private renderFeedback(
     context: PromptRequestContext,
     result: Awaited<ReturnType<ShellVerifyExecutor['execute']>>,
-    pending: PendingShellVerification,
-    keptSavedAnswer = false
+    pending: PendingShellVerification
   ): void {
     const exhausted = pending.attemptCount >= pending.maxAttempts;
     if (exhausted) {
@@ -276,9 +273,10 @@ export class ShellVerificationStage extends BasePipelineStage {
     } else {
       context.state.gates.shellVerifyFeedback = createBounceBackFeedback(result, pending);
     }
-    const receipt = keptSavedAnswer
-      ? 'The step kept its saved answer.'
-      : correctionReceipt(context, false).join('\n');
+    const receipt =
+      context.state.session.keptAnswerOrdinal !== undefined
+        ? 'The step kept its saved answer.'
+        : correctionReceipt(context, false).join('\n');
     const feedbackMessage = context.state.gates.shellVerifyFeedback.message;
 
     // Include chain_id so the LLM can resume the chain after fixing (prefer human-readable ID)
