@@ -1040,8 +1040,8 @@ export class GateEnhancementService {
    * is walked here as a planned step is — its step the one `synthesizeStep` builds from the node,
    * its prompt resolved — and the walk follows the run's node order, so a step accumulates only the
    * gates of the steps before it IN THE RUN. A parse step a `replace` remainder dropped is not a
-   * node of the run and contributes nothing; an inserted node is not walked (its review is
-   * inherited, `publishChainGateState`).
+   * node of the run and is not walked: its gates are on the new nodes (`withRunGates`). An
+   * inserted node is not walked either (its review is inherited, `publishChainGateState`).
    *
    * Each contributed step is appended to `joinInto` IN PLACE. For a chain that is
    * `parsedCommand.steps`: a per-call copy (a resume restores a clone of the blueprint, a re-sent

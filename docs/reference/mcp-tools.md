@@ -738,7 +738,7 @@ prompt_engine(command:">>bugfix :: verify:'npm test' :full loop:true")
    A passing check can still leave a missing-sections review open. Its counter survives a shell failure. A changed answer submitted with a `PASS` spends one review attempt if it still misses the required sections.
 3. If the check fails with attempts remaining and the review accepts a correction, the reply asks for a corrected answer.
 4. If FAIL + max reached → escalation (user chooses `retry`/`skip` via `gate_action`; `abort` stops the whole run at any time). The exhausted reply asks for a `gate_action`. `retry` reopens the check for a corrected answer. `skip` confirms that the shell check was skipped and says when the step still awaits its gate review. A replacement sent with a verdict for that step is refused while the check is exhausted. A verdict for a detached step still goes to that step’s review.
-5. When a step has both an exhausted gate review and a pending check, a `retry` or `skip` action answers the review only. After a review skip, the check still holds the step. If it has attempts left, a corrected answer reruns it. If it is exhausted, send `retry` to reset the shell check or `skip` to bypass it. Skipping the review and then the check opens the review again, and a `PASS` moves the run on.
+5. When a step has both an exhausted gate review and a pending check, a `retry` or `skip` action answers the review only. After a review skip, the check still holds the step. If it has attempts left, a corrected answer reruns it. If it is exhausted, send `retry` to reset the shell check or `skip` to bypass it. Skipping the review and then the check moves the run on. If you sent a new answer after skipping the review, that answer gets a review of its own.
 6. With `loop:true` → Stop hook blocks completion until tests pass
 
 **Presets:**
@@ -2326,7 +2326,12 @@ resolved does not count once it is re-opened, even while that remainder is still
 (each remainder node records the step it was accepted on). And a per-run ceiling.
 
 A `replace` that removes a step with a `:: verify:` check moves the check to the new steps; see
-[A Check Belongs to Its Step](../guides/ralph-loops.md#a-check-belongs-to-its-step).
+[A Check Belongs to Its Step](../guides/ralph-loops.md#a-check-belongs-to-its-step). A gate set on a
+removed step moves too; see [Gates on a Replaced Step](../guides/gates.md#gates-on-a-replaced-step).
+
+A new step never takes the id of a removed one: asked for `draft` again, it
+becomes `draft-2`, and the reply says so on a `Step renamed:` line. A later call that still names a
+removed step is told which steps are ahead.
 
 An accepted remainder updates progress to count the full plan immediately. An append without
 an answer keeps the current investigation and previously captured work.

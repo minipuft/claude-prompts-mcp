@@ -696,6 +696,23 @@ Write the reference after each step you want checked, or pass the registered gat
 `prompt_engine` `gates` list to check every step. The Claude Code plugin sends the typed command
 with its gates in place.
 
+### Gates on a Replaced Step
+
+When a `remainder` replaces a step, the gates set on that step (typed after `::`, or declared on it
+by its chain prompt) move to the new steps. The gates of the last gated step go to the last new
+step, those of the one before it to the step before. A step holds any number of gates, so with too
+few new steps the first one takes the rest. A gate the replaced step's own prompt includes leaves
+with that prompt.
+
+A registered gate in the `gates` list, sent as `"my-gate"` or `{"id": "my-gate"}`, reaches every
+step you add, in either mode. A gate written out in that list with its own criteria or guidance and
+aimed at a replaced step, by `target_step_id`, `target_step_number` or `apply_to_steps`, does not
+move, and the reply says so on a `Gate dropped:` line. `apply_to_steps` counts positions in the run, so it still grades a new step that stands at one
+of them.
+
+To aim a gate at a step you added, name its id in `target_step_id` on a later call, or list the gate
+in the step's `inlineGateIds` when you add it.
+
 ## Assertion + Gate Composition
 
 Gates validate **content quality** (subjective, LLM-evaluated). Assertions validate **structure** (deterministic, zero-cost). They compose orthogonally:

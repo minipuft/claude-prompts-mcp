@@ -153,9 +153,9 @@ function countRemainderUnknownIds(nodes: readonly ChainNode[]): number {
 /**
  * Turn a caller's remainder specs into run nodes with unique ids and remainder provenance.
  *
- * Ids are reserved against EVERY id the run currently carries — including the tail a
- * `'replace'` is about to remove. Freeing those ids for immediate reuse would let a replacement
- * mint a node with the id of the node it just deleted, and gate targets, execution records and
+ * Ids are reserved against EVERY id the run has ever carried (`reservedNodeIds`) — including the
+ * tail a `'replace'` is about to remove, and the ones an earlier `replace` removed. Freeing those
+ * ids would let a replacement mint a node with the id of a node it deleted, and gate targets, execution records and
  * `executionOrder` entries address nodes by id: the new step would silently inherit the old
  * one's addressing. Reservation is also cumulative across the batch, so two specs asking for the
  * same id get two distinct nodes rather than one collision.
@@ -168,11 +168,11 @@ function countRemainderUnknownIds(nodes: readonly ChainNode[]): number {
  */
 function mintRemainderNodes(
   specs: readonly RemainderNodeSpec[],
-  existing: readonly ChainNode[],
+  reservedIds: readonly string[],
   unknownId: string,
   acceptedAtStep: number
 ): ChainNode[] {
-  const taken = existing.map((node) => node.id);
+  const taken = [...reservedIds];
   return specs.map((spec) => {
     const id = mintInsertionId(spec.id ?? spec.stepName, taken);
     taken.push(id);
@@ -193,6 +193,17 @@ function mintRemainderNodes(
         : {}),
     };
   });
+}
+
+/**
+ * Every node id the run carries or has dropped. A dropped id still names the step the run started
+ * with: its prompt, arguments and gates are looked up by it, so a new step given it would show them.
+ */
+function reservedNodeIds(session: ChainSession): string[] {
+  return [
+    ...session.state.nodes.map((node) => node.id),
+    ...(session.replacedSteps ?? []).flatMap(({ removed }) => removed),
+  ];
 }
 
 /** Callback invoked when a session is cleared (cleanup or explicit). */
@@ -2243,7 +2254,7 @@ export class ChainSessionStore implements ChainSessionService {
 
     const nodeId = mintInsertionId(
       spec.unknownId !== undefined ? `inv-${spec.unknownId}` : spec.stepName,
-      nodes.map((node) => node.id)
+      reservedNodeIds(session)
     );
     const inserted: ChainNode = {
       id: nodeId,
@@ -2381,7 +2392,7 @@ export class ChainSessionStore implements ChainSessionService {
     const snapshot = this.snapshotRun(session);
     const existing = session.state.nodes;
     const here = currentOrdinal(existing, session.state.currentNodeId);
-    const minted = mintRemainderNodes(nodes, existing, unknownId, here);
+    const minted = mintRemainderNodes(nodes, reservedNodeIds(session), unknownId, here);
 
     if (mode === 'replace') {
       // `here` is 1-based, so it is already the array index of the first node AFTER the current
