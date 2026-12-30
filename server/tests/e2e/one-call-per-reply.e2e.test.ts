@@ -73,6 +73,7 @@ function callsAskedFor(text: string): Map<string, string[]> {
     // The saved answer may be replaced along with the verdict; that is offered, not asked for.
     if (line.startsWith('Next:')) add('Next', fieldsIn(line.replace(/ \(to replace .*$/, '')));
     if (line.startsWith('**Resume with:**')) add('Resume', fieldsIn(line));
+    if (line.startsWith('Continue: ')) add('Continue', fieldsIn(line));
     if (/^Your answer to step \d+ is saved, but/.test(line)) {
       add('notice', /gate_action=/.test(line) ? 'gate_action' : 'user_response');
     }
@@ -124,10 +125,15 @@ function faultsIn(text: string): string[] {
   const asked = callsAskedFor(text);
   if (asked.size > 1) faults.push(`asks for ${asked.size} calls: ${JSON.stringify([...asked])}`);
   if (asked.size === 0) faults.push('asks for no call');
-  // The last step's review form is its whole call to action (R96), so it may go without the line.
-  const line = /^(Next:|\*\*Resume with:\*\*)/m.test(text);
+  // The last step's review form is its whole call to action (R96), and so is a single prompt's,
+  // which shows no progress line: either may go without the line.
+  const line = /^(Next:|Continue: |\*\*Resume with:\*\*)/m.test(text);
   const form = [...asked.values()].some((places) => places.includes('form'));
-  if (!line && !(text.includes('→ Final step') && form)) faults.push('has no Next line');
+  const formOnly = text.includes('→ Final step') || !text.includes('→ Progress');
+  if (!line && !(formOnly && form)) faults.push('has no Next line');
+  // A colon leads into the form, so no other sentence may stand between them.
+  if (/(verdict on it|submit both|then submit): \S/.test(text))
+    faults.push('runs on after a colon');
   // A form that ends the answer on the worker's block and a line that does not are two answers.
   const block = /^user_response="[^]*?HANDOFF RESULT\nnode: (\S+?)"$/m.exec(text)?.[1];
   const next = text.split('\n').find((row) => row.startsWith('Next:')) ?? '';
@@ -239,7 +245,12 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
     for (const [verb, reply] of Object.entries({ paused, claimed, resumed })) {
       if (reply.refused) faults.push(`${verb}: refused: ${reply.text.slice(0, 200)}`);
       const owed = reply.text.split('\n').filter((line) => line.startsWith('- '));
-      const same = owed.find((line) => fieldsNamed(line) === asked);
+      // A step whose review is not open yet leaves the verdict to its own reply.
+      const same = owed.find(
+        (line) =>
+          fieldsNamed(line) === asked ||
+          (asked === 'user_response' && line.includes("if the step's reply asked for one"))
+      );
       if (same === undefined) faults.push(`${verb}: does not ask for ${asked}: ${owed.join(' ')}`);
       else if (block !== undefined && !same.includes(`node: ${block}`))
         faults.push(`${verb}: leaves out the worker's block: ${same}`);
@@ -299,6 +310,7 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
   test.each<[string, string, string | undefined, number]>([
     ['a typed sentence', `>>oc_say :: "${SENTENCE}" --> oc_after`, undefined, 0],
     ['a typed sentence, last step', `>>oc_after --> oc_say :: "${SENTENCE}"`, undefined, 1],
+    ['a typed sentence, single prompt', `>>oc_say :: "${SENTENCE}"`, undefined, 0],
     ['a command gate', '>>oc_say :: oc_check --> oc_after', undefined, 0],
     ['a command gate over sections', '>>oc_say :: oc_check --> oc_after', undefined, 0],
     ['a judged gate', '>>oc_say :: oc_judged --> oc_after', undefined, 0],
@@ -347,7 +359,7 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
           faults.push(`${at}: refused, though asked for: ${reply.text.slice(0, 200)}`);
           return;
         }
-        if (/Chain (run already )?complete/.test(reply.text)) return;
+        if (/Chain (run already )?complete|Execution complete\./.test(reply.text)) return;
         faults.push(...faultsIn(reply.text).map((fault) => `${at}: ${fault}`));
         const moves = movesFrom(reply.text, node);
         const shown = reply.text;
@@ -359,6 +371,9 @@ describe('Streamable HTTP: each reply of a held run asks for one call the server
           faults.push(...seen.map((fault) => `${at} > empty call: ${fault}`));
         }
         const [asked] = callsAskedFor(shown).keys();
+        if (trail.at(-1)?.endsWith('FAIL') && asked === 'gate_verdict') {
+          faults.push(`${at}: asks for a verdict on the answer that was just failed`);
+        }
         if (asked !== undefined && asked !== 'chain_id') {
           const block = asked.includes('user_response') && /node: ([\w-]+)>?"$/m.exec(shown)?.[1];
           const wrong = await faultsWhilePaused(

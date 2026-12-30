@@ -13,13 +13,13 @@ import { HANDOFF_RESULT_HEADING } from '../../../delegation/handoff-contract.js'
 
 import type { GateReview } from '#shared/types/chain-execution.js';
 import type { ChainSession } from '#shared/types/chain-session.js';
-import type { RunHolds } from '../../../delegation/detached.js';
 import type { OpenReviewFacts, StepStanding } from './step-standing.js';
+import type { RunHolds } from '../../../delegation/detached.js';
 
 import { ordinalOf } from '#shared/utils/node-order.js';
 
 /** The part of a saved run this module reads. */
-export interface SavedRun {
+interface SavedRun {
   readonly state: Pick<ChainSession['state'], 'nodes'> &
     Partial<Pick<ChainSession['state'], 'stepStates'>>;
   readonly reviews?: ChainSession['reviews'];
@@ -28,7 +28,7 @@ export interface SavedRun {
 }
 
 /** What a step owes, and the call that answers it. */
-export interface SavedStep {
+interface SavedStep {
   readonly nodeId: string;
   readonly stepNumber: number;
   readonly standing: StepStanding;

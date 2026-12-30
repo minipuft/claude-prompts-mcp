@@ -106,7 +106,7 @@ export function collectDetachedNodeFacts(
  * review, by a shell verification that has not passed, or by both. `collectRunHolds`
  * (`pipeline/decisions/gates/saved-step.ts`) reads them off the run.
  */
-export interface HeldStepFacts {
+interface HeldStepFacts {
   readonly stepNumber: number;
   readonly review?: Exclude<GateReviewKind, 'detached'>;
   readonly shellCheck: boolean;

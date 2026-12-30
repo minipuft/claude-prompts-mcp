@@ -1172,7 +1172,7 @@ const MISSING_SECTION_CASES = [
       expect(held.text).toContain('Shell Verification FAILED');
       expect(held.text).toContain('Your PASS did not settle this step.');
       expect(held.text).toContain('required "## Observation" section');
-      expect(held.text).toContain('attempt 2/3');
+      expect(held.text).toContain('The gate review has used 1 of its 3 attempts.');
       expect(held.text).not.toContain('FAIL recorded');
 
       writeFileSync(marker, 'ready');

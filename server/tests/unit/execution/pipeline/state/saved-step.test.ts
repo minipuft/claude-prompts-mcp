@@ -13,7 +13,6 @@ import {
   describeMissingReview,
 } from '../../../../../src/engine/gates/services/gate-review-refusal.js';
 
-import type { SavedRun } from '../../../../../src/engine/execution/pipeline/decisions/gates/saved-step.js';
 import type { GateReview } from '../../../../../src/shared/types/chain-execution.js';
 import type { ChainSession } from '../../../../../src/shared/types/chain-session.js';
 
@@ -31,7 +30,7 @@ const run = (facts: {
   review?: GateReview;
   check?: ReturnType<typeof check>;
   delegated?: boolean;
-}): SavedRun & ChainSession =>
+}): Parameters<typeof readSavedStep>[0] & ChainSession =>
   ({
     state: {
       currentNodeId: 'n2',

@@ -845,7 +845,6 @@ export class GateVerdictProcessor {
     const admission = this.admitSemanticTargetResponse(context, session, { trailerNodeId });
     if (admission.kind === 'refused') return admission;
     const target = addressedReview(session, trailerNodeId);
-    const currentNodeId = session.state.currentNodeId;
     const found = await this.findAddressedReview(session, entry, target);
     if (found === undefined) {
       return { kind: 'refused', message: describeMissingReview(target, trailerNodeId, session) };
