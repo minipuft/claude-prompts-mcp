@@ -442,7 +442,9 @@ CALLER named in the `gates` parameter: that outranks a prompt author's preferenc
 does outside a chain.
 
 **Gates under mutation**: a gate whose `target_step_id` resolves to a node that later gets
-skipped never fires. A step-targeted gate also enters gate REVIEW only on the step it targets —
+skipped never fires. When a `replace` remainder removes that node, the reply names the gate on a
+`Gate dropped:` line; a gate set on the step itself moves to the new steps instead (see
+[Gates on a Replaced Step](../guides/gates.md#gates-on-a-replaced-step)). A step-targeted gate also enters gate REVIEW only on the step it targets —
 an untargeted gate reviews every step. A mutation-inserted node standing as the current step
 matches no parse-time step, so its review uses the run-wide gates. So an inserted investigation node inherits the run-wide gates, plus
 the gates written on, or supplied by the prompt of, the step its unknown names in `target_step_id`;
@@ -453,7 +455,7 @@ observations, and grading their shape would work against the point of inserting 
 that answers it also replaces the remainder, its unanswered review is re-derived against the run
 that remainder leaves (see [Replacing the remainder](#blocking-unknown-interrupt)), so the node
 inherits what the next call would compute: when the remainder dropped the step its unknown
-targeted, that is the run-wide gates alone, since the remaining steps' own gates stay on them.
+targeted, that is the run-wide gates alone, since that step's gates went to the new steps.
 
 **Audit trail**: a run's terminal `execution_records` row also carries `nodes_inserted` and
 `nodes_skipped` — how many mutations of each kind happened over the life of the run. See

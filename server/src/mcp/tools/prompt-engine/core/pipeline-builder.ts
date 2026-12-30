@@ -399,6 +399,7 @@ export class PipelineBuilder {
       // step-target lookup needs, and nothing about it is per-call state.
       {
         gateEnhancementService,
+        temporaryGates: temporaryGateRegistry,
         remainderProcessor,
         // A getter, not a resolved value: `config.json` hot-reloads, and the identity stage
         // above reads its config the same way for the same reason. Resolving once here would

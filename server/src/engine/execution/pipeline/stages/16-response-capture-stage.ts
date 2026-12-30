@@ -1,6 +1,7 @@
 // @lifecycle canonical - Captures model responses and lifecycle decisions.
 import { addressedReview } from '../../../gates/services/gate-verdict-processor.js';
-import { replacedCheckNotices, skippedCheckNotices } from '../../../gates/shell/index.js';
+import { skippedCheckNotices } from '../../../gates/shell/index.js';
+import { addStepNotices, remainderNotices } from '../../capture/replaced-step-notices.js';
 import { recordedStep } from '../../capture/step-capture-service.js';
 import {
   exhaustedShellCorrectionRefusal,
@@ -52,6 +53,7 @@ import type {
   UnknownObservation,
 } from '#shared/types/chain-session.js';
 import type { ChainSessionService, ToolResponse } from '#shared/types/index.js';
+import type { TemporaryGateRegistry } from '../../../gates/core/temporary-gate-registry.js';
 import type { GateEnhancementService } from '../../../gates/services/gate-enhancement-service.js';
 import type {
   DeferredAdvance,
@@ -147,6 +149,8 @@ export class StepResponseCaptureStage extends BasePipelineStage {
      *
      * - `gateEnhancementService` — post-advance review re-evaluation (P5-F6). Absent, this stage
      *   falls back to the pre-existing behavior (no post-advance review).
+     * - `temporaryGates` — the call's own gates, to name one whose step a remainder replaced.
+     *   Absent, none is named.
      * - `remainderProcessor` — the `remainder` parameter (row 2.3). Absent, a submitted remainder
      *   is REFUSED rather than dropped (see `applyRemainder`).
      * - `handoffEvidenceMode` — the configured delegation evidence mode, read as a GETTER so a
@@ -167,6 +171,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
      */
     private readonly collaborators: {
       readonly gateEnhancementService?: GateEnhancementService;
+      readonly temporaryGates?: Pick<TemporaryGateRegistry, 'getTemporaryGate'>;
       readonly remainderProcessor?: RemainderProcessor;
       readonly handoffEvidenceMode?: () => HandoffEvidenceMode;
       readonly gradeLateReport?: (
@@ -1084,10 +1089,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     }
     if (applied && decision.kind === 'skip_node') {
       const typed = context.parsedCommand?.namedInlineGates;
-      this.noteDroppedChecks(
-        context,
-        skippedCheckNotices(typed, session.replacedSteps, decision.nodeId)
-      );
+      addStepNotices(context, skippedCheckNotices(typed, session.replacedSteps, decision.nodeId));
     }
 
     // Only an INSERTION is reported back, not any applied mutation: the caller uses this to
@@ -1126,17 +1128,11 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       return { kind: 'refused', message: 'remainder refused: the run is no longer active.' };
     }
     const application = await processor.apply(sessionId, session, submission);
-    if (application.kind === 'applied' && application.mode === 'replace') {
-      const typed = context.parsedCommand?.namedInlineGates;
-      this.noteDroppedChecks(context, replacedCheckNotices(typed, session.replacedSteps));
+    if (application.kind === 'applied') {
+      const gates = this.collaborators.temporaryGates;
+      addStepNotices(context, remainderNotices(application, session, context, gates));
     }
     return application;
-  }
-
-  private noteDroppedChecks(context: PromptRequestContext, notices: readonly string[]): void {
-    if (notices.length === 0) return;
-    const { gates } = context.state;
-    gates.droppedCheckNotices = [...(gates.droppedCheckNotices ?? []), ...notices];
   }
 
   /**

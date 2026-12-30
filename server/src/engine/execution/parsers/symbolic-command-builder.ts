@@ -271,7 +271,8 @@ export class SymbolicCommandBuilder {
    */
   requestGateTargetRejections(
     parsedCommand: ParsedCommand,
-    requestGates: NonNullable<WorkflowIR['gates']>
+    requestGates: NonNullable<WorkflowIR['gates']>,
+    addedNodeIds: readonly string[] = []
   ): readonly WorkflowRejection[] {
     if (requestGates.length === 0) return [];
     const steps = parsedCommand.steps ?? [];
@@ -284,8 +285,9 @@ export class SymbolicCommandBuilder {
         : steps.length > 0
           ? steps.map((step) => ({ id: step.nodeId ?? '', promptId: step.promptId }))
           : mintSequentialIds(1).map((id) => ({ id, promptId: parsedCommand.promptId }));
+    const added = addedNodeIds.map((id) => ({ id, promptId: parsedCommand.promptId }));
     const validation = this.workflowIr.validate(
-      { version: 1, nodes, gates: requestGates },
+      { version: 1, nodes: [...nodes, ...added], gates: requestGates },
       { lookupPrompt: () => ({ requiredArguments: [] }), caps: UNBOUNDED_CAPS }
     );
     return validation.ok ? [] : validation.rejections;

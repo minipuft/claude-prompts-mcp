@@ -122,6 +122,7 @@ export class ExecutionPlanner {
     // which leaves every artifact-scoped gate off and every category gate untouched.
     const declaredArtifacts = resolveDeclaredArtifacts(convertedPrompt.artifacts, promptArgs);
 
+    const callerGateIds = collectStringGateIds(gateOverrides);
     const resolution = await this.buildGateSetResolver().resolve({
       prompt: convertedPrompt,
       category: categoryInfo.category,
@@ -131,7 +132,7 @@ export class ExecutionPlanner {
         modifiers: modifierResolution.modifiers,
         promptInjection: convertedPrompt.injection,
       }),
-      callerGateIds: collectStringGateIds(gateOverrides),
+      callerGateIds,
       declaredArtifacts,
     });
 
@@ -164,6 +165,10 @@ export class ExecutionPlanner {
         new Set(resolution.gateIds)
       ),
     };
+    const requestedGates = resolution.gateIds.filter((gateId) => callerGateIds.includes(gateId));
+    if (requestedGates.length > 0) {
+      plan.requestedGates = requestedGates;
+    }
     if (categoryInfo.category !== undefined) {
       plan.category = categoryInfo.category;
     }

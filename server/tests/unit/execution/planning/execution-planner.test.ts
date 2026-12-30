@@ -87,6 +87,16 @@ describe('ExecutionPlanner', () => {
     });
 
     expect(plan.gates).toContain('technical-accuracy');
+    expect(plan.requestedGates).toEqual(['technical-accuracy']);
+  });
+
+  test('marks no gate as requested when only the prompt includes one', async () => {
+    const plan = await new ExecutionPlanner(logger).createPlan({
+      convertedPrompt: { ...basePrompt, gateConfiguration: { include: ['technical-accuracy'] } },
+    });
+
+    expect(plan.gates).toContain('technical-accuracy');
+    expect(plan.requestedGates).toBeUndefined();
   });
 
   test('requires framework when symbolic plan contains framework override even if disabled', async () => {
