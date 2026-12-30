@@ -27,6 +27,7 @@ import { applyByteRestore } from '../../../src/modules/versioning/byte-restore.j
 import { VersionHistoryService } from '../../../src/modules/versioning/version-history-service.js';
 import { hashBytes } from '../../../src/shared/utils/hash.js';
 import { resourceFileSet } from '../../../src/shared/utils/resource-file-set.js';
+import { isolateResourceLocations } from '../../helpers/resource-locations.js';
 import { createTestDatabaseManager } from '../../helpers/test-database.js';
 
 const TENANT = 'byte-restore-tenant';
@@ -97,6 +98,9 @@ async function recordVersion(
   });
   return saved.version ?? 0;
 }
+
+// No location variable set: each call finds `state.db` from the folder it is given.
+isolateResourceLocations();
 
 beforeEach(async () => {
   ctx = await createTestDatabaseManager('byte-exact-restore');

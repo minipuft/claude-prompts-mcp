@@ -44,7 +44,10 @@ import type { ResourceFileLocatorPort } from '../../../src/shared/utils/resource
 
 import { VersionHistoryService } from '../../../src/modules/versioning/version-history-service.js';
 import { createTestDatabaseManager } from '../../helpers/test-database.js';
-import { withResourceLocations } from '../../helpers/resource-locations.js';
+import {
+  isolateResourceLocations,
+  withResourceLocations,
+} from '../../helpers/resource-locations.js';
 import {
   DANGLING_ENTRY_SQL,
   EMPTY_TREE_SQL,
@@ -147,6 +150,10 @@ function referentialFindings(): number {
     ctx.dbManager.query(DANGLING_ENTRY_SQL).length + ctx.dbManager.query(EMPTY_TREE_SQL).length
   );
 }
+
+// `resolveTenantId` reads `CLAUDE_PROJECT_DIR`: a test must derive a row's scope under the same
+// variables the CLI call it prepares for will see.
+isolateResourceLocations();
 
 beforeEach(async () => {
   ctx = await createTestDatabaseManager('object-gc');

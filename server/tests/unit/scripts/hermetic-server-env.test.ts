@@ -54,6 +54,14 @@ describe('buildServerEnv requires an isolated HOME', () => {
     );
   });
 
+  // Jest moves `HOME` for every test file, so `os.homedir()` no longer names the real home here.
+  it('refuses the account’s home even when HOME has been moved away from it', () => {
+    expect(os.userInfo().homedir).not.toBe(os.homedir());
+    expect(() => buildServerEnv({ HOME: os.userInfo().homedir })).toThrow(
+      /reaches this process's own home/
+    );
+  });
+
   /**
    * The negative control. Without it, every assertion above is satisfied by a builder that
    * refuses everything, which would be a gate that blocks rather than a gate that discriminates.
@@ -82,6 +90,11 @@ describe('buildServerEnv requires an isolated HOME', () => {
       expect(env['MCP_RESOURCES_PATH']).toBeUndefined();
       expect(env['MCP_WORKSPACE']).toBeUndefined();
       expect(env['MCP_CONFIG_PATH']).toBeUndefined();
+      // Both are set in this process, to the test file's stand-in profile.
+      for (const name of ['CLAUDE_PLUGIN_DATA', 'CLAUDE_PROJECT_DIR'] as const) {
+        expect(process.env[name]).toBeDefined();
+        expect(env[name]).toBeUndefined();
+      }
     } finally {
       roots.cleanup();
     }

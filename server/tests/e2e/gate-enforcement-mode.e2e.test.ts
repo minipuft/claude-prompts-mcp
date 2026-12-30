@@ -45,6 +45,7 @@ import {
   waitForHealth,
   type StreamNotification,
 } from './helpers/http-mcp-client.js';
+import { advertisedReminders } from '../helpers/advertised-reminders.js';
 
 const BLOCK_GATE = 'em-block';
 const ADVISE_GATE = 'em-advise';
@@ -360,7 +361,7 @@ describe('Streamable HTTP: a FAIL follows the gate declared enforcement_mode', (
     expect(review.checkResults?.[0]?.summary).not.toContain('exit -1');
     expect(failed.text).toContain('Review Required');
     expect(failed.text).toContain('Recorded check results appear in the template');
-    expect(failed.text).toContain(`"satisfied": ["${BLOCK_GATE}"]`);
+    expect(advertisedReminders(failed.text)).toEqual([BLOCK_GATE]);
     expect(failed.text).toContain('"index": 2');
     expect(failed.text).not.toContain('"index": 1');
     expect(review.history).toHaveLength(1);

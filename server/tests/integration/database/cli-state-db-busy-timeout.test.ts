@@ -29,6 +29,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { SqliteEngine } from '../../../src/infra/database/index.js';
 import { deleteVersionRows } from '../../../src/cli-shared/version-history.js';
+import { isolateResourceLocations } from '../../helpers/resource-locations.js';
 import { saveVersion } from '../../helpers/version-history-writer.js';
 import { STATE_DB_BUSY_TIMEOUT_MS } from '../../../src/shared/utils/runtime-state-location.js';
 import { testScratchPath } from '../../helpers/scratch-path.js';
@@ -47,6 +48,9 @@ describe('the CLI connection waits on a held state.db write lock', () => {
   let testDir: string;
   let dbPath: string;
   let promptDir: string;
+
+  // No location variable set, so the CLI finds `state.db` by walking up from the prompt folder.
+  isolateResourceLocations();
 
   beforeEach(async () => {
     testDir = testScratchPath('cli-busy-timeout');

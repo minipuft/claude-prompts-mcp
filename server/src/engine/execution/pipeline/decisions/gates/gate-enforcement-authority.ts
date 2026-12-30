@@ -12,6 +12,7 @@ import {
 import { DEFAULT_RETRY_LIMIT } from '../../../../gates/constants.js';
 import { deriveGateTier } from '../../../../gates/core/gate-tier.js';
 import { parseGateVerdict } from '../../../../gates/core/gate-verdict-contract.js';
+import { summarizeCriteriaGuidance } from '../../criteria-guidance.js';
 
 import type { Logger } from '#infra/logging/index.js';
 import type { GateReview, GateReviewKind } from '#shared/types/chain-execution.js';
@@ -530,10 +531,16 @@ export class GateEnforcementAuthority {
 
   /**
    * Extract a human-readable criteria summary from a gate definition.
-   * Prefers guidance text (human-readable) over description (brief).
+   * Prefers guidance text (human-readable) over description (brief). Guidance that is only a
+   * numbered list is a typed gate's own criteria (`formatCriteriaAsGuidance`): it is given whole,
+   * because its first line alone would drop the rest of what the caller typed.
    */
   private buildCriteriaSummary(def: LightweightGateDefinition): string {
     if (def.guidance) {
+      const criteria = summarizeCriteriaGuidance(def.guidance);
+      if (criteria !== undefined) {
+        return criteria;
+      }
       const firstLine = def.guidance.trim().split('\n')[0]?.trim();
       if (firstLine && firstLine.length > 0) {
         return firstLine;
