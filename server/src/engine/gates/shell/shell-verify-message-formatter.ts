@@ -145,7 +145,8 @@ export function formatBounceBackMessage(
 export function formatEscalationMessage(
   result: ShellVerifyResult,
   pending: PendingShellVerification,
-  errorOutput: string
+  errorOutput: string,
+  actionOwner: 'review' | 'shell' = 'shell'
 ): string {
   const lines = [
     '## Shell Verification FAILED - Maximum Attempts Reached',
@@ -166,10 +167,16 @@ export function formatEscalationMessage(
     errorOutput,
     '```',
     '',
-    'Use `gate_action` parameter to decide:',
+    actionOwner === 'review'
+      ? 'Use `gate_action` to resolve the exhausted gate review first. The shell check will still hold the step.'
+      : 'Use `gate_action` parameter to decide:',
     '',
-    '- **retry**: Reset attempt count and try again',
-    '- **skip**: Bypass this shell check. A pending gate review still holds the step.',
+    actionOwner === 'review'
+      ? '- **retry**: Reset the gate review attempts'
+      : '- **retry**: Reset attempt count and try again',
+    actionOwner === 'review'
+      ? '- **skip**: Skip the gate review'
+      : '- **skip**: Bypass this shell check. A pending gate review still holds the step.',
     '- **abort**: Stop execution'
   );
 
@@ -197,14 +204,15 @@ export function createBounceBackFeedback(
  */
 export function createEscalationFeedback(
   result: ShellVerifyResult,
-  pending: PendingShellVerification
+  pending: PendingShellVerification,
+  actionOwner: 'review' | 'shell' = 'shell'
 ): ShellVerifyFeedback {
   const errorOutput = extractErrorOutput(result);
   const truncatedOutput = truncateForDisplay(errorOutput);
 
   return {
     type: 'escalation',
-    message: formatEscalationMessage(result, pending, truncatedOutput),
+    message: formatEscalationMessage(result, pending, truncatedOutput, actionOwner),
   };
 }
 

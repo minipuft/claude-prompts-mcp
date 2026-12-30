@@ -284,6 +284,10 @@ export class StepCaptureService {
       context.mcpRequest.gate_action === undefined
     ) {
       context.state.session.keptAnswerOrdinal = target.ordinal;
+      // Those checks graded the submitted replacement, while the review kept the saved answer.
+      if (context.state.gates.verdictCheckOutput?.nodeId === target.nodeId) {
+        delete context.state.gates.verdictCheckOutput;
+      }
     }
   }
 

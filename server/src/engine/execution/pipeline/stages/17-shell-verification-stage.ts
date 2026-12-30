@@ -30,7 +30,10 @@ import {
   formatLastShellRun,
 } from '../../../gates/shell/index.js';
 import { reviewHolding } from '../../capture/step-capture-service.js';
-import { correctionReceipt } from '../../formatting/chain-action-receipts.js';
+import {
+  correctionReceipt,
+  shellHeldReviewReceipt,
+} from '../../formatting/chain-action-receipts.js';
 import { BasePipelineStage } from '../stage.js';
 
 import type { Logger } from '#infra/logging/index.js';
@@ -266,10 +269,15 @@ export class ShellVerificationStage extends BasePipelineStage {
   ): void {
     const exhausted = pending.attemptCount >= pending.maxAttempts;
     if (exhausted) {
+      const reviewFirst = context.sessionContext?.pendingReview?.phase === 'exhausted';
       context.state.gates.retryLimitExceeded = true;
       context.state.gates.awaitingUserChoice = true;
-      context.state.gates.escalationSource = 'shell-verify';
-      context.state.gates.shellVerifyFeedback = createEscalationFeedback(result, pending);
+      context.state.gates.escalationSource = reviewFirst ? 'gate-review' : 'shell-verify';
+      context.state.gates.shellVerifyFeedback = createEscalationFeedback(
+        result,
+        pending,
+        reviewFirst ? 'review' : 'shell'
+      );
     } else {
       context.state.gates.shellVerifyFeedback = createBounceBackFeedback(result, pending);
     }
@@ -287,7 +295,9 @@ export class ShellVerificationStage extends BasePipelineStage {
       content: [
         {
           type: 'text',
-          text: [receipt, feedbackMessage + resumeHint].filter(Boolean).join('\n\n'),
+          text: [receipt, ...shellHeldReviewReceipt(context), feedbackMessage + resumeHint]
+            .filter(Boolean)
+            .join('\n\n'),
         },
       ],
     });
