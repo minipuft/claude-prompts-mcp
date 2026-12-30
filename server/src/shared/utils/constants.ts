@@ -26,3 +26,10 @@ export const DEFAULT_FRAMEWORK_ID = 'CAGEERF';
  * literals that drift.
  */
 export const NAMED_OUTPUT_NAMESPACE = 'outputs';
+
+/**
+ * Chain-context key for the step positions that hold the server's placeholder instead of an
+ * answer. A symbol, not a name: the context is also a template's variables and takes the chain's
+ * arguments, and this fact is neither printable by a template nor overwritable by an argument.
+ */
+export const UNANSWERED_STEPS = Symbol('unansweredSteps');

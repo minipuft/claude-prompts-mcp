@@ -269,7 +269,7 @@ describe('Streamable HTTP: a step under a pending shell check is held', () => {
     expect(count(stillFailing, STEP_COMPLETE)).toBe(0);
 
     writeFileSync(marker, 'ok');
-    const fixed = await fixedAnswer(call, 'fixed');
+    const fixed = await answer(call, 'fixed');
     expect(fixed.text).not.toContain('Shell Verification FAILED');
     expect(fixed.text).toContain('Progress 2/3');
     expect(count(fixed, STEP_COMPLETE)).toBe(1);
@@ -292,7 +292,7 @@ describe('Streamable HTTP: a step under a pending shell check is held', () => {
     const first = await answer(call, 'Step 1');
     expect(first.text).toContain('Shell Verification FAILED');
     writeFileSync(marker, 'ok');
-    expect(count(await fixedAnswer(call, 'fixed'), STEP_COMPLETE)).toBe(1);
+    expect(count(await answer(call, 'fixed'), STEP_COMPLETE)).toBe(1);
     await answer(call, 'Step 2');
     const last = await answer(call, 'Step 3');
     expect(last.text).toContain('Chain complete');
@@ -307,7 +307,7 @@ describe('Streamable HTTP: a step under a pending shell check is held', () => {
     expect(runs()).toBe(1);
 
     writeFileSync(marker, 'ok');
-    const released = await fixedAnswer(call, 'fixed');
+    const released = await answer(call, 'fixed');
     expect(released.text).toContain('Progress 2/3');
     expect(count(released, STEP_COMPLETE)).toBe(1);
     expect(runs()).toBe(2);
@@ -320,7 +320,7 @@ describe('Streamable HTTP: a step under a pending shell check is held', () => {
     expect(runs()).toBe(3);
 
     writeFileSync(marker, 'ok');
-    const passed = await fixedAnswer(call, 'fixed step 2');
+    const passed = await answer(call, 'fixed step 2');
     expect(passed.text).toContain('Progress 3/3');
     expect(count(passed, STEP_COMPLETE)).toBe(1);
     expect(runs()).toBe(4);
@@ -661,7 +661,7 @@ describe('Streamable HTTP: a step under a pending shell check is held', () => {
 
     // Control: fixed, the next one-call answer passes the check and moves the step once
     writeFileSync(marker, 'ok');
-    const fixed = await fixedAnswer(call, 'fixed');
+    const fixed = await answer(call, 'fixed');
     expect(fixed.text).toContain('Progress 2/3');
     expect(count(fixed, STEP_COMPLETE)).toBe(1);
     expect(runs()).toBe(2);

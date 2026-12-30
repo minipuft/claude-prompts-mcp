@@ -267,11 +267,11 @@ review has the phase guard's own). The FAIL that spends the last attempt answers
 Limit Reached" block. From then on the review is exhausted: a further `gate_verdict` is refused,
 and nothing is recorded. Resolve it with `gate_action`:
 
-| `gate_action` | Effect                                                                                                       |
-| ------------- | ------------------------------------------------------------------------------------------------------------ |
-| `"retry"`     | Resets the attempt counter and reopens the review for another verdict.                                       |
-| `"skip"`      | Closes the review without a verdict. The step renders again with no review; a detached step's result stands. |
-| `"abort"`     | Stops the whole run at any time, independently of the review phase or detached routing.                      |
+| `gate_action` | Effect                                                                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `"retry"`     | Resets the attempt counter and reopens the review for another verdict.                                                                                       |
+| `"skip"`      | Closes the review without a verdict. If the review was the only hold, the run shows the next prompt or finishes at the end. A detached step's result stands. |
+| `"abort"`     | Stops the whole run at any time, independently of the review phase or detached routing.                                                                      |
 
 Abort is run control, so it is admitted before command parsing, report routing and review
 selection. `prompt_engine(chain_id:"...", gate_action:"abort")` needs no node, trailer, report,
@@ -307,9 +307,14 @@ can complete without a verdict. Concretely:
   the call's answer is graded, so an answer that opens a review cannot complete the run.
 - `notifications/chain/complete` is sent on the call that finishes the run, after the answer and
   applicable verdict are processed. It is not sent while a final review still holds the run open.
-- A pending inline shell verification (`:: verify:`) holds the run like an open review: when it
-  fails on the last step, the run stays `working` and completes on the call whose re-run passes,
-  which carries `chain/complete`.
+- A pending inline shell verification (`:: verify:`) holds the run like an open review. When it
+  fails on the last step, the run stays `working`. A passing rerun can complete the chain and
+  send `chain/complete` once no other work holds the run open.
+- When the shell check passes and the answer fails an enforced structural check, the reply shows
+  the shell result and asks for a correction on that step. This applies to the first answer and
+  to answers sent after a failed shell check. Accepting the structural review or skipping it
+  after exhaustion shows the next prompt, which needs its own answer. On the last step, the run
+  can finish and release its armed verification loop.
 - The first step is ledgered in `execution_records` on the chain-start call, so
   `system_control(action: "execution_history")` reports the step as planned and executed from the
   first response onward rather than undercounting by one.
@@ -533,11 +538,11 @@ chain-run context items later steps do or don't see by default. The vocabulary i
 `previous_step_output | chain_history | unknowns_ledger` (`VisibilityItem`) — and an unrecognized
 item is rejected when the prompt loads, naming the allowed values.
 
-| Item                   | Governs                                                                                                                                                                                              |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `previous_step_output` | The `{{previous_step_output}}` / `{{previous_step_result}}` template context. Withheld → a neutral `**[CONTEXT WITHHELD]**` instruction takes its place                                              |
-| `chain_history`        | The `step_results`, `previous_step_results`, `step{N}_result` and `outputs.*` template context — stripped before `inputMapping` runs, so an alias can't re-publish a withheld entry under a new name |
-| `unknowns_ledger`      | The [Unknowns Ledger](#unknowns-ledger) section rendered into a step's instructions — suppressed entirely, not summarized, on both the normal render and the gate-review render                      |
+| Item                   | Governs                                                                                                                                                                                                    |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `previous_step_output` | The `{{previous_step_output}}` / `{{previous_step_result}}` template context. Withheld → a neutral `**[CONTEXT WITHHELD]**` instruction takes its place, and a handed-off step's brief has no entry for it |
+| `chain_history`        | The `step_results`, `previous_step_results`, `step{N}_result` and `outputs.*` template context — stripped before `inputMapping` runs, so an alias can't re-publish a withheld entry under a new name       |
+| `unknowns_ledger`      | The [Unknowns Ledger](#unknowns-ledger) section rendered into a step's instructions — suppressed entirely, not summarized, on both the normal render and the gate-review render                            |
 
 **Semantics**: a step's `withhold` withholds those items from every LATER step's default render;
 a later step's own `expose` overrides that withhold for itself only — a step's own `withhold`
@@ -597,11 +602,25 @@ INSTRUCTIONS that point the parent at the delimited block as the sub-agent's pro
   omits a second framework block.
 - **Template content** — the step's rendered prompt and args, identical to what an inline step
   would render.
+- **`### Chain History (prior step outputs)`** — the earlier steps' outputs. The previous step's
+  is listed here unless the step's template already placed it whole and unchanged
+  (`{{previous_step_output}}`, or another name for the same result), so a prompt needs no change
+  to hand off its context. A template that reshapes that output, or that uses `{{ref:…}}` or
+  `{{script:…}}`, gets the whole of it here as well. A step that has not been answered, such as a
+  detached step that has not reported, has no entry.
+
+  The closing `HANDOFF RESULT` block of a handed-off step is left off its entry when it has the
+  shape the brief asks for and names that step. A brief can still hold a second `node:` line: when
+  the worker wrote its block another way, when a template quotes an answer that carries one, or
+  when an answer shows such a block as an example. The one to return is the one under
+  `### Result Contract`, which closes the brief.
+
 - **`### Quality Gates`** — the step's own gate text. The heading is load-bearing: Python hooks
   key on it. Omitted when the step declares no gates.
-- **`### Chain History`** — prior-step output and chain history for steps before the previous
-  one, filtered by the [visibility policy](#visibility-policy): any item a prior step withheld is
-  excluded, and the withheld item names are listed rather than their values —
+- **Visibility** — the template content and Chain History both follow the
+  [visibility policy](#visibility-policy). In Chain History, withholding `previous_step_output`
+  leaves out the previous step's entry, and withholding `chain_history` leaves out the ones before
+  it. The withheld item names are listed rather than their values —
   ```
   CONTEXT WITHHELD (names only, values not provided): chain_history
   ```
@@ -661,8 +680,10 @@ node: step-review
 (`⚡ Note: Step N ... is delegated`) instead of a full handoff — everything the worker needs is
 in the brief the delegated step renders for itself.
 
-The worker carries no `mcp__` tools by design, so the chain resume token never leaves the parent:
-chain state flows brief → worker (per visibility), and the worker's result and proposed review
+The worker carries no `mcp__` tools by design, and the chain resume token is meant to stay with
+the parent. The brief's own sections do not add it, but a step's template can: by naming
+`{{chain_id}}`, or by quoting a detached step that has not reported, whose stand-in text names the
+chain. Chain state flows brief → worker (per visibility), and the worker's result and proposed review
 flow worker → parent → `user_response`, which the parent submits. Delegation is advisory — the
 server renders the brief and handoff instructions but cannot verify that a client actually
 spawned a sub-agent to run it.

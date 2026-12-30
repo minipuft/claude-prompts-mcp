@@ -8,7 +8,7 @@
 
 import type { Logger } from '#shared/types/index.js';
 
-import { NAMED_OUTPUT_NAMESPACE } from '#shared/utils/constants.js';
+import { NAMED_OUTPUT_NAMESPACE, UNANSWERED_STEPS } from '#shared/utils/constants.js';
 
 type StoredStepResult = {
   content: string;
@@ -150,6 +150,14 @@ export class TextReferenceStore {
 
     variables['chain_id'] = chainId;
     variables['step_results'] = stepResults;
+
+    // Which positions hold the server's placeholder instead of an answer. Omitted while none do.
+    const placeholders = Object.values(this.chainStepResults[sessionId] ?? {})
+      .filter((stored) => stored.metadata?.['isPlaceholder'] === true)
+      .map((stored) => stored.ordinal);
+    if (placeholders.length > 0) {
+      Object.assign(variables, { [UNANSWERED_STEPS]: placeholders });
+    }
 
     // Named outputs land in their own namespace object, never spread flat.
     const namedOutputs = this.namedOutputs[sessionId];

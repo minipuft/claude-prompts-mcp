@@ -137,9 +137,9 @@ A verdict sent alone is judged on the result recorded when the answer was captur
 `shell_verify` gate that had never run.
 
 An inline `:: verify:"command"` check works the same way on a chain step: the command runs on the
-call that answers the step, a `PASS` sent with the answer grades the step once, and a passing
-command releases the step in that same call. The reply carries the passing result under `Shell
-Verification Results`, and no second review of the step opens to ask for the verdict again.
+call that answers the step, and a `PASS` sent with the answer grades the step once. A passing command
+releases its hold in that call and appears under `Shell Verification Results`. An enforced
+structural failure can still hold the answer for review, including after a shell retry.
 
 ### Syntax
 
