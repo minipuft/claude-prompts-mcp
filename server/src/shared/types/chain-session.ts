@@ -369,6 +369,14 @@ export interface StepReplacement {
   readonly added: readonly string[];
 }
 
+/** One step's answer as the run keeps it. `ordinal` is the position the step held when stored. */
+export interface StoredStepAnswer {
+  readonly content: string;
+  readonly ordinal: number;
+  readonly isPlaceholder: boolean;
+  readonly outputMapping?: Record<string, string>;
+}
+
 export interface ChainSession {
   conversationPause?: ConversationPause;
   sessionId: string;
@@ -379,6 +387,8 @@ export interface ChainSession {
   startTime: number;
   lastActivity: number;
   originalArgs: Record<string, unknown>;
+  /** Each step's stored answer, by node id. Saved with the run, so whoever holds it can quote it. */
+  stepAnswers?: Record<string, StoredStepAnswer>;
   /** Continuity scope ID for tenant isolation. Sessions with matching scope are visible to each other. */
   continuityScopeId?: string;
   /**

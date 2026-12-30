@@ -684,11 +684,11 @@ Which state survives across MCP requests decides whether a cross-request feature
 
 #### State Lifetimes
 
-| Lifetime        | Ends when                                                         | Lives in                                                                                                                                  | Read and written through                                  |
-| --------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| Per request     | the response is sent                                              | `PromptRequestContext`                                                                                                                    | `context.state.*`, `context.gates`, `context.diagnostics` |
-| Per chain run   | the run finishes, or the server process that owns it exits        | `chain_runs` + `chain_run_nodes`; `chain_sessions` is a read-only copy rebuilt in the same transaction for the Python hooks               | `ChainSessionStore`                                       |
-| Across restarts | never, for durable tables; a `SCHEMA_VERSION` bump drops the rest | `kv_state` (one row per kind of state and workspace — keys `framework`, `gates`, `arg_history`, `resource_hashes`) and the durable tables | the state stores                                          |
+| Lifetime        | Ends when                                                         | Lives in                                                                                                                    | Read and written through                                  |
+| --------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Per request     | the response is sent                                              | `PromptRequestContext`                                                                                                      | `context.state.*`, `context.gates`, `context.diagnostics` |
+| Per chain run   | the run finishes, or the server process that owns it exits        | `chain_runs` + `chain_run_nodes`; `chain_sessions` is a read-only copy rebuilt in the same transaction for the Python hooks | `ChainSessionStore`                                       |
+| Across restarts | never, for durable tables; a `SCHEMA_VERSION` bump drops the rest | `kv_state` (one row per kind of state and workspace — keys `framework`, `gates`, `resource_hashes`) and the durable tables  | the state stores                                          |
 
 See [`sqlite-persistence.md`](sqlite-persistence.md) §The Map for every table's owner, posture and scope.
 
@@ -835,52 +835,11 @@ reloads in full. A shorter poll would only narrow the window.
 
 ### Context Management
 
-Two context systems serve different purposes:
-
-#### TextReferenceManager
-
-- **Purpose**: Chain step outputs, template references, placeholder resolution
-- **Scope**: Execution sessions
-- **Storage**: In-memory + optional file persistence
-- **Use cases**: Multi-step chains, template interpolation, gate review context
-
-#### ArgumentHistoryTracker
-
-- **Purpose**: Execution arguments and step results for reproducibility
-- **Scope**: Execution sessions
-- **Storage**: SQLite (`kv_state` table, key `arg_history`)
-- **Use cases**: Gate reviews, debugging, step replay
-
-```mermaid
-graph TB
-    subgraph "MCP Client"
-        A[User Request]
-    end
-
-    subgraph "Prompt Engine"
-        B[Request Processing]
-        C[Parallel Context Tracking]
-    end
-
-    subgraph "Context Managers"
-        D[TextReferenceManager]
-        E[ArgumentHistoryTracker]
-    end
-
-    subgraph "Execution"
-        F[Prompt/Template/Chain]
-        G[Gate Review]
-    end
-
-    A --> B --> C
-    C --> D
-    C --> E
-    D --> F
-    E --> F
-    F --> G
-    E --> G
-```
-
+**What a later step is given** comes from the run itself. `ChainSession` keeps the arguments the run
+was started with (`originalArgs`) and each step's answer (`stepAnswers`), both saved on the run's
+`chain_runs` row, so a server that claims the run can quote them. `TextReferenceStore` is the
+in-memory view a render reads (`step_results`, `stepN_result`, `outputs.<name>`), filled from those
+answers, and `resolveStepInputs` decides what one step receives.
 ---
 
 ### Framework Guidance Injection

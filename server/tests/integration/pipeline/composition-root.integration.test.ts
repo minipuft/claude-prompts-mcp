@@ -1112,6 +1112,8 @@ describe('composition-root blocking-unknown capture and resume', () => {
       state: 'completed',
       isPlaceholder: false,
     });
+    // Neither the run's saved answers nor the view a render reads holds it.
+    delete current(run).stepAnswers;
     textReferenceStore.clearChainStepResults(run.sessionId);
     expect(store().getChainContext(run.sessionId)['step_results']).toEqual({});
     const resumed = await promptEngine({ chain_id: run.chainId, gate_action: 'resume' });
