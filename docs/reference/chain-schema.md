@@ -283,12 +283,16 @@ A later step's arguments come from, in this order:
 
 1. what the step itself sets: `args` or `inputMapping` in a saved chain, or a value named on its
    segment of a typed line, blank included;
-2. the run's value: the chain prompt's arguments, or what was typed on the first step of a `-->`
-   line;
+2. the run's value: the chain prompt's arguments, or the first step's on a `-->` line. A value
+   that step takes from its environment counts, and so does a blank typed there (`topic:""`);
 3. the step prompt's own default.
 
 On a typed line the first prompt's default also fills a later argument that has no default of its
-own.
+own, and a run value that the later prompt's pattern or length rule refuses is not taken.
+
+In a saved chain, a `chain_args` mapping whose argument nobody typed leaves the step's own value.
+A declared chain argument nobody typed otherwise reaches a step as a blank, in place of the step
+prompt's default. A saved chain does not check a run value against the step prompt's rules.
 
 ### Example Mapping
 

@@ -43,16 +43,17 @@ export function resolveStepInputs({
   const mappedFrom: Record<string, string> = {};
   const unfilled: string[] = [];
   for (const [name, source] of Object.entries(stepPrompts[stepIndex]?.inputMapping ?? {})) {
+    const fromChain = parseStepInputSource(source).kind === 'chain-arg';
     const path = contextPathOf(source, stepPrompts.slice(0, stepIndex));
     const value = path === undefined ? undefined : valueAt(context, path);
+    // A chain argument nobody typed arrives as a blank, which leaves what the step already has.
+    if (fromChain && value === '') continue;
     if (value !== undefined) {
       context[name] = value;
       if (path !== undefined) mappedFrom[name] = path;
-      // A withheld history, or an optional run argument nobody typed, is empty on purpose.
-    } else if (
-      !withheld.has('chain_history') &&
-      parseStepInputSource(source).kind !== 'chain-arg'
-    ) {
+      // A withheld history is empty on purpose. A chain argument the run does not hold is a
+      // misspelling, which withholding history does not explain.
+    } else if (fromChain || !withheld.has('chain_history')) {
       unfilled.push(`\`${name}\` from \`${source}\``);
     }
   }

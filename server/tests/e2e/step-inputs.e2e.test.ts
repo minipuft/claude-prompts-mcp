@@ -247,6 +247,11 @@ describe('Streamable HTTP: what a later chain step is given', () => {
       await expect(chain(`si_ok_${index}`, 'si_take', source)).resolves.toContain('si_ok_');
     }
     await expect(chain('si_ok_own', 'si_own', 'note')).resolves.toContain('si_ok_own');
+    // Sources that save nothing to read: no default behind the own name, and extra path parts.
+    const empty = ['text', 'step_results.1.deep', 'step_results.01', 'original_args.subject.deep'];
+    for (const [index, source] of empty.entries()) {
+      await expect(chain(`si_no_${index}`, 'si_take', source)).rejects.toThrow(/is not a source/);
+    }
   }, 180000);
 
   test('a pending step read through its named output says it is pending', async () => {
@@ -277,6 +282,33 @@ describe('Streamable HTTP: what a later chain step is given', () => {
     );
   }, 180000);
 
+  test('on disk, an untyped chain argument keeps the default and a misspelled one is named', async () => {
+    const { call } = await connect((workspace) => {
+      const write = (id: string, yaml: string) => {
+        const dir = path.join(workspace, 'resources', 'prompts', 'general', id);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(
+          path.join(dir, 'prompt.yaml'),
+          `id: ${id}\nname: ${id}\ndescription: e2e ${id}\ngateConfiguration:\n  framework_gates: false\n  exclude: [content-structure]\n${yaml}`
+        );
+      };
+      write(
+        'si_keeps',
+        'userMessageTemplate: "TAKE[{{text}}]"\narguments:\n  - {name: text, type: string, description: text, defaultValue: OWN-DEF}\n'
+      );
+      write(
+        'si_disk',
+        'userMessageTemplate: chain\narguments:\n  - {name: other, type: string, description: other}\nchainSteps:\n  - {promptId: si_keeps, stepName: First}\n  - {promptId: si_keeps, stepName: Use, inputMapping: {text: chain_args.other}}\n  - {promptId: si_keeps, stepName: Typo, inputMapping: {text: chain_args.otehr}}\n'
+      );
+    });
+    const opened = await call({ command: '>>si_disk' });
+    const two = await call({ chain_id: chainIdOf(opened), user_response: 'ONE' });
+    expect(lineWith(two, 'TAKE[')).toBe('TAKE[OWN-DEF]');
+    expect(two).not.toContain('[CONTEXT MISSING]');
+    const three = await call({ chain_id: chainIdOf(opened), user_response: 'TWO' });
+    expect(three).toContain('`text` from `chain_args.otehr`');
+  }, 180000);
+
   test("a value typed at the start beats a later prompt's default, as in a saved chain", async () => {
     const { call, author } = await connect();
     await author('si_first', 'FIRST {{topic}}', { arguments: [optional('topic')] });
@@ -291,5 +323,18 @@ describe('Streamable HTTP: what a later chain step is given', () => {
     expect(await second('>>si_first topic:"X" --> si_later')).toContain('topic[X]');
     expect(await second('>>si_first topic:"X" --> si_later topic:"MINE"')).toContain('topic[MINE]');
     expect(await second('>>si_first --> si_later')).toContain('topic[OWN-DEFAULT]');
+
+    // The later prompt's own pattern still decides what it takes.
+    await author('si_strict', 'LATER mode[{{topic}}]', {
+      arguments: [
+        {
+          ...optional('topic'),
+          defaultValue: 'strict',
+          validation: { pattern: '^(strict|loose)$' },
+        },
+      ],
+    });
+    expect(await second('>>si_first topic:"fast" --> si_strict')).toContain('mode[strict]');
+    expect(await second('>>si_first topic:"loose" --> si_strict')).toContain('mode[loose]');
   }, 180000);
 });

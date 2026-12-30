@@ -18,6 +18,7 @@ import type {
   WorkflowRejection,
 } from '#modules/workflow-ir/types.js';
 import type { ArgumentContext, ArgumentParser, RequestArgumentLayers } from './argument-parser.js';
+import { ArgumentSchemaValidator } from './argument-schema.js';
 import type { ShellVerifyGate } from '../../gates/shell/types.js';
 import type { ParsedCommand } from '../context/index.js';
 import type { ConvertedPrompt } from '../types.js';
@@ -84,24 +85,34 @@ function runArgumentsOf(
   return { all: args, typed: Object.fromEntries(typed) };
 }
 
+/** Whether the later prompt's own rule for `name` accepts a value taken from the run. */
+function acceptsRunValue(prompt: ConvertedPrompt, name: string, value: unknown): boolean {
+  const { issues } = new ArgumentSchemaValidator().validate(prompt, { [name]: value });
+  return issues.every((issue) => issue.argument !== name);
+}
+
 /**
  * A later segment's arguments, with the ones it did not name taken from the run's: a value typed at
  * the start of the line beats this prompt's default, and anything the run holds fills a blank. A
- * value the segment names, blank included, stays. A saved chain orders them the same way.
+ * value the segment names, blank included, stays, and so does one the prompt's rule would refuse.
  */
 function fillFromRunArguments(
   stepArgs: Record<string, unknown>,
   segmentText: string,
-  run: RunArguments | undefined
+  run: RunArguments | undefined,
+  prompt: ConvertedPrompt
 ): Record<string, unknown> {
   if (run === undefined) return stepArgs;
   const named = new Set(getExplicitArgumentKeys(segmentText));
   return Object.fromEntries(
     Object.entries(stepArgs).map(([name, value]) => {
       if (named.has(name)) return [name, value];
-      if (name in run.typed) return [name, run.typed[name]];
       const blank = value === '' || value === undefined;
-      return [name, blank ? (run.all[name] ?? value) : value];
+      const offered = name in run.typed ? run.typed[name] : blank ? run.all[name] : undefined;
+      if (offered === undefined || offered === '') {
+        return [name, name in run.typed ? offered : value];
+      }
+      return [name, acceptsRunValue(prompt, name, offered) ? offered : value];
     })
   );
 }
@@ -569,7 +580,8 @@ export class SymbolicCommandBuilder {
         requestArguments
       ),
       segmentText,
-      run
+      run,
+      convertedPrompt
     );
 
     // Frozen at mint by `symbolic-operator-parser.generateExecutionPlan`, never re-minted here:

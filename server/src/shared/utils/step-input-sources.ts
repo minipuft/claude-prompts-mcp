@@ -44,12 +44,21 @@ export interface UnreadableStepInput {
   readonly message: string;
 }
 
-/** The argument names each catalog prompt declares, as `findUnreadableStepInputs` asks for them. */
+/**
+ * The arguments each catalog prompt declares a default for, as `findUnreadableStepInputs` asks for
+ * them. One without a default holds nothing a mapping could read back.
+ */
 export function declaredArgumentsIn(
-  prompts: ReadonlyArray<{ id: string; arguments?: ReadonlyArray<{ name: string }> }>
+  prompts: ReadonlyArray<{
+    id: string;
+    arguments?: ReadonlyArray<{ name: string; defaultValue?: unknown }>;
+  }>
 ): (promptId: string) => readonly string[] {
   return (promptId) =>
-    prompts.find((prompt) => prompt.id === promptId)?.arguments?.map((a) => a.name) ?? [];
+    prompts
+      .find((prompt) => prompt.id === promptId)
+      ?.arguments?.filter((argument) => argument.defaultValue !== undefined)
+      .map((argument) => argument.name) ?? [];
 }
 
 /**
@@ -95,10 +104,12 @@ function canRead(parsed: StepInputSource, known: KnownSources): boolean {
 
 /** A run-context name, or one key of the two objects a template can reach into. */
 function canReadVariable(name: string, known: KnownSources): boolean {
-  const [holder, key = ''] = name.split('.', 2);
+  const [holder = '', ...rest] = name.split('.');
+  const key = rest.join('.');
   if (holder === 'original_args') return known.runArguments.has(key);
   if (holder === 'step_results') {
-    return key === '' || (Number(key) >= 1 && Number(key) <= known.index);
+    const step = Number(key);
+    return key === '' || (String(step) === key && step >= 1 && step <= known.index);
   }
   return known.names.has(name);
 }
@@ -132,7 +143,7 @@ function describeUnreadable({
       : 'No earlier step has an answer to read; ') +
     `for a run argument write chain_args.<name>; for a fixed value use args: {${target}: ${source}}.` +
     (!catalogKnown && parsed.kind === 'variable'
-      ? " An argument the step's own prompt declares is also readable."
+      ? " An argument the step's own prompt declares a default for is also readable."
       : '')
   );
 }
