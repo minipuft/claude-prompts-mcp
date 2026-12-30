@@ -321,7 +321,11 @@ async function startReactShellChain(
   second = 'g2',
   firstStep = 'g1'
 ) {
-  return startCorrectionRun(tool, `^ReACT >>${firstStep} :: verify:${verification}`, second);
+  return startCorrectionRun(
+    tool,
+    `^ReACT >>${firstStep} :: verify:${verification}`,
+    `${second} :: verify:${verification}`
+  );
 }
 
 async function startCorrectionRun(

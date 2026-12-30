@@ -292,8 +292,6 @@ export class PromptExecutor {
     });
     this.gateGuidanceRenderer = createGateGuidanceRenderer(logger, {
       gateLoader: this.lightweightGateSystem.gateLoader,
-      temporaryGateRegistry:
-        this.lightweightGateSystem.getTemporaryGateRegistry?.() ?? temporaryGateRegistry,
       frameworkIdentifierProvider: () => {
         const frameworks = this.frameworkManager?.listFrameworks(false) ?? [];
         const identifiers = new Set<string>();
@@ -309,8 +307,8 @@ export class PromptExecutor {
 
         return Array.from(identifiers);
       },
-      // A provider, not a snapshot: `system_control` can change `gates.harnessCovers` /
-      // `gates.reminderTokenBudget` after startup, and the renderer reads it per render.
+      // A provider, not a snapshot: `system_control` can change `gates.reminderTokenBudget` after
+      // startup, and the renderer reads it per render.
       gatesConfigProvider: () => this.configManager.getGatesConfig(),
       resourceListInForce: () => this.configManager.getConfig().paths.resources.length > 0,
     });

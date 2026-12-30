@@ -100,6 +100,7 @@ interface ResidualRunState {
   pendingShellVerification?: unknown;
   /** `ChainSession.gateRemap` (R69). */
   gateRemap?: Record<string, string>;
+  replacedSteps?: ChainSession['replacedSteps'];
   blueprint?: SessionBlueprint;
   lifecycle?: ChainSessionLifecycle;
   unknownsLedger?: UnknownLedgerEntry[];
@@ -685,6 +686,7 @@ function toResidual(session: ChainSession): ResidualRunState {
   if (session.conversationPause !== undefined)
     residual.conversationPause = session.conversationPause;
   if (session.gateRemap !== undefined) residual.gateRemap = session.gateRemap;
+  if (session.replacedSteps !== undefined) residual.replacedSteps = session.replacedSteps;
   if (session.blueprint !== undefined) residual.blueprint = session.blueprint;
   if (session.unknownsLedger !== undefined) residual.unknownsLedger = session.unknownsLedger;
   if (session.gatesFiredCount !== undefined) residual.gatesFiredCount = session.gatesFiredCount;
@@ -848,6 +850,7 @@ function applyResidual(session: ChainSession, residual: ResidualRunState): void 
     ['conversationPause', 'conversationPause'],
     ['pendingShellVerification', 'pendingShellVerification'],
     ['gateRemap', 'gateRemap'],
+    ['replacedSteps', 'replacedSteps'],
     ['blueprint', 'blueprint'],
     ['lifecycle', 'lifecycle'],
     ['unknownsLedger', 'unknownsLedger'],

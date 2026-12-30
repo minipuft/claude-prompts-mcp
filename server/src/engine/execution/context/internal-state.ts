@@ -258,14 +258,17 @@ export interface PipelineInternalState {
     steplessRunSteps?: ChainStepPrompt[];
     /**
      * What this call's chain gate walk resolved against (P6.170): its settings and the gates the
-     * call held before the walk. Writer: `GateEnhancementService.enhanceChainSteps` (stage 11).
-     * Reader: `GateEnhancementService.inheritedReviewGateIdsNow`, which walks the run again after
+     * call held before the walk. Writers: `GateEnhancementService.enhanceChainSteps` (stage 11), and
+     * `enhanceSinglePrompt`, for a prompt a `remainder` grows on the same call.
+     * Readers: `GateEnhancementService.gateStepsAddedByRemainder`, which gates the steps a
+     * `remainder` added on this call, and `inheritedReviewGateIdsNow`, which walks the run again after
      * stage 16 applied a `remainder`, so an inserted node's review is computed against the run the
      * remainder left (R81). Also read by `ensurePostAdvanceReview`, for `stepBindings`.
      */
     chainWalkSettings?: {
       readonly gatesConfig: GateSystemSettings | undefined;
       readonly frameworkGateIds: Set<string>;
+      readonly coveredGateIds: readonly string[];
       readonly inlineDefinitionGateIds: readonly string[];
       readonly stepDefinitionIds: ReadonlyMap<string, string>;
       readonly seedGateIds: readonly string[];
@@ -376,6 +379,8 @@ export interface PipelineInternalState {
       timeoutMs?: number;
       preset?: 'fast' | 'full' | 'extended';
     };
+    /** A line for each check this call's skip or replacement left with no step; every reply prints them. */
+    droppedCheckNotices?: string[];
     /**
      * Results from shell verification command executions.
      * Accumulated across multiple attempts for diagnostic display.

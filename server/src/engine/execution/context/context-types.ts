@@ -29,6 +29,12 @@ export interface NamedInlineGate {
     timeout?: number;
     workingDir?: string;
   };
+  /**
+   * The steps a shell check grades, by node id: the arrow segment it was typed on, or every step of
+   * the chain prompt it was typed on. Absent on a run stored before the field existed, whose check
+   * grades every step. Other named gates bind through `ChainStepPrompt.inlineGateCriteria`.
+   */
+  nodeIds?: string[];
 }
 
 /**

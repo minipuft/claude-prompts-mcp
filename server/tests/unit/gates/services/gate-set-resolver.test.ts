@@ -188,6 +188,21 @@ describe('GateSetResolver — Stage 2 veto binding ranks', () => {
     expect(result.vetoed.get('test-coverage')).toBe('exclude');
   });
 
+  test('a gate the harness covers is removed from every source, a caller naming it included', async () => {
+    const resolver = buildResolver(createLogger(), createGateManager(['security-awareness']));
+
+    const result = await resolver.resolve(
+      baseInput({
+        prompt: makePrompt({ gateConfiguration: { include: ['security-awareness', 'tone'] } }),
+        callerGateIds: ['security-awareness'],
+        coveredGateIds: ['security-awareness'],
+      })
+    );
+
+    expect(result.gateIds).toEqual(['tone']);
+    expect(result.vetoed.get('security-awareness')).toBe('harness-covered');
+  });
+
   test('exclude does NOT remove a caller-supplied gate (rank cap 60)', async () => {
     const resolver = buildResolver(createLogger(), createGateManager());
 

@@ -463,9 +463,15 @@ export class SymbolicCommandParser {
             // Parse additional verify options from the remaining command
             const verifyOptions = this.parseVerifyOptions(command, match.index ?? 0);
 
+            // One command can type a check on each step, so the id counts them within the millisecond.
+            const typedBefore = operators.filter(
+              (op) => op.type === 'gate' && op.shellVerify !== undefined
+            ).length;
+
             operators.push({
               type: 'gate',
-              gateId: `shell-verify-${Date.now()}`,
+              gateId: `shell-verify-${Date.now()}${typedBefore > 0 ? `-${typedBefore + 1}` : ''}`,
+              segment: this.splitChainSteps(command.slice(0, match.index)).length - 1,
               criteria: `Shell verification: ${namedColonText}`,
               parsedCriteria: [`Shell verification: ${namedColonText}`],
               scope: 'execution',
@@ -475,7 +481,7 @@ export class SymbolicCommandParser {
                 command: namedColonText,
                 // Left UNDEFINED when the user gave no explicit `timeout:N`, exactly as
                 // `maxIterations` already is. Defaulting it here made the preset timeouts dead
-                // code: `setupShellVerification` resolves `config.timeout ?? preset.timeout`, so a
+                // code: `armShellCheck` resolves `config.timeout ?? preset.timeout`, so a
                 // non-null default upstream always won and `:fast` ran with 300s instead of the 30s
                 // the README claims. `maxIterations` was left undefined and therefore worked —
                 // that asymmetry is what hid this. The default now lives at the single place that
@@ -665,8 +671,9 @@ export class SymbolicCommandParser {
    * its own id); its binding key (`namedGateBindingKey`: the id, or `<id>#<n>` for the Nth
    * segment declaring it, P6.110) joins the segment's criteria so the segment's node binds it (R44) — the
    * representation `foldCommandGatesOntoSteps` gives a chain prompt's steps (R37), which is what
-   * lets an expanded chain-prompt segment carry it to every step. A shell verification binds no
-   * segment: it stays the run's command-level check (R32).
+   * lets an expanded chain-prompt segment carry it to every step. A shell verification joins no
+   * criteria: its operator carries the segment it was typed on, which the builder turns into the
+   * steps it grades.
    */
   private segmentGateCriteria(
     match: RegExpMatchArray,
@@ -876,7 +883,8 @@ export class SymbolicCommandParser {
     }
 
     const optionsStart = verifyMatch.index! + verifyMatch[0].length;
-    const optionsStr = afterVerify.slice(optionsStart);
+    // Up to the next step or gate: a later check's options are its own.
+    const optionsStr = afterVerify.slice(optionsStart).split(/-->|==>|::/)[0] ?? '';
 
     const options: {
       loop?: boolean;
