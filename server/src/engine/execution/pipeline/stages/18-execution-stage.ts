@@ -299,11 +299,9 @@ export class StepExecutionStage extends BasePipelineStage {
     // branch unreachable. Written against the node id minted on the step just rendered, not
     // `session.currentNodeId`, which is the store's view and can lag by a call.
     if (renderResult.declaredSections !== undefined && currentStep.nodeId !== undefined) {
-      this.chainSessionStore.setStepState(
+      this.chainSessionStore.recordStepDeclaration(
         session.sessionId,
         currentStep.nodeId,
-        'rendered',
-        false,
         renderResult.declaredSections
       );
     }

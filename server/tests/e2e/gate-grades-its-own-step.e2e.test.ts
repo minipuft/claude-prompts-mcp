@@ -9,8 +9,8 @@
  * - A prompt whose `include` names a gate of another category was graded on it and never shown it.
  * - A `:: verify:` typed on step one ran again on step two; one typed on step two ran on step one,
  *   in place of step one's own. No reply said which step a check would run on.
- * - A check skipped on a step its review still held ran again on a correction sent with
- *   its verdict.
+ * - A check skipped on a step its review still held ran again on a correction, whether it came
+ *   with its verdict or alone.
  * - A step with reminder gates asked for `reminders` in its text and printed a `Next:` line without
  *   the field or the ids it takes.
  * - A `remainder` that replaced a checked step was still checked there. The first cut of the
@@ -315,19 +315,31 @@ describe('a step is graded on its own gates', () => {
     90000
   );
 
-  test('a skipped check stays skipped while a review still holds its step', async () => {
-    const { answer } = await workspace.start({
-      command: `>>two_reminders :: verify:"${workspace.stepOne.command}" max:1 --> plain_b :: verify:"${workspace.stepTwo.command}"`,
-    });
-    expect(await answer({ user_response: 'ONE' })).toContain('Maximum Attempts Reached');
-    expect(await answer({ gate_action: 'skip' })).not.toContain('Check: `');
+  test.each([
+    { sent: 'with its verdict', calls: [{ user_response: 'ONE, corrected', gate_verdict: PASS }] },
+    {
+      sent: 'alone, then the verdict',
+      calls: [{ user_response: 'ONE, corrected' }, { gate_verdict: PASS }],
+    },
+  ])(
+    'a skipped check stays skipped while a review holds its step: a correction sent $sent',
+    async ({ calls }) => {
+      const { answer } = await workspace.start({
+        command: `>>two_reminders :: verify:"${workspace.stepOne.command}" max:1 --> plain_b :: verify:"${workspace.stepTwo.command}"`,
+      });
+      expect(await answer({ user_response: 'ONE' })).toContain('Maximum Attempts Reached');
+      expect(await answer({ gate_action: 'skip' })).not.toContain('Check: `');
 
-    // The command would still fail: a corrected answer is not run through it again.
-    const second = await answer({ user_response: 'ONE, corrected', gate_verdict: PASS });
-    expect(second).not.toContain('Shell Verification');
-    expect(second).toContain('Progress 2/2');
-    expect(second).toContain(`Check: \`${workspace.stepTwo.command}\``);
-  }, 90000);
+      // The command would still fail: a corrected answer is not run through it again.
+      const replies: string[] = [];
+      for (const call of calls) replies.push(await answer(call));
+      expect(replies.join('\n')).not.toContain('Shell Verification');
+      expect(replies[0]).toContain('Saved the corrected answer for step 1.');
+      expect(replies.at(-1)).toContain('Progress 2/2');
+      expect(replies.at(-1)).toContain(`Check: \`${workspace.stepTwo.command}\``);
+    },
+    90000
+  );
 
   test('a later step prints the reminder field and ids, and the form filled in reaches history', async () => {
     const { answer, history } = await workspace.start({

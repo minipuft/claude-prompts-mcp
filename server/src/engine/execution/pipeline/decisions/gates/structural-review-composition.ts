@@ -173,6 +173,7 @@ export function withoutStructuralFinding(review: GateReview): GateReview {
     failedPhases: _phases,
     mode: _mode,
     source: _source,
+    phaseGuardContext: passSummary,
     ...metadata
   } = review.metadata ?? {};
   if (_source !== undefined && _source !== 'phase-guard-verification') metadata['source'] = _source;
@@ -182,8 +183,21 @@ export function withoutStructuralFinding(review: GateReview): GateReview {
       ? [...review.gateIds]
       : review.gateIds.filter((gateId) => gateId !== PHASE_GUARD_GATE_ID),
     structuralGateIds: review.structuralGateIds?.filter((gateId) => gateId !== PHASE_GUARD_GATE_ID),
-    combinedPrompt: '',
+    combinedPrompt:
+      review.kind === 'detached'
+        ? ''
+        : withoutStructuralFeedback(review.combinedPrompt, passSummary !== undefined),
     retryHints: [...partitionReviewHints(review.retryHints ?? []).semantic],
     metadata,
   };
+}
+
+function withoutStructuralFeedback(prompt: string, prefixedSummary: boolean): string {
+  if (prefixedSummary && prompt.startsWith('## Structural Verification: PASS')) {
+    const separator = prompt.indexOf('\n\n---\n\n');
+    return separator === -1 ? '' : prompt.slice(separator + '\n\n---\n\n'.length);
+  }
+  const separator = prompt.lastIndexOf('\n\n---\n\n## Phase Guard Failures');
+  if (separator !== -1) return prompt.slice(0, separator);
+  return prompt.startsWith('## Phase Guard Failures') ? '' : prompt;
 }

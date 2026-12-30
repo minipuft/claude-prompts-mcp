@@ -1,5 +1,10 @@
 // @lifecycle canonical - Assembles response content for pipeline formatting stage.
 import {
+  correctionReceipt,
+  reviewSkipReceipt,
+  savedReviewOffersVerdict,
+} from './chain-action-receipts.js';
+import {
   EXHAUSTED_REVIEW_CHOICE,
   renderConversationControl,
   renderPausedCustody,
@@ -482,7 +487,7 @@ export class ResponseAssembler {
     // printed "✓ Chain complete (N/N) · No user_response needed" while the run was still
     // `working`, so a client that obeyed the banner never sent the call that finished it.
     const isComplete = this.isRunLatchedComplete(context);
-    lines.push(...this.buildCorrectionReceipt(context, isComplete));
+    lines.push(...correctionReceipt(context, isComplete), ...reviewSkipReceipt(context));
     let awaitingFinalVerdict = false;
 
     if (sessionContext.currentStep && sessionContext.totalSteps) {
@@ -521,10 +526,9 @@ export class ResponseAssembler {
       );
     } else if (reviewExhausted) {
       lines.push(exhaustedReviewMoves(chainIdentifier));
-    } else if (isComplete || awaitingFinalVerdict) {
-      // One payload states one state (R96). A finished run has no next step, and a run holding
-      // its FINAL step for a verdict has none either: the review above says how to answer it,
-      // and a `Next:` asking for more step output would invite a step the run does not have.
+    } else if (isComplete || awaitingFinalVerdict || savedReviewOffersVerdict(context)) {
+      // The open review already gives the verdict form. A correction or a shell skip on that
+      // review leaves the saved answer in place, so asking for another answer would be misleading.
     } else if (hasPendingReview || this.renderAsksVerdict(context)) {
       // Gate review, or a gated step's render: every render of a gated step asks for its verdict
       // the same way (R171) — only when not delegating. A semantic review's resume is one line
@@ -555,26 +559,6 @@ export class ResponseAssembler {
       `Check: \`${shellVerify.command}\` runs on your answer to this step ` +
         `(${maxAttempts} attempt${maxAttempts === 1 ? '' : 's'}).`,
     ];
-  }
-
-  private buildCorrectionReceipt(context: PromptRequestContext, isComplete: boolean): string[] {
-    const captured = context.state.session.capturedStep;
-    const verdict = context.state.gates.verdictDetection;
-    if (
-      captured?.replacedResponse !== true ||
-      verdict?.verdict !== 'PASS' ||
-      verdict.outcome !== 'cleared' ||
-      verdict.nodeId !== captured.nodeId
-    ) {
-      return [];
-    }
-
-    const lines = [`Saved the corrected answer for step ${captured.ordinal}.`];
-    const nextStep = context.sessionContext?.currentStep;
-    if (!isComplete && nextStep !== undefined && nextStep > captured.ordinal) {
-      lines.push(`Answer step ${nextStep} in a separate call.`);
-    }
-    return lines;
   }
 
   /**

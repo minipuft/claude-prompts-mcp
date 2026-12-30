@@ -3,11 +3,11 @@ import { gradeReviewChecks, withoutGrading } from './gate-review-grading.js';
 import {
   describeRefusal,
   describeMissingReview,
-  describeMissingSemanticReport,
   describeGatelessStep,
   describeInBudgetAction,
   describeUnansweredStep,
 } from './gate-review-refusal.js';
+import { adjudicateReviewEvent, applyStructuralFailure } from './gate-verdict-adjudication.js';
 import {
   failedReviewGateIds,
   gatesLeftFailing,
@@ -23,28 +23,22 @@ import {
   resolveCompletedCaptureAdvance,
 } from '../../execution/capture/step-capture-service.js';
 import { collectDetachedNodeFacts, collectRunHolds } from '../../execution/delegation/detached.js';
-import { physicalReviewDefinitionIndex } from '../../execution/pipeline/decisions/gates/frozen-review-definitions.js';
-import { formatSemanticGateHint } from '../../execution/pipeline/decisions/gates/review-hints.js';
 import { advanceReview } from '../../execution/pipeline/decisions/gates/review-lifecycle.js';
 import { resolveReviewTarget } from '../../execution/pipeline/decisions/gates/review-target.js';
 import {
-  readSemanticReviewCriteria,
   projectRenewedSemanticCapture,
-  resolvePinnedSemanticContext,
   resolveSemanticTargetResponseAdmission,
 } from '../../execution/pipeline/decisions/gates/semantic-review-context.js';
-import { hasStructuralFinding } from '../../execution/pipeline/decisions/gates/structural-review-composition.js';
+import {
+  hasStructuralFinding,
+  PHASE_GUARD_GATE_ID,
+} from '../../execution/pipeline/decisions/gates/structural-review-composition.js';
 import {
   isUnknownInterruptPending,
   resolveEnforcementMode,
 } from '../../execution/pipeline/decisions/index.js';
 import { buildPipelineHookContext } from '../../execution/pipeline/hook-context.js';
 import { parseGateVerdict } from '../core/gate-verdict-contract.js';
-import {
-  evaluateSemanticEvaluation,
-  semanticAttributionFaults,
-  semanticFailureReasons,
-} from '../core/semantic-evaluation.js';
 
 import type { Logger } from '#infra/logging/index.js';
 import type { GateReview, GateVerdictSummary } from '#shared/types/chain-execution.js';
@@ -56,7 +50,7 @@ import type {
   McpNotificationEmitterPort,
 } from '#shared/types/index.js';
 import type { GradedReview, ReviewCheckRunner } from './gate-review-grading.js';
-import type { SemanticGateSummaryFacts } from './gate-verdict-summary.js';
+import type { StructuralReviewFailure } from './gate-verdict-adjudication.js';
 import type { PromptRequestContext, SessionContext } from '../../execution/context/index.js';
 import type { HandoffEvidenceMode } from '../../execution/delegation/handoff-contract.js';
 import type { ReviewEvent } from '../../execution/pipeline/decisions/gates/review-lifecycle.js';
@@ -150,21 +144,6 @@ type ReviewAnswer =
       readonly verdict?: ParsedGateVerdict;
     };
 
-type SemanticGateDecision =
-  | ({ readonly kind: 'passed' } & SemanticGateSummaryFacts)
-  | ({ readonly kind: 'failed'; readonly hint: string } & SemanticGateSummaryFacts)
-  | { readonly kind: 'refused'; readonly message: string };
-
-type AdjudicatedReviewEvent =
-  | {
-      readonly kind: 'accepted';
-      readonly event: ReviewEvent;
-      readonly review: GateReview;
-      readonly failedGateIds: readonly string[];
-      readonly semantic?: readonly SemanticGateSummaryFacts[];
-    }
-  | { readonly kind: 'refused'; readonly message: string };
-
 /** One event reaching the one review path, and how to find — or open — the review it answers. */
 interface ReviewEntry {
   readonly event: ReviewEvent;
@@ -180,6 +159,8 @@ interface ReviewEntry {
   readonly grade?: (review: GateReview) => Promise<GradedReview>;
   /** The call carries no answer; with an unanswered node, the verdict grades nothing (R26). */
   readonly answerless?: boolean;
+  /** A changed answer graded against the addressed node's existing structural review. */
+  readonly structuralFailure?: StructuralReviewFailure;
 }
 
 /**
@@ -614,7 +595,8 @@ export class GateVerdictProcessor {
     session: ChainSession,
     sessionContext: SessionContext,
     userResponse: string | undefined,
-    trailerNodeId?: string
+    trailerNodeId?: string,
+    structuralFailure?: ReviewEntry['structuralFailure']
   ): Promise<VerdictProcessingResult> {
     const untouched = { passClearedThisCall: false, earlyExit: false, userResponse };
     const verdictPayload = this.parseVerdict(context, context.getGateVerdict(), 'gate_verdict');
@@ -637,7 +619,8 @@ export class GateVerdictProcessor {
       session,
       verdictPayload,
       hasResponse ? userResponse : undefined,
-      trailerNodeId
+      trailerNodeId,
+      structuralFailure
     );
     if (answer.kind === 'refused') {
       context.setResponse({ content: [{ type: 'text', text: answer.message }], isError: true });
@@ -715,7 +698,8 @@ export class GateVerdictProcessor {
     session: ChainSession,
     verdict: ParsedGateVerdict,
     userResponse: string | undefined,
-    trailerNodeId: string | undefined
+    trailerNodeId: string | undefined,
+    structuralFailure: ReviewEntry['structuralFailure']
   ): Promise<ReviewAnswer> {
     const hasResponse = userResponse !== undefined;
     const gateless =
@@ -734,6 +718,7 @@ export class GateVerdictProcessor {
     return this.answerReview(context, session, {
       event: { type: 'verdict', verdict, at: Date.now() },
       answerless: !hasResponse,
+      structuralFailure,
       ...(trailerNodeId !== undefined ? { trailerNodeId } : {}),
       ...(userResponse !== undefined
         ? {
@@ -860,17 +845,30 @@ export class GateVerdictProcessor {
     const { review, section } = await (entry.grade ?? withoutGrading)(found);
     context.state.gates.verdictCheckOutput = { nodeId: review.nodeId, section };
 
-    const adjudicated = this.adjudicateReviewEvent(
+    const adjudicated = adjudicateReviewEvent(
       review,
       this.withAnswerState(entry, review.nodeId, session)
     );
     if (adjudicated.kind === 'refused') return adjudicated;
-    const { event } = adjudicated;
+    const { event, structuralFailure } = applyStructuralFailure(
+      review,
+      adjudicated.event,
+      entry.structuralFailure
+    );
     const original = entry.event.type === 'verdict' ? entry.event.verdict : undefined;
     const reported =
       original === undefined ? [] : this.readPerGateVerdicts(context, original, review);
-    const failedGateIds = failedReviewGateIds(review, reported, adjudicated.failedGateIds);
-    const enforcement = await this.resolveFailEnforcement(context, review, failedGateIds);
+    const failedGateIds = failedReviewGateIds(
+      review,
+      reported,
+      structuralFailure === undefined
+        ? adjudicated.failedGateIds
+        : [...adjudicated.failedGateIds, PHASE_GUARD_GATE_ID]
+    );
+    const enforcement =
+      structuralFailure === undefined
+        ? await this.resolveFailEnforcement(context, review, failedGateIds)
+        : 'blocking';
     const advance = this.applyReviewAttemptIntent(
       context,
       entry,
@@ -882,17 +880,8 @@ export class GateVerdictProcessor {
         enforcement
       )
     );
-    // Detached grading reads the saved result. An ordinary combined submission graded its
-    // proposed answer, which is not captured on a refusal: its results are recorded only while
-    // the node holds no other answer they could be taken for.
-    if (
-      advance.outcome === 'refused' &&
-      review !== found &&
-      (review.kind === 'detached' || !this.holdsAnswer(review.nodeId, session))
-    ) {
-      await this.chainSessionStore.setReview(session.sessionId, review);
-    }
     if (advance.outcome === 'refused') {
+      await this.keepRefusedCheckEvidence(session, review, found);
       return { kind: 'refused', message: describeRefusal(advance.reason, review, section) };
     }
     if (event.type === 'verdict') {
@@ -909,6 +898,7 @@ export class GateVerdictProcessor {
     context.state.gates.perGateVerdicts = projectGateVerdictSummaries({
       reported,
       semantic: adjudicated.semantic ?? [],
+      structuralFailure,
       review,
       original,
       outcome: advance.outcome,
@@ -925,6 +915,20 @@ export class GateVerdictProcessor {
     };
   }
 
+  /** A refused combined verdict cannot attach its check results to a different saved answer. */
+  private async keepRefusedCheckEvidence(
+    session: ChainSession,
+    review: GateReview,
+    previous: GateReview
+  ): Promise<void> {
+    if (
+      review !== previous &&
+      (review.kind === 'detached' || !this.holdsAnswer(review.nodeId, session))
+    ) {
+      await this.chainSessionStore.setReview(session.sessionId, review);
+    }
+  }
+
   private async findAddressedReview(
     session: ChainSession,
     entry: ReviewEntry,
@@ -936,98 +940,6 @@ export class GateVerdictProcessor {
       : target.reason === 'no-review' && entry.trailerNodeId === undefined && currentNodeId !== null
         ? entry.open?.(currentNodeId)
         : undefined;
-  }
-
-  /** One adjudication seam for ordinary and detached verdicts; report data supplies no authority. */
-  private adjudicateReviewEvent(review: GateReview, event: ReviewEvent): AdjudicatedReviewEvent {
-    if (event.type !== 'verdict') return { kind: 'accepted', event, review, failedGateIds: [] };
-    const issued = review.semanticContext;
-    if (issued === undefined) {
-      return event.verdict.submission.per_gate?.some((entry) => entry.evaluation !== undefined) ===
-        true
-        ? {
-            kind: 'refused',
-            message: 'Open a fresh server-issued review, then capture the node.',
-          }
-        : { kind: 'accepted', event, review, failedGateIds: [] };
-    }
-    if (issued.nodeId !== review.nodeId) {
-      return {
-        kind: 'refused',
-        message: 'Server review context names a different node; no attempt was charged.',
-      };
-    }
-    let decisions: SemanticGateDecision[];
-    try {
-      decisions = Object.entries(physicalReviewDefinitionIndex(review) ?? {})
-        .filter(([, snapshot]) => readSemanticReviewCriteria(snapshot).length > 0)
-        .map(([gateId]) => this.adjudicateSemanticGate(review, event.verdict, gateId));
-    } catch (error) {
-      return {
-        kind: 'refused',
-        message: `Semantic review context unavailable: ${error instanceof Error ? error.message : 'unavailable context'}`,
-      };
-    }
-    const refused = decisions.find((decision) => decision.kind === 'refused');
-    if (refused !== undefined) return refused;
-    const failed = decisions.filter((decision) => decision.kind === 'failed');
-    const semantic = decisions.filter((decision) => decision.kind !== 'refused');
-    if (failed.length === 0)
-      return { kind: 'accepted', event, review, failedGateIds: [], semantic };
-    const hints = failed.map((decision) => decision.hint);
-    const verdict: ParsedGateVerdict = {
-      ...event.verdict,
-      verdict: 'FAIL',
-      rationale: hints.join('; '),
-    };
-    return {
-      kind: 'accepted',
-      event: { ...event, verdict },
-      review: { ...review, retryHints: [...new Set([...(review.retryHints ?? []), ...hints])] },
-      failedGateIds: failed.map((decision) => decision.gateId),
-      semantic,
-    };
-  }
-
-  private adjudicateSemanticGate(
-    review: GateReview,
-    verdict: ParsedGateVerdict,
-    gateId: string
-  ): SemanticGateDecision {
-    const issued = review.semanticContext;
-    const index = review.gateIds.indexOf(gateId) + 1;
-    if (issued === undefined || index === 0) {
-      return {
-        kind: 'refused',
-        message: `Server semantic definition '${gateId}' is not available in this review.`,
-      };
-    }
-    const expected = resolvePinnedSemanticContext(issued, gateId);
-    const claim = verdict.submission.per_gate?.find((entry) => entry.index === index);
-    const report = claim?.evaluation;
-    const result = evaluateSemanticEvaluation(expected, report);
-    const faults = semanticAttributionFaults(result);
-    if (faults.some((entry) => entry.code === 'missing_report')) {
-      return { kind: 'refused', message: describeMissingSemanticReport(review, gateId) };
-    }
-    if (faults.length > 0) {
-      return {
-        kind: 'refused',
-        message: `Semantic report for '${gateId}' refused: ${faults.map((entry) => entry.message).join('; ')}. Capture the current attempt before reviewing it.`,
-      };
-    }
-    const facts = { gateId, result, binding: expected.binding };
-    if (result.passed && claim?.passed !== false) return { kind: 'passed', ...facts };
-    return {
-      kind: 'failed',
-      ...facts,
-      hint: result.passed
-        ? formatSemanticGateHint(
-            gateId,
-            `held by explicit per-gate FAIL: ${claim?.rationale ?? verdict.rationale}`
-          )
-        : formatSemanticGateHint(gateId, `failed: ${semanticFailureReasons(result).join('; ')}`),
-    };
   }
 
   /**

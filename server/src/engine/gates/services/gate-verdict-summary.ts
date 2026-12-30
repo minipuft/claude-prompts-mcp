@@ -1,5 +1,6 @@
 // @lifecycle canonical - Projects already-adjudicated gate results and original reviewer claims.
 import { resolveFrozenReviewDefinition } from '../../execution/pipeline/decisions/gates/frozen-review-definitions.js';
+import { PHASE_GUARD_GATE_ID } from '../../execution/pipeline/decisions/gates/structural-review-composition.js';
 
 import type { GateReview, GateVerdictSummary } from '#shared/types/chain-execution.js';
 import type {
@@ -68,6 +69,7 @@ function projectGate(input: {
   readonly gateId: string;
   readonly reported: GateVerdictSummary | undefined;
   readonly semantic: SemanticGateSummaryFacts | undefined;
+  readonly structuralFailure?: string;
   readonly review: GateReview;
   readonly original: ParsedGateVerdict;
   readonly disposition: NonNullable<GateVerdictSummary['disposition']>;
@@ -77,10 +79,12 @@ function projectGate(input: {
   const tools = (review.checkResults ?? []).filter((check) => check.gateId === gateId);
   const failures = [
     semantic?.hint,
+    input.structuralFailure,
     ...tools.filter((check) => !check.passed).map((check) => check.summary),
     ...(reported?.verdict === 'FAIL' ? [reported.rationale] : []),
   ].filter((reason): reason is string => reason !== undefined);
   const passed =
+    input.structuralFailure === undefined &&
     semantic?.result.passed !== false &&
     tools.every((check) => check.passed) &&
     reported?.verdict !== 'FAIL';
@@ -148,6 +152,7 @@ export function gatesLeftFailing(
 export function projectGateVerdictSummaries(input: {
   readonly reported: readonly GateVerdictSummary[];
   readonly semantic: readonly SemanticGateSummaryFacts[];
+  readonly structuralFailure?: string;
   readonly review: GateReview;
   readonly original: ParsedGateVerdict | undefined;
   readonly outcome: string;
@@ -159,6 +164,7 @@ export function projectGateVerdictSummaries(input: {
   const ids = new Set([
     ...reported.map((entry) => entry.gateId),
     ...semantic.map((entry) => entry.gateId),
+    ...(input.structuralFailure === undefined ? [] : [PHASE_GUARD_GATE_ID]),
     ...(review.checkResults ?? [])
       .filter((check) => review.gateIds.includes(check.gateId))
       .map((check) => check.gateId),
@@ -178,6 +184,7 @@ export function projectGateVerdictSummaries(input: {
       gateId,
       reported: reported.find((entry) => entry.gateId === gateId),
       semantic: semantic.find((entry) => entry.gateId === gateId),
+      structuralFailure: gateId === PHASE_GUARD_GATE_ID ? input.structuralFailure : undefined,
       review,
       original,
       disposition,

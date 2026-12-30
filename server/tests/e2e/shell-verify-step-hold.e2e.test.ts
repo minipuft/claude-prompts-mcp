@@ -522,16 +522,18 @@ describe('Streamable HTTP: a step under a pending shell check is held', () => {
     const { call, marker, runs } = await startVerifiedChain(false, '', { authored: true });
     await call({ user_response: 'A out', gate_verdict: FAIL });
     const exhausted = await call({ user_response: 'A out again', gate_verdict: FAIL });
-    expect(exhausted.text).toContain('Shell Verification FAILED (Attempt 2/5)');
-    expect(runs()).toBe(2);
+    // The FAIL spent the review, so it declines the new answer and the command does not run on it.
+    expect(exhausted.text).toContain('The step kept its saved answer.');
+    expect(exhausted.text).toContain('Review Retry Limit Reached');
+    expect(runs()).toBe(1);
 
     // The skip answers the exhausted review only: nothing moves, the check is named as pending
     const skipped = await call({ gate_action: 'skip' });
     expect(skipped.text).toContain('Shell Verification — Still Pending');
-    expect(skipped.text).toContain('**Last run:** attempt 2/5');
+    expect(skipped.text).toContain('**Last run:** attempt 1/5');
     expect(skipped.text).not.toContain('Progress 2/3');
     expect(count(skipped, STEP_COMPLETE)).toBe(0);
-    expect(runs()).toBe(2);
+    expect(runs()).toBe(1);
 
     // The pass moves the step once. MEASURED 2026-09-25 (P6.74): with the steps running, the
     // fixed answer is a new capture that step A's `sv-block` review grades afresh, so the step is
@@ -540,7 +542,7 @@ describe('Streamable HTTP: a step under a pending shell check is held', () => {
     const passed = await fixedAnswer(call, 'A fixed');
     expect(passed.text).toContain('Progress 2/3');
     expect(passed.stepStatuses).toEqual(['passed']);
-    expect(runs()).toBe(3);
+    expect(runs()).toBe(2);
   }, 180000);
 
   test('P6.56 (b) control: skip with only the check pending releases the step, as today', async () => {
