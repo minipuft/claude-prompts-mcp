@@ -57,7 +57,7 @@ the command runs. A blocking `FAIL` holds the node for another verdict or, after
 out, a review action. An advisory `FAIL` can advance with a warning.
 
 For mandatory review from the first response, attach a blocking gate to a
-[chain step](../concepts/chains-lifecycle.md#gate-reviews).
+[chain step](../reference/chain-runs.md#gate-reviews).
 
 ### Declared Headers — A Guard Cannot Block on What the Prompt Never Said
 

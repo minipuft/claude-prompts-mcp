@@ -248,7 +248,7 @@ rules. A chain step's `visibility: { withhold, expose }` declaration decides wha
 context is **withheld** from a step's render — a separate axis, not a mode of injection. The two
 never interact: withholding `chain_history` does not change what gets injected, and disabling
 injection does not withhold `previous_step_output`. See [Visibility
-Policy](../concepts/chains-lifecycle.md#visibility-policy) for the schema and semantics.
+Policy](../reference/chain-runs.md#visibility-policy) for the schema and semantics.
 
 ---
 
@@ -258,4 +258,4 @@ Policy](../concepts/chains-lifecycle.md#visibility-policy) for the schema and se
 - **[Phase Guards Guide](./phase-guards.md)** — Structural validation of framework phase compliance
 - **[Troubleshooting](./troubleshooting.md)** — "Framework Not Injecting" and other injection-related issues
 - **[MCP Tools Reference](../reference/mcp-tools.md)** — `system_control` parameters for injection overrides
-- **[Chains: Visibility Policy](../concepts/chains-lifecycle.md#visibility-policy)** — Withhold/expose chain-run context between steps
+- **[Chains: Visibility Policy](../reference/chain-runs.md#visibility-policy)** — Withhold/expose chain-run context between steps
