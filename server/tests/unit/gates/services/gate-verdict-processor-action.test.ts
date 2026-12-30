@@ -147,7 +147,11 @@ describe('GateVerdictProcessor.handleGateAction', () => {
     ).toMatchObject({
       isError: true,
       content: [
-        { text: expect.stringContaining('nothing to skip past on step 1; answer it first') },
+        {
+          text: expect.stringContaining(
+            'nothing to skip past on step 1; answer it first. Send `gate_action:"retry"`, then answer the step.'
+          ),
+        },
       ],
     });
   });

@@ -112,12 +112,18 @@ export function renewSemanticReviewAttempt(
 /** Match registration's user_response.trim(); hash UTF-8 bytes without Unicode normalization. */
 export function bindSemanticReviewTarget(
   context: GateReviewSemanticContext,
-  actualResponse: string
+  actualResponse: string,
+  failed = false
 ): GateReviewSemanticContext {
   const content = actualResponse.trim();
   return Object.freeze({
     ...context,
-    target: Object.freeze({ kind: 'step_output', content, digest: hashBytes(content) }),
+    target: Object.freeze({
+      kind: 'step_output',
+      content,
+      digest: hashBytes(content),
+      ...(failed ? { failed: true as const } : {}),
+    }),
   });
 }
 

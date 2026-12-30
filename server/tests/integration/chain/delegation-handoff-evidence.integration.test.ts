@@ -1303,7 +1303,8 @@ describe('delegation handoff evidence at resume (Tier 2 row 2.7)', () => {
           chain_id: chainId,
           gate_verdict: failVerdict,
         } as any);
-        expect(text(third)).toContain('gate_action="retry" | gate_action="skip"');
+        // No answer is saved, so `skip` would be refused and only `retry` is offered.
+        expect(text(third)).toMatch(/^Next: chain_id="[^"]+", gate_action="retry"$/m);
         expect(sessionStore.getReview(sessionId, 'n1')).toMatchObject({
           attemptCount: 3,
           phase: 'exhausted',

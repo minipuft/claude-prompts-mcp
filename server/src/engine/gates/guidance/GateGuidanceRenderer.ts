@@ -7,6 +7,7 @@
 
 import { REMINDER_CHARS_PER_TOKEN } from '../constants.js';
 import { filterFrameworkGuidance, hasFrameworkSpecificContent } from './FrameworkGuidanceFilter.js';
+import { hasGeneratedGateName } from '../../execution/pipeline/criteria-guidance.js';
 import {
   deriveGateTier,
   formatCheckLine,
@@ -402,7 +403,7 @@ export class GateGuidanceRenderer {
     }
 
     // Skip header for auto-generated inline gates - they're already under the section header
-    if (gate.name === 'Inline Quality Criteria' || gate.name === 'Inline Validation Criteria') {
+    if (hasGeneratedGateName(gate.name)) {
       return guidance;
     }
 

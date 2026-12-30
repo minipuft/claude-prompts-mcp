@@ -84,7 +84,7 @@ export class DelegationRenderer {
    * authoritative handoff now arrives WITH step N+1's brief; this line only sets expectation.
    */
   renderNextStepAdvisory(payload: DelegationPayload): string {
-    return `\u26A1 Note: Step ${payload.stepNumber} ("${payload.promptName}") is delegated. Resume with your step output; the response will carry an EXECUTION BRIEF and handoff instructions for the sub-agent.`;
+    return `\u26A1 Note: Step ${payload.stepNumber} ("${payload.promptName}") is delegated. The reply that moves the run on to it will carry an EXECUTION BRIEF and handoff instructions for the sub-agent.`;
   }
 
   private resolveStrategy(payload: DelegationPayload): DelegationStrategy {

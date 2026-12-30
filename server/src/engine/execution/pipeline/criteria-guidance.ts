@@ -31,3 +31,13 @@ export function summarizeCriteriaGuidance(guidance: string): string | undefined 
     ? lines.map((line) => line.replace(NUMBERED_CRITERION, '')).join('; ')
     : undefined;
 }
+
+const GENERATED_GATE_NAMES = new Set(['Inline Quality Criteria', 'Inline Validation Criteria']);
+
+/**
+ * Whether a gate's name was generated for criteria typed in a call. The guidance prints no heading
+ * for it, so a reply that names the gate has to quote what was typed instead.
+ */
+export function hasGeneratedGateName(name: string): boolean {
+  return GENERATED_GATE_NAMES.has(name);
+}

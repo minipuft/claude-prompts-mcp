@@ -6,6 +6,10 @@
  */
 
 import { DEFAULT_FRAMEWORK_GATE_ID } from './gate-set-resolver.js';
+import {
+  hasGeneratedGateName,
+  summarizeCriteriaGuidance,
+} from '../../execution/pipeline/criteria-guidance.js';
 import { deriveGateTier, hasSemanticEvaluation, isCoveredReminder } from '../core/gate-tier.js';
 
 import type { GateSystemSettings } from '#shared/types/index.js';
@@ -29,7 +33,16 @@ export async function coveredReminderIds(
   return definitions.filter((gate) => isCoveredReminder(gate, harnessCovers)).map(({ id }) => id);
 }
 
-/** The reminders among `gateIds`, named as the step's guidance names them. */
+/** What was typed, in quotes; `name` when the guidance is not a list of typed criteria. */
+function quotedCriteria(guidance: string | undefined, name: string): string {
+  const typed = summarizeCriteriaGuidance(guidance ?? '');
+  return typed === undefined || typed === '' ? name : `"${typed}"`;
+}
+
+/**
+ * The reminders among `gateIds`, named as the step's guidance names them. Typed criteria have no
+ * heading there, so they are named by what was typed.
+ */
 export async function namedReminders(
   loader: GateDefinitionProvider | undefined,
   gateIds: readonly string[]
@@ -37,7 +50,10 @@ export async function namedReminders(
   const definitions = (await loader?.loadGates([...gateIds])) ?? [];
   return definitions
     .filter((gate) => deriveGateTier(gate) === 'reminder')
-    .map(({ id, name }) => ({ id, name }));
+    .map(({ id, name, guidance }) => ({
+      id,
+      name: hasGeneratedGateName(name) ? quotedCriteria(guidance, name) : name,
+    }));
 }
 
 /**

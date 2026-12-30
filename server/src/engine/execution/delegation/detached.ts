@@ -29,11 +29,12 @@ import type {
   GateReviewPhase,
   StepMetadata,
 } from '#shared/types/chain-execution.js';
+import type { ChainSession } from '#shared/types/chain-session.js';
 import type { HandoffEvidenceMode } from './handoff-contract.js';
 
 import { unreportedDetachedNodeIds } from '#shared/types/chain-execution.js';
+import { isRunHeldOpen } from '#shared/types/chain-session.js';
 import { formatAttempt } from '#shared/utils/attempt-number.js';
-import { ordinalOf } from '#shared/utils/node-order.js';
 
 /** One detached (`await: run`) node of a run, as the router needs it. */
 export interface DetachedNodeFacts {
@@ -101,35 +102,45 @@ export function collectDetachedNodeFacts(
 }
 
 /**
- * What else holds a run open besides its detached nodes (P6.30): open step gate and structural
- * reviews, and a pending shell verification — each by the step it grades.
+ * One step that holds a run open besides its detached nodes (P6.30): by an open gate or structural
+ * review, by a shell verification that has not passed, or by both. `collectRunHolds`
+ * (`pipeline/decisions/gates/saved-step.ts`) reads them off the run.
  */
-export interface RunHolds {
-  readonly reviews: readonly {
-    readonly stepNumber: number;
-    readonly kind: GateReviewKind;
-    readonly phase: GateReviewPhase;
-  }[];
-  readonly shellStep?: number;
+interface HeldStepFacts {
+  readonly stepNumber: number;
+  readonly review?: Exclude<GateReviewKind, 'detached'>;
+  readonly shellCheck: boolean;
+  /** Why the step is not finished, and the one call that answers it, to follow "with". */
+  readonly why: string;
+  readonly call: string;
 }
 
-/** A run held by its detached nodes alone. */
-const NO_HOLDS: RunHolds = { reviews: [] };
+/** Every such step, in the order its reviews opened. */
+export type RunHolds = readonly HeldStepFacts[];
 
-/** A run's {@link RunHolds}, read off the facts `nodesHoldingRunOpen` reads. PURE. */
-export function collectRunHolds(session: {
-  readonly state: { readonly nodes: readonly { readonly id: string }[] };
-  readonly reviews?: Readonly<
-    Record<string, { readonly kind: GateReviewKind; readonly phase: GateReviewPhase }>
-  >;
-  readonly pendingShellVerification?: { readonly nodeId?: string };
-}): RunHolds {
-  const stepOf = (nodeId: string): number => ordinalOf(session.state.nodes, nodeId);
-  const reviews = Object.entries(session.reviews ?? {})
-    .filter(([, review]) => review.kind !== 'detached')
-    .map(([nodeId, { kind, phase }]) => ({ stepNumber: stepOf(nodeId), kind, phase }));
-  const verifying = session.pendingShellVerification?.nodeId;
-  return { reviews, ...(verifying !== undefined ? { shellStep: stepOf(verifying) } : {}) };
+/** A run held by its detached nodes alone. */
+const NO_HOLDS: RunHolds = [];
+
+/** Where a detached step's result leaves its run, for the reply that says so. PURE. */
+export function collectRunPosition(
+  steps: Parameters<typeof collectDetachedNodeFacts>[0],
+  session: ChainSession,
+  runCompleted: boolean,
+  holds: RunHolds
+): {
+  readonly chainId: string;
+  readonly runCompleted: boolean;
+  readonly held: boolean;
+  readonly detachedNodes: DetachedNodeFacts[];
+  readonly holds: RunHolds;
+} {
+  return {
+    chainId: session.chainId,
+    runCompleted,
+    held: isRunHeldOpen(session),
+    detachedNodes: collectDetachedNodeFacts(steps, session),
+    holds,
+  };
 }
 
 /** The node a resume stands on, as the router needs it; `null` when the run is past its end. */
@@ -340,6 +351,30 @@ function describeUntaggedDetachedReply(node: DetachedNodeFacts): string {
   ].join('\n');
 }
 
+/** What a detached node's review takes in each phase, for the nodes standing in it. */
+const DETACHED_REVIEW_MOVES: ReadonlyArray<
+  readonly [phase: GateReviewPhase, move: (nodes: string) => string]
+> = [
+  [
+    'awaiting-verdict',
+    (nodes) =>
+      `Gate review still open on reported detached node(s): ${nodes} — ` +
+      'answer each with gate_verdict and user_response ending in its HANDOFF RESULT trailer.',
+  ],
+  [
+    'awaiting-replacement',
+    (nodes) =>
+      `Detached node(s) whose result failed its review: ${nodes} — send each worker's new ` +
+      'result as user_response, ending in its HANDOFF RESULT trailer, with no gate_verdict.',
+  ],
+  [
+    'exhausted',
+    (nodes) =>
+      `Detached node(s) whose review has no attempts left: ${nodes} — answer each with ` +
+      'gate_action "retry" or "skip" and user_response set to its HANDOFF RESULT trailer.',
+  ],
+];
+
 /**
  * What a run that has walked past its last node, but is still held open, says: every hold kind
  * actually open (P6.30), each with the move that answers it. Deliberately avoids the completion
@@ -362,11 +397,9 @@ export function describeHeldRun(
   const lines = [
     `⏸ Every step has run, but the run stays open until ${until.join('; and until ')}.`,
   ];
-  if (underReview.length > 0) {
-    lines.push(
-      `Gate review still open on reported detached node(s): ${named(underReview)} — ` +
-        'answer each with gate_verdict and user_response ending in its HANDOFF RESULT trailer.'
-    );
+  for (const [phase, move] of DETACHED_REVIEW_MOVES) {
+    const nodes = underReview.filter((node) => node.review === phase);
+    if (nodes.length > 0) lines.push(move(named(nodes)));
   }
   lines.push(...describeOtherHolds(holds).moves);
   if (first !== undefined) {
@@ -385,25 +418,30 @@ export function describeHeldRun(
   return lines.join('\n');
 }
 
+/**
+ * The `Next:` line of a run held open past its last node, for the hold a worker's result answers.
+ * Undefined when no worker is owed: the held-run text above names each other hold's own move.
+ */
+export function heldRunNextLine(
+  detachedNodes: readonly DetachedNodeFacts[],
+  chainId: string
+): string | undefined {
+  const first =
+    describeOwed(detachedNodes)[0] ??
+    detachedNodes.find((node) => node.review === 'awaiting-replacement');
+  return first === undefined
+    ? undefined
+    : `Next: chain_id="${chainId}", user_response="<the result of step ${first.stepNumber}'s worker, ending with ${HANDOFF_RESULT_HEADING} and node: ${first.token}>"`;
+}
+
 /** The non-detached holds' clauses for the head line, and the move that answers each. PURE. */
 function describeOtherHolds(holds: RunHolds): { until: string[]; moves: string[] } {
   const until: string[] = [];
   const moves: string[] = [];
-  for (const { stepNumber, kind, phase } of holds.reviews) {
-    const review = `${kind === 'structural' ? 'structural' : 'gate'} review of step ${stepNumber}`;
-    until.push(`its ${review} is answered`);
-    moves.push(
-      phase === 'exhausted'
-        ? `The ${review} has spent its retries: resume with chain_id and gate_action "retry" or "skip".`
-        : `The ${review} is still open: resume with chain_id and gate_verdict.`
-    );
-  }
-  if (holds.shellStep !== undefined) {
-    until.push(`its shell verification of step ${holds.shellStep} passes`);
-    moves.push(
-      `The shell verification of step ${holds.shellStep} has not passed: fix what it checks, then ` +
-        'resume with chain_id and user_response — or gate_action "retry" or "skip".'
-    );
+  for (const { stepNumber, review, shellCheck, why, call } of holds) {
+    if (review !== undefined) until.push(`its ${review} review of step ${stepNumber} is answered`);
+    if (shellCheck) until.push(`its shell verification of step ${stepNumber} passes`);
+    moves.push(`Step ${stepNumber} is not finished: ${why}. Resume with chain_id and ${call}.`);
   }
   return { until, moves };
 }
@@ -412,6 +450,7 @@ function describeOtherHolds(holds: RunHolds): { until: string[]; moves: string[]
 export function describeLandedReport(
   node: DetachedNodeFacts,
   after: {
+    readonly chainId: string;
     /** The run is now `completed` — this was the last thing it was owed. */
     readonly runCompleted: boolean;
     /** The run is past its last node and still owed another detached result. */
@@ -428,26 +467,36 @@ export function describeLandedReport(
   const recorded = after.replaced === true ? 'replaces its first result' : 'is recorded';
   const reported = `✓ Detached node ${node.token} (step ${node.stepNumber}) reported; its result ${recorded} on that step.`;
   const head = after.review !== undefined ? `${reported}\n\n${after.review}` : reported;
-  return `${head}\n\n${describeRunPosition(after)}`;
+  const asks = after.review !== undefined;
+  return `${head}\n\n${describeRunPosition(after, asks ? undefined : after.chainId)}`;
 }
 
 /**
  * Where the run stands after a detached node's report or review resolved: completed, held past
- * its end, or unmoved. Shared by every reply a detached node's result gets.
+ * its end, or unmoved. Shared by every reply a detached node's result gets. `nextFor` is the chain
+ * id when nothing above asks for a call, so the reply ends on the one that goes on with the run.
  */
-function describeRunPosition(after: {
-  readonly runCompleted: boolean;
-  readonly held: boolean;
-  readonly detachedNodes: readonly DetachedNodeFacts[];
-  readonly holds?: RunHolds;
-}): string {
+function describeRunPosition(
+  after: {
+    readonly runCompleted: boolean;
+    readonly held: boolean;
+    readonly detachedNodes: readonly DetachedNodeFacts[];
+    readonly holds?: RunHolds;
+  },
+  nextFor: string | undefined
+): string {
   if (after.runCompleted) {
     return '✅ Chain complete — every step, including the detached ones, has reported.';
   }
   if (after.held) {
-    return describeHeldRun(after.detachedNodes, after.holds ?? NO_HOLDS);
+    const held = describeHeldRun(after.detachedNodes, after.holds ?? NO_HOLDS);
+    const next = nextFor === undefined ? undefined : heldRunNextLine(after.detachedNodes, nextFor);
+    return next === undefined ? held : `${held}\n\n${next}`;
   }
-  return 'The run is where it was: resume with chain_id and the output of the step it stands on.';
+  const position = 'The run itself has not moved: carry on with the step it stands on.';
+  return nextFor === undefined
+    ? position
+    : `${position}\n\nNext: chain_id="${nextFor}" (shows that step, or moves past it when it was handed off without waiting)`;
 }
 
 /**
@@ -489,7 +538,11 @@ export function describeDetachedReview(
     readonly chainId: string;
     readonly attempt: number;
     readonly maxAttempts: number;
-    readonly verdictForm: { readonly template: string; readonly reminderGuide: string };
+    readonly verdictForm: {
+      readonly template: string;
+      readonly gates: readonly string[];
+      readonly reminderGuide: string;
+    };
     /**
      * A semantic review's instructions and resume call, rendered with
      * {@link describeDetachedResumeRoute}. When present it replaces the verdict fence below.
@@ -524,6 +577,24 @@ export function describeDetachedReview(
   if (review.semanticResume !== undefined) {
     return [...head, review.semanticResume, abortInstruction].join('\n');
   }
+  // A PASS cannot accept missing sections, so the call offered is the FAIL that asks again.
+  const missing = (review.structuralHints?.length ?? 0) > 0;
+  if (missing) {
+    const later = review.verdictForm.gates;
+    return [
+      ...head,
+      ...(later.length > 0
+        ? [`The replacement is reviewed against its other gates too: ${later.join(', ')}.`, '']
+        : []),
+      '```',
+      `chain_id="${review.chainId}"`,
+      `gate_verdict={"overall": "FAIL", "rationale": "<what is missing>"}`,
+      `user_response="${HANDOFF_RESULT_HEADING}\nnode: ${node.token}"`,
+      '```',
+      '',
+      abortInstruction,
+    ].join('\n');
+  }
   return [
     ...head,
     'Review the result the worker reported above against the gates, then submit — the ' +
@@ -551,6 +622,7 @@ function hintSection(heading: string, hints: readonly string[] = []): string[] {
 export function describeDetachedReviewOutcome(
   node: DetachedNodeFacts,
   outcome: {
+    readonly chainId: string;
     /** `cleared`: a FAIL on gates that are not blocking (R10) — the recorded result stands. */
     readonly result: 'passed' | 'failed' | 'exhausted' | 'retry' | 'skipped' | 'cleared';
     readonly attempt: number;
@@ -564,8 +636,8 @@ export function describeDetachedReviewOutcome(
   const label = `detached node ${node.token} (step ${node.stepNumber})`;
   const counter = `(${formatAttempt(outcome.attempt, outcome.maxAttempts)})`;
   const replace =
-    'Re-run the worker; resume with its new result as user_response, ending with the same ' +
-    `trailer — it replaces the first:\n${trailerBlock(node.token)}`;
+    'Run the worker again. When it finishes, send its new result as user_response, ending with ' +
+    `the same trailer; it replaces the first:\n${trailerBlock(node.token)}`;
   const heads: Record<typeof outcome.result, string> = {
     passed: `✓ Gate review of ${label} passed; its recorded result stands.`,
     skipped: `✓ Gate review of ${label} skipped by gate_action; its recorded result stands.`,
@@ -581,5 +653,7 @@ export function describeDetachedReviewOutcome(
       'To stop the whole run at any time, send chain_id and gate_action "abort". ' +
       'No node, trailer or report is required.',
   };
-  return `${heads[outcome.result]}\n\n${describeRunPosition(outcome)}`;
+  // At the retry limit only the `gate_action` above moves the review, so no other call is offered.
+  const nextFor = outcome.result === 'exhausted' ? undefined : outcome.chainId;
+  return `${heads[outcome.result]}\n\n${describeRunPosition(outcome, nextFor)}`;
 }
