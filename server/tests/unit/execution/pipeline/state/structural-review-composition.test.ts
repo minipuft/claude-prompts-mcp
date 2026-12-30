@@ -4,7 +4,6 @@ import { describe, expect, test } from '@jest/globals';
 import {
   composeStructuralReview,
   hasStructuralFinding,
-  holdForSections,
   PHASE_GUARD_GATE_ID,
   selectToolReviewGateIds,
   standingSectionFailure,
@@ -14,7 +13,9 @@ import {
 import { UNKNOWN_INTERRUPT_GATE_ID } from '../../../../../src/engine/execution/pipeline/decisions/mutation/types.js';
 import { PHASE_GUARD_GATE_ID as STAGE_STRUCTURAL_ID } from '../../../../../src/engine/execution/pipeline/stages/19-phase-guard-verification-stage.js';
 import { GateDefinitionSchema } from '../../../../../src/engine/gates/core/gate-schema.js';
+import { adjudicateReviewEvent } from '../../../../../src/engine/gates/services/gate-verdict-adjudication.js';
 
+import type { ParsedGateVerdict } from '../../../../../src/engine/gates/core/gate-verdict-contract.js';
 import type {
   GateReview,
   PendingGateReview,
@@ -308,11 +309,10 @@ describe('a structural finding stands until an answer passes its section check',
     type: 'verdict' as const,
     at: 1,
     verdict: {
-      verdict: 'PASS' as const,
+      verdict: 'PASS',
       rationale: 'fine by me',
-      raw: '',
-      source: 'gate_verdict' as const,
-    },
+      submission: { overall: 'PASS', rationale: 'fine by me' },
+    } as unknown as ParsedGateVerdict,
   };
 
   test('the saved failure stands when the call graded no answer', () => {
@@ -336,14 +336,19 @@ describe('a structural finding stands until an answer passes its section check',
   });
 
   test('a PASS becomes a FAIL that names the sections, unless a failing check refuses it first', () => {
-    const held = holdForSections(structural(), pass, 'missing');
-    expect(held.failedGateIds).toEqual([PHASE_GUARD_GATE_ID]);
-    expect(held.event).toMatchObject({ verdict: { verdict: 'FAIL', rationale: 'missing' } });
+    const held = adjudicateReviewEvent(structural(), pass, 'missing');
+    expect(held).toMatchObject({
+      kind: 'accepted',
+      failedGateIds: [PHASE_GUARD_GATE_ID],
+      event: { verdict: { verdict: 'FAIL', rationale: 'missing' } },
+    });
+    // The same PASS with nothing standing goes through untouched.
+    expect(adjudicateReviewEvent(structural(), pass)).toMatchObject({ event: pass });
 
     const failingCheck = {
       ...structural(),
       checkResults: [{ gateId: 'lint', passed: false, summary: 'exit 1' }],
     } as unknown as GateReview;
-    expect(holdForSections(failingCheck, pass, 'missing').event).toBe(pass);
+    expect(adjudicateReviewEvent(failingCheck, pass, 'missing')).toMatchObject({ event: pass });
   });
 });

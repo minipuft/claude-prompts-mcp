@@ -6,6 +6,7 @@ import {
   readSemanticReviewCriteria,
   resolvePinnedSemanticContext,
 } from '../../execution/pipeline/decisions/gates/semantic-review-context.js';
+import { PHASE_GUARD_GATE_ID } from '../../execution/pipeline/decisions/gates/structural-review-composition.js';
 import {
   evaluateSemanticEvaluation,
   semanticAttributionFaults,
@@ -32,11 +33,54 @@ type AdjudicatedReviewEvent =
     }
   | { readonly kind: 'refused'; readonly message: string };
 
-/** One adjudication seam for ordinary and detached verdicts; report data supplies no authority. */
+/**
+ * One adjudication seam for ordinary and detached verdicts; report data supplies no authority.
+ * `sectionFailure` is what the answer still fails of its section check (`standingSectionFailure`).
+ */
 export function adjudicateReviewEvent(
   review: GateReview,
-  event: ReviewEvent
+  event: ReviewEvent,
+  sectionFailure?: string
 ): AdjudicatedReviewEvent {
+  const judged = adjudicateJudgment(review, event);
+  return sectionFailure === undefined
+    ? judged
+    : holdForSections(review, event, judged, sectionFailure);
+}
+
+/**
+ * The verdict on a review whose sections still fail: a FAIL that spends one attempt, whatever the
+ * reviewer said of the content, so repeating it reaches the retry limit and its `skip`. A written
+ * judgment that came with it is kept, and a missing one refuses nothing, since the answer is due
+ * again. A PASS over a failing shell or script check is left as it is: the lifecycle refuses it
+ * and names that check.
+ */
+function holdForSections(
+  review: GateReview,
+  submitted: ReviewEvent,
+  judged: AdjudicatedReviewEvent,
+  failure: string
+): AdjudicatedReviewEvent {
+  const base =
+    judged.kind === 'accepted'
+      ? judged
+      : { kind: judged.kind, event: submitted, review, failedGateIds: [] };
+  const { event } = base;
+  const overruled =
+    event.type === 'verdict' &&
+    event.verdict.verdict === 'PASS' &&
+    (review.checkResults ?? []).every((result) => result.passed);
+  return {
+    ...base,
+    kind: 'accepted',
+    failedGateIds: [...base.failedGateIds, PHASE_GUARD_GATE_ID],
+    event: overruled
+      ? { ...event, verdict: { ...event.verdict, verdict: 'FAIL', rationale: failure } }
+      : event,
+  };
+}
+
+function adjudicateJudgment(review: GateReview, event: ReviewEvent): AdjudicatedReviewEvent {
   if (event.type !== 'verdict') return { kind: 'accepted', event, review, failedGateIds: [] };
   const issued = review.semanticContext;
   if (issued === undefined) {

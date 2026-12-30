@@ -218,7 +218,7 @@ describe('shipped CAGEERF', () => {
     const phases = (id: string): string =>
       readFileSync(path.join(process.cwd(), 'resources', 'frameworks', id, 'phases.yaml'), 'utf8');
 
-    expect(phases('cageerf')).toContain('section_header: "## Context"');
+    expect(phases('cageerf')).toMatch(/section_header: ['"]?## Context/);
     expect(phases('cageerf')).not.toContain('min_length');
     // The same read finds the minimums of a framework that keeps them.
     expect(phases('react')).toContain('min_length');

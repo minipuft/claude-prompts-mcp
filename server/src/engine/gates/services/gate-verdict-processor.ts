@@ -30,7 +30,6 @@ import {
 } from '../../execution/pipeline/decisions/gates/semantic-review-context.js';
 import {
   hasStructuralFinding,
-  holdForSections,
   standingSectionFailure,
 } from '../../execution/pipeline/decisions/gates/structural-review-composition.js';
 import {
@@ -850,10 +849,7 @@ export class GateVerdictProcessor {
       submitted.type === 'verdict'
         ? standingSectionFailure(review, entry.structuralGrade)
         : undefined;
-    const adjudicated =
-      structuralFailure === undefined
-        ? adjudicateReviewEvent(review, submitted)
-        : holdForSections(review, submitted, structuralFailure);
+    const adjudicated = adjudicateReviewEvent(review, submitted, structuralFailure);
     if (adjudicated.kind === 'refused') return adjudicated;
     const { event } = adjudicated;
     const original = entry.event.type === 'verdict' ? entry.event.verdict : undefined;

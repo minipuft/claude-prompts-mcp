@@ -362,6 +362,9 @@ const buildPipeline = (options: {
       {
         gateEnhancementService,
         gradeAnswer: (context) => phaseGuardVerificationStage.gradeAnswer(context),
+        gradeCorrection: (context, target) =>
+          phaseGuardVerificationStage.gradeCorrection(context, target),
+        settleCorrectionGrade: (context) => phaseGuardVerificationStage.settleCorrection(context),
       }
     ),
     StepExecution: new StepExecutionStage(
@@ -1305,7 +1308,7 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
       '## Context\nThe situation, stated.\n\n## Analysis\nThe options, weighed.';
     const reviews = () => (onlySession() as unknown as ChainSession).reviews ?? {};
 
-    test("a bare PASS on step 1's held structural review lands on step 2, not past it", async () => {
+    test("a verdict on step 1's held structural review lands on step 1, and skip on step 2", async () => {
       parsedSteps = parsedFrameworkChain;
       activeFramework = 'cageerf';
       blockingGates = false;
@@ -1316,7 +1319,15 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
       expect(onlySession().state.currentNodeId).toBe('draft');
       expect(Object.keys(reviews())).toEqual(['draft']);
 
+      // The section check is the server's, so a PASS alone spends an attempt and holds (sweep 7).
       await pipeline.execute({ chain_id: chainId, gate_verdict: passOnly } as any);
+      expect(reviews()['draft']?.attemptCount).toBe(1);
+      expect(onlySession().state.currentNodeId).toBe('draft');
+
+      while (reviews()['draft']?.phase !== 'exhausted') {
+        await pipeline.execute({ chain_id: chainId, gate_verdict: passOnly } as any);
+      }
+      await pipeline.execute({ chain_id: chainId, gate_action: 'skip' } as any);
 
       expect(reviews()).toEqual({});
       expect(onlySession().state.currentNodeId).toBe('review');
@@ -1422,7 +1433,7 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
       const calls: Array<Record<string, unknown>> = [
         { user_response: 'one line' },
         { gate_verdict: passOnly },
-        { user_response: 'one line' },
+        { user_response: sectionedAnswer, gate_verdict: passOnly },
         { user_response: sectionedAnswer, gate_verdict: passOnly },
       ];
       const observed = [];
@@ -1433,7 +1444,7 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
 
       expect(observed).toEqual([
         { current: 'draft', reviews: { draft: 'structural' }, behind: [] },
-        { current: 'analyze', reviews: { analyze: 'gate' }, behind: [] },
+        { current: 'draft', reviews: { draft: 'structural' }, behind: [] },
         { current: 'analyze', reviews: { analyze: 'gate' }, behind: [] },
         { current: 'review', reviews: {}, behind: [] },
       ]);

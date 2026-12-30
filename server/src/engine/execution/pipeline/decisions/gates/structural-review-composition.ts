@@ -17,7 +17,6 @@ import { partitionReviewHints } from './review-hints.js';
 import { isUnknownInterruptPending } from '../mutation/interrupt-policy.js';
 
 import type { GateReview, PendingGateReview } from '#shared/types/chain-execution.js';
-import type { ReviewEvent } from './review-lifecycle.js';
 
 /** The one synthetic gate id minted by the phase-guard composition owner. */
 export const PHASE_GUARD_GATE_ID = '__phase_guard__';
@@ -182,34 +181,6 @@ export function standingSectionFailure(
   if (graded !== undefined && graded.nodeId === review.nodeId) return graded.failure;
   const failures = standingStructuralFailures(review);
   return failures.length === 0 ? undefined : failures.join(' ');
-}
-
-/**
- * The verdict on a review whose sections still fail: a FAIL that spends one attempt, whatever the
- * reviewer said of the content, so repeating it reaches the retry limit and its `skip`. No written
- * judgment is asked for, since the answer is due again. A PASS over a failing shell or script check
- * is left as it is: the lifecycle refuses it and names that check.
- */
-export function holdForSections(
-  review: GateReview,
-  event: ReviewEvent,
-  failure: string
-): {
-  readonly kind: 'accepted';
-  readonly event: ReviewEvent;
-  readonly review: GateReview;
-  readonly failedGateIds: readonly string[];
-  /** No written judgment is read while the answer is due again. */
-  readonly semantic?: undefined;
-} {
-  const failedGateIds = [PHASE_GUARD_GATE_ID];
-  const overruled =
-    event.type === 'verdict' &&
-    event.verdict.verdict === 'PASS' &&
-    (review.checkResults ?? []).every((result) => result.passed);
-  if (!overruled) return { kind: 'accepted', event, review, failedGateIds };
-  const verdict = { ...event.verdict, verdict: 'FAIL' as const, rationale: failure };
-  return { kind: 'accepted', event: { ...event, verdict }, review, failedGateIds };
 }
 
 /**
