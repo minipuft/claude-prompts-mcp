@@ -38,6 +38,8 @@ export function resolveStepInputs({
   context['previous_step_output'] = previous;
   context['previous_step_result'] = previous;
 
+  if (!withheld.has('chain_history')) publishPendingOutputs(context, stepPrompts, stepIndex, run);
+
   const mappedFrom: Record<string, string> = {};
   const unfilled: string[] = [];
   for (const [name, source] of Object.entries(stepPrompts[stepIndex]?.inputMapping ?? {})) {
@@ -64,6 +66,30 @@ export function resolveStepInputs({
         }
       : {}),
   };
+}
+
+/**
+ * A step that has not reported has published no named output yet. Each name it will publish reads
+ * as its pending line, the one its number and name already read, rather than as no such value.
+ */
+function publishPendingOutputs(
+  context: Record<string, unknown>,
+  stepPrompts: readonly ChainStepPrompt[],
+  stepIndex: number,
+  run: Readonly<Record<string, unknown>>
+): void {
+  const unanswered = (Reflect.get(run, UNANSWERED_STEPS) ?? []) as readonly number[];
+  const results = run['step_results'] as Record<string, unknown> | undefined;
+  for (const step of stepPrompts.slice(0, stepIndex)) {
+    if (!unanswered.includes(step.stepNumber)) continue;
+    for (const name of Object.keys(step.outputMapping ?? {})) {
+      const outputs = context[NAMED_OUTPUT_NAMESPACE] as Record<string, unknown> | undefined;
+      context[NAMED_OUTPUT_NAMESPACE] = {
+        [name]: results?.[String(step.stepNumber)],
+        ...outputs,
+      };
+    }
+  }
 }
 
 /** Where `source` lives in a render context, or `undefined` when it names no earlier step. */

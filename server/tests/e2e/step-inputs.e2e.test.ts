@@ -9,7 +9,7 @@
  */
 import { afterEach, describe, expect, test } from '@jest/globals';
 
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { createHermeticRoots } from './helpers/child-env.js';
@@ -57,13 +57,14 @@ describe('Streamable HTTP: what a later chain step is given', () => {
     teardown = [];
   });
 
-  async function connect(): Promise<{
+  async function connect(seed?: (workspace: string) => void): Promise<{
     call: Call;
     author: (id: string, template: string, more?: Record<string, unknown>) => Promise<string>;
   }> {
     const roots = createHermeticRoots('step-inputs-e2e');
     const workspace = path.join(roots.root, 'workspace');
     mkdirSync(workspace, { recursive: true });
+    seed?.(workspace);
     const port = await getAvailablePort();
     const baseUrl = `http://127.0.0.1:${port}`;
     const proc = startServerWithHttp(port, {
@@ -123,7 +124,7 @@ describe('Streamable HTTP: what a later chain step is given', () => {
     }
   }, 180000);
 
-  test('a source that reads nothing is refused at save, with what to write', async () => {
+  test('a source that cannot be read is refused at save, with what to write', async () => {
     const { author } = await connect();
     await author('si_note', 'Note it.');
     await author('si_take', 'TAKE[{{text}}]', { arguments: [optional('text')] });
@@ -135,7 +136,7 @@ describe('Streamable HTTP: what a later chain step is given', () => {
           { promptId: 'si_take', stepName: 'Use', inputMapping: { text: 'no_such_name' } },
         ],
       })
-    ).rejects.toThrow(/reads nothing.*steps\.Note\.result/s);
+    ).rejects.toThrow(/is not a source.*steps\.Note\.result/s);
   }, 180000);
 
   test('a typed line hands its argument on and numbers earlier answers from one', async () => {
@@ -175,5 +176,120 @@ describe('Streamable HTTP: what a later chain step is given', () => {
 
     expect(lineWith(reply, 'QUOTE[')).toContain('[CONTEXT PENDING]');
     expect(reply).not.toContain('STDIO transport');
+  }, 180000);
+
+  test('an edit elsewhere is saved when the file already carries a source it cannot read', async () => {
+    // Written to disk because the save check would refuse it: the file predates the check.
+    const { call } = await connect((workspace) => {
+      for (const [id, more] of [
+        ['sk_note', 'userMessageTemplate: Note it.\n'],
+        [
+          'sk_chain',
+          'userMessageTemplate: chain\nchainSteps:\n  - promptId: sk_note\n    stepName: First\n' +
+            '  - promptId: sk_note\n    stepName: Second\n    inputMapping:\n      text: resume\n',
+        ],
+      ] as const) {
+        const dir = path.join(workspace, 'resources', 'prompts', 'general', id);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(
+          path.join(dir, 'prompt.yaml'),
+          `id: ${id}\nname: ${id}\ncategory: general\ndescription: ${id}\n${more}`
+        );
+      }
+    });
+    const edit = (step: Record<string, unknown>) =>
+      call(
+        {
+          resource_type: 'prompt',
+          action: 'update',
+          id: 'sk_chain',
+          chain_step_operation: 'add',
+          chain_step_index: 0,
+          chain_step_data: step,
+        },
+        'resource_manager'
+      );
+
+    // Inserting ahead renames what the refusal message lists; the old problem is still old.
+    await expect(edit({ promptId: 'sk_note', stepName: 'Zeroth' })).resolves.toContain('sk_chain');
+    await expect(
+      edit({ promptId: 'sk_note', stepName: 'New', inputMapping: { text: 'nothing_here' } })
+    ).rejects.toThrow(/nothing_here/);
+  }, 180000);
+
+  test('a misspelled run argument is refused, and a delivering source is not', async () => {
+    const { author } = await connect();
+    await author('si_note', 'Note it.');
+    await author('si_take', 'TAKE[{{text}}]', { arguments: [optional('text')] });
+    await author('si_own', 'OWN[{{note}}]', {
+      arguments: [{ ...optional('note'), defaultValue: 'OWN-DEF' }, optional('text')],
+    });
+    const chain = (id: string, promptId: string, source: string) =>
+      author(id, 'chain', {
+        arguments: [optional('subject')],
+        chain_steps: [
+          { promptId: 'si_note', stepName: 'Take Note' },
+          { promptId, stepName: 'Use', inputMapping: { text: source } },
+        ],
+      });
+
+    await expect(chain('si_typo', 'si_take', 'chain_args.typo_here')).rejects.toThrow(
+      /declares no argument 'typo_here' \(declared: subject\)/
+    );
+    const delivering = [
+      'chain_id',
+      'total_steps',
+      'original_args.subject',
+      'step_results.1',
+      'steps.take-note.result',
+    ];
+    for (const [index, source] of delivering.entries()) {
+      await expect(chain(`si_ok_${index}`, 'si_take', source)).resolves.toContain('si_ok_');
+    }
+    await expect(chain('si_ok_own', 'si_own', 'note')).resolves.toContain('si_ok_own');
+  }, 180000);
+
+  test('a pending step read through its named output says it is pending', async () => {
+    const { call, author } = await connect();
+    await author('si_note', 'Note it.');
+    await author('si_named', 'MAPPED[{{m}}] QUOTED[{{outputs.kept}}]', {
+      arguments: [optional('m')],
+    });
+    await author('si_detached', 'chain', {
+      chain_steps: [
+        {
+          promptId: 'si_note',
+          stepName: 'Gather',
+          subagentModel: 'standard',
+          await: 'run',
+          outputMapping: { kept: 'output' },
+        },
+        { promptId: 'si_named', stepName: 'Use', inputMapping: { m: 'outputs.kept' } },
+      ],
+    });
+
+    const opened = await call({ command: '>>si_detached' });
+    const reply = await call({ chain_id: chainIdOf(opened) });
+
+    expect(reply).not.toContain('[CONTEXT MISSING]');
+    expect(lineWith(reply, 'MAPPED[')).toMatch(
+      /MAPPED\[.*\[CONTEXT PENDING\].*QUOTED\[.*\[CONTEXT PENDING\]/
+    );
+  }, 180000);
+
+  test("a value typed at the start beats a later prompt's default, as in a saved chain", async () => {
+    const { call, author } = await connect();
+    await author('si_first', 'FIRST {{topic}}', { arguments: [optional('topic')] });
+    await author('si_later', 'LATER topic[{{topic}}]', {
+      arguments: [{ ...optional('topic'), defaultValue: 'OWN-DEFAULT' }],
+    });
+    const second = async (command: string) => {
+      const chainId = chainIdOf(await call({ command }));
+      return lineWith(await call({ chain_id: chainId, user_response: 'ANSWER' }), 'LATER');
+    };
+
+    expect(await second('>>si_first topic:"X" --> si_later')).toContain('topic[X]');
+    expect(await second('>>si_first topic:"X" --> si_later topic:"MINE"')).toContain('topic[MINE]');
+    expect(await second('>>si_first --> si_later')).toContain('topic[OWN-DEFAULT]');
   }, 180000);
 });

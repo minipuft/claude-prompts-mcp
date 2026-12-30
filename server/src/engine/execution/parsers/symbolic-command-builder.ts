@@ -64,23 +64,44 @@ function segmentArgumentText(input: string | undefined, rawArgs: string | undefi
   return input !== undefined && input.trim() !== '' ? input : (rawArgs ?? '');
 }
 
+/** The first segment's arguments, as every later segment of the typed line reads them. */
+interface RunArguments {
+  readonly all: Readonly<Record<string, unknown>>;
+  /** Those the author typed, as opposed to the first prompt's defaults and blanks. */
+  readonly typed: Readonly<Record<string, unknown>>;
+}
+
+function runArgumentsOf(
+  args: Readonly<Record<string, unknown>>,
+  segmentText: string,
+  firstDefaults: Readonly<Record<string, unknown>>
+): RunArguments {
+  const named = new Set(getExplicitArgumentKeys(segmentText));
+  const typed = Object.entries(args).filter(
+    ([name, value]) =>
+      named.has(name) || (value !== '' && value !== undefined && value !== firstDefaults[name])
+  );
+  return { all: args, typed: Object.fromEntries(typed) };
+}
+
 /**
- * A later segment's arguments, with the ones nobody gave it taken from the run's. The parser fills
- * every declared argument with a blank when nothing supplies it, and that blank covered the value
- * typed at the start of the line. A value the segment names, blank included, or a prompt's own
- * default, stays. A saved chain already hands the run's arguments to every step.
+ * A later segment's arguments, with the ones it did not name taken from the run's: a value typed at
+ * the start of the line beats this prompt's default, and anything the run holds fills a blank. A
+ * value the segment names, blank included, stays. A saved chain orders them the same way.
  */
 function fillFromRunArguments(
   stepArgs: Record<string, unknown>,
   segmentText: string,
-  runArgs: Readonly<Record<string, unknown>> | undefined
+  run: RunArguments | undefined
 ): Record<string, unknown> {
-  if (runArgs === undefined) return stepArgs;
+  if (run === undefined) return stepArgs;
   const named = new Set(getExplicitArgumentKeys(segmentText));
   return Object.fromEntries(
     Object.entries(stepArgs).map(([name, value]) => {
+      if (named.has(name)) return [name, value];
+      if (name in run.typed) return [name, run.typed[name]];
       const blank = value === '' || value === undefined;
-      return [name, blank && !named.has(name) ? (runArgs[name] ?? value) : value];
+      return [name, blank ? (run.all[name] ?? value) : value];
     })
   );
 }
@@ -424,6 +445,7 @@ export class SymbolicCommandBuilder {
       (step) => (step.inlineGateCriteria?.length ?? 0) > 0
     );
 
+    let run: RunArguments | undefined;
     for (const [index, step] of parseResult.executionPlan.steps.entries()) {
       if (!step.promptId) {
         continue;
@@ -435,7 +457,12 @@ export class SymbolicCommandBuilder {
         nodes.length,
         // The first segment only: see `buildSymbolicCommand`.
         nodes.length === 0 ? requestArguments : undefined,
-        nodes[0]?.args
+        run
+      );
+      run ??= runArgumentsOf(
+        node.args ?? {},
+        segmentArgumentText(argumentInputs[index], step.args),
+        this.collectArgumentDefaults(prompt)
       );
       promptsById.set(prompt.id, prompt);
       order.push(node.id);
@@ -512,7 +539,7 @@ export class SymbolicCommandBuilder {
     findPrompt: PromptLookup,
     precedingNodes: number,
     requestArguments?: RequestArgumentLayers,
-    runArgs?: Readonly<Record<string, unknown>>
+    run?: RunArguments
   ): Promise<{ node: WorkflowNode; prompt: ConvertedPrompt }> {
     const convertedPrompt = findPrompt(step.promptId);
     if (!convertedPrompt) {
@@ -542,7 +569,7 @@ export class SymbolicCommandBuilder {
         requestArguments
       ),
       segmentText,
-      runArgs
+      run
     );
 
     // Frozen at mint by `symbolic-operator-parser.generateExecutionPlan`, never re-minted here:

@@ -267,12 +267,28 @@ A source is never a literal value. To fix a value for one step, use `args`:
     type: resume
 ```
 
-Saving a chain through `resource_manager` is refused when a source can never be read, and the reply
-says what to write. A chain already on disk still loads; the step that was to receive the value
+A bare name may also be one of the step prompt's own arguments or a run value such as `chain_id` or
+`total_steps`.
+
+Saving a chain through `resource_manager` is refused when a source can never be read, a
+`chain_args` name the chain does not declare included, and the reply says what to write. A chain already on disk still loads; the step that was to receive the value
 carries a `[CONTEXT MISSING]` line naming it.
 
 A step that has not answered yet, such as a detached step that has not reported, reads as a
 `[CONTEXT PENDING]` line.
+
+### Which Value Wins
+
+A later step's arguments come from, in this order:
+
+1. what the step itself sets: `args` or `inputMapping` in a saved chain, or a value named on its
+   segment of a typed line, blank included;
+2. the run's value: the chain prompt's arguments, or what was typed on the first step of a `-->`
+   line;
+3. the step prompt's own default.
+
+On a typed line the first prompt's default also fills a later argument that has no default of its
+own.
 
 ### Example Mapping
 

@@ -67,7 +67,11 @@ import { PromptReferenceValidator } from '#engine/execution/reference/index.js';
 import { canonicalPromptSnapshot, describeUpdateRecord } from '#modules/versioning/index.js';
 import { ToolResponse } from '#shared/types/index.js';
 import { repairLead } from '#shared/utils/resource-write-location.js';
-import { findUnreadableStepInputs, type MappedStep } from '#shared/utils/step-input-sources.js';
+import {
+  declaredArgumentsIn,
+  findUnreadableStepInputs,
+  type MappedStep,
+} from '#shared/utils/step-input-sources.js';
 
 export class PromptLifecycleProcessor {
   private readonly context: PromptResourceContext;
@@ -677,22 +681,34 @@ export class PromptLifecycleProcessor {
       }
     }
 
-    // A mapping this edit adds that could never deliver anything. One the file already carries is
-    // left alone, so an edit elsewhere, or one repairing it, is not blocked.
-    if (suppliedKeys.has('chainSteps')) {
-      const declared = (promptFields['arguments'] ?? []) as { name: string }[];
-      const argumentNames = declared.map((argument) => argument.name);
-      const carried = new Set(
-        findUnreadableStepInputs(currentPrompt?.chainSteps ?? [], argumentNames)
-      );
+    // A mapping this edit breaks or adds. One the file already carries broken is left alone, so an
+    // edit elsewhere, or one repairing it, is not blocked. Removing an argument can break one.
+    if (suppliedKeys.has('chainSteps') || suppliedKeys.has('arguments')) {
+      const namesOf = (declared: unknown): string[] =>
+        ((declared ?? []) as { name: string }[]).map((argument) => argument.name);
+      const stepArguments = declaredArgumentsIn(this.getConvertedPrompts());
+      // Counted by `target: source`, not by message: messages name the other steps.
+      const carried = new Map<string, number>();
+      for (const { mapping } of findUnreadableStepInputs(
+        currentPrompt?.chainSteps ?? [],
+        namesOf(currentPrompt?.arguments),
+        stepArguments
+      )) {
+        carried.set(mapping, (carried.get(mapping) ?? 0) + 1);
+      }
       const added = findUnreadableStepInputs(
         (promptFields['chainSteps'] ?? []) as MappedStep[],
-        argumentNames
-      ).filter((problem) => !carried.has(problem));
+        namesOf(promptFields['arguments']),
+        stepArguments
+      ).filter(({ mapping }) => {
+        const left = carried.get(mapping) ?? 0;
+        carried.set(mapping, left - 1);
+        return left <= 0;
+      });
       if (added.length > 0) {
         return this.blockedUpdate(
           `❌ **Prompt update blocked** — a step would be given nothing:\n\n` +
-            `${added.map((problem) => `- ${problem}`).join('\n')}\n\n` +
+            `${added.map(({ message }) => `- ${message}`).join('\n')}\n\n` +
             `💡 Nothing was written and no version was consumed.`
         );
       }

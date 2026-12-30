@@ -835,7 +835,7 @@ export function validatePromptYaml(data: unknown, expectedId?: string): PromptYa
       ...findUnreadableStepInputs(
         definition.chainSteps,
         definition.arguments.map((argument) => argument.name)
-      )
+      ).map((problem) => problem.message)
     );
     errors.push(...collectChainEdgeErrors(definition.chainSteps, definition.edges));
   }
@@ -951,7 +951,7 @@ export function validatePromptSchema(
       ...findUnreadableStepInputs(
         definition.chainSteps,
         definition.arguments.map((argument) => argument.name)
-      )
+      ).map((problem) => problem.message)
     );
     errors.push(...collectChainEdgeErrors(definition.chainSteps, definition.edges));
   }

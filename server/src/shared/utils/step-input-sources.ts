@@ -4,6 +4,8 @@
  * at save and the render that delivers it cannot disagree about it.
  */
 
+import { mintNodeIds } from './node-order.js';
+
 export type StepInputSource =
   /** `steps.<stepName or id>.result` — that earlier step's answer. */
   | { readonly kind: 'step-result'; readonly step: string }
@@ -30,47 +32,160 @@ export function parseStepInputSource(source: string): StepInputSource {
 export interface MappedStep {
   readonly id?: string | undefined;
   readonly stepName?: string | undefined;
+  readonly promptId?: string | undefined;
   readonly inputMapping?: Readonly<Record<string, string>> | undefined;
   readonly outputMapping?: Readonly<Record<string, string>> | undefined;
   readonly args?: Readonly<Record<string, unknown>> | undefined;
 }
 
-/** Variables every step after the first can read, beside the run's and its own arguments. */
-const BUILT_IN_SOURCES = ['previous_step_output', 'previous_step_result', 'step_results', 'input'];
+export interface UnreadableStepInput {
+  /** `target: source` as authored: what an edit compares, whatever the steps around it are called. */
+  readonly mapping: string;
+  readonly message: string;
+}
+
+/** The argument names each catalog prompt declares, as `findUnreadableStepInputs` asks for them. */
+export function declaredArgumentsIn(
+  prompts: ReadonlyArray<{ id: string; arguments?: ReadonlyArray<{ name: string }> }>
+): (promptId: string) => readonly string[] {
+  return (promptId) =>
+    prompts.find((prompt) => prompt.id === promptId)?.arguments?.map((a) => a.name) ?? [];
+}
 
 /**
- * One line per `inputMapping` entry that can never deliver anything, naming what to write instead.
- * `argumentNames` are the chain prompt's own declared arguments.
+ * Variables every step after the first can read, beside the run's and its own arguments: the
+ * answers so far and the run context `ChainSessionStore.getChainContext` publishes.
+ */
+const BUILT_IN_SOURCES = [
+  'previous_step_output',
+  'previous_step_result',
+  'previous_step_results',
+  'step_results',
+  'input',
+  'chain_id',
+  'chain_run_id',
+  'current_step',
+  'total_steps',
+  'current_node_id',
+  'execution_order',
+  'unknowns_ledger',
+];
+
+/** What the step at `index` has in reach. */
+interface KnownSources {
+  readonly earlierSteps: readonly string[];
+  readonly outputs: ReadonlySet<string>;
+  readonly names: ReadonlySet<string>;
+  readonly runArguments: ReadonlySet<string>;
+  readonly index: number;
+}
+
+function canRead(parsed: StepInputSource, known: KnownSources): boolean {
+  switch (parsed.kind) {
+    case 'step-result':
+      return known.earlierSteps.includes(parsed.step);
+    case 'chain-arg':
+      return known.runArguments.has(parsed.name);
+    case 'named-output':
+      return known.outputs.has(parsed.name);
+    case 'variable':
+      return canReadVariable(parsed.name, known);
+  }
+}
+
+/** A run-context name, or one key of the two objects a template can reach into. */
+function canReadVariable(name: string, known: KnownSources): boolean {
+  const [holder, key = ''] = name.split('.', 2);
+  if (holder === 'original_args') return known.runArguments.has(key);
+  if (holder === 'step_results') {
+    return key === '' || (Number(key) >= 1 && Number(key) <= known.index);
+  }
+  return known.names.has(name);
+}
+
+function describeUnreadable({
+  step,
+  target,
+  source,
+  parsed,
+  stepNames,
+  argumentNames,
+  catalogKnown,
+}: {
+  step: string | number;
+  target: string;
+  source: string;
+  parsed: StepInputSource;
+  stepNames: readonly string[];
+  argumentNames: readonly string[];
+  catalogKnown: boolean;
+}): string {
+  const earlierForms = stepNames.map((name) => `steps.${name}.result`);
+  const declared = argumentNames.length > 0 ? argumentNames.join(', ') : 'none';
+  return (
+    `Chain step '${step}': inputMapping '${target}: ${source}' is not a source this step can read. ` +
+    (parsed.kind === 'chain-arg'
+      ? `The chain declares no argument '${parsed.name}' (declared: ${declared}). `
+      : '') +
+    (earlierForms.length > 0
+      ? `For an earlier step's answer write ${earlierForms.join(' or ')}; `
+      : 'No earlier step has an answer to read; ') +
+    `for a run argument write chain_args.<name>; for a fixed value use args: {${target}: ${source}}.` +
+    (!catalogKnown && parsed.kind === 'variable'
+      ? " An argument the step's own prompt declares is also readable."
+      : '')
+  );
+}
+
+/**
+ * One entry per `inputMapping` line that can never deliver anything, naming what to write instead.
+ * `argumentNames` are the chain prompt's own declared arguments. `stepArgumentNames` answers what
+ * a step's own prompt declares; a caller with no catalog omits it and the message says so.
  */
 export function findUnreadableStepInputs(
   steps: readonly MappedStep[],
-  argumentNames: readonly string[]
-): string[] {
-  const problems: string[] = [];
+  argumentNames: readonly string[],
+  stepArgumentNames?: (promptId: string) => readonly string[]
+): UnreadableStepInput[] {
+  const problems: UnreadableStepInput[] = [];
   const earlierSteps: string[] = [];
   const stepNames: string[] = [];
   const outputs = new Set<string>();
+  const nodeIds = mintNodeIds(
+    steps.map((step, index) => ({
+      ...(step.id !== undefined ? { id: step.id } : {}),
+      stepName: step.stepName ?? `step_${index + 1}`,
+    }))
+  );
+  const runArguments = new Set([...argumentNames, 'input']);
 
   steps.forEach((step, index) => {
-    const names = new Set([...argumentNames, ...Object.keys(step.args ?? {}), ...BUILT_IN_SOURCES]);
+    const own = step.promptId === undefined ? [] : (stepArgumentNames?.(step.promptId) ?? []);
+    const names = new Set([
+      ...argumentNames,
+      ...own,
+      ...Object.keys(step.args ?? {}),
+      ...BUILT_IN_SOURCES,
+    ]);
     for (let earlier = 1; earlier <= index; earlier++) names.add(`step${earlier}_result`);
+
+    const known: KnownSources = { earlierSteps, outputs, names, runArguments, index };
 
     for (const [target, source] of Object.entries(step.inputMapping ?? {})) {
       const parsed = parseStepInputSource(source);
-      const readable =
-        (parsed.kind === 'step-result' && earlierSteps.includes(parsed.step)) ||
-        (parsed.kind === 'chain-arg' && parsed.name.length > 0) ||
-        (parsed.kind === 'named-output' && outputs.has(parsed.name)) ||
-        (parsed.kind === 'variable' && names.has(parsed.name));
-      if (!readable) {
-        const earlierForms = stepNames.map((name) => `steps.${name}.result`);
-        problems.push(
-          `Chain step '${step.stepName ?? index + 1}': inputMapping '${target}: ${source}' reads nothing. ` +
-            (earlierForms.length > 0
-              ? `For an earlier step's answer write ${earlierForms.join(' or ')}; `
-              : 'No earlier step has an answer to read; ') +
-            `for a run argument write chain_args.<name>; for a fixed value use args: {${target}: ${source}}.`
-        );
+      if (!canRead(parsed, known)) {
+        problems.push({
+          mapping: `${target}: ${source}`,
+          message: describeUnreadable({
+            step: step.stepName ?? index + 1,
+            target,
+            source,
+            parsed,
+            stepNames,
+            argumentNames,
+            catalogKnown: stepArgumentNames !== undefined,
+          }),
+        });
       }
       names.add(target);
     }
@@ -79,7 +194,7 @@ export function findUnreadableStepInputs(
       earlierSteps.push(step.stepName);
       stepNames.push(step.stepName);
     }
-    if (step.id !== undefined) earlierSteps.push(step.id);
+    earlierSteps.push(nodeIds[index] as string);
     for (const key of Object.keys(step.outputMapping ?? {})) outputs.add(key);
   });
 
