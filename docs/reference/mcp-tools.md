@@ -735,7 +735,7 @@ prompt_engine(command:">>bugfix :: verify:'npm test' :full loop:true")
    A passing check can still leave a missing-sections review open. Its counter survives a shell failure. A changed answer submitted with a `PASS` spends one review attempt if it still misses the required sections.
 3. If FAIL + attempts remain → bounce-back (Claude retries automatically)
 4. If FAIL + max reached → escalation (user chooses `retry`/`skip` via `gate_action`; `abort` stops the whole run at any time). The exhausted reply asks for a `gate_action`. `retry` reopens the check for a corrected answer. `skip` confirms that the shell check was skipped and says when the step still awaits its gate review. A replacement sent with a verdict for that step is refused while the check is exhausted. A verdict for a detached step still goes to that step’s review.
-5. When a step has both an exhausted gate review and a pending check, a `retry` or `skip` action answers the review only. After a `skip`, the check still holds the step and the reply says so; answer again to re-run it, or send `skip` again to skip the check.
+5. When a step has both an exhausted gate review and a pending check, a `retry` or `skip` action answers the review only. After a review skip, the check still holds the step. If it has attempts left, a corrected answer reruns it. If it is exhausted, send `retry` to reset the shell check or `skip` to bypass it.
 6. With `loop:true` → Stop hook blocks completion until tests pass
 
 **Presets:**
