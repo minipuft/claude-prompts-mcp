@@ -2,6 +2,7 @@
 import { describe, expect, test } from '@jest/globals';
 
 import {
+  shellCheckOfSkipped,
   shellChecksInForce,
   shellChecksJustDropped,
   type StepShellCheck,
@@ -70,8 +71,17 @@ describe('checks of replaced steps', () => {
     expect(shellChecksJustDropped(typed, [first, second])).toEqual([]);
   });
 
+  test('a skipped step loses the check it holds now, not the one it was typed with', () => {
+    const typed = [check('a', 'n2')];
+    const moved = [{ removed: ['n2'], added: ['x'] }];
+    expect(shellCheckOfSkipped(typed, undefined, 'n2')?.gateId).toBe('a');
+    expect(shellCheckOfSkipped(typed, moved, 'x')?.gateId).toBe('a');
+    expect(shellCheckOfSkipped(typed, moved, 'n3')).toBeUndefined();
+  });
+
   test('a check stored with no steps grades every step, replaced or not', () => {
     const legacy: StepShellCheck = { gateId: 'a', shellVerify: { command: 'run a' } };
     expect(shellChecksInForce([legacy], [{ removed: ['n2'], added: ['x'] }])).toEqual([legacy]);
+    expect(shellCheckOfSkipped([legacy], undefined, 'n2')).toBeUndefined();
   });
 });

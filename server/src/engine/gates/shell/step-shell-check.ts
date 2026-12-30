@@ -88,6 +88,21 @@ export function shellChecksJustDropped(
     : moveOntoReplacement(shellChecksInForce(typed, replacements.slice(0, -1)), latest).dropped;
 }
 
+/** The check a step loses when the run skips it. One stored with no steps still grades the others. */
+export function shellCheckOfSkipped(
+  typed: readonly StepShellCheck[],
+  replacements: readonly StepReplacement[] | undefined,
+  nodeId: string
+): StepShellCheck | undefined {
+  const check = shellCheckForNode(shellChecksInForce(typed, replacements), nodeId);
+  return check?.nodeIds === undefined ? undefined : check;
+}
+
+/** What the reply says of a check that will not run, so none is lost without a word. */
+export function droppedCheckNotice(check: StepShellCheck, because: string): string {
+  return `Check dropped: \`${String(check.shellVerify.command)}\` ${because}`;
+}
+
 /** `check` with a fresh attempt budget: what the author typed, else its preset, else the default. */
 export function armShellCheck(
   check: StepShellCheck,

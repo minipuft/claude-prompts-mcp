@@ -2172,6 +2172,9 @@ prompt_engine(
 #    (never rendered); the run proceeds past it.
 ```
 
+A `:: verify:` check typed on the skipped step does not run. The reply names it on a
+`Check dropped:` line.
+
 - **Caps**: 1 insertion per unknown id, 3 insertions per run. A capped or non-qualifying
   observation still applies to the ledger — it just mutates nothing in the node list. The per-id
   cap counts steps inserted since the unknown's current discovery: a re-opened unknown's step from

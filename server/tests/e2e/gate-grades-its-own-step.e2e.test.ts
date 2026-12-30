@@ -15,6 +15,8 @@
  *   the field or the ids it takes.
  * - A `remainder` that replaced a checked step was still checked there. The first cut of the
  *   per-step check lost it, so the run completed with its check never run (reader, 2026-12-30).
+ * - A check dropped on a call whose reply reported a failing check went unmentioned, and a step
+ *   skipped as irrelevant took its check with it in silence (second reader, 2026-12-30).
  * - A spent review listed every gate it held as failed, the ones the verdict passed among them.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from '@jest/globals';
@@ -265,6 +267,53 @@ describe('a step is graded on its own gates', () => {
     expect(third).toContain(`Check dropped: \`${workspace.stepOne.command}\``);
     expect(await answer({ user_response: 'ONLY' })).toContain('Shell Verification FAILED');
   }, 90000);
+
+  test.each([
+    { budget: 'max:3', heading: 'Attempt 2/3' },
+    { budget: 'max:1', heading: 'Maximum Attempts Reached' },
+  ])(
+    'a dropped check is named on a reply that reports a failing one ($heading)',
+    async ({ budget, heading }) => {
+      const { stepOne, stepTwo } = workspace;
+      const { answer } = await workspace.start({
+        command: `>>plain_a :: verify:"${stepOne.command}" ${budget} --> plain_b :: verify:"${stepTwo.command}" --> plain_b :: verify:"${stepOne.command}"`,
+      });
+      const failed = await replaceRest(answer, ['only']);
+      expect(failed).toContain(heading);
+      expect(failed).toContain(`Check dropped: \`${stepTwo.command}\``);
+      // Said once, on the call that dropped it.
+      expect(await answer({})).not.toContain('Check dropped:');
+    },
+    90000
+  );
+
+  test.each([
+    { checked: 'the skipped step', skipped: 'n2', named: true },
+    { checked: 'another step', skipped: 'n3', named: false },
+  ])(
+    'a step skipped as irrelevant: its check is named when it is on $checked',
+    async ({ skipped, named }) => {
+      const { stepTwo } = workspace;
+      const { answer } = await workspace.start({
+        command: `>>plain_a --> plain_b :: verify:"${stepTwo.command}" --> plain_a`,
+      });
+      const unknown = { id: 'u1', statement: 'needed?' };
+      await answer({
+        user_response: 'ONE',
+        observations: [
+          { type: 'unknown_discovered', ...unknown, blocking: true, target_step_id: skipped },
+        ],
+      });
+      const next = await answer({
+        user_response: 'not needed',
+        observations: [{ type: 'unknown_resolved', ...unknown, resolution: 'irrelevant' }],
+      });
+      const line = `Check dropped: \`${stepTwo.command}\` was typed for step \`${skipped}\``;
+      expect(next.includes(line)).toBe(named);
+      expect(next.includes(`Check: \`${stepTwo.command}\``)).toBe(!named);
+    },
+    90000
+  );
 
   test('a skipped check stays skipped while a review still holds its step', async () => {
     const { answer } = await workspace.start({

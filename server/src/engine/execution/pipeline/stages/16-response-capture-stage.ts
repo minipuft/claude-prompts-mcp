@@ -33,7 +33,12 @@ import {
   isUnknownInterruptPending,
   UNKNOWN_INTERRUPT_GATE_ID,
 } from '../decisions/index.js';
-import { shellChecksJustDropped, typedShellChecks } from '../../../gates/shell/index.js';
+import {
+  droppedCheckNotice,
+  shellCheckOfSkipped,
+  shellChecksJustDropped,
+  typedShellChecks,
+} from '../../../gates/shell/index.js';
 import { BasePipelineStage } from '../stage.js';
 
 import type { Logger } from '#infra/logging/index.js';
@@ -1093,6 +1098,17 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     if (applied) {
       this.refreshTotals(context, sessionId, scopeOptions);
     }
+    if (applied && decision.kind === 'skip_node') {
+      const check = shellCheckOfSkipped(
+        typedShellChecks(context.parsedCommand?.namedInlineGates),
+        session.replacedSteps,
+        decision.nodeId
+      );
+      if (check !== undefined) {
+        const because = `was typed for step \`${decision.nodeId}\`, which is now skipped as not needed. It will not run on that step.`;
+        this.noteDroppedCheck(context, droppedCheckNotice(check, because));
+      }
+    }
 
     // Only an INSERTION is reported back, not any applied mutation: the caller uses this to
     // decide whether to raise the hard pause (D-2), and the pause point is the inserted
@@ -1131,12 +1147,28 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     }
     const application = await processor.apply(sessionId, session, submission);
     if (application.kind === 'applied' && application.mode === 'replace') {
-      context.state.gates.droppedShellChecks = shellChecksJustDropped(
+      const dropped = shellChecksJustDropped(
         typedShellChecks(context.parsedCommand?.namedInlineGates),
         session.replacedSteps
-      ).map((check) => String(check.shellVerify.command));
+      );
+      for (const check of dropped) {
+        this.noteDroppedCheck(
+          context,
+          droppedCheckNotice(
+            check,
+            'was typed on a step you replaced, and the new steps leave no step for it. It will not run.'
+          )
+        );
+      }
     }
     return application;
+  }
+
+  private noteDroppedCheck(context: PromptRequestContext, notice: string): void {
+    context.state.gates.droppedCheckNotices = [
+      ...(context.state.gates.droppedCheckNotices ?? []),
+      notice,
+    ];
   }
 
   /**

@@ -54,8 +54,10 @@ export {
 export type { StepShellCheck } from './step-shell-check.js';
 export {
   armShellCheck,
+  droppedCheckNotice,
   shellCheckBudget,
   shellCheckForNode,
+  shellCheckOfSkipped,
   shellChecksInForce,
   shellChecksJustDropped,
   shellCheckGoal,
