@@ -198,8 +198,8 @@ export function resolvePinnedSemanticContext(
 /** Rendering observes server authority, never a client's submitted binding. */
 export interface FrozenReviewProjection {
   /**
-   * `correct-first`: the captured output fails its section check, so a corrected answer is due
-   * before any judgment of its content.
+   * `correct-first`: the last answer failed its section check, so a corrected one is due before
+   * any judgment of its content.
    */
   readonly submission:
     'verdict-only' | 'capture-first' | 'correct-first' | 'report' | 'unavailable';
@@ -314,10 +314,10 @@ export function projectFrozenReview(review: PendingGateReview): FrozenReviewProj
       submission:
         semanticReviews.length === 0
           ? 'verdict-only'
-          : issued.target === undefined
-            ? 'capture-first'
-            : review.kind !== 'detached' && standingStructuralFailures(review).length > 0
-              ? 'correct-first'
+          : review.kind !== 'detached' && standingStructuralFailures(review).length > 0
+            ? 'correct-first'
+            : issued.target === undefined
+              ? 'capture-first'
               : 'report',
       definitions,
       semanticReviews,

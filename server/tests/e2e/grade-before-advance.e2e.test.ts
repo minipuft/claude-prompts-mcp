@@ -880,8 +880,12 @@ const MISSING_SECTION_CASES = [
     check: async (tool: CallTool) => {
       const { resume } = await startCorrectionRun(tool, '^ReACT >>g1 :: judged', 'gp');
       await resume({ user_response: SHORT_REACT });
-      await resume({ gate_verdict: FAIL });
-      expect((await resume({ gate_verdict: FAIL })).text).toContain('gate_action');
+      const failed = await resume({ gate_verdict: FAIL });
+      expect(failed.text).toContain('<the whole corrected answer>');
+      expect(failed.text).not.toContain('Public rubric');
+      // A judged step reads a second verdict only after another answer.
+      await resume({ user_response: reactAnswer('Changed the greeting.') });
+      expect((await resume({ gate_verdict: FAIL })).text).toContain('gate_action: "retry"');
       expect((await resume({ gate_action: 'retry' })).isError).toBe(false);
 
       const other = await resume({ user_response: FULL_REACT.split('\n\n## Observation')[0] });

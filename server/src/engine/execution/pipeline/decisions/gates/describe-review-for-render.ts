@@ -213,7 +213,7 @@ function semanticReviewAction(protocol: FrozenReviewProjection): string | undefi
     case 'capture-first':
       return 'Capture the node output with user_response alone, without a verdict. Then submit the report against the server-issued captured binding.';
     case 'correct-first':
-      return `${SECTION_CHECK_FAILED} Send the whole corrected answer as user_response alone, without a verdict. It replaces the captured output, spends no attempt and opens a new review of its content.`;
+      return `${SECTION_CHECK_FAILED} Send the whole corrected answer as user_response alone, without a verdict. It replaces the saved answer and spends no attempt; its content is reviewed once the sections pass.`;
     case 'report':
       return 'Submit the structured gate_verdict report only. Omit user_response, or repeat identical canonical whole bytes. To change work, submit FAIL against the captured output first, then capture the replacement in a separate call after renewal.';
   }
