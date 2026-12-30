@@ -102,8 +102,8 @@ Chains persist across messages. You don't need to feed the entire history back t
 The MCP server recognizes active sessions. If you reply to a chain step, it automatically routes your response to the running session, restoring the execution context.
 
 Resuming a run that already completed returns an "already complete" notice instead of re-opening
-it. An answer sent to a run that was cancelled is told so, with the number of steps the run had
-moved past, and nothing in the call is saved. A run that failed on its start call answers with a
+it. An answer sent to a run that was cancelled is told so, with the number of steps that were
+answered and any handed-off step whose worker never reported, and nothing in the call is saved. A run that failed on its start call answers with a
 refusal that carries the failure. Resuming a run parked on its final step without an explicit `chain_id` does not restart it
 from step 1 — only an explicit `force_restart` does.
 

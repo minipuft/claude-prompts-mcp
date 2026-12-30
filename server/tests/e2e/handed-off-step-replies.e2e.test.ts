@@ -55,6 +55,9 @@ const chainIdOf = (text: string): string => {
   if (match?.[1] === undefined) throw new Error(`no chain id in: ${text.slice(0, 400)}`);
   return match[1];
 };
+/** The headers a reply says an answer is graded on. */
+const headersIn = (text: string): string[] =>
+  [...text.matchAll(/^- `(## [^`]+)` \(/gm)].map((match) => match[1] ?? '');
 const workerResult = (node: string): string => `GOOD work.\n\nHANDOFF RESULT\nnode: ${node}`;
 
 describe('Streamable HTTP: replies about a handed-off step', () => {
@@ -173,6 +176,53 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
         false,
         false,
       ]);
+    }
+  }, 180000);
+
+  test('the brief lists the headers the result is graded on, and a result without them is not redone', async () => {
+    const call = await connect();
+    // No gate at all: what holds the result is the framework's missing sections.
+    const render = await call({ command: '^CAGEERF >>hr_say ==> hr_say' }).then((start) =>
+      call({
+        chain_id: chainIdOf(start),
+        user_response: headersIn(start)
+          .map((header) => `${header}\n\n${'Said plainly and at length. '.repeat(6)}`)
+          .join('\n\n'),
+      })
+    );
+    expect(render).toContain('HANDOFF:');
+    const [brief, outside] = render.split('END EXECUTION BRIEF');
+    expect(headersIn(brief ?? '').length).toBeGreaterThan(0);
+    expect(headersIn(outside ?? '')).toEqual([]);
+
+    const held = await call({ chain_id: chainIdOf(render), user_response: workerResult('n2') });
+    expect(held).toContain('Missing');
+    expect(held).toContain("The sub-agent's result for step 2 is saved.");
+    expect(held).not.toContain('HANDOFF:');
+    expect(held).not.toContain('EXECUTION BRIEF');
+  }, 180000);
+
+  test('a cancelled run does not count a handed-off step whose worker never reported', async () => {
+    const call = await connect();
+    await author(call, 'hr_cancelled', {
+      chain_steps: [
+        { promptId: 'hr_say', stepName: 'Handed', await: 'run' },
+        plain('Middle'),
+        plain('Last'),
+      ],
+    });
+    const neverReported = 'Step 1 was handed off and its worker never reported.';
+    for (const reported of [false, true]) {
+      const chain_id = chainIdOf(await call({ command: '>>hr_cancelled' }));
+      await call({ chain_id });
+      if (reported) await call({ chain_id, user_response: workerResult('handed') });
+      await call({ chain_id, user_response: 'Middle is done.' });
+      await call({ chain_id, gate_action: 'abort' });
+
+      const reply = await call({ chain_id, user_response: 'A late answer.' });
+      expect(reply).toContain('Chain run was cancelled.');
+      expect(reply).toContain(reported ? 'Steps: 2/3' : 'Steps: 1/3');
+      expect(reply.includes(neverReported)).toBe(!reported);
     }
   }, 180000);
 
