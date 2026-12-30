@@ -277,22 +277,20 @@ const buildPipeline = (options: {
   const runReviewChecks: ConstructorParameters<typeof GateVerdictProcessor>[4] =
     provider === undefined
       ? undefined
-      : async (gateIds, agentResponse, scope, definitions) =>
-          (
-            await runGateReviewEvidence(
-              gateIds,
-              provider,
-              agentResponse,
-              {
-                shellVerifyExecutor: createShellVerifyExecutor({
-                  gateSystemEnabled: () => true,
-                  allowlist: ['UNSAFE_ALLOW_ALL'],
-                }),
-              },
-              scope,
-              definitions
-            )
-          ).checkResults;
+      : (gateIds, agentResponse, scope, definitions) =>
+          runGateReviewEvidence(
+            gateIds,
+            provider,
+            agentResponse,
+            {
+              shellVerifyExecutor: createShellVerifyExecutor({
+                gateSystemEnabled: () => true,
+                allowlist: ['UNSAFE_ALLOW_ALL'],
+              }),
+            },
+            scope,
+            definitions
+          );
 
   const realStages: Record<string, PipelineStage> = {
     OperatorValidation: new OperatorValidationStage(null, logger),

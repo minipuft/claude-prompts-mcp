@@ -831,6 +831,24 @@ describe('gate review scoping (P4-F3)', () => {
       expect(authority.createReviewForStep).toHaveBeenCalledWith(context, atNode, [stepGate]);
     });
 
+    test("(5d) a semantic gate named by the call's `gates` list opens it on the advance too", async () => {
+      const service = buildLoadingService(
+        createRegistry(),
+        loaderOf({ [NODE_GATE]: SEMANTIC_CRITERIA })
+      );
+      const authority = buildAuthority();
+      const context = withNodeGate(
+        buildContext({ accumulatedGateIds: [NODE_GATE], gateEnforcement: authority }),
+        NODE_GATE
+      );
+      for (const step of context.parsedCommand?.steps ?? []) delete step.inlineGateIds;
+      const atNode = sessionContextAt(2, 'write-body');
+
+      await service.ensurePostAdvanceReview(context, atNode as never);
+
+      expect(authority.createReviewForStep).toHaveBeenCalledWith(context, atNode, [NODE_GATE]);
+    });
+
     test('(5c) a reminder gate the node declares keeps its timing — no review on the advance', async () => {
       const registry = createRegistry();
       const service = buildLoadingService(

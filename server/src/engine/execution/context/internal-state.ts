@@ -127,6 +127,8 @@ export interface PipelineInternalState {
       /** Capture changed an already saved real answer. Read by the phase guard and reply. */
       readonly replacedResponse?: true;
     };
+    /** The step kept its saved answer when an open review declined a replacement. */
+    keptAnswerOrdinal?: number;
     /**
      * The structured account a blocking unknown owes this call's caller (OQ-1).
      *
@@ -304,6 +306,13 @@ export interface PipelineInternalState {
       readonly at: number;
       readonly review: GateReview;
     };
+    /**
+     * What the reviewed step's checks printed when this call's verdict was graded. Writer:
+     * `GateVerdictProcessor`, which runs them before the verdict lands. Reader: `GateReviewStage`,
+     * which does not run them again on that answer and shows this in the review it renders for
+     * `nodeId`.
+     */
+    verdictCheckOutput?: { readonly nodeId: string; readonly section: string };
     /** Parsed verdict detection metadata from gate review processing */
     verdictDetection?: {
       verdict: 'PASS' | 'FAIL';
@@ -319,6 +328,8 @@ export interface PipelineInternalState {
      * guard grades changed answers and carries over the retry budget if the finding remains.
      */
     clearedStructuralReview?: GateReview;
+    /** The correction's grade reached its review before the shell stage could end the call. */
+    structuralCorrectionSettled?: boolean;
     /**
      * This call's grade of a captured answer or a shell retry, taken once (R170). Writer:
      * `PhaseGuardVerificationStage.gradeAnswer` — called by StepResponseCaptureStage before it
@@ -356,6 +367,8 @@ export interface PipelineInternalState {
      * Formatted feedback from shell verification for downstream stages.
      * Includes bounce-back messages and escalation prompts.
      */
+    /** A shell skip accepted by stage 17, for the reply that follows it. */
+    shellVerificationSkip?: { readonly step?: number; readonly heldForReview: boolean };
     shellVerifyFeedback?: {
       type: 'bounce_back' | 'escalation';
       message: string;

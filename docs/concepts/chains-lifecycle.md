@@ -102,7 +102,9 @@ Chains persist across messages. You don't need to feed the entire history back t
 The MCP server recognizes active sessions. If you reply to a chain step, it automatically routes your response to the running session, restoring the execution context.
 
 Resuming a run that already completed returns an "already complete" notice instead of re-opening
-it. Resuming a run parked on its final step without an explicit `chain_id` does not restart it
+it. An answer sent to a run that was cancelled is told so, with the number of steps the run had
+moved past, and nothing in the call is saved. A run that failed on its start call answers with a
+refusal that carries the failure. Resuming a run parked on its final step without an explicit `chain_id` does not restart it
 from step 1 — only an explicit `force_restart` does.
 
 A run is not complete while a gate review on it is outstanding. When the final step's answer fails
@@ -311,8 +313,10 @@ can complete without a verdict. Concretely:
 - A pending inline shell verification (`:: verify:`) holds the run like an open review. When it
   fails on the last step, the run stays `working`. A passing rerun can complete the chain and
   send `chain/complete` once no other work holds the run open. Send a corrected `user_response`
-  on its own to rerun a failed check. The correction is saved on the held step and passed to the
-  next step when the run advances.
+  on its own while check attempts remain and any open review accepts corrections. If the gate review
+  is exhausted, answer it first with `gate_action`. The reply names the step where it saved the
+  correction. The next prompt receives that answer when the run advances. Once the check is
+  out of attempts, use `retry` to reopen it or `skip` to continue with the saved answer.
 - When the shell check passes and the answer fails an enforced structural check, the reply shows
   the shell result and asks for a correction on that step. This applies to the first answer and
   to answers sent after a failed shell check. A changed answer sent with PASS to a structural
@@ -422,7 +426,7 @@ step's review holds it beside its own gates, and its first four steps do not rev
 step is the run's last node when it is reached: a `remainder` that appends nodes moves them to the
 new last node, an investigation step inserted before the final step does not take them, and a step
 whose prompt is itself a chain inside a chain prompt is one step that holds that chain's gates. The
-final step's first render does not list them; its review does. Framework gates still come from each
+final step's first render names them, and so does its review. Framework gates still come from each
 step, and an arrow chain (`>>a --> >>b`) has no chain prompt, so its first step's gates stay on that
 step.
 

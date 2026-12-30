@@ -749,19 +749,18 @@ export class GateEnhancementService {
    * now-current step identity `sessionContext` carries.
    *
    * TRIGGERED only when the step-applicable set contains at least one EXPLICITLY step-targeted
-   * gate that specifically matches the new step — never by an untargeted (run-wide) gate alone.
-   * A SEMANTIC gate the step declares inline targets that step too (R11.16): its `inlineGateIds`,
-   * which also carry the step gate its `inlineGateCriteria` (or a `-->` segment's `::`) registers.
-   * Neither carries a registry step target, so the run advanced into such a node and rendered it
-   * with no review open — an ordinary review footer, which the semantic review then refused one
-   * call later. Semantic only: a reminder or check gate's review-less render already carries
-   * the footer its later review accepts, so it keeps its timing (the review opens on the call
-   * that captures the step's output), as do run-wide gates.
-   * An untargeted gate already got its one opportunity to review when its id first entered
-   * `reviewGateIds` at the step the request started on, and the NEXT call's ordinary pre-advance
-   * creation (`SessionManagementStage`, which by then sees this step's identity as its OWN
-   * pre-advance state) picks it up on schedule — same timing as before this method existed. If
-   * this method fired on an untargeted gate alone, it would create that same-content review one
+   * gate that specifically matches the new step, or a SEMANTIC gate, whoever named it: the step
+   * inline (R11.16), its prompt's `include`, or the call's `gates` list. The step's render names
+   * every gate it is reviewed against and asks for an ordinary verdict, which a semantic review
+   * refuses until the answer is captured, so that review must be open when the step renders.
+   * Semantic only: a reminder or check gate's review-less render already carries the footer its
+   * later review accepts, so it keeps its timing (the review opens on the call that captures the
+   * step's output).
+   * An untargeted reminder or check gate already got its one opportunity to review when its id
+   * first entered `reviewGateIds` at the step the request started on, and the NEXT call's ordinary
+   * pre-advance creation (`SessionManagementStage`, which by then sees this step's identity as its
+   * OWN pre-advance state) picks it up on schedule — same timing as before this method existed. If
+   * this method fired on such a gate alone, it would create that same-content review one
    * call EARLIER than today for every chain that carries only run-wide gates, changing what
    * renders on a request that must stay unchanged (P5-F6 regression, reproduced 2026-08-16 via
    * `p5-acceptance.integration.test.ts`: a narrower, step-targeted-only review created here
@@ -817,7 +816,7 @@ export class GateEnhancementService {
       { nodeId: sessionContext.currentNodeId, stepNumber: sessionContext.currentStep },
       runStepView,
       walkSettings?.stepBindings ?? NO_STEP_BINDINGS,
-      await this.semanticNodeGateIds(target, walkSettings?.stepDefinitionIds)
+      target === undefined ? new Set() : await this.semanticGateIds(accumulatedGateIds)
     );
     if (gateIds.length === 0) {
       return;
@@ -845,17 +844,17 @@ export class GateEnhancementService {
   /**
    * The full step-applicable set for `target` (targeted matches + untargeted pass-through, via
    * `filterGatesForTarget` — identical semantics to the per-step walk), but returned ONLY when at
-   * least one member of that set targets `target`: an EXPLICIT registry step target, or a
-   * semantic gate the step declares inline (`nodeGateIds`, R11.16). An all-untargeted match
-   * returns `[]`, which is what keeps {@link ensurePostAdvanceReview} from firing on a run-wide
-   * gate alone (see its doc comment).
+   * least one member of that set opens its review early: an EXPLICIT registry step target, or a
+   * semantic gate (`semanticGateIds`). Any other match returns `[]`, which is what keeps
+   * {@link ensurePostAdvanceReview} from firing on a run-wide reminder or check alone (see its doc
+   * comment).
    */
   private resolveStepReviewGateIds(
     gateIds: readonly string[],
     target: { readonly nodeId?: string | null; readonly stepNumber?: number },
     runStepView: RunStepView | undefined,
     stepBindings: StepGateBindings,
-    nodeGateIds: ReadonlySet<string>
+    semanticGateIds: ReadonlySet<string>
   ): string[] {
     const matched = filterGatesForTarget(
       [...gateIds],
@@ -865,23 +864,18 @@ export class GateEnhancementService {
       this.acceptsTemporaryGateTarget.bind(this)
     );
     const hasNewlyTargetedGate = matched.some(
-      (gateId) => nodeGateIds.has(gateId) || this.hasExplicitStepTarget(gateId)
+      (gateId) => semanticGateIds.has(gateId) || this.hasExplicitStepTarget(gateId)
     );
     return hasNewlyTargetedGate ? matched : [];
   }
 
   /**
-   * The semantic gates `step` declares inline (R11.16), resolved as the walk resolved them and
-   * read through the loader the review authority snapshots definitions from.
+   * Which of `gateIds` are semantic, read through the loader the review authority snapshots
+   * definitions from.
    */
-  private async semanticNodeGateIds(
-    step: ChainStepPrompt | undefined,
-    stepDefinitionIds: ReadonlyMap<string, string> = new Map()
-  ): Promise<ReadonlySet<string>> {
-    const declared =
-      step === undefined ? [] : (resolvedInlineGateIds(step, stepDefinitionIds) ?? []);
-    if (declared.length === 0 || this.gateLoader === undefined) return new Set();
-    const definitions = await this.gateLoader.loadGates(declared);
+  private async semanticGateIds(gateIds: readonly string[]): Promise<ReadonlySet<string>> {
+    if (this.gateLoader === undefined) return new Set();
+    const definitions = await this.gateLoader.loadGates([...gateIds]);
     return new Set(definitions.filter((gate) => hasSemanticEvaluation(gate)).map(({ id }) => id));
   }
 

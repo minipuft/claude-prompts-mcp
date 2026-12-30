@@ -190,13 +190,10 @@ function fixture(
     isChainExecution: true,
     currentStep: kind === 'detached' ? 2 : 1,
   };
-  const processor = new GateVerdictProcessor(
-    service,
-    logger,
-    undefined,
-    undefined,
-    async () => options.checks ?? []
-  );
+  const processor = new GateVerdictProcessor(service, logger, undefined, undefined, async () => ({
+    checkResults: options.checks ?? [],
+    section: '',
+  }));
   const append = jest.fn<ExecutionRecordStore['append']>(() => 'record');
   const capture = new StepCaptureService(service, logger, {
     append,

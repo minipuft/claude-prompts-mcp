@@ -344,17 +344,15 @@ export class PipelineBuilder {
       deps.notificationEmitter,
       // A detached node's review runs its gates' checks against the node's recorded output
       // through the same runners and executor stage 20 uses.
-      async (gateIds, agentResponse, scope, issuedDefinitions) =>
-        (
-          await runGateReviewEvidence(
-            gateIds,
-            deps.lightweightGateSystem.gateLoader,
-            agentResponse,
-            { shellVerifyExecutor, scriptToolRuntime: deps.scriptToolRuntime },
-            scope,
-            issuedDefinitions
-          )
-        ).checkResults
+      (gateIds, agentResponse, scope, issuedDefinitions) =>
+        runGateReviewEvidence(
+          gateIds,
+          deps.lightweightGateSystem.gateLoader,
+          agentResponse,
+          { shellVerifyExecutor, scriptToolRuntime: deps.scriptToolRuntime },
+          scope,
+          issuedDefinitions
+        )
     );
     const stepCaptureService = new StepCaptureService(
       deps.chainSessionStore,
@@ -421,6 +419,9 @@ export class PipelineBuilder {
         // R170: the same stage 19 instance grades the answer before this stage decides the
         // advance; stage 19 then opens its review from that grade, never grading twice.
         gradeAnswer: (context) => phaseGuardVerificationStage.gradeAnswer(context),
+        gradeCorrection: (context, target) =>
+          phaseGuardVerificationStage.gradeCorrection(context, target),
+        settleCorrectionGrade: (context) => phaseGuardVerificationStage.settleCorrection(context),
       }
     );
 

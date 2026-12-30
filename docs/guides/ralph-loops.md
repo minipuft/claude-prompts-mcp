@@ -291,8 +291,8 @@ FAIL src/auth.test.ts
 ```
 
 **Choose an action using `gate_action` parameter:**
-- `retry` - Reset attempts and try again
-- `skip` - Continue without verification
+- `retry` - Reset attempts so the next answer runs the check.
+- `skip` - Bypass the shell check. A pending gate review still holds the step.
 - `abort` - Stop execution
 ```
 
@@ -302,7 +302,7 @@ FAIL src/auth.test.ts
 # Reset attempt count and try again
 prompt_engine(chain_id:"chain-abc", gate_action:"retry")
 
-# Skip verification and continue
+# Skip the shell check
 prompt_engine(chain_id:"chain-abc", gate_action:"skip")
 
 # Abort the chain
