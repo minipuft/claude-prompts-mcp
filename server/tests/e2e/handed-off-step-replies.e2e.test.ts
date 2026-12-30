@@ -145,6 +145,8 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
         const alone = render.includes(RESULT_ALONE);
         expect([gate, place, alone]).toEqual([gate, place, gate === 'hr_judged']);
         expect(render.includes(RESULT_WITH_VERDICT)).toBe(!alone);
+        const next = render.split('\n').find((line) => line.startsWith('Next:'));
+        expect([gate, place, next?.includes('gate_verdict=')]).toEqual([gate, place, !alone]);
 
         const sent = { chain_id: chainIdOf(render), user_response: workerResult('handed') };
         // `call` throws on a refusal, so obeying the instruction is the assertion.
@@ -181,22 +183,19 @@ describe('Streamable HTTP: replies about a handed-off step', () => {
 
   test('the brief lists the headers the result is graded on, and a result without them is not redone', async () => {
     const call = await connect();
-    // No gate at all: what holds the result is the framework's missing sections.
-    const render = await call({ command: '^CAGEERF >>hr_say ==> hr_say' }).then((start) =>
-      call({
-        chain_id: chainIdOf(start),
-        user_response: headersIn(start)
-          .map((header) => `${header}\n\n${'Said plainly and at length. '.repeat(6)}`)
-          .join('\n\n'),
-      })
-    );
+    // The first step opts out of the framework; the handed-off one keeps it and has no other gate.
+    await author(call, 'hr_framed', {
+      gate_configuration: { exclude: ['content-structure', 'framework-compliance'] },
+    });
+    const start = await call({ command: '^CAGEERF >>hr_say ==> hr_framed' });
+    const render = await call({ chain_id: chainIdOf(start), user_response: 'Said.' });
     expect(render).toContain('HANDOFF:');
     const [brief, outside] = render.split('END EXECUTION BRIEF');
     expect(headersIn(brief ?? '').length).toBeGreaterThan(0);
     expect(headersIn(outside ?? '')).toEqual([]);
 
     const held = await call({ chain_id: chainIdOf(render), user_response: workerResult('n2') });
-    expect(held).toContain('Missing');
+    expect(held).toContain('Structural Review Required');
     expect(held).toContain("The sub-agent's result for step 2 is saved.");
     expect(held).not.toContain('HANDOFF:');
     expect(held).not.toContain('EXECUTION BRIEF');
