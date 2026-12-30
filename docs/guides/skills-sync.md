@@ -120,7 +120,7 @@ The CLI knows how to target each client without configuration:
 | ----------- | ---------------------------- | -------------------- | ----------------------------- |
 | claude-code | `~/.claude/skills/`          | `.claude/skills/`    | Claude Code frontmatter       |
 | cursor      | `~/.cursor/skills/`          | `.cursor/skills/`    | Agent Skills (Cursor variant) |
-| codex       | `~/.codex/skills/`           | `agents/`            | Agent Skills (standard)       |
+| codex       | `~/.codex/skills/`           | `.codex/skills/`     | Agent Skills (standard)       |
 | opencode    | `~/.config/opencode/skills/` | `.opencode/skills/`  | Agent Skills (strict subset)  |
 
 Override any output directory via the `overrides` key in `skills-sync.yaml`.
@@ -308,12 +308,53 @@ the managed marker whose resource is no longer registered is an `orphan`. Source
 finding this mode cannot make — only the manifest holds the snapshot of what the source said at
 export time. The report prints under the same header either way, and says which comparison it ran.
 
-**Symlinked skill directories are refused, not written through.** `export` and `sync` compare each
-resource's output directory against the client's base directory after resolving links. A directory
-that resolves elsewhere — `~/.codex/skills/dev-workflow -> ~/.claude/skills/dev-workflow` is the
-measured case — is skipped and reported as a failure naming the real target, because writing would
-replace another client's render with this client's. Each client gets its own directory; if two
-clients should share one, register the resource for only one of them.
+**Nothing is written or removed through a link.** This covers every link on an output path below
+the client's skills directory: the skill folder, a folder inside it or a single file such as
+`SKILL.md`, wherever it leads and whether or not its target exists. The skills directory itself may
+be a link, with one case to avoid: a skills directory that leads to another client's, such as
+`~/.codex/skills -> ~/.claude/skills`. A run over every client writes the shared folder once, for
+the first client, and skips the second. A run for the second client alone (`--client codex`) is not
+stopped: `export` and `sync` replace the first client's files, and `diff` and `pull` read them as
+its own. When an output path goes through a link, `export` and `sync` skip the whole skill, report
+it as a failure naming the link and its target, and go on to the next one. A stale `gates/{id}/`
+folder behind a link is not removed, `sync` does not stamp a marker onto a linked `SKILL.md`, and it
+does not take that file's marker as a reason to prune the folder. (Pruning a stale skill whose
+folder is itself a link removes the link and leaves what it pointed at.) The measured case is
+`~/.codex/skills/dev-workflow -> ~/.claude/skills/dev-workflow`: writing there replaces one
+client's render with another's. The refusal applies whoever's export is behind the link, including
+this client's own export moved to a dotfiles folder. Each client needs its own real directory; if
+two clients should share one, register the resource for only one of them.
+
+**`diff` and `pull` ask whose export is behind the link.** When `SKILL.md` is reached through a
+link, they read the managed marker in the file found there.
+
+- **It names this client, this scope and this resource.** The file is this client's export, so
+  `diff` compares it and `pull` pulls it, as they do for a real folder (but see the warning about
+  `pull` below).
+- **It names another export, or there is no marker or no file.** The files behind the link are left
+  unread: comparing them would report another export's text as your edit, and pulling them would
+  merge it into your source files.
+
+Files behind any other link, such as a linked `gates/` folder beside a real `SKILL.md`, are also
+left unread by `diff`. The rest of the skill is still compared, and `pull`, which reads only
+`SKILL.md`, still pulls it. Whatever is left unread is listed under `failures` with the link, its
+target, the marker found and the repair. `diff` ends the client's report with the skills it did not
+fully compare, and `--output` lists them under `notCompared` in `manifest.json` and under
+`## Not compared` in `drift-report.md`.
+
+**A refused skill loses its manifest row.** The next unfiltered `export` or `sync` saves no row for
+it, so `diff` can no longer report source drift for it: only the manifest holds what the source said
+at export time. `diff` then compares the files it can read with what an export would write now, and
+says so for that skill, so a source change and a local edit both show as output drift. For source
+drift again, replace the link with a real directory or file and export.
+
+**`pull` can put older text back over a newer source for your own linked export.** `export` cannot
+refresh a file behind a link, so after you change a resource's source, the linked `SKILL.md` still
+holds the earlier text, and `pull` reads it as your edit and writes it over the newer source. This
+repeats after every source change. (A real folder behaves the same way only until the next export.)
+Before you change the source, replace the link with a real directory and export; or make your
+changes to the text on the linked side and `pull` them. `pull --preview` shows what would be
+written.
 
 ### Consuming exports from automation
 
@@ -328,7 +369,9 @@ does.
   directory only when the saved manifest lists it or its `SKILL.md` carries this marker, so a
   directory with neither is never touched.
 - **`diff --json`.** The machine-readable drift surface is the `drift` array described under
-  [Commands](#commands): one element per client and scope examined, empty when clean.
+  [Commands](#commands): one element per client and scope examined, empty when everything compared
+  is in step. Read it together with `failures`, which names the resources that could not be
+  compared.
 
 ## Commands
 
@@ -355,7 +398,7 @@ listing (see [Auto-Deregistration](#auto-deregistration)).
 
 Every command accepts `--json`, which suppresses the progress log and writes a single
 machine-readable run summary to stdout — counts plus a `failures` array naming each resource
-that did not export cleanly and why. A `diff` run adds `drift`: one element per client and scope
+that did not export, compare or pull cleanly, and why. A `diff` run adds `drift`: one element per client and scope
 it examined, each with `client`, `scope`, and an `entries` array of `{ type, id, files }`. The
 element is present with `entries: []` when that client and scope are clean, because "examined and
 in step" and "never looked at" are different answers and only a present element says the first.

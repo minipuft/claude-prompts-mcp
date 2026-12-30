@@ -341,4 +341,50 @@ describe('durable rows cross an upgrade only through declared steps', () => {
     raw.close();
     expect(readShape(dbPath)).not.toEqual(created);
   });
+
+  it('carries a v36 manifest row across the shipped v37 step, without its version columns', async () => {
+    await seedFile(dbPath);
+    // The v36 shape of the one table v37 changed: two more columns, holding a value.
+    const raw = new DatabaseSync(dbPath);
+    raw.exec('ALTER TABLE skills_sync_manifests ADD COLUMN version INTEGER');
+    raw.exec('ALTER TABLE skills_sync_manifests ADD COLUMN version_date TEXT');
+    raw.exec(
+      `INSERT INTO skills_sync_manifests
+         (client, scope, resource_key, resource_id, resource_type, source_hash, output_hash,
+          output_files, exported_at, config_hash, version, version_date)
+       VALUES ('codex', 'user', 'prompt:a/b', 'b', 'prompt', 's', 'o', '["b/SKILL.md"]',
+               '2026-01-01T00:00:00.000Z', 'c', 3, '2026-01-01')`
+    );
+    raw.exec('UPDATE schema_version SET version = 36');
+    raw.close();
+
+    // No test seam: the shipped target and the shipped registry.
+    const engine = await SqliteEngine.getInstance(logger, { dbPath });
+    await engine.initialize();
+    await engine.shutdown();
+
+    expect(readVersion(dbPath)).toBe(37);
+    expect(
+      readOnly(dbPath, (db) =>
+        db
+          .prepare('SELECT * FROM skills_sync_manifests')
+          .all()
+          .map((row) => ({ ...row }))
+      )
+    ).toEqual([
+      {
+        client: 'codex',
+        scope: 'user',
+        resource_key: 'prompt:a/b',
+        resource_id: 'b',
+        resource_type: 'prompt',
+        source_hash: 's',
+        output_hash: 'o',
+        output_files: '["b/SKILL.md"]',
+        exported_at: '2026-01-01T00:00:00.000Z',
+        config_hash: 'c',
+        source_snapshot: null,
+      },
+    ]);
+  });
 });
