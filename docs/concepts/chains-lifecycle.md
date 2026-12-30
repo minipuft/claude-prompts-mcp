@@ -312,11 +312,14 @@ can complete without a verdict. Concretely:
   applicable verdict are processed. It is not sent while a final review still holds the run open.
 - A pending inline shell verification (`:: verify:`) holds the run like an open review. When it
   fails on the last step, the run stays `working`. A passing rerun can complete the chain and
-  send `chain/complete` once no other work holds the run open.
+  send `chain/complete` once no other work holds the run open. Send a corrected `user_response`
+  on its own to rerun a failed check. The correction is saved on the held step and passed to the
+  next step when the run advances.
 - When the shell check passes and the answer fails an enforced structural check, the reply shows
   the shell result and asks for a correction on that step. This applies to the first answer and
-  to answers sent after a failed shell check. Accepting the structural review or skipping it
-  after exhaustion shows the next prompt, which needs its own answer. On the last step, the run
+  to answers sent after a failed shell check. A changed answer sent with PASS to a structural
+  review is checked for the required sections again. Accepting the structural review or skipping
+  it after exhaustion shows the next prompt, which needs its own answer. On the last step, the run
   can finish and release its armed verification loop.
 - The first step is ledgered in `execution_records` on the chain-start call, so
   `system_control(action: "execution_history")` reports the step as planned and executed from the

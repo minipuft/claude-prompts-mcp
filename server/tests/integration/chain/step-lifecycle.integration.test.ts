@@ -63,6 +63,7 @@ import { createRunStepViewProvider } from '../../../src/engine/gates/services/ru
 import { ResponseFormatter } from '../../../src/mcp/tools/prompt-engine/processors/response-formatter.js';
 import { ExecutionRecordStore } from '../../../src/modules/chains/execution-record-store.js';
 import { ChainSessionStore } from '../../../src/modules/chains/manager.js';
+import { TextReferenceStore } from '../../../src/modules/text-refs/index.js';
 import { ArgumentHistoryTracker } from '../../../src/modules/text-refs/argument-history-tracker.js';
 import { ExecutionHistoryActionHandler } from '../../../src/mcp/tools/system-control/handlers/execution-history-action-handler.js';
 
@@ -522,7 +523,7 @@ describe('chain run lifecycle, driven the way a client drives it', () => {
       .spyOn(ChainSessionStore.prototype as any, 'startCleanupScheduler')
       .mockImplementation(() => {}) as unknown as jest.SpiedFunction<() => void>;
 
-    sessionStore = new ChainSessionStore(logger, new StubTextReferenceStore() as any, {
+    sessionStore = new ChainSessionStore(logger, new TextReferenceStore(logger), {
       cleanupIntervalMs: 60_000,
     });
     gateRegistry = new TemporaryGateRegistry(logger, { isCanonicalGateId: () => false });

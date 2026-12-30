@@ -663,7 +663,7 @@ export class GateVerdictProcessor {
         { reviewedNodeId: review.nodeId }
       );
       if (hasStructuralFinding(review)) {
-        context.state.gates.phaseGuardReviewClearedNodeId = review.nodeId;
+        context.state.gates.clearedStructuralReview = review;
       }
       await this.emitGateEvents(context, 'passed', [...review.gateIds], effectiveVerdict.rationale);
     } else if (advance.review !== null && answer.enforcement === 'blocking') {
