@@ -10,6 +10,8 @@ import { handoffNodeToken } from './handoff-contract.js';
 
 import type { PendingShellVerificationSnapshot } from '#shared/types/chain-execution.js';
 
+import { UNANSWERED_STEPS } from '#shared/utils/constants.js';
+
 /**
  * Where a saved result stands. A failed typed check comes first: the answer it checks is due again
  * before any verdict on it counts.
@@ -42,6 +44,66 @@ export function resolveSavedResultStanding(facts: {
   }
   if (facts.sectionsMissing) return 'sections-missing';
   return facts.reviewFailed ? 'review-failed' : 'unjudged';
+}
+
+/** Whether the run holds only the server's placeholder for this step's answer. */
+export function isUnanswered(chainContext: Record<string, unknown>, stepNumber: number): boolean {
+  const unanswered = (Reflect.get(chainContext, UNANSWERED_STEPS) ?? []) as readonly number[];
+  return unanswered.includes(stepNumber);
+}
+
+/** Whether the run holds the step's own answer. */
+export function hasSavedAnswer(
+  chainContext: Record<string, unknown>,
+  stepNumber: number | undefined
+): boolean {
+  if (stepNumber === undefined || isUnanswered(chainContext, stepNumber)) return false;
+  const results = chainContext['step_results'] as Record<string, string> | undefined;
+  return results?.[String(stepNumber)] !== undefined;
+}
+
+/** What a render says about its step's handoff. */
+export interface ResolvedHandoff {
+  /** The step still has to be handed to a worker. */
+  readonly workerOwed: boolean;
+  /** The sentence that stands where the handoff was; empty when there is none. */
+  readonly notice: string;
+  /** What the render reports for the footer's `Next:` line. */
+  readonly report: { readonly savedResult?: SavedResultStanding };
+}
+
+/**
+ * Whether a render still hands its step to a worker, or the step's result is saved and something
+ * else is owed on it. A failed review never hands a step off, and an exhausted one names its own
+ * two moves.
+ */
+export function resolveHandoff(
+  step:
+    | {
+        readonly delegated?: boolean;
+        readonly await?: string;
+        readonly nodeId?: string;
+        readonly stepNumber: number;
+      }
+    | undefined,
+  facts: {
+    readonly answered: boolean;
+    readonly pendingCheck: PendingCheckFacts | undefined;
+    readonly sectionsMissing: boolean;
+    readonly reviewFailed: boolean;
+    readonly reviewExhausted: boolean;
+  }
+): ResolvedHandoff {
+  if (step?.delegated !== true) return { workerOwed: false, notice: '', report: {} };
+  if (!facts.answered) return { workerOwed: !facts.reviewFailed, notice: '', report: {} };
+  if (facts.reviewExhausted) return { workerOwed: false, notice: '', report: {} };
+  const standing = resolveSavedResultStanding({ ...facts, nodeId: step.nodeId });
+  return {
+    workerOwed: false,
+    notice: savedResultNotice(step, standing),
+    // A detached step's verdict is routed by the trailer its review shows, so no `Next:` here.
+    report: step.await === 'run' ? {} : { savedResult: standing },
+  };
 }
 
 /** The sentence that stands where the handoff was. */

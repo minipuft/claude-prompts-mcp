@@ -10,7 +10,7 @@ import {
   withoutHandoffEnvelope,
 } from '../delegation/brief.js';
 import { handoffNodeToken } from '../delegation/handoff-contract.js';
-import { resolveSavedResultStanding, savedResultNotice } from '../delegation/saved-result.js';
+import { hasSavedAnswer, isUnanswered, resolveHandoff } from '../delegation/saved-result.js';
 import { withResponseStyle } from '../formatting/response-style.js';
 import {
   describeReviewForRender,
@@ -37,18 +37,14 @@ import type {
 } from './types.js';
 import type { DeclaredSection } from '../../frameworks/declared-sections.js';
 import type { BriefHistoryEntry, TemplateRender } from '../delegation/brief.js';
-import type { SavedResultStanding } from '../delegation/saved-result.js';
+import type { ResolvedHandoff } from '../delegation/saved-result.js';
 import type { ReviewRenderFacts } from '../pipeline/decisions/gates/describe-review-for-render.js';
 import type { InjectionState } from '../pipeline/decisions/injection/types.js';
 import type { VisibilityDecision } from '../pipeline/decisions/visibility/index.js';
 import type { ConvertedPrompt } from '../types.js';
 
 import { Logger } from '#infra/logging/index.js';
-import {
-  DEFAULT_FRAMEWORK_ID,
-  NAMED_OUTPUT_NAMESPACE,
-  UNANSWERED_STEPS,
-} from '#shared/utils/constants.js';
+import { DEFAULT_FRAMEWORK_ID, NAMED_OUTPUT_NAMESPACE } from '#shared/utils/constants.js';
 import { PromptError } from '#shared/utils/index.js';
 import { processTemplate, processTemplateWithRefs } from '#shared/utils/jsonUtils.js';
 
@@ -281,7 +277,7 @@ export class ChainOperatorExecutor {
       promptId: '__gate_review__',
       promptName: 'Quality Gate Validation',
       content: reviewContent,
-      ...(handoff.savedResult !== undefined ? { savedResult: handoff.savedResult } : {}),
+      ...handoff.report,
       // What this review told the model, for the node it reviewed (P4.115). A gated step's review
       // IS that step's render — stage 18 skips it — so without these the reviewed node recorded no
       // declaration and stage 19 graded it against the run's union instead of its own headers.
@@ -674,7 +670,7 @@ export class ChainOperatorExecutor {
       nextStepDelegated: nextStep?.delegated === true || undefined,
       ...(isCurrentDelegated ? { currentStepDelegated: true } : {}),
       ...(isCurrentDelegated && step.await === 'run' ? { currentStepDetached: true } : {}),
-      ...(handoff.savedResult !== undefined ? { savedResult: handoff.savedResult } : {}),
+      ...handoff.report,
       ...(asksVerdict ? { asksVerdict: true } : {}),
       // What this render actually told the model. Reported rather than re-derived: the
       // verification stage may only block on a header the prompt named, and asking phases.yaml
@@ -916,14 +912,17 @@ export class ChainOperatorExecutor {
     withheld: ReadonlySet<VisibilityItem>;
     render: TemplateRender | undefined;
   }): BriefHistoryEntry[] {
-    const unanswered = (Reflect.get(chainContext, UNANSWERED_STEPS) ?? []) as readonly number[];
     const entries: BriefHistoryEntry[] = [];
     for (let i = 0; i < currentStepIndex; i++) {
       const prior = stepPrompts[i];
       const isPrevious = i === currentStepIndex - 1;
       const item = isPrevious ? 'previous_step_output' : 'chain_history';
       // A placeholder is the server's own line, chain id included, not a step's answer.
-      if (prior === undefined || withheld.has(item) || unanswered.includes(prior.stepNumber)) {
+      if (
+        prior === undefined ||
+        withheld.has(item) ||
+        isUnanswered(chainContext, prior.stepNumber)
+      ) {
         continue;
       }
       const output = this.getStoredStepResult(chainContext, prior.stepNumber);
@@ -1211,42 +1210,20 @@ export class ChainOperatorExecutor {
     return lines.join('\n');
   }
 
-  /**
-   * Whether this render still hands the step to a worker, or its result is saved and something else
-   * is owed. Saved needs the run to hold the step's own answer, not the server's placeholder for
-   * one. A review retry never hands a step off, and an exhausted review names its own two moves.
-   */
+  /** The facts `resolveHandoff` decides on, read off this render's input and the run's context. */
   private resolveHandoff(
     step: ChainStepPrompt | undefined,
     chainContext: Record<string, unknown>,
     input: ChainStepExecutionInput
-  ): { workerOwed: boolean; notice: string; savedResult?: SavedResultStanding } {
+  ): ResolvedHandoff {
     const review = isGateReviewInput(input) ? input.review : undefined;
-    const reviewFailed = review !== undefined && describeReviewForRender(review).isRetry;
-    if (step?.delegated !== true) return { workerOwed: false, notice: '' };
-    if (!this.hasSavedAnswer(chainContext, step.stepNumber)) {
-      return { workerOwed: !reviewFailed, notice: '' };
-    }
-    if (review?.phase === 'exhausted') return { workerOwed: false, notice: '' };
-    const standing = resolveSavedResultStanding({
-      nodeId: step.nodeId,
+    return resolveHandoff(step, {
+      answered: hasSavedAnswer(chainContext, step?.stepNumber),
       pendingCheck: input.pendingCheck,
       sectionsMissing: hasStructuralFinding(review),
-      reviewFailed,
+      reviewFailed: review !== undefined && describeReviewForRender(review).isRetry,
+      reviewExhausted: review?.phase === 'exhausted',
     });
-    return {
-      workerOwed: false,
-      notice: savedResultNotice(step, standing),
-      // A detached step's verdict is routed by the trailer its review shows, so no `Next:` here.
-      ...(step.await === 'run' ? {} : { savedResult: standing }),
-    };
-  }
-
-  /** Whether the run holds the step's own answer, not the server's placeholder for one. */
-  private hasSavedAnswer(chainContext: Record<string, unknown>, stepNumber: number): boolean {
-    const unanswered = (Reflect.get(chainContext, UNANSWERED_STEPS) ?? []) as readonly number[];
-    const results = chainContext['step_results'] as Record<string, string> | undefined;
-    return results?.[String(stepNumber)] !== undefined && !unanswered.includes(stepNumber);
   }
 
   private isInlineGateId(gateId: string): boolean {

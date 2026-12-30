@@ -2,6 +2,7 @@
 import { describe, expect, test } from '@jest/globals';
 
 import {
+  resolveHandoff,
   resolveSavedResultStanding,
   savedResultNext,
   savedResultNotice,
@@ -56,5 +57,47 @@ describe('where a saved result stands', () => {
       expect(text.includes('gate_action="retry"')).toBe(asksAction);
     }
     expect(notice.includes('node: n2')).toBe(asksResult);
+  });
+});
+
+describe('what a render says about its handoff', () => {
+  const step = { delegated: true, nodeId: 'n2', stepNumber: 2 };
+  const saved = {
+    answered: true,
+    pendingCheck: undefined,
+    sectionsMissing: false,
+    reviewFailed: false,
+    reviewExhausted: false,
+  };
+
+  test.each<
+    [
+      string,
+      Parameters<typeof resolveHandoff>[0],
+      Partial<typeof saved>,
+      boolean,
+      SavedResultStanding | undefined,
+      boolean,
+    ]
+  >([
+    ['no step', undefined, {}, false, undefined, false],
+    ['a step the client answers', { stepNumber: 2 }, {}, false, undefined, false],
+    ['no answer yet', step, { answered: false }, true, undefined, false],
+    [
+      'no answer, failed review',
+      step,
+      { answered: false, reviewFailed: true },
+      false,
+      undefined,
+      false,
+    ],
+    ['a saved answer', step, {}, false, 'unjudged', true],
+    ['an exhausted review', step, { reviewExhausted: true }, false, undefined, false],
+    ['a detached step', { ...step, await: 'run' }, {}, false, undefined, true],
+  ])('%s', (_, given, facts, workerOwed, savedResult, says) => {
+    const handoff = resolveHandoff(given, { ...saved, ...facts });
+    expect(handoff.workerOwed).toBe(workerOwed);
+    expect(handoff.report.savedResult).toBe(savedResult);
+    expect(handoff.notice !== '').toBe(says);
   });
 });
