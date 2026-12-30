@@ -281,6 +281,7 @@ export class GateGuidanceRenderer {
     const inline = this.isInlineGate(gateId, gate) || isExplicit;
     if (
       frozenDefinitions === undefined &&
+      context.resolvedForStep !== true &&
       !inline &&
       !this.isGateActive(gate, context, isExplicit)
     ) {

@@ -594,9 +594,11 @@ prompt_engine(chain_id:"chain-abc", gate_action:"retry")
 To stop the whole run at any time, send `prompt_engine(chain_id:"...", gate_action:"abort")`.
 It works during active execution, a blocking-unknown pause, an ordinary review or a detached hold.
 No node, trailer, report, retry exhaustion or command is required. The run moves durably to
-`cancelled`, retaining its state and artifacts; a later resume answers "Chain run already complete".
+`cancelled`, retaining its state and artifacts; a later resume answers "Chain run was
+cancelled. Nothing in this call was saved." with the number of steps the run had moved past.
 Repeated abort succeeds for an already-cancelled run. Completed, failed, missing or out-of-scope
-runs return a non-applied refusal. Start a fresh run with the chain command or `force_restart`.
+runs return a non-applied refusal. To run the chain again, send its
+command without `chain_id`.
 
 ## Verdicts and reminders
 
@@ -610,6 +612,8 @@ Gate verdict refused: <gate-id[, gate-id...]> recorded a failing check (<summary
 Fix the cause, then resubmit the step's answer.
 ```
 
+When the `PASS` came with the answer the check failed, the refusal also shows what the check printed.
+
 For a tool check held in a chain review, send a corrected `user_response` to check the replacement
 answer. A corrected answer sent alone to a review with both tool and semantic criteria also
 issues a fresh semantic binding. Use that binding when you submit the new report.
@@ -617,8 +621,8 @@ issues a fresh semantic binding. Use that binding when you submit the new report
 For a held tool check without semantic criteria, you can resume with `chain_id` alone to rerun
 the check on the saved answer after fixing an external cause. This also works after a blocking
 FAIL or after the retry action reopens an exhausted review. An answer sent together with a FAIL
-replaces the saved one. Its check result is kept and fills the next verdict template, and the
-reply to that call carries no separate `Shell Verification Results` section. Submit a new answer first if an inline `verify:` check is
+replaces the saved one. The check runs once on it: the reply to that call shows what the check
+printed under `Shell Verification Results`, and the result fills the next verdict template. Submit a new answer first if an inline `verify:` check is
 holding the step.
 
 Use `per_gate` for indexed checks and [semantic reports](../reference/mcp-tools.md#bound-semantic-report-acceptance).
