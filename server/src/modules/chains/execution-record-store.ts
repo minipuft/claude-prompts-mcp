@@ -177,9 +177,9 @@ export class ExecutionRecordStore {
     return executionId;
   }
   /**
-   * Set the status of a row this call wrote. A step's row goes in when its answer is taken, before
-   * the call's checks have judged it, so it is on record even if the call never ends; this is the
-   * one change made to it. Best-effort, like `append`.
+   * Set the status of a row already written. A step's row goes in when it is shown or its answer is
+   * taken, before the call's checks have judged it, so it is on record even if the call never ends;
+   * the status is the one thing changed on it. Best-effort, like `append`.
    */
   settleOutcome(
     executionId: string,

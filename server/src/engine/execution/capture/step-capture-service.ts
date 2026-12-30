@@ -696,15 +696,14 @@ export class StepCaptureService {
       throw new Error(`Skipped review node '${receipt.nodeId}' is not in the run`);
     const { promptId } = recordedStep(context, session, receipt.nodeId, ordinal);
     const gateVerdicts = projectBypassSummaries(receipt);
-    this.executionRecordStore.append({
+    // A skipped review releases the step only if nothing else holds it, so the status is settled.
+    this.writeStepRecord(context, {
       sessionId,
       chainId: session.chainId,
       nodeId: receipt.nodeId,
       stepNumber: ordinal,
       ...(promptId !== undefined ? { promptId } : {}),
-      status: 'completed',
       startedAt: receipt.at,
-      completedAt: receipt.at,
       substate: { respondedAt: receipt.at },
       gateVerdicts,
       scope: context.getScopeOptions(),

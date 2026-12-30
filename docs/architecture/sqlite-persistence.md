@@ -113,7 +113,8 @@ lifecycle as the call leaves it: `input_required` (with an `input_required_json`
 and attempt, or the shell command) while the run holds the step, `completed` otherwise. The row,
 capture or verdict, is written when the answer or verdict is taken, so it is on record even if the
 call never ends, and `StepRecordSettlement` sets its status once every check of the call has run.
-This is the only update the ledger makes. A call that releases a held step without capturing
+This is the only update the ledger makes. It also turns the `working` row of a held step that was
+already answered, and is shown again, into `input_required`. A call that releases a held step without capturing
 anything appends one `completed` row for it, placed at the moment of the release.
 `gate_verdicts_json` carries the per-gate entries the submission resolved against the gates the
 review advertised. A verdict submitted with NO pending review (the deferred path) carries no

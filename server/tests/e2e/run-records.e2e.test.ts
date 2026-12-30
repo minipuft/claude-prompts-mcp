@@ -6,7 +6,8 @@
  * printed after an abort was refused as printed; `session inspect` did not take the chain id its
  * own list shows; and a `Re-run:` line spelled `"undefined"` for every argument nobody passed.
  * A second reader then found a retried check reading as done, and an ended run's `Run ended`
- * line showing on a new run that had taken its chain id.
+ * line showing on a new run that had taken its chain id. A third found a held step shown again
+ * reading `working`, and a skipped review writing `completed` under a check that still held.
  */
 import { afterAll, beforeAll, describe, expect, test } from '@jest/globals';
 
@@ -103,6 +104,12 @@ describe('the records of a run agree with the run', () => {
     expect(inspected).toContain(`**Chain ID**: \`${chainId}\``);
     expect(inspected).toContain('Held: shell check not passed');
 
+    // Showing the held step again writes a new row, which says what the answered one said.
+    expect(await engine({ chain_id: chainId })).toContain('BODY-ra');
+    expect(await steps(chainId)).toContain('`input_required` step 1');
+    expect(await steps(chainId)).not.toContain('`working` step 1');
+    expect(await held()).toBe(1);
+
     // The same answer resent captures nothing new; the released step still has to say so.
     writeFileSync(marker, 'ok');
     expect(await engine({ chain_id: chainId, user_response: 'answer' })).toContain('BODY-rb');
@@ -133,6 +140,24 @@ describe('the records of a run agree with the run', () => {
     expect(released.indexOf('`completed` step 1')).toBeGreaterThan(
       released.indexOf('`working` step 2')
     );
+  });
+
+  test('a skipped review does not release a step its check still holds', async () => {
+    const chainId = await start(`>>ra :: 'be kind' :: verify:"test -f ${never}" --> >>rb`);
+    // Held by its review from the start, but nothing has been answered yet.
+    expect(await steps(chainId)).toContain('`working` step 1');
+
+    const failed = { overall: 'FAIL', rationale: 'not kind enough' };
+    await engine({ chain_id: chainId, user_response: 'answer' });
+    await engine({ chain_id: chainId, gate_verdict: failed });
+    await engine({ chain_id: chainId, gate_verdict: failed });
+    expect(await engine({ chain_id: chainId, gate_action: 'skip' })).toContain(
+      'The shell check still holds the step'
+    );
+
+    const rows = await series(chainId);
+    expect(rows).toContain('`input_required` step 1');
+    expect(rows).not.toContain('`completed` step 1');
   });
 
   test('a cancelled run is listed as cancelled, and its printed cleanup runs', async () => {

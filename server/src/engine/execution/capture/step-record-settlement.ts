@@ -79,27 +79,59 @@ export class StepRecordSettlement {
     const session = this.sessions.getSession(sessionId, scope);
     if (session === undefined) return;
     if (session.runStatus === 'cancelled' || session.runStatus === 'failed') return;
-    const released = context.state.session.releasedStep;
 
     for (const latest of this.records.queryLatestPerStep(sessionId, scope)) {
       if (latest.nodeId === undefined) continue;
       const hold = holdOn(session, latest.nodeId);
-      if (agreesWithRun(latest, hold, session)) continue;
+      if (latest.status === 'working') this.holdShownRow(sessionId, latest, hold, scope);
+      else if (!agreesWithRun(latest, hold, session)) {
+        this.appendCorrection(context, session, latest, hold);
+      }
+    }
+  }
 
-      const at = Date.now();
-      this.records.append(
-        {
-          sessionId,
-          chainId: session.chainId,
-          nodeId: latest.nodeId,
-          ...(latest.stepNumber !== undefined ? { stepNumber: latest.stepNumber } : {}),
-          ...(latest.promptId !== undefined ? { promptId: latest.promptId } : {}),
-          startedAt: at,
-          ...stepOutcome(hold, at),
-          ...(scope !== undefined ? { scope } : {}),
-        },
-        released?.nodeId === latest.nodeId ? released.executionId : undefined
-      );
+  /** The row that says what the run holds now, for a step this call wrote no row for. */
+  private appendCorrection(
+    context: PromptRequestContext,
+    session: ChainSession,
+    latest: ExecutionRecord,
+    hold: InputRequiredReason | undefined
+  ): void {
+    const scope = context.getScopeOptions();
+    const released = context.state.session.releasedStep;
+    const at = Date.now();
+    this.records.append(
+      {
+        sessionId: session.sessionId,
+        chainId: session.chainId,
+        ...(latest.nodeId !== undefined ? { nodeId: latest.nodeId } : {}),
+        ...(latest.stepNumber !== undefined ? { stepNumber: latest.stepNumber } : {}),
+        ...(latest.promptId !== undefined ? { promptId: latest.promptId } : {}),
+        startedAt: at,
+        ...stepOutcome(hold, at),
+        ...(scope !== undefined ? { scope } : {}),
+      },
+      released !== undefined && released.nodeId === latest.nodeId ? released.executionId : undefined
+    );
+  }
+
+  /**
+   * A held step shown again (`chain_id` alone, or a `retry`) gets a `working` row. Once the step
+   * has been answered that row says it waits, as the rows before it do; a held step nobody has
+   * answered yet is being worked on.
+   */
+  private holdShownRow(
+    sessionId: string,
+    shown: ExecutionRecord,
+    hold: InputRequiredReason | undefined,
+    scope: StateStoreOptions | undefined
+  ): void {
+    if (hold === undefined) return;
+    const answered = this.records
+      .queryBySession(sessionId, scope)
+      .some((row) => row.nodeId === shown.nodeId && row.status !== 'working');
+    if (answered) {
+      this.records.settleOutcome(shown.executionId, stepOutcome(hold, Date.now()));
     }
   }
 }

@@ -1754,10 +1754,13 @@ it, grades it or releases it. A row is written when the call takes the answer or
 status is settled before the call returns, and no later call changes it. It says what the call left
 behind:
 `input_required` while the run holds the step for a review, a missing section or a shell check,
-and `completed` once nothing does. `list` shows that whole series; `steps` shows each step's
+and `completed` once nothing does. A held step shown again after it was answered reads
+`input_required` too. `list` shows that whole series; `steps` shows each step's
 latest row, and marks a run that completed or was cancelled with `Run ended` (a run finished by a
 verdict on a detached step has no such line). `status` and `analytics` count each step once, by
-its latest row, and report held steps apart from completed ones.
+its latest row, and report held steps apart from completed ones. The held count covers the runs the
+server you ask keeps: a step another server on the same workspace holds is in `steps`, not in that
+count.
 
 Distinct from `session`, which reports the runs whose state this server still **retains**: chain
 sessions are deleted per server PID at cleanup, so a finished run leaves `session` then but stays
