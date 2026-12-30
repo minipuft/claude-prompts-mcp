@@ -400,7 +400,7 @@ prompt_engine(
 
 **Handle gate reviews:**
 
-````bash
+```bash
 prompt_engine(
   chain_id:"chain-research#2",
   gate_verdict:{overall:"PASS", rationale:"All sources cited"}
@@ -443,8 +443,6 @@ Notes:
   records nothing. `gate_action:"retry"` resets the counter and reopens the review;
   `gate_action:"skip"` closes it without a verdict. Independently, `gate_action:"abort"` stops
   the whole run before review admission, including before retry exhaustion.
-
-````
 
 ### Pausing a Chain for Conversation
 
@@ -633,8 +631,6 @@ Policy](../concepts/chains-lifecycle.md#visibility-policy) for full semantics, t
 meaning, and its honest ceiling.
 
 ### Workflow Submission
-
-<!-- illustrative-prompts: chain -->
 
 `prompt_engine` accepts a **third command source** beside a command string and a chain resume: a
 structured Workflow IR on the `workflow` parameter. It expresses what the string grammar cannot —
