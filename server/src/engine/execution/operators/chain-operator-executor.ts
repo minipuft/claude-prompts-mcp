@@ -349,7 +349,7 @@ export class ChainOperatorExecutor {
       (chainContext['currentStepArgs'] as Record<string, unknown> | undefined) ?? targetStep.args;
     const stepArgs = this.normalizeStepArgs(ownArgs ?? {}, convertedPrompt);
     const held: Record<string, unknown> = { ...chainContext, ...stepArgs };
-    if (reviewWithheld.has('chain_history')) this.stripChainHistory(held);
+    this.stripWithheld(held, reviewWithheld);
     const inputs = resolveStepInputs({
       stepPrompts,
       stepIndex: targetIndex,
@@ -503,9 +503,7 @@ export class ChainOperatorExecutor {
     // name the filter never sees. inputMapping stays FLAT and is not namespaced: it renames
     // into this step's own context, which is the step's own business, whereas `outputMapping`
     // publishes chain-wide and is what the namespace exists to fence.
-    if (withheld.has('chain_history')) {
-      this.stripChainHistory(templateContext);
-    }
+    this.stripWithheld(templateContext, withheld);
 
     const totalSteps = stepPrompts.length;
     const inputs = resolveStepInputs({
@@ -994,7 +992,8 @@ export class ChainOperatorExecutor {
   }
 
   /**
-   * Remove the accumulated chain-history surface from a render context.
+   * Remove what a step's visibility withholds from a render context: the unknowns ledger, and
+   * the accumulated chain-history surface described below.
    *
    * These are the keys `TextReferenceStore.buildChainVariables` and
    * `ChainSessionStore.getChainContext` publish for PRIOR steps' results. Deliberately NOT
@@ -1013,7 +1012,13 @@ export class ChainOperatorExecutor {
    * view while the positional view of identical bytes survives would be a stricter rule for the
    * alias than for the thing it aliases — a withhold that depends on which name the author chose.
    */
-  private stripChainHistory(templateContext: Record<string, unknown>): void {
+  private stripWithheld(
+    templateContext: Record<string, unknown>,
+    withheld: ReadonlySet<VisibilityItem>
+  ): void {
+    // The ledger's section is left out where it is built; this is its template variable.
+    if (withheld.has('unknowns_ledger')) delete templateContext['unknowns_ledger'];
+    if (!withheld.has('chain_history')) return;
     delete templateContext['step_results'];
     delete templateContext['previous_step_results'];
     delete templateContext[NAMED_OUTPUT_NAMESPACE];

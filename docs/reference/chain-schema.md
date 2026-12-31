@@ -136,7 +136,11 @@ affects dispatch:
 | `standard` | sonnet                     | Advisory tier; inherit host model | Client decides |
 | `fast`     | haiku                      | Advisory tier; inherit host model | Client decides |
 
-**Hint priority**: step-level `subagentModel` > prompt-level `subagentModel` > strategy default.
+**Hint priority**: the `chainSteps` entry's `subagentModel` > the step prompt's > the chain
+prompt's > strategy default. The chain prompt's picks the model for steps that are handed off
+some other way and delegates none of its own steps by itself. A chain run as a step of another
+chain counts there as the step's prompt, so its model does delegate that step.
+
 Claude Code mappings above describe emitted tool arguments; other clients use their own model
 selection behavior.
 
@@ -164,7 +168,8 @@ an otherwise-plain step delegated.
 `subagentModel` requests a capability tier; `agentType` picks _which_ agent it is. Set it
 when a step needs a specific specialist rather than the host's general executor.
 
-**Resolution priority**: step-level `agentType` > prompt-level `agentType` > the host's default.
+**Resolution priority**: the `chainSteps` entry's `agentType` > the step prompt's > the chain
+prompt's > the host's default.
 With neither declared, a Claude Code handoff names `general-purpose` (the `Task` tool requires a
 `subagent_type`); Codex, Gemini, OpenCode and Cursor handoffs carry no `agent_type` parameter, so
 the client's own default agent runs the brief.

@@ -456,7 +456,8 @@ prompt_engine(chain_id:"chain-research#2", gate_action:"resume")
 ```
 
 While paused, every other workflow call on the run is refused; `abort` still ends it, and reads
-show the pause without touching the run. `resume` returns the step or review the run already owed,
+show the pause without touching the run. `handoff:true` is taken: it issues a new token for the
+paused run, and the one the pause reply printed stops working. `resume` returns the step or review the run already owed,
 unchanged; answer it in a separate call. The pause reply's text carries a single-use recovery
 token: after the server stops, `prompt_engine(claim_token:"hnd_…")` from the same scope holds the
 run, still paused, and returns a successor token. This is not the
