@@ -114,7 +114,7 @@ Trace tools from `server/src/mcp/tools/index.ts` and pipeline construction in `s
 | `execution_records` | Append per-step evidence.                                                                                    |
 | `resource_index`    | Rebuild discovery data from resources.                                                                       |
 
-Remove a run only through the store, which records its end and releases its side state. Two files beside `state.db` also name runs: `verify-state.db`, the server's loop state for the Stop hook, and `hooks-state.db`, which only the Python hooks write.
+Remove a run only through the store, which records its end and releases its side state. Two other files name runs: `verify-state.db` beside `state.db`, the server's loop state for the Stop hook, and `hooks-state.db` under the workspace's `server/runtime-state/`, which only the Python hooks write.
 
 Use `server/src/infra/database/table-contracts.ts` for each table's writer, durability, scope and retention. Only the engine owns DDL. Follow `.claude/rules/sqlite-persistence.md` and `docs/architecture/sqlite-persistence.md`. Schema bumps rebuild tables. Back up before upgrading, refuse files below `MIGRATION_FLOOR` unchanged and restore durable rows transactionally. For durable changes, bump `SCHEMA_VERSION` and add a step in `durable-migrations.ts` supplying required values and declaring dropped columns. Update `durable-schema.lock.json` with `npm run validate:table-contracts -- --update` in `server/`.
 

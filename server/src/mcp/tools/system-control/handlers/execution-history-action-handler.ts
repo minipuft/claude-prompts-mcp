@@ -61,10 +61,15 @@ const END_CAUSE_WORDS: Record<RunEndCause, string> = {
   'server-stopped': 'removed at the next server start, its server having stopped',
 };
 
-/** `, <what ended it>` for a row that says so; a row written before causes were kept says nothing. */
+/**
+ * `, <what ended it>` for a row that says so; a row written before causes were kept says nothing.
+ * A row a later release wrote may carry a cause with no words here, printed as stored.
+ */
 function describeEndCause(record: ExecutionRecord): string {
   const cause = record.evidence?.endedBy;
-  return cause === undefined ? '' : `, ${END_CAUSE_WORDS[cause]}`;
+  if (cause === undefined) return '';
+  const words: Partial<Record<string, string>> = END_CAUSE_WORDS;
+  return `, ${words[cause] ?? cause}`;
 }
 
 /**

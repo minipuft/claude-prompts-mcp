@@ -795,7 +795,12 @@ export interface ChainSessionService {
   clearPendingShellVerification(sessionId: string): Promise<void>;
   /** Count one verdict in the run's gate counters; the review it answered is not touched. */
   recordGateReviewOutcome(sessionId: string, outcome: GateReviewOutcomeUpdate): Promise<void>;
-  clearSession(sessionId: string, scope?: StateStoreOptions): Promise<boolean>;
+  /** `endedBy` is required, so a new caller says why it removes a run. */
+  clearSession(
+    sessionId: string,
+    scope: StateStoreOptions | undefined,
+    endedBy: RunEndCause
+  ): Promise<boolean>;
   clearSessionsForChain(chainId: string, scope?: StateStoreOptions): Promise<void>;
   listActiveSessions(limit?: number, scope?: StateStoreOptions): ChainSessionSummary[];
   updateSessionState(

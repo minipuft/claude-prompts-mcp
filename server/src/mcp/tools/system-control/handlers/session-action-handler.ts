@@ -144,7 +144,7 @@ export class SessionActionHandler extends ActionHandler {
     if (target !== undefined) {
       const paused = this.pausedRun(sessionId, target.chainId);
       if (paused !== undefined) return this.refuseClearOfPaused(sessionId, [paused]);
-      if (!(await manager.clearSession(sessionId, this.requestScope))) {
+      if (!(await manager.clearSession(sessionId, this.requestScope, 'clear'))) {
         return this.createMinimalSystemResponse(
           `⚠️ **Nothing Cleared**: the store did not remove \`${sessionId}\`. Nothing was removed.`,
           'session_clear'

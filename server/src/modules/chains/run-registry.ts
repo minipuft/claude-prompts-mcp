@@ -33,6 +33,7 @@ import type {
 } from '#shared/types/chain-session.js';
 import type { DatabasePort, StateStoreOptions } from '#shared/types/persistence.js';
 
+import { PROCESS_SPACE } from './owner-liveness.js';
 import { isConversationPaused, isTerminalRunStatus } from '#shared/types/chain-session.js';
 import { stripRunNumber } from '#shared/utils/chain-id-codec.js';
 import { resolveContinuityScopeId } from '#shared/utils/request-identity-scope.js';
@@ -44,6 +45,13 @@ type OwnedControlRunResult =
 type SelectedControlRunResult =
   | { status: 'saved'; run: Extract<OwnedControlRunResult, { status: 'owned' }>['run'] }
   | Extract<OwnedControlRunResult, { status: 'refused' }>;
+
+/** A run a starting server deleted, with what it needs to judge whether the owner is gone. */
+export interface DroppedRun {
+  ownerPid: string;
+  ownerSpace: string | undefined;
+  session: ChainSession;
+}
 
 const RUN_COLUMNS = `session_id, chain_id, base_chain_id, run_owner_pid, organization_id, workspace_id,
   run_status, current_node_id, state, created_at, last_activity, run_completed_at, handoff_token`;
@@ -86,14 +94,18 @@ export interface ChainRunRegistry {
     mintSuccessor?: () => string
   ): ClaimRunResult;
   /**
-   * Drop unprotected runs owned by a process that is no longer alive, and return what was dropped:
-   * the caller records the end of each one that had not ended.
+   * Drop unprotected runs of the named owners, and return what was dropped with where each owner's
+   * process number was issued: the caller records an end only for an owner it can tell is gone.
    */
-  deleteRunsForOwners(ownerPids: readonly string[]): ChainSession[];
+  deleteRunsForOwners(ownerPids: readonly string[]): DroppedRun[];
+  /** Which of `sessionIds` another owner now holds: a run claimed here is not removed by us. */
+  findRunsOwnedByOthers(sessionIds: readonly string[], ownerPid: string): Set<string>;
 }
 
 /** The document-shaped remainder of a session, everything the columns do not carry. */
 interface ResidualRunState {
+  /** Where the owner's process number was issued ({@link PROCESS_SPACE}), at the last save. */
+  ownerSpace?: string;
   conversationPause?: ChainSession['conversationPause'];
   executionOrder?: string[];
   originalArgs?: Record<string, unknown>;
@@ -403,7 +415,7 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
   }
 
   /** Session ids among `sessionIds` whose row is currently owned by someone other than `ownerPid`. */
-  private findRunsOwnedByOthers(sessionIds: readonly string[], ownerPid: string): Set<string> {
+  findRunsOwnedByOthers(sessionIds: readonly string[], ownerPid: string): Set<string> {
     const result = new Set<string>();
     if (sessionIds.length === 0) return result;
     const placeholders = sessionIds.map(() => '?').join(', ');
@@ -570,11 +582,11 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
   }
 
   /** Read and delete in one `immediate` transaction, so two starting servers cannot both report a run. */
-  deleteRunsForOwners(ownerPids: readonly string[]): ChainSession[] {
+  deleteRunsForOwners(ownerPids: readonly string[]): DroppedRun[] {
     if (ownerPids.length === 0) return [];
     this.db.beginTransaction('immediate');
     try {
-      const dropped: ChainSession[] = [];
+      const dropped: DroppedRun[] = [];
       for (const pid of ownerPids) {
         dropped.push(...this.readRemovableRuns(pid));
         this.deleteUnprotectedRuns(pid, []);
@@ -587,7 +599,7 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
     }
   }
 
-  private readRemovableRuns(ownerPid: string): ChainSession[] {
+  private readRemovableRuns(ownerPid: string): DroppedRun[] {
     const { where, selection } = removableRuns(ownerPid, []);
     const rows = this.db.query<ChainRunRow>(
       `SELECT session_id, chain_id, run_status, current_node_id, state,
@@ -596,7 +608,11 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
         WHERE ${where}`,
       selection
     );
-    return rows.map((row) => reconstructSession(row, this.claimNodeRows(row)));
+    return rows.map((row) => ({
+      ownerPid,
+      ownerSpace: parseResidual(row.state).ownerSpace,
+      session: reconstructSession(row, this.claimNodeRows(row)),
+    }));
   }
 }
 
@@ -715,6 +731,7 @@ function toResidual(session: ChainSession): ResidualRunState {
     lifecycle: session.lifecycle ?? 'canonical',
     stateLastUpdated: session.state.lastUpdated,
   };
+  if (PROCESS_SPACE !== undefined) residual.ownerSpace = PROCESS_SPACE;
   if (session.continuityScopeId !== undefined)
     residual.continuityScopeId = session.continuityScopeId;
   if (session.reviews !== undefined && Object.keys(session.reviews).length > 0) {

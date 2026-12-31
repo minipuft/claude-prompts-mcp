@@ -1762,13 +1762,13 @@ a failed start, or removed before it finished, its unfinished steps read `cancel
 
 A run ends `cancelled` in one of five ways, and `Run ended` and the run's own row name it:
 
-| Way                          | What happens to the run's state                                                      |
-| ---------------------------- | ------------------------------------------------------------------------------------ |
-| `gate_action:"abort"`        | Kept, marked `cancelled`, until it is removed by one of the ways below               |
-| `session` `clear`            | Removed, by session id or chain id                                                   |
-| Idle cleanup                 | Removed after the session timeout (24 hours by default)                              |
-| Limit of runs kept per chain | The oldest is removed when a chain passes 10 runs in one workspace                   |
-| Its server stopped           | Removed by the next server to start on the same database, which writes these records |
+| Way                          | What happens to the run's state                                                                                         |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `gate_action:"abort"`        | Kept, marked `cancelled`, until it is removed by one of the ways below                                                  |
+| `session` `clear`            | Removed, by session id or chain id                                                                                      |
+| Idle cleanup                 | Removed after the session timeout (24 hours by default)                                                                 |
+| Limit of runs kept per chain | The oldest goes when one server holds more than 10 of a chain for a workspace                                           |
+| Its server stopped           | Removed by the next server to start on the same database, which [usually](chain-runs.md#where-a-run-is-kept) records it |
 
 Each removal also removes the run's `:: verify:` loop state. A run paused for conversation is
 removed by none of them.
@@ -1793,7 +1793,8 @@ in `execution_history`.
 Records that never reached a terminal state are called out in the output. Terminal records are
 emitted on completion, on user abort, on removal of an unfinished run, and on failure — a run that
 predates that emission may show as `working` permanently. A run whose server stopped gets its record
-when the next server starts on the same database; until then its step reads as it last did.
+when the next server starts on the same database, with the
+[exceptions](chain-runs.md#where-a-run-is-kept) there; until then its step reads as it last did.
 
 #### Run telemetry line
 

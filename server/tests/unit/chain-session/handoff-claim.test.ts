@@ -725,6 +725,7 @@ describe('ChainSessionStore handoff verbs', () => {
       save: jest.fn(async () => evictOnSave),
       claimRunByToken: jest.fn(() => claim),
       deleteRunsForOwners: jest.fn(() => []),
+      findRunsOwnedByOthers: jest.fn(() => new Set<string>()),
       readOwnedControlRun: jest.fn(() => {
         throw new Error('fakeRegistry does not model selected-control custody');
       }),

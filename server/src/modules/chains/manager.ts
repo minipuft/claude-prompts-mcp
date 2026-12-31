@@ -12,6 +12,7 @@
 
 import { randomBytes } from 'node:crypto';
 
+import { isOwnerKnownGone } from './owner-liveness.js';
 import { DirectChainRunRegistry, type ChainRunRegistry } from './run-registry.js';
 import { TextReferenceStore } from '../text-refs/index.js';
 
@@ -1217,8 +1218,10 @@ export class ChainSessionStore implements ChainSessionService {
         true
       );
       const release = emptyRunRelease();
-      for (const session of this.requireRunRegistry().deleteRunsForOwners(staleRuns)) {
-        this.queueRemovedRun(session, release, 'server-stopped');
+      for (const dropped of this.requireRunRegistry().deleteRunsForOwners(staleRuns)) {
+        // A number this server cannot look up may belong to a live server: say nothing of its run.
+        if (!isOwnerKnownGone(dropped.ownerPid, dropped.ownerSpace)) continue;
+        this.queueRemovedRun(dropped.session, release, 'server-stopped');
       }
       await this.releaseRemovedRuns(release);
 
@@ -2994,8 +2997,8 @@ export class ChainSessionStore implements ChainSessionService {
    */
   async clearSession(
     sessionId: string,
-    scope?: StateStoreOptions,
-    endedBy: RunEndCause = 'clear'
+    scope: StateStoreOptions | undefined,
+    endedBy: RunEndCause
   ): Promise<boolean> {
     const session = this.getSessionForMutation(sessionId, scope);
     if (!session) {
@@ -3207,9 +3210,16 @@ export class ChainSessionStore implements ChainSessionService {
    * that evicted it commits (R116).
    */
   private async releaseRemovedRuns(release: RunRelease): Promise<void> {
+    // A run another server claimed before this one removed its copy lives on, and keeps its side
+    // state: the save deleted only this server's rows, so the claimer's row still names it.
+    // With no run table there is no other owner, so nothing can be claimed away.
+    const claimed = this.runRegistry?.findRunsOwnedByOthers(
+      [...release.removed.keys()],
+      this.serverPid
+    );
     for (const sessionId of release.sessionIds) {
       // Listeners receive the removed session object, so they can still inspect its state.
-      const removed = release.removed.get(sessionId);
+      const removed = claimed?.has(sessionId) === true ? undefined : release.removed.get(sessionId);
       if (removed !== undefined) await this.notifySessionCleared(sessionId, removed);
       this.notifyRunEnded(sessionId, release.ended.get(sessionId));
     }

@@ -13,6 +13,7 @@ import { recordRunEnds } from '../../../src/engine/execution/capture/run-end-rec
 import { SqliteEngine } from '../../../src/infra/database/index.js';
 import { ExecutionRecordStore } from '../../../src/modules/chains/execution-record-store.js';
 import { ChainSessionStore } from '../../../src/modules/chains/manager.js';
+import { isOwnerKnownGone, PROCESS_SPACE } from '../../../src/modules/chains/owner-liveness.js';
 
 import type { Logger } from '../../../src/infra/logging/index.js';
 import type { RunEndCause } from '../../../src/shared/types/chain-execution.js';
@@ -128,7 +129,7 @@ describe('a run that ends cancelled or is removed', () => {
     await startRun('sess-1', 'chain-end#1');
     await store.cancelChain('sess-1', SCOPE);
 
-    await store.clearSession('sess-1', SCOPE);
+    await store.clearSession('sess-1', SCOPE, 'clear');
 
     expect(endRows('sess-1')).toEqual([['cancelled', 'abort']]);
     expect(removed).toEqual(['sess-1']);
@@ -182,20 +183,88 @@ describe('a run that ends cancelled or is removed', () => {
     expect(endRows('sess-1')).toEqual([['cancelled', 'server-stopped']]);
   });
 
-  test('memory and the run table drop a run only through the paths that report it', async () => {
-    const source = await fs.readFile(
-      new URL('../../../src/modules/chains/manager.ts', import.meta.url),
-      'utf8'
+  /**
+   * A run owned by a dead number, written somewhere this server cannot look: the run's row goes, as
+   * any stopped server's does, but nothing says it ended.
+   */
+  const leftBy = async (space: (mine: string) => string): Promise<void> => {
+    await startRun('sess-1', 'chain-end#1');
+    engine.run(
+      `UPDATE chain_runs SET run_owner_pid = ?, state = json_set(state, '$.ownerSpace', ?)`,
+      [DEAD_PID, space(PROCESS_SPACE ?? '')]
     );
-    /** The method each match of `call` sits in. */
-    const owners = (call: RegExp): string[] =>
+    removed = [];
+    await newStore();
+  };
+  const onLinux = PROCESS_SPACE === undefined ? test.skip : test;
+
+  onLinux('a run from another process-number space of this boot gets no end', async () => {
+    await leftBy((mine) => `${mine.split('|')[0]}|pid:[1]`);
+
+    expect(engine.query('SELECT session_id FROM chain_runs', [])).toEqual([]);
+    expect(endRows('sess-1')).toEqual([]);
+    expect(removed).toEqual([]);
+  });
+
+  onLinux('a run from an earlier boot is recorded, whatever its space', async () => {
+    await leftBy(() => 'an-earlier-boot|pid:[1]');
+
+    expect(endRows('sess-1')).toEqual([['cancelled', 'server-stopped']]);
+    expect(removed).toEqual(['sess-1']);
+  });
+
+  test('a run whose owner refuses the signal is not recorded as stopped', async () => {
+    const kill = jest.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('not permitted'), { code: 'EPERM' });
+    });
+    try {
+      expect(isOwnerKnownGone(DEAD_PID, PROCESS_SPACE)).toBe(false);
+    } finally {
+      kill.mockRestore();
+    }
+    expect(isOwnerKnownGone(DEAD_PID, PROCESS_SPACE)).toBe(true);
+  });
+
+  test.each([
+    ['by session id', () => store.clearSession('sess-1', SCOPE, 'clear')],
+    ['by chain id', () => store.clearSessionsForChain('chain-end#1', SCOPE)],
+  ])('a clear %s keeps the side state of a run another server claimed', async (_form, clear) => {
+    await startRun('sess-1', 'chain-end#1');
+    engine.run('UPDATE chain_runs SET run_owner_pid = ?', ['another-server']);
+
+    await clear();
+
+    expect(removed).toEqual([]);
+    expect(engine.query('SELECT session_id FROM chain_runs', [])).toHaveLength(1);
+  });
+
+  test('memory and the run table drop a run only through the paths that report it', async () => {
+    const read = (file: string): Promise<string> =>
+      fs.readFile(new URL(`../../../src/modules/chains/${file}`, import.meta.url), 'utf8');
+    const manager = await read('manager.ts');
+    const registry = await read('run-registry.ts');
+    /** The method or function each match of `call` sits in. */
+    const owners = (source: string, call: RegExp): string[] =>
       [...source.matchAll(call)].map((match) => {
         const before = source.slice(0, match.index);
-        const methods = [...before.matchAll(/^ {2}(?:private |public )?(?:async )?(\w+)\(/gm)];
+        const methods = [
+          ...before.matchAll(/^(?: {2}(?:private |public )?(?:async )?|function )(\w+)\(/gm),
+        ];
         return methods.at(-1)?.[1] ?? '';
       });
 
-    expect(owners(/activeSessions\.delete\(/g)).toEqual(['evictClaimedSessions', 'discardSession']);
-    expect(owners(/\.deleteRunsForOwners\(/g)).toEqual(['cleanupStalePidRows']);
+    expect(owners(manager, /activeSessions\.delete\(/g)).toEqual([
+      'evictClaimedSessions',
+      'discardSession',
+    ]);
+    // Shutdown empties memory and keeps the rows.
+    expect(owners(manager, /activeSessions\.clear\(|activeSessions = /g)).toEqual(['cleanup']);
+    expect(owners(manager, /\.deleteRunsForOwners\(/g)).toEqual(['cleanupStalePidRows']);
+    expect(owners(manager, /DELETE FROM chain_run(s|_nodes)\b/g)).toEqual([]);
+    expect(owners(registry, /DELETE FROM chain_runs\b/g)).toEqual([
+      'saveSelectedControlRun',
+      'deleteUnprotectedRuns',
+    ]);
+    expect(owners(registry, /\.deleteUnprotectedRuns\(/g)).toEqual(['save', 'deleteRunsForOwners']);
   });
 });

@@ -204,9 +204,13 @@ late-bound. It removes dead owners' `chain_sessions` projections and delegates r
 of their `chain_runs` and `chain_run_nodes` to
 [DirectChainRunRegistry.deleteRunsForOwners](../../server/src/modules/chains/run-registry.ts).
 For an unpaused run the handoff token lives on the deleted run row, so it is removed too.
-Each removed run that had not ended is reported like any other removal: the ledger gets its
-`cancelled` rows, with `evidence_json` `{"endedBy":"server-stopped"}`, and its verify-loop row in
-`verify-state.db` is released. This bounds operational storage by live owners and prevents stale hook projections; saving
+Each removed run that had not ended, and whose owner is known to be gone, is reported like any
+other removal: the ledger gets its `cancelled` rows, with `evidence_json`
+`{"endedBy":"server-stopped"}`, and its verify-loop row in `verify-state.db` is released. An owner
+is known to be gone when its process number is free here, or was issued before this boot. A run's
+`state` records the boot and process-number space of its owner
+([owner-liveness](../../server/src/modules/chains/owner-liveness.ts)); a run from another space of
+this boot, or whose process refuses the signal, is deleted without an account. This bounds operational storage by live owners and prevents stale hook projections; saving
 an unpaused run to SQLite does not make its token or pending review survive that startup
 cleanup.
 
@@ -223,7 +227,8 @@ so the next restart is recoverable the same way. A cancelled row keeps an inert 
 
 Every removal of an unfinished run goes through one record, `queueRemovedRun`: `clear`, the idle
 sweep, the run limit and the startup removal above. `endedBy` on the run's ledger row says which,
-or `abort`. A run another server claimed is evicted without it, since that run lives on. Two
+or `abort`. A run another server claimed is evicted without it, and keeps its verify-loop row even
+when this server cleared its own copy first, since that run lives on. Two
 removals are outside this and write nothing: a `SCHEMA_VERSION` change, which rebuilds the
 ephemeral tables including the ledger, and the ledger's 5,000-row cap. The hooks' own row in
 `hooks-state.db` is written and removed by the Python hooks, not by the server.

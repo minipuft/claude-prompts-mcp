@@ -480,7 +480,7 @@ describe('gate_action:"abort" terminates the run', () => {
     await store.createSession('clear', 'chain-clear#1', 1, {}, scope);
     const ended = jest.fn();
     store.onRunEnded(ended);
-    await store.clearSession('clear', scope);
+    await store.clearSession('clear', scope, 'clear');
     expect(ended).toHaveBeenCalledWith('clear', expect.objectContaining({ status: 'cancelled' }));
     // The completed run has its own row, the cleared one was unfinished and reads cancelled, and
     // no refused abort left a row for the run it named.
