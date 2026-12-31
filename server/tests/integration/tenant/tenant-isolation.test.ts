@@ -1134,11 +1134,15 @@ describe('Tenant Isolation', () => {
        */
       test('P6.230 (a) an eviction releases the run', async () => {
         const runEnded = jest.fn();
+        const removed = jest.fn<() => void>();
         store.onRunEnded(runEnded);
+        store.onSessionCleared(removed);
 
         await evictAfterClaim('p230a');
 
         expect(runEnded.mock.calls).toEqual([['p230a-gone']]);
+        // Not removed: the claimer holds it, so state shared through files is left to the claimer.
+        expect(removed).not.toHaveBeenCalled();
         expect(refs.buildChainVariables('p230a-gone', 'chain-p230a#1')).toEqual({
           chain_id: 'chain-p230a#1',
           step_results: {},

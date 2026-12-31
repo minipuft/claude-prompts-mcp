@@ -369,7 +369,9 @@ class InMemoryRunRegistry implements ChainRunRegistry {
     return { status: 'unknown-token' };
   }
 
-  deleteRunsForOwners(): void {}
+  deleteRunsForOwners(): ChainSession[] {
+    return [];
+  }
   readOwnedControlRun(): never {
     throw new Error('InMemoryRunRegistry does not model selected-control custody');
   }

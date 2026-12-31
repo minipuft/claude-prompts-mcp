@@ -252,8 +252,16 @@ export class PromptExecutor {
       chainSessionOptions
     );
     this.chainSessionStore = this.chainSessionStoreInstance;
-    // Abort can be the first call: observe the durable event without building the pipeline.
+    // Both subscribed here, not with the pipeline: the store removes a stopped server's runs as it
+    // starts, and abort or clear can be the first call. The ledger is made from the same port now,
+    // because those ends are recorded before `setDatabasePort` runs.
+    if (databasePort !== undefined) {
+      this.executionRecordStore = createExecutionRecordStore(databasePort, logger);
+    }
     recordRunEnds(this.chainSessionStore, () => this.executionRecordStore);
+    this.chainSessionStore.onSessionCleared((sessionId, session) =>
+      this.releaseRemovedVerifyState(sessionId, session)
+    );
     const temporaryGateRegistry = createTemporaryGateRegistry(logger, {
       maxMemoryGates: 100,
       defaultExpirationMs: 30 * 60 * 1000,
@@ -1276,6 +1284,18 @@ export class PromptExecutor {
       this.promptPipeline = builder.build();
     }
     return this.promptPipeline;
+  }
+
+  /** A removed run takes its verify-loop row with it, so the Stop hook finds no run to hold for. */
+  private async releaseRemovedVerifyState(sessionId: string, session: ChainSession): Promise<void> {
+    if (session.pendingShellVerification?.shellVerify?.loop !== true) return;
+    const outcome = await this.getVerifyActiveStateStore().releaseRunState(
+      session.chainId,
+      sessionId
+    );
+    if (outcome === 'foreign' || outcome === 'unbound') {
+      this.logger.warn(`[PromptExecutor] Verify-loop release incomplete: ${outcome}`);
+    }
   }
 
   private getVerifyActiveStateStore(): VerifyActiveStateStore {

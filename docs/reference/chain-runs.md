@@ -195,7 +195,7 @@ Next: chain_id="chain-release_note#1", user_response="<your step output>"
 | What is open now?               | `system_control(action:"session", operation:"list")`. With [Identity Scope](../guides/identity-scope.md) set up, a workspace sees only its own runs                                                                                                                                                       |
 | What if I send the chain again? | A second run starts with the next number, and the first stays where it was. `force_restart` does the same                                                                                                                                                                                                 |
 | What if the run is finished?    | The reply says it is already complete, and nothing reopens. A cancelled run says `Chain run was cancelled. Nothing in this call was saved.`                                                                                                                                                               |
-| What if the server stops?       | A run that was not paused cannot be continued, even if a [detached step](delegated-steps.md#detached-steps-await-run) still owes its result. A [paused](#pausing-a-run) one can                                                                                                                           |
+| What if the server stops?       | A run that was not paused cannot be continued, even if a [detached step](delegated-steps.md#detached-steps-await-run) still owes its result, and the next server to start records it as `cancelled`. A [paused](#pausing-a-run) one can                                                                   |
 
 The parameters this page uses. Each is optional in the schema, and
 [MCP Tools](mcp-tools.md) has the full list:
@@ -218,6 +218,10 @@ it and go when that server is gone. A paused run outlives its server. Python hoo
 readers use the `chain_sessions` table, a copy made in the same transaction as the run itself. The
 tables, their owners and their scope are in
 [SQLite Persistence](../architecture/sqlite-persistence.md).
+
+A run is removed by `session` `clear`, by the idle cleanup, as the oldest when a chain passes 10
+runs in one workspace, or at the first start after its server stopped. Its records stay in
+[`execution_history`](mcp-tools.md), which says which of these ended an unfinished run.
 
 ## Pausing a run
 

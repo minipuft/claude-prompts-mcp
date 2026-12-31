@@ -139,7 +139,8 @@ export const TABLE_CONTRACTS: readonly TableContract[] = [
     scope: 'run-owner-pid',
     retention: 'unbounded-justified',
     retentionRationale:
-      'Holds only live runs; rows are DELETEd per-PID by cleanupStalePidRows when a server exits.',
+      "Holds only unfinished runs, rewritten on every save; a stopped server's rows are DELETEd " +
+      'by cleanupStalePidRows when the next server starts.',
     readers: ['hooks/lib/db_reader.py', 'src/infra/database/sqlite-engine.ts'],
     // F3 closed at v20: the PID column is now named `run_owner_pid`, so no column name means both
     // a run owner and a workspace. Scope columns remain `workspace_id`/`organization_id`, bound by
@@ -353,8 +354,9 @@ export const TABLE_CONTRACTS: readonly TableContract[] = [
     scope: 'run-owner-pid',
     retention: 'unbounded-justified',
     retentionRationale:
-      'One row per live run of one owning process. Rows are DELETEd per-PID on every save and ' +
-      'purged for dead owners at startup, so growth is bounded by concurrent runs, not by time.',
+      'One row per run an owning process still keeps, ended ones included. A row goes by clear, ' +
+      'the idle cleanup, the limit of runs per chain, or the first start after its owner stops. A ' +
+      'run paused for conversation has no age limit.',
     readers: ['src/modules/chains/manager.ts'],
     // No Python reader: hooks read `chain_sessions` (and `v_execution_status` over it), which
     // projectToHookView rebuilds from these rows in the same transaction. `db_reader.py` keeps a

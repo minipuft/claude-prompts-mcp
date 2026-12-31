@@ -85,8 +85,11 @@ export interface ChainRunRegistry {
     requestContinuityFilter?: string,
     mintSuccessor?: () => string
   ): ClaimRunResult;
-  /** Drop unprotected runs owned by a process that is no longer alive. */
-  deleteRunsForOwners(ownerPids: readonly string[]): void;
+  /**
+   * Drop unprotected runs owned by a process that is no longer alive, and return what was dropped:
+   * the caller records the end of each one that had not ended.
+   */
+  deleteRunsForOwners(ownerPids: readonly string[]): ChainSession[];
 }
 
 /** The document-shaped remainder of a session, everything the columns do not carry. */
@@ -535,7 +538,7 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
     };
   }
 
-  private claimNodeRows(row: ClaimRow): ChainRunNodeRow[] {
+  private claimNodeRows(row: ChainRunRow): ChainRunNodeRow[] {
     return this.db.query<ChainRunNodeRow>(
       `SELECT session_id, node_id, position, prompt_id, step_name, milestone,
               is_placeholder, rendered_at, responded_at, completed_at,
@@ -557,11 +560,7 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
    * guard reads an undecodable document as unpaused, as `parseResidual` does.
    */
   private deleteUnprotectedRuns(ownerPid: string, released: readonly string[]): void {
-    const removable = `run_owner_pid = ? AND (session_id IN (SELECT value FROM json_each(?))
-      OR NOT (run_status NOT IN (SELECT value FROM json_each(?))
-        AND CASE WHEN json_valid(state) THEN json_type(state, '$.conversationPause') END
-          IS NOT NULL))`;
-    const selection = [ownerPid, JSON.stringify(released), TERMINAL_RUN_STATUS_JSON];
+    const { where: removable, selection } = removableRuns(ownerPid, released);
     this.db.run(
       `DELETE FROM chain_run_nodes
         WHERE session_id IN (SELECT session_id FROM chain_runs WHERE ${removable})`,
@@ -570,9 +569,49 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
     this.db.run(`DELETE FROM chain_runs WHERE ${removable}`, selection);
   }
 
-  deleteRunsForOwners(ownerPids: readonly string[]): void {
-    for (const pid of ownerPids) this.deleteUnprotectedRuns(pid, []);
+  /** Read and delete in one `immediate` transaction, so two starting servers cannot both report a run. */
+  deleteRunsForOwners(ownerPids: readonly string[]): ChainSession[] {
+    if (ownerPids.length === 0) return [];
+    this.db.beginTransaction('immediate');
+    try {
+      const dropped: ChainSession[] = [];
+      for (const pid of ownerPids) {
+        dropped.push(...this.readRemovableRuns(pid));
+        this.deleteUnprotectedRuns(pid, []);
+      }
+      this.db.commit();
+      return dropped;
+    } catch (error) {
+      this.db.rollback();
+      throw error;
+    }
   }
+
+  private readRemovableRuns(ownerPid: string): ChainSession[] {
+    const { where, selection } = removableRuns(ownerPid, []);
+    const rows = this.db.query<ChainRunRow>(
+      `SELECT session_id, chain_id, run_status, current_node_id, state,
+              created_at, last_activity, run_completed_at, handoff_token
+         FROM chain_runs
+        WHERE ${where}`,
+      selection
+    );
+    return rows.map((row) => reconstructSession(row, this.claimNodeRows(row)));
+  }
+}
+
+/** The rows of `ownerPid` a delete may take: every one but a nonterminal paused run not `released`. */
+function removableRuns(
+  ownerPid: string,
+  released: readonly string[]
+): { where: string; selection: string[] } {
+  return {
+    where: `run_owner_pid = ? AND (session_id IN (SELECT value FROM json_each(?))
+      OR NOT (run_status NOT IN (SELECT value FROM json_each(?))
+        AND CASE WHEN json_valid(state) THEN json_type(state, '$.conversationPause') END
+          IS NOT NULL))`,
+    selection: [ownerPid, JSON.stringify(released), TERMINAL_RUN_STATUS_JSON],
+  };
 }
 
 /**

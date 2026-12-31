@@ -1230,7 +1230,7 @@ describe('chain run storage (chain_runs + chain_run_nodes)', () => {
             row.milestone,
           ])
         ).toEqual([
-          ['r7-a', 'chain-plan/table#1', 'cancelled', 'capture', 'working'],
+          ['r7-a', 'chain-plan/table#1', 'cancelled', 'capture', 'cancelled'],
           ['r7-b', 'chain-plan/table#1', 'working', 'capture', 'working'],
         ]);
         for (const row of joined) {

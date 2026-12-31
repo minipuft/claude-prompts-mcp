@@ -20,7 +20,7 @@ export class RunEndRecorder {
    * A failed run's own row is written by the pipeline's error boundary, with the error.
    */
   record(sessionId: string, terminal: RunTerminalFact): void {
-    const { chainId, status, completedAt, promptId, telemetry } = terminal;
+    const { chainId, status, completedAt, promptId, telemetry, endedBy } = terminal;
     const scope = this.scopeOfRun(sessionId, terminal.scope);
     if (status !== 'completed') this.closeOpenSteps(sessionId, status, { completedAt, scope });
     if (status === 'failed') return;
@@ -31,6 +31,7 @@ export class RunEndRecorder {
       status,
       startedAt: completedAt,
       completedAt,
+      ...(endedBy !== undefined ? { evidence: { endedBy } } : {}),
       ...(scope !== undefined ? { scope } : {}),
       ...telemetry,
     });

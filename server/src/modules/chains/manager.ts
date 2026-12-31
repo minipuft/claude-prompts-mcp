@@ -25,6 +25,7 @@ import type {
   PendingShellVerificationSnapshot,
   RunTelemetry,
   StepMetadata,
+  RunEndCause,
 } from '#shared/types/chain-execution.js';
 import type {
   ChainHandoffClaimResult,
@@ -247,9 +248,15 @@ interface RunRelease {
   sessionIds: string[];
   /** Of those, the runs the removal ENDED: unfinished, and gone rather than another server's. */
   ended: Map<string, RunTerminalFact>;
+  /** The removed runs themselves. An evicted run is not here: it lives on at its claimer. */
+  removed: Map<string, ChainSession>;
 }
 
-const emptyRunRelease = (): RunRelease => ({ sessionIds: [], ended: new Map() });
+const emptyRunRelease = (): RunRelease => ({
+  sessionIds: [],
+  ended: new Map(),
+  removed: new Map(),
+});
 
 /**
  * Chain Session Store
@@ -380,7 +387,7 @@ export class ChainSessionStore implements ChainSessionService {
           await db.initialize();
           this.runRegistry = new DirectChainRunRegistry(db);
           await this.runRegistry.ensureInitialized();
-          this.cleanupStalePidRows();
+          await this.cleanupStalePidRows();
           await this.loadSessions();
         })
       );
@@ -438,13 +445,14 @@ export class ChainSessionStore implements ChainSessionService {
       this.runRegistry = new DirectChainRunRegistry(dbManager);
     }
     await this.runRegistry.ensureInitialized();
-    this.cleanupStalePidRows();
+    await this.cleanupStalePidRows();
     await this.loadSessions();
   }
 
   /**
-   * Register a callback invoked when any session is cleared (explicit or stale cleanup).
-   * Used by pipeline wiring to clean up cross-layer state (e.g., verify-state.db).
+   * Register a callback invoked for every run this store removes (clear, the idle cleanup, the run
+   * limit, a stopped server's leftovers), once the removal persisted. Never for a run another
+   * server claimed. Used to release state held elsewhere (verify-state.db).
    */
   onSessionCleared(callback: SessionClearedCallback): void {
     this.sessionClearedCallbacks.push(callback);
@@ -1186,7 +1194,7 @@ export class ChainSessionStore implements ChainSessionService {
    * blob table; recreating it against the new tables would have carried the exception across
    * a rewrite that could simply not need it.
    */
-  private cleanupStalePidRows(): void {
+  private async cleanupStalePidRows(): Promise<void> {
     const db = this.resolvedDbEngine;
     if (!db) return;
 
@@ -1208,7 +1216,11 @@ export class ChainSessionStore implements ChainSessionService {
         'SELECT DISTINCT run_owner_pid FROM chain_runs',
         true
       );
-      this.requireRunRegistry().deleteRunsForOwners(staleRuns);
+      const release = emptyRunRelease();
+      for (const session of this.requireRunRegistry().deleteRunsForOwners(staleRuns)) {
+        this.queueRemovedRun(session, release, 'server-stopped');
+      }
+      await this.releaseRemovedRuns(release);
 
       const totalCleaned = staleSessions.length + staleRuns.length;
       if (totalCleaned > 0) {
@@ -1278,7 +1290,7 @@ export class ChainSessionStore implements ChainSessionService {
 
     const baseChainId = this.registerRunHistory(chainId);
     const release = emptyRunRelease();
-    this.pruneExcessRuns(baseChainId, release);
+    this.pruneExcessRuns(baseChainId, resolvedScope, release);
 
     // The persist reserves the run number across every owner and may re-mint `session.chainId`
     // (R62): callers read the chain id off the returned session.
@@ -1529,6 +1541,7 @@ export class ChainSessionStore implements ChainSessionService {
 
     const snapshot = this.snapshotRun(session);
     session.runStatus = target;
+    if (target === 'failed' || target === 'cancelled') closeOpenStepStates(session, target);
     const completedAt = isTerminalRunStatus(target) ? Date.now() : undefined;
     if (completedAt !== undefined) {
       session.runCompletedAt = completedAt;
@@ -1857,13 +1870,14 @@ export class ChainSessionStore implements ChainSessionService {
 
     const snapshot = this.snapshotRun(session);
     session.runStatus = 'cancelled';
+    closeOpenStepStates(session, 'cancelled');
     const completedAt = Date.now();
     session.runCompletedAt = completedAt;
     session.lastActivity = Date.now();
 
     await this.persistMutation(snapshot);
     this.logger.info(`[ChainRunStatus] Cancelled session ${sessionId} (was '${currentStatus}')`);
-    await this.announceRunTerminal(session, 'cancelled', completedAt, scope);
+    await this.announceRunTerminal(session, 'cancelled', completedAt, scope, 'abort');
     return true;
   }
 
@@ -1875,7 +1889,7 @@ export class ChainSessionStore implements ChainSessionService {
     session: ChainSession,
     status: RunTerminalFact['status'],
     completedAt: number,
-    requestScope?: StateStoreOptions
+    { requestScope, endedBy }: { requestScope?: StateStoreOptions; endedBy?: RunEndCause } = {}
   ): RunTerminalFact {
     const matchingScope =
       session.continuityScopeId !== DEFAULT_IDENTITY_SCOPE_ID &&
@@ -1893,6 +1907,7 @@ export class ChainSessionStore implements ChainSessionService {
       status,
       completedAt,
       ...(promptId !== undefined ? { promptId } : {}),
+      ...(endedBy !== undefined ? { endedBy } : {}),
       telemetry: Object.freeze(this.readRunTelemetry(session)),
       ...(scope !== undefined ? { scope: Object.freeze(scope) } : {}),
     });
@@ -1918,13 +1933,17 @@ export class ChainSessionStore implements ChainSessionService {
     session: ChainSession,
     status: ChainRunStatus,
     completedAt: number,
-    requestScope?: StateStoreOptions
+    requestScope?: StateStoreOptions,
+    endedBy?: RunEndCause
   ): Promise<void> {
     if (!isTerminalRunStatus(status)) return;
     this.notifyRunEnded(
       session.sessionId,
       // Both transition writers stamp `completedAt` before the durable persist.
-      this.terminalFact(session, status as RunTerminalFact['status'], completedAt, requestScope)
+      this.terminalFact(session, status as RunTerminalFact['status'], completedAt, {
+        requestScope,
+        endedBy,
+      })
     );
     if (this.hookRegistry === undefined && this.notificationEmitter === undefined) return;
 
@@ -2970,10 +2989,14 @@ export class ChainSessionStore implements ChainSessionService {
    * workspace is invisible and the call reports `false`. Without it this method read
    * `activeSessions` directly, so `system_control session clear` could destroy a session in a
    * workspace the caller had no view of — while `cancel`, one method away, enforced the boundary.
-   * Omitting `scope` preserves the previous unscoped behaviour for the internal callers
-   * (`cleanupStaleSessions`, `clearSessionsForChain`) that legitimately sweep every scope.
+   * Without `scope` the run is removed whatever its scope, as the idle cleanup removes it.
+   * `endedBy` is what the run's history says ended it, when it had not ended.
    */
-  async clearSession(sessionId: string, scope?: StateStoreOptions): Promise<boolean> {
+  async clearSession(
+    sessionId: string,
+    scope?: StateStoreOptions,
+    endedBy: RunEndCause = 'clear'
+  ): Promise<boolean> {
     const session = this.getSessionForMutation(sessionId, scope);
     if (!session) {
       return false;
@@ -2982,13 +3005,11 @@ export class ChainSessionStore implements ChainSessionService {
     if (isConversationPaused(session)) throw new Error('Abort paused run before clearing it');
     const snapshot = this.snapshotRunMembership();
     const release = emptyRunRelease();
-    this.discardSession(sessionId, release);
+    this.discardSession(sessionId, release, endedBy);
 
     this.removeSessionFromRun(sessionId, session.chainId);
 
     await this.persistMutation(snapshot);
-    // Listeners receive the removed session object, so they can still inspect its state.
-    await this.notifySessionCleared(sessionId, session);
     await this.releaseRemovedRuns(release);
 
     this.logger.debug(`Cleared session ${sessionId} for chain ${session.chainId}`);
@@ -3050,7 +3071,7 @@ export class ChainSessionStore implements ChainSessionService {
 
     for (const sessionId of staleSessionIds) {
       const session = this.activeSessions.get(sessionId);
-      await this.clearSession(sessionId);
+      await this.clearSession(sessionId, undefined, 'idle');
       cleaned++;
       if (session?.chainId?.startsWith('prompt-review-')) {
         this.logger.info('[GateReview] Cleaned abandoned prompt review session', {
@@ -3085,35 +3106,40 @@ export class ChainSessionStore implements ChainSessionService {
     return baseChainId;
   }
 
-  private pruneExcessRuns(baseChainId: string, release: RunRelease): void {
-    const history = this.baseChainMapping.get(baseChainId);
-    if (!history) {
-      return;
-    }
+  /**
+   * Keep the newest {@link MAX_RUN_HISTORY} runs of one chain in one continuity scope. Counted per
+   * scope so one workspace's runs never remove another's; a paused run is neither counted nor
+   * removed. A removed run is queued on `release` like a cleared one.
+   */
+  private pruneExcessRuns(
+    baseChainId: string,
+    continuityScopeId: string,
+    release: RunRelease
+  ): void {
+    const runs = (this.baseChainMapping.get(baseChainId) ?? [])
+      .map((chainId) => {
+        const sessionIds = [...(this.chainSessionMapping.get(chainId) ?? [])].filter((id) => {
+          const held = this.activeSessions.get(id);
+          return held !== undefined && resolveContinuityScopeId(held) === continuityScopeId;
+        });
+        return { chainId, sessionIds };
+      })
+      .filter(
+        ({ sessionIds }) =>
+          sessionIds.length > 0 &&
+          !sessionIds.some((id) => isConversationPaused(this.activeSessions.get(id)))
+      )
+      .sort((a, b) => (parseRunNumber(a.chainId) ?? 0) - (parseRunNumber(b.chainId) ?? 0));
 
-    const removable = history.filter(
-      (chainId) =>
-        ![...(this.chainSessionMapping.get(chainId) ?? [])].some((id) =>
-          isConversationPaused(this.activeSessions.get(id))
-        )
-    );
-    while (removable.length > MAX_RUN_HISTORY) {
-      const removedChainId = removable.shift();
-      if (!removedChainId) {
-        break;
+    for (const { chainId, sessionIds } of runs.slice(0, -MAX_RUN_HISTORY)) {
+      for (const sessionId of sessionIds) {
+        this.discardSession(sessionId, release, 'run-limit');
+        this.removeSessionFromRun(sessionId, chainId);
       }
-
-      const removedSessions = this.removeRunChainSessions(removedChainId, release);
-      this.removeRunFromBaseTracking(removedChainId);
-
       this.logger.info(
-        `Pruned oldest run ${removedChainId} for base ${baseChainId} (keeping ${MAX_RUN_HISTORY} runs)`,
-        { removedSessions }
+        `Pruned oldest run ${chainId} for base ${baseChainId} (keeping ${MAX_RUN_HISTORY} runs)`,
+        { removedSessions: sessionIds }
       );
-    }
-
-    if (history.length === 0) {
-      this.baseChainMapping.delete(baseChainId);
     }
   }
 
@@ -3123,7 +3149,7 @@ export class ChainSessionStore implements ChainSessionService {
 
     if (sessionIds) {
       for (const sessionId of sessionIds) {
-        this.discardSession(sessionId, release);
+        this.discardSession(sessionId, release, 'clear');
         removedSessions.push(sessionId);
       }
       this.chainSessionMapping.delete(chainId);
@@ -3151,25 +3177,40 @@ export class ChainSessionStore implements ChainSessionService {
    * the persist returns ({@link releaseRemovedRuns}), because a snapshot restores membership but
    * cannot take back a callback that fired or history that was cleared (R93, P6.190).
    */
-  private discardSession(sessionId: string, release: RunRelease): void {
+  private discardSession(sessionId: string, release: RunRelease, endedBy: RunEndCause): void {
     const session = this.activeSessions.get(sessionId);
-    if (session !== undefined && !isTerminalRunStatus(session.runStatus)) {
-      release.ended.set(sessionId, this.terminalFact(session, 'cancelled', Date.now()));
-    }
-    release.sessionIds.push(sessionId);
+    if (session === undefined) release.sessionIds.push(sessionId);
+    else this.queueRemovedRun(session, release, endedBy);
     this.activeSessions.delete(sessionId);
   }
 
   /**
-   * The side effects of a removal that no snapshot can undo, in the order they always ran:
-   * run-ended callbacks per session, then step results per session (keyed by session since R107,
-   * so a removal releases exactly the sessions it removed).
+   * The one record of a run this server removes, whatever removed it (clear, the idle sweep, the
+   * run limit, a stopped server's leftovers): its end, `cancelled` with `endedBy`, when it had not
+   * ended already.
+   */
+  private queueRemovedRun(session: ChainSession, release: RunRelease, endedBy: RunEndCause): void {
+    const { sessionId } = session;
+    release.sessionIds.push(sessionId);
+    release.removed.set(sessionId, session);
+    if (isTerminalRunStatus(session.runStatus)) return;
+    release.ended.set(sessionId, this.terminalFact(session, 'cancelled', Date.now(), { endedBy }));
+  }
+
+  /**
+   * The side effects of a removal that no snapshot can undo: per session, the removed-run
+   * callbacks (only for a run removed here, not one another server claimed) and the run-ended
+   * callbacks, then its step results (keyed by session since R107, so a removal releases exactly
+   * the sessions it removed).
    * Called only after `persistMutation` returns, so a rejected save releases nothing and its
    * retry releases exactly once — or, for a session another server claimed, after the persist
    * that evicted it commits (R116).
    */
   private async releaseRemovedRuns(release: RunRelease): Promise<void> {
     for (const sessionId of release.sessionIds) {
+      // Listeners receive the removed session object, so they can still inspect its state.
+      const removed = release.removed.get(sessionId);
+      if (removed !== undefined) await this.notifySessionCleared(sessionId, removed);
       this.notifyRunEnded(sessionId, release.ended.get(sessionId));
     }
     for (const sessionId of release.sessionIds) {
@@ -3510,7 +3551,7 @@ export class ChainSessionStore implements ChainSessionService {
       for (const sessionId of [...sessionIds]) {
         const session = this.activeSessions.get(sessionId);
         if (session && this.matchesScope(session, scopeFilter)) {
-          this.discardSession(sessionId, release);
+          this.discardSession(sessionId, release, 'clear');
           sessionIds.delete(sessionId);
           removedSessions.push(sessionId);
         }
@@ -3541,6 +3582,23 @@ export function createChainSessionStore(
   options: ChainSessionStoreOptions = {}
 ): ChainSessionStore {
   return new ChainSessionStore(logger, textReferenceStore, options);
+}
+
+/**
+ * A run that ends cancelled or failed takes no further answer, so each step it left open ends the
+ * same way, as its history rows do: one still being worked, and one whose answer is held by an open
+ * review or check. Mutates `session`; the caller persists.
+ */
+function closeOpenStepStates(session: ChainSession, status: 'cancelled' | 'failed'): void {
+  const held = new Set(Object.keys(session.reviews ?? {}));
+  const verifying = session.pendingShellVerification?.nodeId;
+  if (verifying !== undefined) held.add(verifying);
+  const { stepStates } = session.state;
+  for (const [nodeId, metadata] of stepStates ?? []) {
+    if (held.has(nodeId) || metadata.state === 'working' || metadata.state === 'input_required') {
+      stepStates?.set(nodeId, { ...metadata, state: status });
+    }
+  }
 }
 
 /**

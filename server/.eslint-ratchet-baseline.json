@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-30T19:12:25.270Z",
+  "generatedAt": "2026-12-31T00:49:40.072Z",
   "eslintTarget": "src,scripts,eslint-rules",
   "totals": {
-    "errors": 2213,
+    "errors": 2211,
     "warnings": 671
   },
   "byRule": {
     "@typescript-eslint/strict-boolean-expressions": {
-      "errors": 1516,
+      "errors": 1514,
       "warnings": 0
     },
     "sonarjs/cognitive-complexity": {

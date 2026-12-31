@@ -22,6 +22,7 @@ import type {
   GateReviewPhase,
   PendingGateReview,
   PendingShellVerificationSnapshot,
+  RunEndCause,
   RunTelemetry,
   StepMetadata,
   VisibilityItem,
@@ -705,6 +706,8 @@ export interface RunTerminalFact {
   readonly status: 'completed' | 'failed' | 'cancelled';
   readonly completedAt: number;
   readonly promptId?: string;
+  /** Set on `cancelled`. */
+  readonly endedBy?: RunEndCause;
   readonly telemetry: Readonly<RunTelemetry>;
   readonly scope?: Readonly<StateStoreOptions>;
 }
@@ -946,7 +949,7 @@ export interface ChainSessionService {
    * client-side and cannot be un-shown).
    */
   markNodeSkipped(sessionId: string, nodeId: string, unknownId: string): Promise<boolean>;
-  /** Register a callback invoked when any session is cleared (explicit or stale cleanup). */
+  /** Register a callback invoked for every run the store removes; see the implementation. */
   onSessionCleared(
     callback: (sessionId: string, session: ChainSession) => void | Promise<void>
   ): void;

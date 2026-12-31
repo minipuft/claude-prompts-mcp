@@ -204,7 +204,9 @@ late-bound. It removes dead owners' `chain_sessions` projections and delegates r
 of their `chain_runs` and `chain_run_nodes` to
 [DirectChainRunRegistry.deleteRunsForOwners](../../server/src/modules/chains/run-registry.ts).
 For an unpaused run the handoff token lives on the deleted run row, so it is removed too.
-This bounds operational storage by live owners and prevents stale hook projections; saving
+Each removed run that had not ended is reported like any other removal: the ledger gets its
+`cancelled` rows, with `evidence_json` `{"endedBy":"server-stopped"}`, and its verify-loop row in
+`verify-state.db` is released. This bounds operational storage by live owners and prevents stale hook projections; saving
 an unpaused run to SQLite does not make its token or pending review survive that startup
 cleanup.
 
@@ -218,6 +220,13 @@ Startup does not take the run over: `claimRunByToken()` routes a paused row to `
 which requires the exact organization, workspace and continuity scope (NULL and `'default'`
 included), answers a mismatch as `unknown-token`, and writes only the owner and a successor token,
 so the next restart is recoverable the same way. A cancelled row keeps an inert pause and token.
+
+Every removal of an unfinished run goes through one record, `queueRemovedRun`: `clear`, the idle
+sweep, the run limit and the startup removal above. `endedBy` on the run's ledger row says which,
+or `abort`. A run another server claimed is evicted without it, since that run lives on. Two
+removals are outside this and write nothing: a `SCHEMA_VERSION` change, which rebuilds the
+ephemeral tables including the ledger, and the ledger's 5,000-row cap. The hooks' own row in
+`hooks-state.db` is written and removed by the Python hooks, not by the server.
 
 For an unpaused run, the supported rolling handoff uses compatible processes sharing the
 same database:
