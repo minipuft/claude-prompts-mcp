@@ -1765,7 +1765,9 @@ idle cleanup), its unfinished steps read `cancelled` or `failed`.
 or was cancelled with `Run ended`. A chain id can be used again once the run that had it is removed
 or its server has stopped: given one, `steps` shows the newest run that had it and names the session
 ids of the others. `status` and `analytics` count
-each step once, by its latest row, and report held steps apart from completed ones. The held count
+each step once, by its latest row, and report held steps apart from completed ones. Steps skipped or
+replaced get a line of their own when there are any; they and their gates are in no other figure,
+because they never ran. The held count
 covers the runs the server you ask keeps: a step another server on the same workspace holds is in
 `steps`, not in that count.
 
@@ -1793,7 +1795,7 @@ planned 3 / executed 3 · gates fired 2 (retries 1) · unknowns opened 1 / close
 
 | Fact              | Means                                                                                             |
 | ----------------- | ------------------------------------------------------------------------------------------------- |
-| `planned`         | `totalSteps` the run was created with                                                             |
+| `planned`         | Every step the run held: written at the start, added later, skipped or replaced                   |
 | `executed`        | Steps that ran, in the returned page: a skipped step is not one, and a clamped page reports fewer |
 | `gates fired`     | **Gate verdict submissions**, not distinct gate ids: two verdicts on one gate is 2                |
 | `retries`         | The subset of those submissions whose verdict was `FAIL`                                          |
@@ -1802,7 +1804,9 @@ planned 3 / executed 3 · gates fired 2 (retries 1) · unknowns opened 1 / close
 
 A run whose plan changed also shows `nodes inserted 1 / skipped 2`, the
 [adaptive mutation](#adaptive-mutation) counters: steps the server inserted, and steps skipped or
-replaced, over the run's life. A run that raised an interrupt or took a `remainder` shows
+replaced, over the run's life. In a run that finished, `planned` is `executed` plus `skipped`. A run that an
+older server began has no rows for the steps that server skipped or replaced. The line still counts
+them, but an inserted step it replaced is not counted as inserted. A run that raised an interrupt or took a `remainder` shows
 `interrupts 1 / remainders 1`. Each pair is left out when both of its counts are zero.
 
 **These are recorded, never modeled.** Nothing in the server scores, weights, ranks, or routes on
@@ -1816,7 +1820,7 @@ absent line means "not measured", never "zero".
 was reviewed with a `per_gate` list now renders one indented line per graded gate under it:
 
 ```
-- `completed` step 1 · draft · 2026-09-20T12:00:00.000Z · 41ms
+- `completed` step 1 `n1` · draft · 2026-09-20T12:00:00.000Z · 41ms
   - ✓ `api-documentation` PASS — contract annotated
   - ✗ `test-coverage` FAIL (attempt 2) — error path untested
   - ≡ `style-guide` PASS — attested satisfied
@@ -2212,8 +2216,8 @@ and the statement you sent. See
 [what a run passes over](chain-runs.md#what-a-run-passes-over) for how this differs from
 `gate_action:"skip"`.
 
-- **Caps**: 1 insertion per unknown id, 3 insertions per run, counting inserted steps a `remainder`
-  has since replaced. A capped or non-qualifying
+- **Caps**: 1 insertion per unknown id, and 3 inserted steps in the run's plan, those already run
+  included. One a `remainder` has since replaced no longer counts. A capped or non-qualifying
   observation still applies to the ledger — it just mutates nothing in the node list. The per-id
   cap counts steps inserted since the unknown's current discovery: a re-opened unknown's step from
   before it was resolved does not count, so it can get a new one within the per-run cap.
@@ -2329,7 +2333,8 @@ caps as a `workflow` submission — including `maxNodes` counted as executed PLU
 rewriting the tail repeatedly cannot buy back spent budget. One accepted remainder per unknown id,
 counted per declaration like the insertion cap: a remainder accepted before the unknown was
 resolved does not count once it is re-opened, even while that remainder is still ahead of the run
-(each remainder node records the step it was accepted on). And a per-run ceiling.
+(each remainder node records the step it was accepted on). And a ceiling of 3 per run, counted from
+the steps in the plan now: a remainder whose steps were all replaced no longer counts.
 
 A `replace` that removes a step with a `:: verify:` check moves the check to the new steps; see
 [A Check Belongs to Its Step](../guides/ralph-loops.md#a-check-belongs-to-its-step). A gate set on a
@@ -2363,7 +2368,8 @@ Refusals are named, never silent: a remainder on a run with no open blocking unk
 `accept_alternative` with no remainder, an exhausted cap, a node whose prompt is not registered,
 and a node declaring a field a contributed node cannot carry (see
 [Extending or replacing a running plan](workflow-ir.md#extending-or-replacing-a-running-plan)) each
-come back with the reason.
+come back with the reason. The refusal also says what the call did record, if anything:
+`Nothing was recorded except the unknowns you sent.`
 
 **Audit trail.** A run's terminal `execution_records` row carries `interrupts_raised` and
 `remainders_accepted`. The units are not what the names suggest: `interrupts_raised` counts

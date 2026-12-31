@@ -71,8 +71,8 @@ export interface DecideMutationInput {
   /** The node the run is currently standing at; `null` once the run has advanced past its
    * terminal node. */
   readonly currentNodeId: string | null;
-  /** Insertions the run has had, those since replaced included (OQ-P4-5's 3-per-run cap;
-   * `countInsertedSteps`). */
+  /** Inserted steps in the plan now, run or not (OQ-P4-5's 3-per-run cap; `countInsertedSteps`).
+   * One a `replace` removed no longer counts. */
   readonly insertedCount: number;
   /** Unknown ids that have already received an investigation insertion since their CURRENT
    * discovery (OQ-P4-5's 1-per-unknown-id cap, counted per declaration since R127 — a re-opened

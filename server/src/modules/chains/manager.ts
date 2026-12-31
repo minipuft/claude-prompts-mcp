@@ -96,6 +96,7 @@ import {
 } from '#shared/utils/request-identity-scope.js';
 import {
   countInsertedSteps,
+  countPlannedSteps,
   countRemainders,
   countSkippedSteps,
 } from '#shared/utils/run-plan-tally.js';
@@ -2455,7 +2456,7 @@ export class ChainSessionStore implements ChainSessionService {
     ) {
       return 'cap-reached';
     }
-    if (countRemainders(existing, session.replacedSteps) >= MAX_REMAINDERS_PER_RUN) {
+    if (countRemainders(existing) >= MAX_REMAINDERS_PER_RUN) {
       return 'cap-reached';
     }
 
@@ -2633,10 +2634,9 @@ export class ChainSessionStore implements ChainSessionService {
    * counters because the ledger is already cumulative: entries are never deleted, only
    * transitioned active -> resolved. A parallel counter would be a second, driftable source.
    *
-   * `nodesInserted`/`nodesSkipped`/`remaindersAccepted` follow the same rule against the node list
-   * and the steps a `replace` took out of it (`run-plan-tally.ts`): both reconstruct on a cold
-   * load, so a resumed run reports the same numbers a continuously-live one does. A skipped node
-   * is still IN the list, so a skip never lowers `stepsPlanned`; a replaced one is not.
+   * `stepsPlanned`/`nodesInserted`/`nodesSkipped`/`remaindersAccepted` follow the same rule against
+   * the node list and the steps a `replace` took out of it (`run-plan-tally.ts`): both reconstruct
+   * on a cold load, so a resumed run reports the same numbers a continuously-live one does.
    *
    * This is the one telemetry source all terminal-record writers read
    * (formatting on completion, the pipeline on failure, and terminal cancellation observers).
@@ -2658,7 +2658,7 @@ export class ChainSessionStore implements ChainSessionService {
     const { replacedSteps } = session;
     const { nodes } = session.state;
     return {
-      stepsPlanned: totalOf(nodes),
+      stepsPlanned: countPlannedSteps(nodes, replacedSteps),
       gatesFired: session.gatesFiredCount ?? 0,
       gateRetries: session.gateRetriesCount ?? 0,
       unknownsOpened: ledger.length,

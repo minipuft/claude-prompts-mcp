@@ -122,7 +122,7 @@ export class ExecutionHistoryActionHandler extends ActionHandler {
       lines.push(`Run ended: ${statusIcon(ended.status)} \`${ended.status}\``, '');
     }
     for (const record of records) {
-      const step = record.stepNumber !== undefined ? `step ${record.stepNumber}` : 'step ?';
+      const step = stepName(record) ?? 'step ?';
       const prompt = record.promptId !== undefined ? ` · ${record.promptId}` : '';
       lines.push(
         `- ${statusIcon(record.status)} \`${record.status}\` ${step}${prompt}${skipNote(record)}`
@@ -204,7 +204,7 @@ function formatSessionRecords(sessionId: string, records: readonly ExecutionReco
 }
 
 function formatRecordLines(record: ExecutionRecord): string[] {
-  const step = record.stepNumber !== undefined ? `step ${record.stepNumber}` : 'chain';
+  const step = stepName(record) ?? 'chain';
   const prompt = record.promptId !== undefined ? ` · ${record.promptId}` : '';
   // A run's own row marks a moment, not a stretch of work.
   const elapsed =
@@ -218,6 +218,15 @@ function formatRecordLines(record: ExecutionRecord): string[] {
     `- \`${record.status}\` ${step}${prompt} · ${new Date(record.recordedAt).toISOString()}${elapsed}${skipNote(record)}${error}`,
     ...formatGateVerdictLines(record),
   ];
+}
+
+/**
+ * A step as the replies name it, by number and id. The number is the place it held when the row was
+ * written, which another step can hold later in the run; the id stays its own.
+ */
+function stepName({ stepNumber, nodeId }: ExecutionRecord): string | undefined {
+  if (stepNumber === undefined) return undefined;
+  return `step ${stepNumber}${nodeId === undefined ? '' : ` \`${nodeId}\``}`;
 }
 
 /** By what means a step was passed over, and what the client said, on the row that records it. */

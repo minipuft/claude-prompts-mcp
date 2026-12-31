@@ -1,6 +1,7 @@
 // @lifecycle canonical - Captures model responses and lifecycle decisions.
 import { addressedReview } from '../../../gates/services/gate-verdict-processor.js';
 import { PassedOverSteps } from '../../capture/passed-over-steps.js';
+import { keepFromCall, NOTHING_RECORDED } from '../../capture/refused-call.js';
 import { addStepNotices, renamedStepNotices } from '../../capture/replaced-step-notices.js';
 import { recordedStep } from '../../capture/step-capture-service.js';
 import {
@@ -20,7 +21,7 @@ import {
 } from '../../delegation/detached.js';
 import {
   delegatedStepOf,
-  HANDOFF_RESULT_HEADING,
+  describeMissingHandoffEvidence,
   handoffNodeToken,
   resolveVerdictTrailerNode,
   resolveHandoffEvidence,
@@ -72,42 +73,12 @@ import type { CorrectionGrading } from '../../capture/step-correction.js';
 import type { UnknownObservationProcessor } from '../../capture/unknown-observation-processor.js';
 import type { PromptRequestContext, SessionContext } from '../../context/index.js';
 import type { DetachedNodeFacts } from '../../delegation/detached.js';
-import type { HandoffEvidence, HandoffEvidenceMode } from '../../delegation/handoff-contract.js';
+import type { HandoffEvidenceMode } from '../../delegation/handoff-contract.js';
 import type { ChainStepPrompt } from '../../operators/types.js';
 import type { ChainInterrupt, InsertionDecision } from '../decisions/index.js';
 
 import { currentOrdinal, totalOf } from '#shared/utils/node-order.js';
 import { countInsertedSteps } from '#shared/utils/run-plan-tally.js';
-
-/** What the resume was missing, in the words a client sees. */
-const HANDOFF_MISSING_PHRASE: Readonly<
-  Record<Extract<HandoffEvidence, { kind: 'missing' }>['missing'], string>
-> = {
-  trailer: 'trailer',
-  'node-line': 'node line',
-  'node-mismatch': 'matching node',
-};
-
-/**
- * The refusal a client reads when a delegated node's resume carries no acceptable trailer.
- *
- * Presentation only — every fact in it comes from the `missing` verdict this receives. Only a
- * resume that carries a reply reaches it: an empty one is admitted before classification (R19).
- */
-function describeMissingHandoffEvidence(
-  evidence: Extract<HandoffEvidence, { kind: 'missing' }>
-): string {
-  return [
-    `❌ Delegated node ${evidence.expected}: the resume carries no ` +
-      `${HANDOFF_MISSING_PHRASE[evidence.missing]} (found: ${evidence.found ?? 'nothing'}). ` +
-      `End the worker's reply with:`,
-    '```',
-    HANDOFF_RESULT_HEADING,
-    `node: ${evidence.expected}`,
-    '```',
-    'Resubmit with chain_id and user_response containing that block.',
-  ].join('\n');
-}
 
 /**
  * Outcome of handing this call's observation batch to the processor.
@@ -441,10 +412,11 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       return session;
     }
     const joined = await authority.joinSentGates(context, session.sessionId, review);
-    return joined === review
-      ? session
-      : (this.chainSessionStore.getSession(session.sessionId, context.getScopeOptions()) ??
-          session);
+    if (joined === review) return session;
+    keepFromCall(context, 'the gates you sent');
+    return (
+      this.chainSessionStore.getSession(session.sessionId, context.getScopeOptions()) ?? session
+    );
   }
 
   /** The run's step review — the one a call without a trailer addresses (`resolveReviewTarget`). */
@@ -561,6 +533,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
           },
           { keepRecordedOutput: decision.node.reported }
         );
+        keepFromCall(context, `the move past step ${decision.node.stepNumber}`);
         return true;
       case 'review-pending':
       case 'not-detached': {
@@ -870,6 +843,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       this.logExit({ observations: 'rejected' });
       return false;
     }
+    if (observationOutcome.status === 'applied') keepFromCall(context, 'the unknowns you sent');
 
     const insertedThisCall =
       observationOutcome.status === 'applied'
@@ -878,11 +852,12 @@ export class StepResponseCaptureStage extends BasePipelineStage {
 
     const remainder = await this.applyRemainder(context, sessionId);
     if (remainder.kind === 'refused') {
-      context.setResponse(this.buildErrorResponse(`❌ ${remainder.message}`));
+      context.setResponse(this.buildErrorResponse(`❌ ${remainder.message}\n${NOTHING_RECORDED}.`));
       this.logExit({ remainder: 'refused' });
       return false;
     }
     if (remainder.kind === 'applied') {
+      keepFromCall(context, 'the remainder you sent');
       this.refreshTotals(context, sessionId, context.getScopeOptions());
       await this.reviewInsertedNodeAfterRemainder(context, sessionId, sessionContext);
       await this.collaborators.gateEnhancementService?.gateStepsAddedByRemainder(context);
@@ -1078,10 +1053,10 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       ledger: outcome.ledger,
       nodes,
       currentNodeId: session.state.currentNodeId,
-      // Both cap inputs are derived from the persisted run, never from in-memory bookkeeping:
-      // `origin`/`origin_unknown_id` and the replaced steps reconstruct on a cold load, so a
-      // resumed run enforces the same caps as one that never dropped out of memory.
-      insertedCount: countInsertedSteps(nodes, session.replacedSteps),
+      // Both cap inputs are derived from the persisted node list, never from in-memory
+      // bookkeeping: `origin`/`origin_unknown_id` reconstruct on a cold load, so a resumed run
+      // enforces the same caps as one that never dropped out of memory.
+      insertedCount: countInsertedSteps(nodes),
       // Per declaration (R127): a re-opened unknown's step from before it was resolved is not
       // counted, so it can get a new one.
       insertedUnknownIds: [...investigatedUnknownIds(outcome.ledger, nodes, 'inserted')],
@@ -1168,14 +1143,14 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     sessionContext: SessionContext
   ): Promise<DeferredAdvance | undefined> {
     const action = context.mcpRequest.gate_action;
-    return isInterruptResolutionAction(action)
-      ? await this.verdictProcessor.resolveUnknownInterrupt(
-          context,
-          sessionId,
-          action,
-          sessionContext
-        )
-      : undefined;
+    if (!isInterruptResolutionAction(action)) return undefined;
+    keepFromCall(context, `the gate_action "${action}"`);
+    return this.verdictProcessor.resolveUnknownInterrupt(
+      context,
+      sessionId,
+      action,
+      sessionContext
+    );
   }
 
   /**

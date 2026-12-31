@@ -84,6 +84,8 @@ export interface PipelineInternalState {
    * State related to Session Lifecycle and Continuity.
    */
   session: {
+    /** What the run took from this call before it could be refused (`capture/refused-call.ts`). */
+    keptFromCall?: readonly string[];
     /** ID of the session being resumed */
     resumeSessionId?: string;
     /** ID of the chain being resumed */

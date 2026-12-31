@@ -1,8 +1,9 @@
-// @lifecycle test - A run's inserted, skipped and remainder counts keep the steps a replace removed.
+// @lifecycle test - A run's planned, inserted, skipped and remainder counts, with and without the steps a replace removed.
 import { describe, expect, test } from '@jest/globals';
 
 import {
   countInsertedSteps,
+  countPlannedSteps,
   countRemainders,
   countSkippedSteps,
 } from '../../../../src/shared/utils/run-plan-tally.js';
@@ -48,20 +49,24 @@ describe('run plan tally', () => {
   ];
 
   test('counts what is in the plan', () => {
+    expect(countPlannedSteps(nodes)).toBe(4);
     expect(countInsertedSteps(nodes)).toBe(1);
     expect(countRemainders(nodes)).toBe(1);
     expect(countSkippedSteps(nodes, (id) => id === 'a')).toBe(1);
   });
 
   test('and what a replace took out of it', () => {
+    expect(countPlannedSteps(nodes, replacements)).toBe(7);
     expect(countInsertedSteps(nodes, replacements)).toBe(2);
     expect(countRemainders(nodes, replacements)).toBe(2);
     expect(countSkippedSteps(nodes, (id) => id === 'a', replacements)).toBe(4);
   });
 
-  test('a run stored before removed steps were kept counts what it holds', () => {
-    const stored: StepReplacement[] = [{ removed: ['b'], added: ['r1'] }];
+  test('a run stored before each removed step was described still counts them by id', () => {
+    const stored: StepReplacement[] = [{ removed: ['b', 'inv-u2'], added: ['r1'] }];
+    expect(countPlannedSteps(nodes, stored)).toBe(6);
+    expect(countSkippedSteps(nodes, () => false, stored)).toBe(2);
+    // Nothing says which of them was inserted.
     expect(countInsertedSteps(nodes, stored)).toBe(1);
-    expect(countSkippedSteps(nodes, () => false, stored)).toBe(0);
   });
 });

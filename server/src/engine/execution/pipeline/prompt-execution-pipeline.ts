@@ -12,6 +12,7 @@ import {
 } from './execution-metrics.js';
 import { buildRootSpanAttributes } from './execution-telemetry.js';
 import { formatStageOrderViolations, validateStageOrder } from './validate-stage-order.js';
+import { nameWhatWasKept } from '../capture/refused-call.js';
 import { StepRecordSettlement } from '../capture/step-record-settlement.js';
 import { PromptRequestContext } from '../context/index.js';
 
@@ -257,19 +258,21 @@ export class PromptExecutionPipeline {
   /**
    * Say which steps this call renamed, and which checks and gates it left with no step. Here because a
    * stage that sets a response early, as a failing check or a refusal does, skips the footer, and the call
-   * after this one no longer knows.
+   * after this one no longer knows. A refusal is also told what the run took from the call before it.
    */
   private reportStepNotices(context: PromptRequestContext): void {
     const response = context.response;
     const [first, ...rest] = response?.content ?? [];
     if (response === undefined || first?.type !== 'text') return;
-    const printed = new Set(first.text.split('\n'));
+    const said =
+      response.isError === true
+        ? nameWhatWasKept(first.text, context.state.session.keptFromCall)
+        : first.text;
+    const printed = new Set(said.split('\n'));
     const notices = (context.state.gates.stepNotices ?? []).filter((line) => !printed.has(line));
-    if (notices.length === 0) return;
-    context.setResponse({
-      ...response,
-      content: [{ ...first, text: [first.text, ...notices].join('\n') }, ...rest],
-    });
+    const text = [said, ...notices].join('\n');
+    if (text === first.text) return;
+    context.setResponse({ ...response, content: [{ ...first, text }, ...rest] });
   }
 
   /**

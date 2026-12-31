@@ -401,7 +401,7 @@ describe('the records of a run agree with the run', () => {
     const passed = { overall: 'PASS', rationale: 'brief' };
     await engine({ chain_id: chainId, user_response: 'two', gate_verdict: passed });
 
-    const times = [...(await series(chainId)).matchAll(/step 1 · ra · (\S+Z)/g)].map(
+    const times = [...(await series(chainId)).matchAll(/step 1 `n1` · ra · (\S+Z)/g)].map(
       (match) => match[1]
     );
     // Shown, held, done: three moments, newest first.

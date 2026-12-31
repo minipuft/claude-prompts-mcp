@@ -482,9 +482,10 @@ The model declares what it found and never edits the steps itself.
   the unknown names no step, the step is not in the run, the run has already reached it, or it was
   already skipped. One call can skip several steps, and can skip one while a new blocking unknown adds
   another.
-- **Limits.** One added step per unknown and three per run. An added step that was replaced later still
-  counts toward the three. Past the limit the call still succeeds
-  and adds nothing. An unknown that is opened again counts as new, within the limit per run.
+- **Limits.** One added step per unknown, and three in the run's plan, those already run included. An
+  added step that a `remainder` replaced no longer counts. Past the limit the call still succeeds
+  and adds nothing, and a run set to pause does not pause for that unknown. An unknown that is opened
+  again counts as new, within the limit per run.
 - **Several in one call.** Only the first blocking unknown gets a step. The others stay open, and
   the reply names them. Declaring one again on a later call adds its step.
 - **When.** In the same call. The reply already shows the added step.
@@ -510,6 +511,18 @@ one form, `Skipped <what> (<why>)`. `execution_history` records all four.
 | An advisory or informational gate gets a FAIL       | The review's own text                                                       | A `FAIL` line for each gate, marked `Disposition: advisory-cleared` or `informational-cleared` |
 
 `gate_action:"skip"` skips a check on a step that ran. An `irrelevant` unknown skips the step itself.
+
+A line and its row name the step by number and id. The number is the place it held when it was passed
+over. Another step can hold that number later in the run, and the id stays with the step.
+
+**A step stays skipped.** Opening its unknown again does not bring it back. To do
+the work after all, send a `remainder`, which needs an open blocking unknown.
+
+**Calls that are refused.** Unknowns are recorded before the rest of the call is judged, so an
+`irrelevant` skips its step even when the `gate_action`, `gate_verdict` or `remainder` sent with it is
+refused. The refusal says so: `Nothing was recorded except the unknowns you sent.` A call refused
+before its unknowns are read, such as `gate_action:"resume"` on a run that is not paused, records
+nothing.
 
 ## When a blocking unknown comes up
 
@@ -552,10 +565,11 @@ the notice was shown. `remainders_accepted` counts the unknowns that had one.
 
 When a run ends, the server writes these to its last row in `execution_records`:
 
-- steps planned and steps executed
+- steps planned: every step the run held, those added, skipped and replaced included
 - gate verdicts sent, and how many were FAIL
 - unknowns opened and closed
-- steps added, and steps skipped or replaced (`nodes_inserted`, `nodes_skipped`), over the whole run
+- steps the server added, and steps skipped or replaced (`nodes_inserted`, `nodes_skipped`), over the
+  whole run
 - `interrupts_raised` and `remainders_accepted`
 
 A run that fails part-way records the same facts as one that completes. The rows for single steps

@@ -112,6 +112,35 @@ describe('what a run passes over is told the same way in the reply and the histo
     roots.cleanup();
   });
 
+  // First, because the figures cover the newest 50 rows: once that page is full, old rows leave it.
+  test('the figures over all runs leave a passed-over step and its gate out', async () => {
+    const figures = async () => {
+      const view = await text('system_control', { action: 'analytics', operation: 'view' });
+      const read = (label: string) =>
+        Number(new RegExp(`${label}\\*\\*: (\\d+)`).exec(view)?.[1] ?? 0);
+      return {
+        recorded: read('Steps Recorded'),
+        ended: read('Completed') + read('Held for a review or check') + read('Failed'),
+        skipped: read('Skipped or replaced, never run'),
+        bypassedTone: Number(/`tone`:[^\n]*\n {2}- Bypassed: (\d+)/.exec(view)?.[1] ?? 0),
+      };
+    };
+    const before = await figures();
+    const { send } = await run('>>pa --> toned');
+    const reply = await send({
+      user_response: 'ONE',
+      observations: [opens('u1', { target_step_id: 'n2' }), irrelevant('u1')],
+    });
+    expect(reply).toContain('its gate `tone`');
+    const after = await figures();
+    expect(after).toEqual({
+      ...before,
+      recorded: before.recorded + 1,
+      ended: before.ended + 1,
+      skipped: before.skipped + 1,
+    });
+  }, 60000);
+
   test('a step marked irrelevant takes its check and its gate with it', async () => {
     const { send, steps, summary } = await run(`>>pa --> pb --> toned :: verify:"${never}" --> pb`);
     await send({ user_response: 'ONE', observations: [opens('u1', { target_step_id: 'n3' })] });
@@ -124,7 +153,9 @@ describe('what a run passes over is told the same way in the reply and the histo
     expect(reply).toContain('BODY-pb prev[TWO]');
 
     const rows = await steps();
-    expect(rows).toContain('`skipped` step 3 · toned · unknown `u1` is irrelevant: out of scope');
+    expect(rows).toContain(
+      '`skipped` step 3 `n3` · toned · unknown `u1` is irrelevant: out of scope'
+    );
     expect(rows).toContain(
       `Skipped the shell check \`${never}\` with its step (unknown \`u1\` is irrelevant). It did not run.`
     );
@@ -185,14 +216,17 @@ describe('what a run passes over is told the same way in the reply and the histo
     expect(reply).not.toContain('`n3` (replaced');
 
     const rows = await steps();
-    expect(rows).toContain('`skipped` step 4 · pb · unknown `u1` is irrelevant: out of scope');
-    expect(rows).toContain('`skipped` step 5 · toned · replaced by `fresh`');
+    expect(rows).toContain('`skipped` step 4 `n3` · pb · unknown `u1` is irrelevant: out of scope');
+    expect(rows).toContain('`skipped` step 5 `n4` · toned · replaced by `fresh`');
 
     expect(await send({ user_response: 'FRESH' })).toContain('Chain complete');
-    expect(await summary()).toContain('nodes inserted 1 / skipped 2 · interrupts 1 / remainders 1');
+    // Six steps in all: four written, one inserted, one put in by the remainder. Four ran.
+    const line = await summary();
+    expect(line).toContain('planned 6 / executed 4');
+    expect(line).toContain('nodes inserted 1 / skipped 2 · interrupts 1 / remainders 1');
   }, 60000);
 
-  test('an inserted step that was replaced still counts toward the limit', async () => {
+  test('an inserted step that was replaced gives its place back, so the run pauses again', async () => {
     const { send, steps, summary } = await run(undefined, {
       workflow: {
         version: 1,
@@ -220,10 +254,65 @@ describe('what a run passes over is told the same way in the reply and the histo
       user_response: 'FRESH',
       observations: [opens('u2', { blocking: true })],
     });
-    expect(next).toContain('BODY-pb');
+    expect(next).toContain('Chain Paused');
+    expect(next).not.toContain('BODY-pb');
+    await send({ gate_action: 'resume' });
+    // `inv-u2` is still in the plan, so the limit of one is spent and a third is not given a step.
+    const third = await send({
+      user_response: 'looked',
+      observations: [opens('u3', { blocking: true })],
+    });
+    expect(third).toContain('BODY-pb');
     expect(await send({ user_response: 'LAST' })).toContain('Chain complete');
-    expect((await steps()).match(/investigate_unknown/g)).toHaveLength(1);
-    expect(await summary()).toContain('nodes inserted 1 / skipped 2');
+    const rows = await steps();
+    expect(rows).toContain('`skipped` step 2 `inv-u1` · investigate_unknown · replaced by');
+    expect(rows).toContain('`completed` step 2 `fresh` · pa');
+    // Every step the run held is in one count or the other.
+    const line = await summary();
+    expect(line).toContain('planned 6 / executed 4');
+    expect(line).toContain('nodes inserted 2 / skipped 2');
+  }, 60000);
+
+  // The two outcomes below are how it works today. The owner has been asked which is right.
+  test('the line names a chain gate only when no step is left for it to review', async () => {
+    await make('prompt', 'whole', {
+      category: 'general',
+      user_message_template: 'WHOLE',
+      gate_configuration: {
+        framework_gates: false,
+        exclude: ['content-structure'],
+        include: ['tone'],
+      },
+      chain_steps: ['pa', 'pb'].map((promptId) => ({ promptId, stepName: promptId })),
+    });
+    const about = { observations: [opens('u1', { target_step_id: 'pb' })] };
+
+    // Skipped before the step ahead of it is answered: the gate moves to that step.
+    const before = await run('>>whole');
+    await before.send(about);
+    expect(await before.send({ observations: [irrelevant('u1')] })).toContain(
+      'Skipped step 2 `pb` (unknown `u1` is irrelevant).'
+    );
+    expect(await before.send({ user_response: 'ONE' })).toContain('Gate Review Required');
+
+    // Skipped by the call that answers it: the run ends there and the gate reviews nothing.
+    const beside = await run('>>whole');
+    await beside.send(about);
+    const last = await beside.send({ user_response: 'ONE', observations: [irrelevant('u1')] });
+    expect(last).toContain(
+      'Skipped step 2 `pb` (unknown `u1` is irrelevant), and with it its gate `tone`.'
+    );
+    expect(last).toContain('Chain complete');
+  }, 60000);
+
+  test('a gate typed on a replaced step moves to the new one, so the line does not name it', async () => {
+    const { send } = await run('>>pa --> pb :: tone');
+    await send({ user_response: 'ONE', observations: [opens('u1', { blocking: true })] });
+    const reply = await send({
+      user_response: 'looked',
+      remainder: { mode: 'replace', nodes: [{ id: 'fresh', promptId: 'pa' }] },
+    });
+    expect(reply).toContain('Skipped step 3 `n2` (replaced by `fresh`).');
   }, 60000);
 
   test('gate_action "skip" uses the same words for a check and a review of a step that ran', async () => {
@@ -274,6 +363,38 @@ describe('what a run passes over is told the same way in the reply and the histo
     expect(refused).toContain('gate_action:"accept_alternative" refused');
     expect(refused).toContain('Nothing was recorded.');
     expect(await send({ user_response: 'looked' })).toContain('BODY-pb');
+  }, 60000);
+
+  test.each([
+    { sent: 'gate_action "skip" with nothing to skip', more: { gate_action: 'skip' } },
+    {
+      sent: 'a remainder with no blocking unknown open',
+      more: { remainder: { mode: 'replace', nodes: [{ id: 'fresh', promptId: 'pa' }] } },
+    },
+  ])(
+    'a refused call names what it did record: $sent',
+    async ({ more }) => {
+      const { send, steps } = await run('>>pa --> pb --> toned --> pb');
+      await send({ user_response: 'ONE', observations: [opens('u1', { target_step_id: 'n3' })] });
+      const refused = await send({ ...more, observations: [irrelevant('u1')] });
+      expect(refused).toContain('Nothing was recorded except the unknowns you sent.');
+      expect(refused).not.toContain('Nothing was recorded.');
+      expect(refused).toContain('Skipped step 3 `n3` (unknown `u1` is irrelevant)');
+      expect(await steps()).toContain('`skipped` step 3 `n3`');
+      // Control: the same call without the unknown records nothing, and says so.
+      expect(await send(more)).toContain('Nothing was recorded.');
+    },
+    60000
+  );
+
+  test('a verdict refused after its remainder was taken names the remainder', async () => {
+    const { send } = await run('>>pa --> pb');
+    await send({ user_response: 'ONE', observations: [opens('u1', { blocking: true })] });
+    const refused = await send({
+      gate_verdict: FAIL,
+      remainder: { mode: 'append', nodes: [{ id: 'more', promptId: 'pa' }] },
+    });
+    expect(refused).toContain('Nothing was recorded except the remainder you sent.');
   }, 60000);
 
   test('a gate the request names for every step reviews the step an unknown inserted', async () => {

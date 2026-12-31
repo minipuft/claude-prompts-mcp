@@ -229,8 +229,9 @@ export interface EvidencePayload {
  * server inserted and the steps the run passed over: skipped as irrelevant or replaced, one
  * `skipped` record each. Both are derived at read time from the node list, its step states and the
  * steps a `replace` removed (`run-plan-tally.ts`) — the same posture as `unknownsOpened`, which
- * reads the ledger rather than a parallel counter that can drift from it. `stepsPlanned` is the
- * plan as it stood at the end, skipped steps in it and replaced ones not.
+ * reads the ledger rather than a parallel counter that can drift from it. `stepsPlanned` is every
+ * step the run ever held, the skipped and the replaced included, so what it exceeds `nodesSkipped`
+ * by is the steps that ran, or were still to run when the run ended early.
  *
  * `interruptsRaised`/`remaindersAccepted` (D-8) are the surviving record of the mid-chain
  * interrupt once the run's ledger and node rows are gone — both are `ephemeral` and PID-deleted,
