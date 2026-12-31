@@ -323,15 +323,20 @@ const buildPipeline = (options: {
   // stage 16 exactly as `pipeline-builder.ts` wires it. It opens a review only for a gate the
   // registry holds with a step target, so a test that registers none drives the same path as
   // before it was wired.
+  // Gate text is not this suite's subject: the service returns each prompt as it came.
+  const unchangedPrompts = {
+    enhancePrompt: async (prompt: unknown) => ({ enhancedPrompt: prompt, instructionLength: 0 }),
+  } as never;
   const gateEnhancementService = new GateEnhancementService(
-    null,
+    unchangedPrompts,
     registry,
     () => undefined,
     () => undefined,
     gateLoader,
     new GateMetricsRecorder(() => undefined),
     logger,
-    createRunStepViewProvider(sessionStore)
+    createRunStepViewProvider(sessionStore),
+    (promptId) => PROMPTS.find((prompt) => prompt.id === promptId)
   );
   // A framework's section headers, declared only for a step that names a framework — every
   // parsed chain here but `parsedFrameworkChain` names none, so their renders are unchanged.

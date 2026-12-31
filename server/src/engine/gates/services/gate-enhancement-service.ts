@@ -922,8 +922,17 @@ export class GateEnhancementService {
     gateIds: string[]
   ): Promise<void> {
     const node = runStepView.nodes?.find(({ id }) => id === runStepView.currentNodeId);
-    const prompt = node === undefined ? undefined : this.promptLookup?.(node.promptId);
-    if (node === undefined || prompt === undefined || gateIds.length === 0) {
+    if (node === undefined || gateIds.length === 0) {
+      return;
+    }
+    const lookup = this.promptLookup;
+    if (lookup === undefined) {
+      throw new Error(
+        `Inserted step ${node.id} takes a gate review, but gate enhancement was built without a prompt lookup to show it`
+      );
+    }
+    const prompt = lookup(node.promptId);
+    if (prompt === undefined) {
       return;
     }
     const step: ChainStepPrompt = {
