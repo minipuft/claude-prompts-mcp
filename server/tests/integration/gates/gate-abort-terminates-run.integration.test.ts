@@ -264,7 +264,16 @@ describe('gate_action:"abort" terminates the run', () => {
       expect(result.isError).toBe(false);
       expect(pipeline).not.toHaveBeenCalled();
       expect(session.runStatus).toBe('cancelled');
-      expect(preserved(session)).toEqual(before);
+      // Everything is kept but the word on a step the run left open, which ends with the run.
+      const aborted = structuredClone(preserved(session));
+      const { stepStates: keptStates, ...kept } = preserved(session);
+      const { stepStates: heldStates, ...held } = before;
+      expect(kept).toEqual(held);
+      expect(keptStates.map(([id, { state: _state, ...rest }]) => [id, rest])).toEqual(
+        heldStates.map(([id, { state: _state, ...rest }]) => [id, rest])
+      );
+      expect(keptStates.map(([, step]) => step.state)).not.toContain('working');
+      expect(keptStates.map(([, step]) => step.state)).not.toContain('input_required');
       expect(
         engine.queryOne('SELECT run_status FROM chain_runs WHERE session_id = ?', [sessionId])
       ).toEqual({ run_status: 'cancelled' });
@@ -297,12 +306,56 @@ describe('gate_action:"abort" terminates the run', () => {
         const reloaded = reader.getSession(sessionId)!;
         expect(reloaded.runStatus).toBe('cancelled');
         expect(isRunComplete(reloaded)).toBe(true);
-        expect(preserved(reloaded)).toEqual(before);
+        expect(preserved(reloaded)).toEqual(aborted);
       } finally {
         await reader.cleanup();
       }
     }
   );
+
+  test("a stopped server's run is recorded as ended by the executor's own port", async () => {
+    const earlier = newStore();
+    await earlier.createSession(
+      'sess-left',
+      'chain-left#1',
+      2,
+      {},
+      {
+        continuityScopeId: scope.workspaceId,
+      }
+    );
+    await earlier.cleanup();
+    // A PID Linux cannot hand out, so the owner reads as gone.
+    engine.run("UPDATE chain_runs SET run_owner_pid = '2147483646' WHERE session_id = ?", [
+      'sess-left',
+    ]);
+
+    // Built with the port and never given one again: the store removes the run while it starts.
+    const executor = new PromptExecutor(
+      logger,
+      {} as never,
+      {
+        getConfig: () => ({ identity: { launchDefaults: {} } }),
+        getTransportMode: () => 'stdio',
+        getChainSessionConfig: () => undefined,
+        getRuntimeStateDirectory: () => path.join(tmpDir, 'runtime-state'),
+      } as never,
+      new StubTextReferenceStore() as never,
+      {} as never,
+      undefined,
+      undefined,
+      engine
+    );
+    executors.push(executor);
+    const store = executor.getChainSessionStore() as ChainSessionStore;
+    await (store as unknown as { initPromise: Promise<void> }).initPromise;
+
+    expect(
+      engine.query('SELECT status, evidence_json FROM execution_records WHERE session_id = ?', [
+        'sess-left',
+      ])
+    ).toEqual([{ status: 'cancelled', evidence_json: '{"endedBy":"server-stopped"}' }]);
+  });
 
   test('an aborted run reads as complete, so the resume guard refuses it', async () => {
     const store = newStore();
@@ -348,7 +401,7 @@ describe('gate_action:"abort" terminates the run', () => {
     });
     expect(rows[0]!.nodeId).toBeUndefined();
     expect(rows[0]!.stepNumber).toBeUndefined();
-    expect(rows[0]!.evidence).toBeUndefined();
+    expect(rows[0]!.evidence).toEqual({ endedBy: 'abort' });
     expect(rows[0]!.gateVerdicts).toEqual([]);
     expect(
       engine.queryOne(
@@ -360,7 +413,7 @@ describe('gate_action:"abort" terminates the run', () => {
       workspace_id: scope.workspaceId,
       node_id: null,
       step_number: null,
-      evidence_json: null,
+      evidence_json: JSON.stringify({ endedBy: 'abort' }),
     });
     await executor.executePromptCommand(
       { chain_id: 'chain-abort#1', gate_action: 'abort' },
@@ -427,7 +480,7 @@ describe('gate_action:"abort" terminates the run', () => {
     await store.createSession('clear', 'chain-clear#1', 1, {}, scope);
     const ended = jest.fn();
     store.onRunEnded(ended);
-    await store.clearSession('clear', scope);
+    await store.clearSession('clear', scope, 'clear');
     expect(ended).toHaveBeenCalledWith('clear', expect.objectContaining({ status: 'cancelled' }));
     // The completed run has its own row, the cleared one was unfinished and reads cancelled, and
     // no refused abort left a row for the run it named.

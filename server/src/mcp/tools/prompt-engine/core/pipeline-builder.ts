@@ -441,16 +441,6 @@ export class PipelineBuilder {
       deps.logger
     );
 
-    // Lifecycle hook: clean up verify-state when sessions are cleared
-    deps.chainSessionStore.onSessionCleared(async (sessionId: string, session) => {
-      if (session.pendingShellVerification?.shellVerify?.loop === true) {
-        const outcome = await verifyActiveStateStore.releaseRunState(session.chainId, sessionId);
-        if (outcome === 'foreign' || outcome === 'unbound') {
-          deps.logger.warn(`[PipelineBuilder] Verify-loop release incomplete: ${outcome}`);
-        }
-      }
-    });
-
     const executionStage = new StepExecutionStage(
       deps.chainOperatorExecutor,
       deps.chainSessionStore,

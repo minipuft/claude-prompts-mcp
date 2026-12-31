@@ -3,12 +3,12 @@
   "generatedAt": "2026-12-31T03:58:26.144Z",
   "eslintTarget": "src,scripts,eslint-rules",
   "totals": {
-    "errors": 2212,
+    "errors": 2210,
     "warnings": 670
   },
   "byRule": {
     "@typescript-eslint/strict-boolean-expressions": {
-      "errors": 1516,
+      "errors": 1514,
       "warnings": 0
     },
     "sonarjs/cognitive-complexity": {

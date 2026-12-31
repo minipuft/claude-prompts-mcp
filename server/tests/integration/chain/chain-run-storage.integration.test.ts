@@ -386,9 +386,15 @@ describe('chain run storage (chain_runs + chain_run_nodes)', () => {
         workspaceId: 'canonical-ws',
       })
     );
-    // Pin all canonical columns; the node SQL write clock is not domain progress.
+    // Pin all canonical columns; the node SQL write clock is not domain progress, and neither is
+    // where the owner's process number was issued, which differs by machine.
     const packet = {
-      run: engine.query('SELECT * FROM chain_runs ORDER BY session_id'),
+      run: engine
+        .query<{ state: string }>('SELECT * FROM chain_runs ORDER BY session_id')
+        .map((row) => {
+          const { ownerSpace: _ownerSpace, ...state } = JSON.parse(row.state);
+          return { ...row, state: JSON.stringify(state) };
+        }),
       nodes: engine
         .query<Record<string, unknown>>('SELECT * FROM chain_run_nodes ORDER BY position')
         .map(({ updated_at: _writeClock, ...domain }) => domain),
@@ -1230,7 +1236,7 @@ describe('chain run storage (chain_runs + chain_run_nodes)', () => {
             row.milestone,
           ])
         ).toEqual([
-          ['r7-a', 'chain-plan/table#1', 'cancelled', 'capture', 'working'],
+          ['r7-a', 'chain-plan/table#1', 'cancelled', 'capture', 'cancelled'],
           ['r7-b', 'chain-plan/table#1', 'working', 'capture', 'working'],
         ]);
         for (const row of joined) {

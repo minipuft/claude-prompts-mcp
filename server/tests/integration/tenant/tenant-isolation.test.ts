@@ -743,7 +743,9 @@ describe('Tenant Isolation', () => {
           .spyOn(store as any, 'persistSessionsOrThrow')
           .mockRejectedValueOnce(constraint());
         try {
-          await expect(store.clearSession('p190-a')).rejects.toThrow(/P190 planted/);
+          await expect(store.clearSession('p190-a', undefined, 'clear')).rejects.toThrow(
+            /P190 planted/
+          );
         } finally {
           spy.mockRestore();
         }
@@ -752,7 +754,7 @@ describe('Tenant Isolation', () => {
         expect(runEnded).not.toHaveBeenCalled();
         expect(sessionCleared).not.toHaveBeenCalled();
 
-        await expect(store.clearSession('p190-a')).resolves.toBe(true);
+        await expect(store.clearSession('p190-a', undefined, 'clear')).resolves.toBe(true);
         expect(store.getSession('p190-a')).toBeUndefined();
         expect(textReferenceManagerStub.clearChainStepResults.mock.calls).toEqual([['p190-a']]);
         expect(runEnded.mock.calls).toEqual([['p190-a', unfinishedRunEnd]]);
@@ -826,7 +828,7 @@ describe('Tenant Isolation', () => {
 
       test('(b) control: a clean clear clears once and fires once', async () => {
         await seed('p190-b', 'chain-p190b#1');
-        await expect(store.clearSession('p190-b')).resolves.toBe(true);
+        await expect(store.clearSession('p190-b', undefined, 'clear')).resolves.toBe(true);
         expect(store.getSession('p190-b')).toBeUndefined();
         expect(textReferenceManagerStub.clearChainStepResults.mock.calls).toEqual([['p190-b']]);
         expect(runEnded.mock.calls).toEqual([['p190-b', unfinishedRunEnd]]);
@@ -1134,11 +1136,15 @@ describe('Tenant Isolation', () => {
        */
       test('P6.230 (a) an eviction releases the run', async () => {
         const runEnded = jest.fn();
+        const removed = jest.fn<() => void>();
         store.onRunEnded(runEnded);
+        store.onSessionCleared(removed);
 
         await evictAfterClaim('p230a');
 
         expect(runEnded.mock.calls).toEqual([['p230a-gone']]);
+        // Not removed: the claimer holds it, so state shared through files is left to the claimer.
+        expect(removed).not.toHaveBeenCalled();
         expect(refs.buildChainVariables('p230a-gone', 'chain-p230a#1')).toEqual({
           chain_id: 'chain-p230a#1',
           step_results: {},
@@ -1258,7 +1264,9 @@ describe('Tenant Isolation', () => {
       test('clearSession: a foreign scope returns false and the session stays listed and in SQLite; the owner clears it', async () => {
         const session = await seedRun('xs-clear', owner);
 
-        await expect(chainSessionStore.clearSession('xs-clear', foreign)).resolves.toBe(false);
+        await expect(chainSessionStore.clearSession('xs-clear', foreign, 'clear')).resolves.toBe(
+          false
+        );
         expect(chainSessionStore.getSession('xs-clear', owner)).toBe(session);
         expect(session.runStatus).toBe('working');
         expect(
@@ -1266,7 +1274,9 @@ describe('Tenant Isolation', () => {
         ).toContain('xs-clear');
         expect(runStatusRow('xs-clear')).toBe('working');
 
-        await expect(chainSessionStore.clearSession('xs-clear', owner)).resolves.toBe(true);
+        await expect(chainSessionStore.clearSession('xs-clear', owner, 'clear')).resolves.toBe(
+          true
+        );
         expect(chainSessionStore.getSession('xs-clear')).toBeUndefined();
         expect(runStatusRow('xs-clear')).toBeUndefined();
       });
@@ -1290,7 +1300,7 @@ describe('Tenant Isolation', () => {
           chainSessionStore.cancelChain('xs-ws', { workspaceId: 'ws-xs-b' })
         ).resolves.toBe(false);
         await expect(
-          chainSessionStore.clearSession('xs-ws', { workspaceId: 'ws-xs-b' })
+          chainSessionStore.clearSession('xs-ws', { workspaceId: 'ws-xs-b' }, 'clear')
         ).resolves.toBe(false);
         expect(session.runStatus).toBe('working');
         expect(runStatusRow('xs-ws')).toBe('working');
@@ -1302,7 +1312,7 @@ describe('Tenant Isolation', () => {
         ).resolves.toBe(true);
         expect(runStatusRow('xs-ws')).toBe('cancelled');
         await expect(
-          chainSessionStore.clearSession('xs-ws', { workspaceId: 'ws-xs-a' })
+          chainSessionStore.clearSession('xs-ws', { workspaceId: 'ws-xs-a' }, 'clear')
         ).resolves.toBe(true);
         expect(runStatusRow('xs-ws')).toBeUndefined();
       });

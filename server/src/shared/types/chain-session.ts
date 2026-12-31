@@ -22,6 +22,7 @@ import type {
   GateReviewPhase,
   PendingGateReview,
   PendingShellVerificationSnapshot,
+  RunEndCause,
   RunTelemetry,
   StepMetadata,
   VisibilityItem,
@@ -721,6 +722,8 @@ export interface RunTerminalFact {
   readonly status: 'completed' | 'failed' | 'cancelled';
   readonly completedAt: number;
   readonly promptId?: string;
+  /** Set on `cancelled`. */
+  readonly endedBy?: RunEndCause;
   readonly telemetry: Readonly<RunTelemetry>;
   readonly scope?: Readonly<StateStoreOptions>;
 }
@@ -808,7 +811,12 @@ export interface ChainSessionService {
   clearPendingShellVerification(sessionId: string): Promise<void>;
   /** Count one verdict in the run's gate counters; the review it answered is not touched. */
   recordGateReviewOutcome(sessionId: string, outcome: GateReviewOutcomeUpdate): Promise<void>;
-  clearSession(sessionId: string, scope?: StateStoreOptions): Promise<boolean>;
+  /** `endedBy` is required, so a new caller says why it removes a run. */
+  clearSession(
+    sessionId: string,
+    scope: StateStoreOptions | undefined,
+    endedBy: RunEndCause
+  ): Promise<boolean>;
   clearSessionsForChain(chainId: string, scope?: StateStoreOptions): Promise<void>;
   listActiveSessions(limit?: number, scope?: StateStoreOptions): ChainSessionSummary[];
   updateSessionState(
@@ -962,7 +970,7 @@ export interface ChainSessionService {
    * client-side and cannot be un-shown).
    */
   markNodeSkipped(sessionId: string, nodeId: string, unknownId: string): Promise<boolean>;
-  /** Register a callback invoked when any session is cleared (explicit or stale cleanup). */
+  /** Register a callback invoked for every run the store removes; see the implementation. */
   onSessionCleared(
     callback: (sessionId: string, session: ChainSession) => void | Promise<void>
   ): void;

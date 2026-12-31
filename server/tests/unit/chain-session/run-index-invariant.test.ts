@@ -298,7 +298,7 @@ describe('ChainSessionStore run indexes stay consistent across every mutator', (
         const sessionId = random() < 0.1 ? 'inv-missing' : pick(heldIds());
         if (sessionId === undefined) return 'no session to clear';
         const scope = scopeOrNone();
-        const cleared = await store.clearSession(sessionId, scope);
+        const cleared = await store.clearSession(sessionId, scope, 'clear');
         if (cleared) tally.sessionsCleared++;
         return `${sessionId} in ${String(scope?.continuityScopeId)}: ${String(cleared)}`;
       },

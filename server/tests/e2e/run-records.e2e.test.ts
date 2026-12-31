@@ -432,6 +432,76 @@ describe('the records of a run agree with the run', () => {
     expect(await steps(first)).toContain('Run ended: 🚫 `cancelled`');
   });
 
+  /** How many shell-check rows the server holds for the Stop hook. */
+  const loopRows = (root: string): number => {
+    const file = readdirSync(root, { recursive: true, encoding: 'utf8' }).find(
+      (name) => path.basename(name) === 'verify-state.db'
+    );
+    if (file === undefined) return 0;
+    const db = new DatabaseSync(path.join(root, file), { readOnly: true });
+    try {
+      return db.prepare('SELECT session_id FROM verify_active_state').all().length;
+    } finally {
+      db.close();
+    }
+  };
+
+  test('clear by chain id takes the shell-check row with the run, as clear by session id does', async () => {
+    const before = loopRows(roots.root);
+    const chainId = await start(`>>ra :: verify:"test -f ${never}" loop:true --> >>rb`);
+    await engine({ chain_id: chainId, user_response: 'answer' });
+    expect(loopRows(roots.root)).toBe(before + 1);
+
+    await control({ action: 'session', operation: 'clear', session_id: chainId });
+
+    expect(loopRows(roots.root)).toBe(before);
+    expect(await steps(chainId)).toContain('`cancelled`, removed by `session` `clear`');
+  });
+
+  test('a run whose server was killed reads cancelled after the next start', async () => {
+    const runtimeRoot = path.join(roots.root, 'restart-runtime');
+    const boot = () =>
+      stdioClient({
+        HOME: roots.home,
+        MCP_WORKSPACE: path.join(roots.root, 'workspace'),
+        MCP_RUNTIME_ROOT: runtimeRoot,
+        MCP_SHELL_VERIFY_ALLOWLIST: `test -f ${never}`,
+      });
+    const reply = async (
+      server: ReturnType<typeof stdioClient>,
+      name: string,
+      args: Record<string, unknown>
+    ) => ((await server.call(name, args)).content ?? []).map((part) => part.text ?? '').join('\n');
+
+    const first = boot();
+    const started = await reply(first, 'prompt_engine', {
+      command: `>>ra --> >>rb :: verify:"test -f ${never}" loop:true`,
+    });
+    const chainId = /chain_id[=:] ?"(chain-[A-Za-z0-9_#-]+)"/.exec(started)?.[1] ?? '';
+    await reply(first, 'prompt_engine', { chain_id: chainId, user_response: 'one' });
+    await reply(first, 'prompt_engine', { chain_id: chainId, user_response: 'two' });
+    expect(loopRows(runtimeRoot)).toBe(1);
+    await killServer(first.proc);
+
+    const second = boot();
+    try {
+      // The new server's first call: nothing has built the pipeline yet.
+      const history = await reply(second, 'system_control', {
+        action: 'execution_history',
+        operation: 'steps',
+        session_id: chainId,
+      });
+      expect(history).toContain(
+        'Run ended: 🚫 `cancelled`, removed at the next server start, its server having stopped'
+      );
+      expect(history).toContain('`cancelled` step 2');
+      expect(history).not.toContain('`working`');
+      expect(loopRows(runtimeRoot)).toBe(0);
+    } finally {
+      await killServer(second.proc);
+    }
+  }, 60000);
+
   test('every record names the workspace and organization of its run', async () => {
     const chainId = await start('>>ra --> >>rb');
     await engine({ chain_id: chainId, user_response: 'one' });

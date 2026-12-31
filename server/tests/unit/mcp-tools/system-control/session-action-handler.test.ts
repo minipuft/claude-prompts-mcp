@@ -27,7 +27,9 @@ const TOKEN = 'SECRET-HANDOFF-TOKEN';
 const PAUSE_REFUSAL = 'Abort paused run before clearing it';
 
 describe('SessionActionHandler', () => {
-  let clearSession: jest.MockedFunction<(id: string, scope?: unknown) => Promise<boolean>>;
+  let clearSession: jest.MockedFunction<
+    (id: string, scope?: unknown, endedBy?: string) => Promise<boolean>
+  >;
   let clearSessionsForChain: jest.MockedFunction<(id: string, scope?: unknown) => Promise<void>>;
   let sessions: Summary[];
   let paused: Set<string>;
@@ -53,8 +55,8 @@ describe('SessionActionHandler', () => {
     ];
 
     // The store's contract for a paused run: clear and bulk clear throw before removing anything.
-    clearSession = jest.fn<(id: string, scope?: unknown) => Promise<boolean>>((id) =>
-      paused.has(id) ? Promise.reject(new Error(PAUSE_REFUSAL)) : Promise.resolve(true)
+    clearSession = jest.fn<(id: string, scope?: unknown, endedBy?: string) => Promise<boolean>>(
+      (id) => (paused.has(id) ? Promise.reject(new Error(PAUSE_REFUSAL)) : Promise.resolve(true))
     );
     clearSessionsForChain = jest.fn<(id: string, scope?: unknown) => Promise<void>>((chainId) =>
       sessions.some((s) => s.chainId === chainId && paused.has(s.sessionId))
@@ -129,7 +131,7 @@ describe('SessionActionHandler', () => {
     test('clears exactly one session when the id names a session', async () => {
       const result = await handler.execute({ operation: 'clear', session_id: 'sess-1' });
 
-      expect(clearSession).toHaveBeenCalledWith('sess-1', requestScope);
+      expect(clearSession).toHaveBeenCalledWith('sess-1', requestScope, 'clear');
       expect(clearSessionsForChain).not.toHaveBeenCalled();
       expect(textOf(result)).toContain('Session Cleared');
     });
@@ -277,7 +279,7 @@ describe('SessionActionHandler', () => {
 
       expect(one).toContain('Session Cleared');
       expect(chain).toContain('2 session(s)');
-      expect(clearSession).toHaveBeenCalledWith('sess-1', requestScope);
+      expect(clearSession).toHaveBeenCalledWith('sess-1', requestScope, 'clear');
       expect(clearSessionsForChain).toHaveBeenCalledWith('chain-alpha', requestScope);
     });
 
@@ -291,7 +293,7 @@ describe('SessionActionHandler', () => {
       const text = textOf(await handler.execute({ operation: 'clear', session_id: 'sess-1' }));
 
       expect(text).toContain('Session Cleared');
-      expect(clearSession).toHaveBeenCalledWith('sess-1', requestScope);
+      expect(clearSession).toHaveBeenCalledWith('sess-1', requestScope, 'clear');
     });
   });
 

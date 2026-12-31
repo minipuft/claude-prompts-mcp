@@ -143,7 +143,7 @@ describe('System Control session action scope propagation', () => {
     // The resolved scope is forwarded. It is `undefined` here because `resolveRequestIdentity`
     // reads auth claims, not a bare `organizationId` on `extra` — see F13. The assertion pins the
     // forwarding, not a particular value.
-    expect(sessions.clearSession).toHaveBeenCalledWith('sess-1', undefined);
+    expect(sessions.clearSession).toHaveBeenCalledWith('sess-1', undefined, 'clear');
     expect(sessions.clearSessionsForChain).not.toHaveBeenCalled();
     expect(getText(response)).toContain('Session Cleared');
   });
@@ -336,8 +336,8 @@ describe('System Control session action scope propagation', () => {
       ),
     ]);
 
-    expect(sessions.clearSession).toHaveBeenCalledWith('sess-a', undefined);
-    expect(sessions.clearSession).toHaveBeenCalledWith('sess-b', undefined);
+    expect(sessions.clearSession).toHaveBeenCalledWith('sess-a', undefined, 'clear');
+    expect(sessions.clearSession).toHaveBeenCalledWith('sess-b', undefined, 'clear');
     expect(getText(tenantAResponse)).toContain('sess-a');
     expect(getText(tenantBResponse)).toContain('sess-b');
   });

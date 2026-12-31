@@ -37,7 +37,7 @@ exports; near 1, it is a leaf that is cheap to change.
 | `mcp-tools` | `src/mcp/tools` | protocol | canonical | 0.98 | Registers and routes the three public MCP tools. | — | `index.ts` | automation<br>chains<br>cli-shared<br>engine-execution<br>engine-frameworks<br>engine-gates<br>formatting<br>mcp-contracts<br>mcp-metadata<br>prompts<br>resources<br>shared-core<br>shared-types<br>shared-utils<br>skills-sync<br>text-references<br>versioning<br>workflow-ir | mcp-http<br>runtime |
 | `application-modules` | `src/modules` | layer | canonical | 0.56 | Feature modules that own prompt, chain, resource, and authoring behavior. | — | — | — | — |
 | `automation` | `src/modules/automation` | domain | canonical | 0.69 | Owns automation-oriented resource and workflow behavior. | — | — | engine-execution<br>hot-reload<br>shared-types<br>shared-utils | mcp-tools<br>prompts<br>resources<br>runtime |
-| `chains` | `src/modules/chains` | domain | canonical | 0.66 | Owns chain sessions, execution records, mutation, and persistence behavior. | — | — | engine-execution<br>shared-types<br>shared-utils<br>text-references | engine-execution<br>mcp-tools |
+| `chains` | `src/modules/chains` | domain | canonical | 0.67 | Owns chain sessions, execution records, mutation, and persistence behavior. | — | — | engine-execution<br>shared-types<br>shared-utils<br>text-references | engine-execution<br>mcp-tools |
 | `formatting` | `src/modules/formatting` | domain | canonical | 0.47 | Owns response styles and output formatting behavior. | — | `index.ts` | shared-types<br>shared-utils | cli-shared<br>mcp-tools<br>resources<br>runtime |
 | `hot-reload` | `src/modules/hot-reload` | domain | canonical | 0.50 | Coordinates file observation and registry refresh behavior. | — | — | shared-types<br>shared-utils | automation<br>prompts<br>runtime |
 | `prompts` | `src/modules/prompts` | domain | canonical | 0.59 | Owns prompt discovery, schema, registry, and lifecycle behavior. | — | `index.ts` | automation<br>engine-execution<br>engine-gates<br>hot-reload<br>shared-types<br>shared-utils<br>text-references<br>workflow-ir | cli-shared<br>mcp-http<br>mcp-tools<br>resources<br>runtime<br>versioning |
@@ -94,7 +94,7 @@ declared defect and not a judgment this catalog makes.
 | Name | Kind | Owner module | Posture | Scope | Retention | Readers | Open finding | Projects |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `schema_version` | table | `infra-database` | derived | none | maxRows: 1 | 1 | — | — |
-| `chain_sessions` | table | `chains` | derived | run-owner-pid | unbounded (justified: Holds only live runs; rows are DELETEd per-PID by cleanupStalePidRows when a server exits.) | 2 | — | — |
+| `chain_sessions` | table | `chains` | derived | run-owner-pid | unbounded (justified: Holds only unfinished runs, rewritten on every save; a stopped server's rows are DELETEd by cleanupStalePidRows when the next server starts.) | 2 | — | — |
 | `kv_state` | table | `infra-database` | ephemeral | workspace | unbounded (justified: One row per (scope, key) discriminator, so growth is bounded by workspace count.) | 3 | One open violation: mixed posture — key='resource_hashes' is a cache, but key='framework' and 'gates' are user state that today does not survive a SCHEMA_VERSION bump. | — |
 | `resource_index` | table | `infra-database` | derived | none | unbounded (justified: One row per on-disk resource; bounded by the resource tree itself.) | 2 | — | — |
 | `skills_sync_manifests` | table | `skills-sync` | durable | client-scope | unbounded (justified: One row per exported resource per (client, scope); the owner rewrites the set on each export.) | 1 | — | — |
@@ -102,7 +102,7 @@ declared defect and not a judgment this catalog makes.
 | `objects` | table | `cli-shared` | durable | workspace | unbounded (justified: The referenced closure of version_history, which is itself capped at maxRowsPerResource: 50, times the files per resource, times a per-blob byte limit the write path enforces.) | 1 | — | — |
 | `version_entries` | table | `cli-shared` | durable | workspace | unbounded (justified: One row per (version row, file).) | 1 | — | — |
 | `resource_changes` | table | `infra-observability` | derived | workspace | maxRows: 1000 | 0 | Written and read only by its owner, and currently sitting exactly at the 1000-row cap (actively evicting). | — |
-| `chain_runs` | table | `chains` | ephemeral | run-owner-pid | unbounded (justified: One row per live run of one owning process.) | 1 | — | — |
+| `chain_runs` | table | `chains` | ephemeral | run-owner-pid | unbounded (justified: One row per run an owning process still keeps, ended ones included.) | 1 | — | — |
 | `chain_run_nodes` | table | `chains` | ephemeral | run-owner-pid | unbounded (justified: One row per node of a live run; deleted with its run.) | 1 | — | — |
 | `execution_records` | table | `chains` | ephemeral | workspace | maxRows: 5000 | 2 | F1 — queryBySession/queryByChain had zero callers, and the one documented consumer (v_execution_status) could not reach completed runs. | — |
 | `v_execution_status` | view | `chains` | — | — | — | 1 | Selects FROM chain_sessions, which is DELETEd per-PID at cleanup, so it structurally cannot report a completed run. | `chain_sessions` |

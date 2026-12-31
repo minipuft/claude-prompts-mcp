@@ -236,6 +236,8 @@ describe('Streamable HTTP: a failing shell verification on the last step holds t
         .map(({ updated_at: _writeClock, ...node }) => node);
       expect(beforeNodes.length).toBeGreaterThan(0);
       expect(beforeNodes[0]?.['rendered_at']).toBeGreaterThan(0);
+      // Step 1's answer is taken and its failing check holds it.
+      expect(beforeNodes[0]?.['milestone']).toBe('completed');
       const aborted = await fixture.call({ gate_action: 'abort' });
       const after = readRun(fixture.chainId);
       const repeated = await fixture.call({ gate_action: 'abort' });
@@ -265,9 +267,18 @@ describe('Streamable HTTP: a failing shell verification on the last step holds t
       expect(JSON.parse(after.state).pendingShellVerification).toEqual(
         JSON.parse(before.state).pendingShellVerification
       );
+      // The held step never passed, so it ends with the run; nothing else in any row moves.
       expect(
         nodes.all(before.session_id).map(({ updated_at: _writeClock, ...node }) => node)
-      ).toEqual(beforeNodes);
+      ).toEqual(
+        beforeNodes.map((node, index) => (index === 0 ? { ...node, milestone: 'cancelled' } : node))
+      );
+      const heldStep = runs
+        .prepare(
+          'SELECT status FROM execution_records WHERE session_id = ? AND node_id = ? ORDER BY rowid DESC'
+        )
+        .get(before.session_id, String(beforeNodes[0]?.['node_id'])) as { status: string };
+      expect(heldStep.status).toBe('cancelled');
       expect(unrelatedActiveAfter).toEqual({ state_json: otherActive.state_json });
       expect(resumed.text).toContain('Status: cancelled');
       expect(counterAfter).toBe('x');

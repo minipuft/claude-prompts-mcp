@@ -3,7 +3,11 @@
 import { ActionHandler } from '../core/action-handler-base.js';
 
 import type { ExecutionRecordStore } from '#modules/chains/execution-record-store.js';
-import type { ExecutionRecord, GateVerdictSummary } from '#shared/types/chain-execution.js';
+import type {
+  ExecutionRecord,
+  GateVerdictSummary,
+  RunEndCause,
+} from '#shared/types/chain-execution.js';
 import type { ToolResponse } from '#shared/types/index.js';
 
 import { resolveFrozenReviewDefinition } from '#engine/execution/pipeline/decisions/gates/frozen-review-definitions.js';
@@ -47,6 +51,26 @@ function newestRun(latest: readonly ExecutionRecord[]): {
     records: latest.filter((record) => record.sessionId === sessionId),
     others: [...new Set(latest.map((record) => record.sessionId))].filter((id) => id !== sessionId),
   };
+}
+
+/** A `Record`, so a new way for a run to end does not compile until it has words. */
+const END_CAUSE_WORDS: Record<RunEndCause, string> = {
+  abort: 'stopped by `gate_action:"abort"`',
+  clear: 'removed by `session` `clear`',
+  idle: 'removed by the idle cleanup',
+  'run-limit': 'removed as the oldest run over the limit kept per chain',
+  'server-stopped': 'removed at the next server start, its server having stopped',
+};
+
+/**
+ * `, <what ended it>` for a row that says so; a row written before causes were kept says nothing.
+ * A row a later release wrote may carry a cause with no words here, printed as stored.
+ */
+function describeEndCause(record: ExecutionRecord): string {
+  const cause = record.evidence?.endedBy;
+  if (cause === undefined) return '';
+  const words: Partial<Record<string, string>> = END_CAUSE_WORDS;
+  return `, ${words[cause] ?? cause}`;
 }
 
 /**
@@ -119,7 +143,8 @@ export class ExecutionHistoryActionHandler extends ActionHandler {
     const latestGates = latestGateFacts(historical);
     const ended = endOfRun(historical);
     if (ended !== undefined) {
-      lines.push(`Run ended: ${statusIcon(ended.status)} \`${ended.status}\``, '');
+      const cause = describeEndCause(ended);
+      lines.push(`Run ended: ${statusIcon(ended.status)} \`${ended.status}\`${cause}`, '');
     }
     for (const record of records) {
       const step = stepName(record) ?? 'step ?';
@@ -214,8 +239,9 @@ function formatRecordLines(record: ExecutionRecord): string[] {
       ? ` · ${record.completedAt - record.startedAt}ms`
       : '';
   const error = record.errorMessage !== undefined ? ` · ⚠️ ${record.errorMessage}` : '';
+  const cause = describeEndCause(record);
   return [
-    `- \`${record.status}\` ${step}${prompt} · ${new Date(record.recordedAt).toISOString()}${elapsed}${skipNote(record)}${error}`,
+    `- \`${record.status}\` ${step}${prompt} · ${new Date(record.recordedAt).toISOString()}${elapsed}${skipNote(record)}${error}${cause}`,
     ...formatGateVerdictLines(record),
   ];
 }

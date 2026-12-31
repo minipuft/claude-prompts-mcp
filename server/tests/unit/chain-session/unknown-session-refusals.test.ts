@@ -283,9 +283,9 @@ const MUTATORS: readonly RefusalRow[] = [
   },
   {
     method: 'clearSession',
-    refusal: async (s) => expect(await s.clearSession(UNKNOWN)).toBe(false),
+    refusal: async (s) => expect(await s.clearSession(UNKNOWN, undefined, 'clear')).toBe(false),
     control: async (s) => {
-      expect(await s.clearSession(REAL)).toBe(true);
+      expect(await s.clearSession(REAL, undefined, 'clear')).toBe(true);
       expect(s.hasActiveSession(REAL)).toBe(false);
     },
   },

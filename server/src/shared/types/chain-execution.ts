@@ -172,6 +172,12 @@ export interface GateVerdictSummary {
 }
 
 /**
+ * Why a run ended `cancelled`: stopped by `gate_action:"abort"`, or removed by `session` `clear`,
+ * the idle cleanup, the limit of kept runs per chain, or the first start after its server stopped.
+ */
+export type RunEndCause = 'abort' | 'clear' | 'idle' | 'run-limit' | 'server-stopped';
+
+/**
  * Declarative evidence contract attached to a prompt or chain step via frontmatter
  * `completion.requires`. The pipeline blocks step advancement when required fields are
  * missing from the captured response (subject to {@link blockOnMissing}).
@@ -191,6 +197,8 @@ export interface EvidenceContract {
  * authored on a per-prompt basis without changing this shape.
  */
 export interface EvidencePayload {
+  /** On a run's own row: what ended a run that did not finish. */
+  endedBy?: RunEndCause;
   summary?: string;
   changedFiles?: string[];
   validations?: Array<{

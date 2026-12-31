@@ -16,6 +16,8 @@
  * `current_node_id` is the single source for where a run stands. The residual `state` document
  * does not carry it — see the v22 note in `sqlite-engine.ts`.
  */
+import { PROCESS_SPACE } from './owner-liveness.js';
+
 import type {
   ChainNode,
   ChainRunStatus,
@@ -44,6 +46,13 @@ type OwnedControlRunResult =
 type SelectedControlRunResult =
   | { status: 'saved'; run: Extract<OwnedControlRunResult, { status: 'owned' }>['run'] }
   | Extract<OwnedControlRunResult, { status: 'refused' }>;
+
+/** A run a starting server deleted, with what it needs to judge whether the owner is gone. */
+export interface DroppedRun {
+  ownerPid: string;
+  ownerSpace: string | undefined;
+  session: ChainSession;
+}
 
 const RUN_COLUMNS = `session_id, chain_id, base_chain_id, run_owner_pid, organization_id, workspace_id,
   run_status, current_node_id, state, created_at, last_activity, run_completed_at, handoff_token`;
@@ -85,12 +94,19 @@ export interface ChainRunRegistry {
     requestContinuityFilter?: string,
     mintSuccessor?: () => string
   ): ClaimRunResult;
-  /** Drop unprotected runs owned by a process that is no longer alive. */
-  deleteRunsForOwners(ownerPids: readonly string[]): void;
+  /**
+   * Drop unprotected runs of the named owners, and return what was dropped with where each owner's
+   * process number was issued: the caller records an end only for an owner it can tell is gone.
+   */
+  deleteRunsForOwners(ownerPids: readonly string[]): DroppedRun[];
+  /** Which of `sessionIds` another owner now holds: a run claimed here is not removed by us. */
+  findRunsOwnedByOthers(sessionIds: readonly string[], ownerPid: string): Set<string>;
 }
 
 /** The document-shaped remainder of a session, everything the columns do not carry. */
 interface ResidualRunState {
+  /** Where the owner's process number was issued ({@link PROCESS_SPACE}), at the last save. */
+  ownerSpace?: string;
   conversationPause?: ChainSession['conversationPause'];
   executionOrder?: string[];
   originalArgs?: Record<string, unknown>;
@@ -400,7 +416,7 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
   }
 
   /** Session ids among `sessionIds` whose row is currently owned by someone other than `ownerPid`. */
-  private findRunsOwnedByOthers(sessionIds: readonly string[], ownerPid: string): Set<string> {
+  findRunsOwnedByOthers(sessionIds: readonly string[], ownerPid: string): Set<string> {
     const result = new Set<string>();
     if (sessionIds.length === 0) return result;
     const placeholders = sessionIds.map(() => '?').join(', ');
@@ -535,7 +551,7 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
     };
   }
 
-  private claimNodeRows(row: ClaimRow): ChainRunNodeRow[] {
+  private claimNodeRows(row: ChainRunRow): ChainRunNodeRow[] {
     return this.db.query<ChainRunNodeRow>(
       `SELECT session_id, node_id, position, prompt_id, step_name, milestone,
               is_placeholder, rendered_at, responded_at, completed_at,
@@ -557,11 +573,7 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
    * guard reads an undecodable document as unpaused, as `parseResidual` does.
    */
   private deleteUnprotectedRuns(ownerPid: string, released: readonly string[]): void {
-    const removable = `run_owner_pid = ? AND (session_id IN (SELECT value FROM json_each(?))
-      OR NOT (run_status NOT IN (SELECT value FROM json_each(?))
-        AND CASE WHEN json_valid(state) THEN json_type(state, '$.conversationPause') END
-          IS NOT NULL))`;
-    const selection = [ownerPid, JSON.stringify(released), TERMINAL_RUN_STATUS_JSON];
+    const { where: removable, selection } = removableRuns(ownerPid, released);
     this.db.run(
       `DELETE FROM chain_run_nodes
         WHERE session_id IN (SELECT session_id FROM chain_runs WHERE ${removable})`,
@@ -570,9 +582,53 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
     this.db.run(`DELETE FROM chain_runs WHERE ${removable}`, selection);
   }
 
-  deleteRunsForOwners(ownerPids: readonly string[]): void {
-    for (const pid of ownerPids) this.deleteUnprotectedRuns(pid, []);
+  /** Read and delete in one `immediate` transaction, so two starting servers cannot both report a run. */
+  deleteRunsForOwners(ownerPids: readonly string[]): DroppedRun[] {
+    if (ownerPids.length === 0) return [];
+    this.db.beginTransaction('immediate');
+    try {
+      const dropped: DroppedRun[] = [];
+      for (const pid of ownerPids) {
+        dropped.push(...this.readRemovableRuns(pid));
+        this.deleteUnprotectedRuns(pid, []);
+      }
+      this.db.commit();
+      return dropped;
+    } catch (error) {
+      this.db.rollback();
+      throw error;
+    }
   }
+
+  private readRemovableRuns(ownerPid: string): DroppedRun[] {
+    const { where, selection } = removableRuns(ownerPid, []);
+    const rows = this.db.query<ChainRunRow>(
+      `SELECT session_id, chain_id, run_status, current_node_id, state,
+              created_at, last_activity, run_completed_at, handoff_token
+         FROM chain_runs
+        WHERE ${where}`,
+      selection
+    );
+    return rows.map((row) => ({
+      ownerPid,
+      ownerSpace: parseResidual(row.state).ownerSpace,
+      session: reconstructSession(row, this.claimNodeRows(row)),
+    }));
+  }
+}
+
+/** The rows of `ownerPid` a delete may take: every one but a nonterminal paused run not `released`. */
+function removableRuns(
+  ownerPid: string,
+  released: readonly string[]
+): { where: string; selection: string[] } {
+  return {
+    where: `run_owner_pid = ? AND (session_id IN (SELECT value FROM json_each(?))
+      OR NOT (run_status NOT IN (SELECT value FROM json_each(?))
+        AND CASE WHEN json_valid(state) THEN json_type(state, '$.conversationPause') END
+          IS NOT NULL))`,
+    selection: [ownerPid, JSON.stringify(released), TERMINAL_RUN_STATUS_JSON],
+  };
 }
 
 /**
@@ -676,6 +732,7 @@ function toResidual(session: ChainSession): ResidualRunState {
     lifecycle: session.lifecycle ?? 'canonical',
     stateLastUpdated: session.state.lastUpdated,
   };
+  if (PROCESS_SPACE !== undefined) residual.ownerSpace = PROCESS_SPACE;
   if (session.continuityScopeId !== undefined)
     residual.continuityScopeId = session.continuityScopeId;
   if (session.reviews !== undefined && Object.keys(session.reviews).length > 0) {

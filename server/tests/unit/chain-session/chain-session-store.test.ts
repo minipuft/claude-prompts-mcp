@@ -556,7 +556,7 @@ describe('ChainSessionStore — run-status lifecycle (Tier 2)', () => {
     await manager.cancelChain('stopped');
     expect(ended).toEqual(['done', 'stopped']);
 
-    await manager.clearSession('live');
+    await manager.clearSession('live', undefined, 'clear');
     expect(ended).toEqual(['done', 'stopped', 'live']);
   });
 
@@ -571,8 +571,8 @@ describe('ChainSessionStore — run-status lifecycle (Tier 2)', () => {
     await manager.transitionRunStatus('done', 'completed');
     facts.clear();
 
-    await manager.clearSession('done');
-    await manager.clearSession('live');
+    await manager.clearSession('done', undefined, 'clear');
+    await manager.clearSession('live', undefined, 'clear');
     await manager.clearSessionsForChain('chain-named');
     (manager as any).activeSessions.get('idle').lastActivity = 0;
     expect(await manager.cleanupStaleSessions()).toBe(1);
@@ -1752,7 +1752,9 @@ describe('ChainSessionStore — operation admission while conversation-paused (T
       outcome: 'already-paused',
       token: first.outcome === 'paused' ? first.token : 'missing',
     });
-    await expect(store.clearSession('ctl')).rejects.toThrow('Abort paused run before clearing it');
+    await expect(store.clearSession('ctl', undefined, 'clear')).rejects.toThrow(
+      'Abort paused run before clearing it'
+    );
     // Lookups and inspection neither promote nor touch a paused run, in memory or in rows.
     expect(store.getSession('ctl')).toBe(held('ctl'));
     expect(store.getSessionByChainIdentifier('chain-ctl', { includeDormant: true })).toBe(
