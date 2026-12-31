@@ -2370,7 +2370,7 @@ Refusals are named, never silent: a remainder on a run with no open blocking unk
 and a node declaring a field a contributed node cannot carry (see
 [Extending or replacing a running plan](workflow-ir.md#extending-or-replacing-a-running-plan)) each
 come back with the reason. The refusal also says what the call did record, if anything:
-`Nothing was recorded except the unknowns you sent.`
+`Nothing was recorded except the unknowns you sent.` It also says when they added or skipped a step.
 
 **Audit trail.** A run's terminal `execution_records` row carries `interrupts_raised` and
 `remainders_accepted`. The units are not what the names suggest: `interrupts_raised` counts

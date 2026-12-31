@@ -377,12 +377,51 @@ describe('what a run passes over is told the same way in the reply and the histo
       const { send, steps } = await run('>>pa --> pb --> toned --> pb');
       await send({ user_response: 'ONE', observations: [opens('u1', { target_step_id: 'n3' })] });
       const refused = await send({ ...more, observations: [irrelevant('u1')] });
-      expect(refused).toContain('Nothing was recorded except the unknowns you sent.');
+      expect(refused).toContain(
+        'Nothing was recorded except the unknowns you sent and what they skipped.'
+      );
       expect(refused).not.toContain('Nothing was recorded.');
       expect(refused).toContain('Skipped step 3 `n3` (unknown `u1` is irrelevant)');
       expect(await steps()).toContain('`skipped` step 3 `n3`');
       // Control: the same call without the unknown records nothing, and says so.
       expect(await send(more)).toContain('Nothing was recorded.');
+    },
+    60000
+  );
+
+  test('a refused call says whether the unknowns it kept added a step', async () => {
+    const { send } = await run('>>pa --> pb --> toned --> pb');
+    await send({ user_response: 'ONE' });
+    const skip = { gate_action: 'skip' };
+    expect(await send({ ...skip, observations: [opens('u1')] })).toContain(
+      'Nothing was recorded except the unknowns you sent.'
+    );
+    expect(await send({ ...skip, observations: [opens('u2', { blocking: true })] })).toContain(
+      'Nothing was recorded except the unknowns you sent and the step they added.'
+    );
+    expect(await send({ user_response: 'TWO' })).toContain('is u2 needed?');
+  }, 60000);
+
+  test.each([
+    { sent: 'by name, for this step', gate: 'tone', graded: 'n2' },
+    {
+      sent: 'written out, for a later step',
+      gate: { name: 'Aim', criteria: ['Names the aim'], target_step_id: 'n3' },
+      graded: 'n3',
+    },
+  ])(
+    'a refused call names the gates it kept: $sent',
+    async ({ gate, graded }) => {
+      const { send } = await run('%lean >>pa --> pb --> pa --> pb');
+      await send({ user_response: 'ONE' });
+      const refused = await send({ gate_action: 'skip', gates: [gate] });
+      expect(refused).toContain('Nothing was recorded except the gates you sent.');
+      // The gate was kept: it reviews the step it was sent for.
+      let answered = await send({ user_response: 'TWO' });
+      if (graded === 'n3') answered = await send({ user_response: 'THREE' });
+      expect(answered).toContain('Gate Review Required');
+      // Control: a refused call that sends no gates names none, though the review is open.
+      expect(await send({ gate_action: 'skip' })).toContain('Nothing was recorded.');
     },
     60000
   );

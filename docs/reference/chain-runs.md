@@ -518,10 +518,12 @@ over. Another step can hold that number later in the run, and the id stays with 
 the work after all, send a `remainder`, which needs an open blocking unknown.
 
 **Calls that are refused.** Unknowns are recorded before the rest of the call is judged, so an
-`irrelevant` skips its step even when the `gate_action`, `gate_verdict` or `remainder` sent with it is
-refused. The refusal says so: `Nothing was recorded except the unknowns you sent.` A call refused
-before its unknowns are read, such as `gate_action:"resume"` on a run that is not paused, records
-nothing.
+`irrelevant` skips its step, and a new blocking unknown adds one, even when the `gate_action`,
+`gate_verdict` or `remainder` sent with it is refused. The refusal says so:
+`Nothing was recorded except the unknowns you sent and what they skipped.`, or `and the step they added.`
+Gates sent with the call can be kept as well, and are then named as `the gates you sent`. A call
+refused before its unknowns are read, such as `gate_action:"resume"` on a run that is not paused,
+records none of them.
 
 ## When a blocking unknown comes up
 

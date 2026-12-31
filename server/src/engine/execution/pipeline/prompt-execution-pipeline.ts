@@ -12,7 +12,7 @@ import {
 } from './execution-metrics.js';
 import { buildRootSpanAttributes } from './execution-telemetry.js';
 import { formatStageOrderViolations, validateStageOrder } from './validate-stage-order.js';
-import { nameWhatWasKept } from '../capture/refused-call.js';
+import { keepSentGates, nameWhatWasKept } from '../capture/refused-call.js';
 import { StepRecordSettlement } from '../capture/step-record-settlement.js';
 import { PromptRequestContext } from '../context/index.js';
 
@@ -286,11 +286,12 @@ export class PromptExecutionPipeline {
   private adoptCallGatesIntoRun(context: PromptRequestContext): void {
     const sessionId = context.sessionContext?.sessionId;
     if (sessionId === undefined || this.temporaryGateRegistry === undefined) return;
-    this.temporaryGateRegistry.adoptIntoRun(
+    const adopted = this.temporaryGateRegistry.adoptIntoRun(
       sessionId,
       context.state.gates.temporaryGateIds,
       context.sessionContext?.chainId
     );
+    if (adopted) keepSentGates(context);
   }
 
   /**

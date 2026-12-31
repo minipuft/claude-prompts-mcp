@@ -1,7 +1,7 @@
 // @lifecycle canonical - Captures model responses and lifecycle decisions.
 import { addressedReview } from '../../../gates/services/gate-verdict-processor.js';
 import { PassedOverSteps } from '../../capture/passed-over-steps.js';
-import { keepFromCall, NOTHING_RECORDED } from '../../capture/refused-call.js';
+import { keepFromCall, keepSentGates, NOTHING_RECORDED } from '../../capture/refused-call.js';
 import { addStepNotices, renamedStepNotices } from '../../capture/replaced-step-notices.js';
 import { recordedStep } from '../../capture/step-capture-service.js';
 import {
@@ -415,7 +415,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     }
     const joined = await authority.joinSentGates(context, session.sessionId, review);
     if (joined === review) return session;
-    keepFromCall(context, 'the gates you sent');
+    keepSentGates(context);
     return (
       this.chainSessionStore.getSession(session.sessionId, context.getScopeOptions()) ?? session
     );
@@ -1091,6 +1091,8 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       `[ChainMutation] session ${sessionId}: ${described} (inserted=${inserted}, skipped=${skipped})`
     );
 
+    if (inserted) keepFromCall(context, 'the step they added');
+    if (skipped) keepFromCall(context, 'what they skipped');
     if (inserted || skipped) {
       this.refreshTotals(context, sessionId, scopeOptions);
     }
