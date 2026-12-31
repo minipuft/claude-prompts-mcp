@@ -17,6 +17,7 @@ import { declaredStepGateCount, suppressingModifier } from './gate-suppression-r
 import { walkRunGates } from './run-gate-walk.js';
 import { liveNodeIds } from './run-step-view.js';
 import {
+  callerNamedGateIds,
   resolvedInlineGateIds,
   stepGateContext,
   walkedStepResolutionInput,
@@ -318,6 +319,7 @@ export class GateEnhancementService {
     // on both sides; this is that shape.
     const gateCategory = resolveRunCategory(prompt.category, executionPlan.category);
     const coveredGateIds = await coveredReminderIds(this.gateLoader, gatesConfig);
+    const callerGateIds = callerNamedGateIds(registeredGates, executionPlan);
     // A remainder can grow this prompt into a run on this call, and its steps are gated from these.
     context.state.gates.chainWalkSettings = {
       gatesConfig,
@@ -325,10 +327,7 @@ export class GateEnhancementService {
       coveredGateIds,
       inlineDefinitionGateIds,
       stepDefinitionIds: new Map(),
-      seedGateIds: [
-        ...registeredGates.temporaryGateIds,
-        ...registeredGates.canonicalGateIds,
-      ].filter((id) => !coveredGateIds.includes(id)),
+      seedGateIds: callerGateIds.filter((id) => !coveredGateIds.includes(id)),
       stepBindings: NO_STEP_BINDINGS,
     };
 
@@ -342,9 +341,8 @@ export class GateEnhancementService {
       knownFrameworkGateIds: [...frameworkGateIds],
       coveredGateIds,
       inlineOperatorGateIds: inlineGateIds,
-      callerGateIds: registeredGates.temporaryGateIds,
+      callerGateIds,
       plannedGateIds: executionPlan.gates,
-      frameworkGateIds: registeredGates.canonicalGateIds,
       inlineDefinitionGateIds,
       declaredArtifacts,
     });
@@ -451,13 +449,8 @@ export class GateEnhancementService {
       ids.filter((id) => !coveredGateIds.includes(id));
     this.addGatesToAccumulator(
       context,
-      uncovered(registeredGates.temporaryGateIds),
+      uncovered(callerNamedGateIds(registeredGates, context.executionPlan)),
       'temporary-request'
-    );
-    this.addGatesToAccumulator(
-      context,
-      uncovered(registeredGates.canonicalGateIds),
-      'framework-guide'
     );
     const seedGateIds = [...context.gates.getAll()];
     const runWide: RunWideGates = { seedGateIds: new Set(seedGateIds), frameworkGateIds };
@@ -664,8 +657,8 @@ export class GateEnhancementService {
     // had already put there, though the identical declaration on a single prompt removes it.
     //
     // Every id is therefore re-asked at the rank the accumulator recorded for it, which is the
-    // same rank `GateSetResolver` would have given it: `exclude` (binds to rank 60) removes a
-    // seeded canonical gate at rank 40 and leaves a caller's gate at rank 80 alone, exactly as on
+    // same rank `GateSetResolver` would have given it: `exclude` (binds to rank 60) removes a gate
+    // the registry selected at rank 20 and leaves a caller's gate at rank 80 alone, exactly as on
     // the single-prompt path. Asking `acceptsUnrankedGate` here instead would let a prompt author
     // overrule the person invoking the prompt.
     const applicable = context.gates

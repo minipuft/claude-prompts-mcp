@@ -60,8 +60,6 @@ export interface GateResolutionInput {
   readonly inlineDefinitionGateIds?: readonly string[] | undefined;
   /** Rank 50 — a chain's `finalValidation`. */
   readonly chainGateIds?: readonly string[] | undefined;
-  /** Rank 40 — the active framework's framework gates. */
-  readonly frameworkGateIds?: readonly string[] | undefined;
   /** Whether to auto-assign category gates (rank 20). Defaults to true. */
   readonly autoAssignCategoryGates?: boolean | undefined;
   /**
@@ -298,7 +296,6 @@ export class GateSetResolver {
     }
     this.addAll(accumulated, input.inlineDefinitionGateIds, 'prompt-config');
     this.addAll(accumulated, input.chainGateIds, 'chain-level');
-    this.addAll(accumulated, input.frameworkGateIds, 'framework-guide');
     this.addAll(accumulated, registryIds, 'registry-auto');
 
     return accumulated;

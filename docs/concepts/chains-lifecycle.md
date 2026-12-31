@@ -310,7 +310,8 @@ Stop hook may finish its command and rewrite state it loaded before abort. Run c
 still follows the [live-owner rolling-handoff boundary](../architecture/sqlite-persistence.md#live-run-ownership-and-fresh-process-handoff).
 Dead-owner restart does not recover an operational run.
 
-With a captured answer, an advisory or informational gate's FAIL advances with a warning.
+With a captured answer, an advisory gate's FAIL advances with a warning, and an informational
+gate's FAIL advances without one.
 A verdict without the step's answer does not advance it.
 
 ---
@@ -458,8 +459,8 @@ that earlier step. The set a step is actually given is filtered through that ste
 `gateConfiguration` before it renders.
 So `exclude` on one step removes a gate for that step alone, whatever put it in the run, while a
 sibling that did not exclude it keeps it. The one thing `exclude` cannot remove is a gate the
-CALLER named in the `gates` parameter: that outranks a prompt author's preference, exactly as it
-does outside a chain.
+CALLER named in the `gates` parameter, by a registered gate's id or written out there: that
+outranks a prompt author's preference, exactly as it does outside a chain.
 
 **Gates under mutation**: a gate whose `target_step_id` resolves to a node that later gets
 skipped never fires. When a `replace` remainder removes that node, the reply names the gate on a

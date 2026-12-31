@@ -15,7 +15,7 @@ import type { GateEntry, GateSource, GateSourceCounts } from '../types.js';
  * ```typescript
  * // In a pipeline stage
  * context.gates.add('research-quality', 'registry-auto');
- * context.gates.addAll(frameworkGates, 'framework-guide');
+ * context.gates.addAll(callerGates, 'temporary-request');
  *
  * // Get final deduplicated list
  * const finalGates = context.gates.getAll();

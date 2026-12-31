@@ -134,6 +134,9 @@ gateConfiguration:
 shown the framework's guidance, but it is never told to emit the section headers and its answer is
 not graded for them.
 
+Neither `exclude` nor `framework_gates: false` removes a gate the caller names in the
+`prompt_engine` `gates` list.
+
 On a chain prompt, `include` and `exclude` decide the chain's own gates, not its steps': every
 step, whether planned or added by a `remainder`, resolves its gates from its own prompt's
 `gateConfiguration`. The chain's own gates (what its `include` names and its category activates,

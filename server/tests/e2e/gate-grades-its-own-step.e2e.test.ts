@@ -38,6 +38,8 @@
  *   old id was accepted and graded nothing.
  * - A registered gate sent as `{ id }` did not reach the steps a `remainder` adds, as the plain id did.
  * - A gate set with `apply_to_steps` was lost with the step it named, without a word.
+ * - A registered gate named in `gates` was removed by a prompt's `exclude`, though a gate written
+ *   out there was not.
  * - An answer refused with "Nothing was recorded" had opened the skipped review again.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from '@jest/globals';
@@ -91,6 +93,12 @@ function openWorkspace(harnessCovers: readonly string[] = []) {
   prompt('includes_code_quality', ['code-quality']);
   prompt('two_reminders', ['tone', 'short']);
   prompt('house', ['house-style']);
+  put(
+    'resources/prompts/general/refuses_tone/prompt.yaml',
+    'id: refuses_tone\nname: refuses_tone\ndescription: fixture\ncategory: general\n' +
+      'userMessageTemplate: BODY-refuses_tone\narguments: []\n' +
+      'gateConfiguration: { framework_gates: false, exclude: [content-structure, tone] }\n'
+  );
   const config = JSON.parse(readFileSync(path.join(SERVER_ROOT, 'config.json'), 'utf8')) as {
     gates?: Record<string, unknown>;
   };
@@ -186,6 +194,44 @@ describe('a step is graded on its own gates', () => {
     const third = await answer({ gate_verdict: PASS });
     expect(third).toContain('Progress 3/3');
     for (const heading of CODE_GATES) expect(third).not.toContain(heading);
+  }, 90000);
+
+  // ADR 0001: a prompt author's `exclude` does not outrank the person who sent the call.
+  test.each([
+    { spelled: 'its id', gates: ['tone'], reviewed: true },
+    { spelled: 'an object with only its id', gates: [{ id: 'tone' }], reviewed: true },
+    { spelled: 'nothing', gates: undefined, reviewed: false },
+  ])(
+    'a registered gate named by $spelled reviews a step that excludes it: $reviewed',
+    async ({ gates, reviewed }) => {
+      const { answer } = await workspace.start({
+        command: '>>plain_a --> >>refuses_tone --> >>refuses_tone',
+        ...(gates === undefined ? {} : { gates }),
+      });
+      // Both later steps: step two is planned on the first call, step three is reached on resumes.
+      for (const progress of ['1/3', '2/3']) {
+        const next = await answer({
+          user_response: `ANSWER ${progress}`,
+          ...(reviewed ? { gate_verdict: PASS } : {}),
+        });
+        expect(next.includes('Kind Tone')).toBe(reviewed);
+      }
+      const last = await answer({ user_response: 'LAST' });
+      expect(last.includes('Gate Review Required')).toBe(reviewed);
+      expect(last.includes('Chain complete')).toBe(!reviewed);
+    },
+    90000
+  );
+
+  test('a single prompt that excludes a gate the caller names still shows it', async () => {
+    const named = await workspace.read('prompt_engine', {
+      command: '>>refuses_tone',
+      gates: ['tone'],
+    });
+    expect(named).toContain('Kind Tone');
+    expect(await workspace.read('prompt_engine', { command: '>>refuses_tone' })).not.toContain(
+      'Kind Tone'
+    );
   }, 90000);
 
   test('a single prompt shows a gate it includes from another category', async () => {
