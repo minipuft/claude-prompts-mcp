@@ -6,6 +6,21 @@ Common issues and how to fix them.
 
 ## Server Won't Start
 
+### Check Node.js and Python first
+
+The Claude Code plugin starts its server with Node.js 22.13.0 or later. Its
+hooks, including the one that reads your `>>` lines, need Python 3.10 or later.
+Check both in a terminal:
+
+```bash
+node --version
+python3 --version
+```
+
+Upgrade either one if it is older. The hooks look for `python3`, then `python`
+(on Windows, `py -3` first). If none is found, a hook stops with "No Python 3
+interpreter found", so if `python3` is missing, check `python --version`.
+
 ### "Unable to determine server root"
 
 **Cause**: Working directory isn't `server/` or paths aren't absolute.
@@ -236,7 +251,7 @@ The script — not the caller — is what needs editing.
 4. Use supervisor mode if STDIO sessions must persist during reload
 
 > [!NOTE]
-> For prompt creation and file structure, see the [Build Your First Prompt](../tutorials/build-first-prompt.md) tutorial. For the full schema, see [Prompt YAML Schema](../reference/prompt-yaml-schema.md).
+> For prompt creation, see the [Build Your First Prompt](../tutorials/build-first-prompt.md) tutorial. For the files a prompt is kept in, see [Where Your Prompt Lives](prompt-files.md). For the full schema, see [Prompt YAML Schema](../reference/prompt-yaml-schema.md).
 
 ---
 

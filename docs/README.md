@@ -26,6 +26,7 @@ _I want to learn by doing._
 _I have a specific problem to solve._
 
 - **[Add Validation](how-to/add-validation.md)**: Ensure arguments match patterns (e.g., URLs).
+- **[Where Your Prompt Lives](guides/prompt-files.md)**: The files the server writes for a prompt, the one-file layout, and how to ask where a prompt is kept.
 - **[Frameworks](guides/frameworks.md)**: Reasoning frameworks (CAGEERF, ReACT, etc.) — switch, create, and customize.
 - **[Gates](guides/gates.md)**: Quality validation with criteria, shell verification, and canonical gates.
 - **[Phase Guards](guides/phase-guards.md)**: Deterministic structural validation of LLM output against framework phases.
