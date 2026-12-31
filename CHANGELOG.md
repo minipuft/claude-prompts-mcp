@@ -159,7 +159,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
-- **The chains page follows one release note from the first prompt into the second, and its rules moved to four new pages.** `docs/concepts/chains-lifecycle.md` now runs one two-step chain start to end. Handing a step to a sub-agent and pausing or moving a run are how-to guides (`docs/guides/delegation.md`, `docs/guides/pause-or-move-a-run.md`), and the exact rules are in `docs/reference/chain-runs.md` and `docs/reference/delegated-steps.md`. A link to a section of the old page, such as `#gate-reviews` or `#visibility-policy`, now belongs on one of the two reference pages.
+- **The chains page follows one release note from the first prompt into the second, and its rules moved to four new pages.** `docs/concepts/chains-lifecycle.md` now runs one two-step chain start to end. Delegating a step to a sub-agent and pausing or moving a run are how-to guides (`docs/guides/delegation.md`, `docs/guides/pause-or-move-a-run.md`), and the exact rules are in `docs/reference/chain-runs.md` and `docs/reference/delegated-steps.md`. A link to a section of the old page, such as `#gate-reviews` or `#visibility-policy`, now belongs on one of the two reference pages.
 
 ## [5.1.1](https://github.com/minipuft/claude-prompts-mcp/compare/v5.1.0...v5.1.1) (2026-10-06)
 

@@ -48,7 +48,8 @@ chainSteps:
       text: step1_result
 ```
 
-The right-hand side is a name from the table, without the braces, or `steps.Note.result`. Every
+The right-hand side is a name from the table, without the braces, or `steps.Note.result`. Saving
+refuses one name from the table, `original_args`: map the argument you need by its own name. Every
 source, and which value wins when two apply, is in [Input
 Mapping](chain-schema.md#input-mapping).
 
@@ -111,6 +112,8 @@ Where the bullet would be, the second step reads:
 
 - `withhold` applies to every **later** step. It does not affect the step that declares it.
 - `expose` on a later step lifts the withholding for that step alone.
+- Withholding `unknowns_ledger` does not empty `{{unknowns_ledger}}`. A template that uses it still
+  prints every entry.
 - [Named outputs](chain-schema.md#named-outputs) go with `chain_history`. Withholding
   `previous_step_output` leaves them, and `step{N}_result`, in place.
 
@@ -222,17 +225,17 @@ tables, their owners and their scope are in
 `gate_action:"pause"` stops a run from taking answers. The steps are in
 [How to pause a run, or move it](../guides/pause-or-move-a-run.md).
 
-| Rule                 | What the server does                                                                                                                                                                                                                                                                                       |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| What is recorded     | `{kind:"conversation", nodeId, pausedAt}` and a recovery token. The current step, the answers, open reviews and their attempts, a pending `:: verify:` command and an owed detached report stay as they were                                                                                               |
-| Sent alone           | A `pause` or `resume` sent with `user_response`, `gate_verdict`, [`remainder`](#when-a-blocking-unknown-comes-up), `observations`, `command`, `workflow`, `force_restart`, `handoff`, `claim_token`, `inputs` or `gates` is refused, and nothing changes. An empty string or `false` counts as sent        |
-| While paused         | Every other workflow call on the run is refused, with how to resume or abort. One is not: `handoff:true` gives a new token, and the one from the pause stops working. Reading is allowed: `system_control` session list and inspect, and the session resources, show the pause and what the run still owes |
-| Pausing again        | Keeps the original pause                                                                                                                                                                                                                                                                                   |
-| Busy                 | A pause while another request on the run is still being handled is refused. It can be sent again                                                                                                                                                                                                           |
-| Resume               | Clears the pause and names the call the run still waits for. It takes no answer and moves nothing. `chain_id` alone then shows the whole step again. If the run is also held on a [blocking unknown](#when-a-blocking-unknown-comes-up), that hold remains and needs its own answer                        |
-| Abort                | Ends a paused run like any other                                                                                                                                                                                                                                                                           |
-| A run that has ended | Pausing or resuming it is refused as an error (`run-terminal`)                                                                                                                                                                                                                                             |
-| Ending by itself     | Never. A timer, a reconnect, compaction and a restart all leave the pause in place                                                                                                                                                                                                                         |
+| Rule                 | What the server does                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| What is recorded     | `{kind:"conversation", nodeId, pausedAt}` and a recovery token. The current step, the answers, open reviews and their attempts, a pending `:: verify:` command and an owed detached report stay as they were                                                                                                                                                                                                        |
+| Sent alone           | A `pause` or `resume` sent with `user_response`, `gate_verdict`, [`remainder`](#when-a-blocking-unknown-comes-up), `observations`, `command`, `workflow`, `force_restart`, `handoff`, `claim_token`, `inputs` or `gates` is refused, and nothing changes. An empty string or `false` counts as sent                                                                                                                 |
+| While paused         | Every other workflow call on the run is refused, with how to resume or abort. One is not: `handoff:true` gives a new token, and the one from the pause stops working. Reading is allowed: `system_control` session list and inspect show the pause and what the run still owes. The session resources, which are off until `resources.registerWithMcp` is on, show the pause and not a detached report that is owed |
+| Pausing again        | Keeps the original pause                                                                                                                                                                                                                                                                                                                                                                                            |
+| Busy                 | A pause while another request on the run is still being handled is refused. It can be sent again                                                                                                                                                                                                                                                                                                                    |
+| Resume               | Clears the pause and names the call the run still waits for. It takes no answer and moves nothing. `chain_id` alone then shows the whole step again. If the run is also held on a [blocking unknown](#when-a-blocking-unknown-comes-up), that hold remains and needs its own answer                                                                                                                                 |
+| Abort                | Ends a paused run like any other                                                                                                                                                                                                                                                                                                                                                                                    |
+| A run that has ended | Pausing or resuming it is refused as an error (`run-terminal`)                                                                                                                                                                                                                                                                                                                                                      |
+| Ending by itself     | Never. A timer, a reconnect, compaction and a restart all leave the pause in place                                                                                                                                                                                                                                                                                                                                  |
 
 **When the server stops.** A paused run is kept through startup cleanup, the inactivity sweep and
 history pruning, which all remove ordinary runs. A new server does not take it over by itself:
@@ -310,8 +313,8 @@ That step is not always the one the run stands on:
 - **Blocking gates** hold the step when an answer arrives without a verdict, or with a FAIL. A PASS
   that is accepted clears the review, and the run moves on once it has the answer.
 - **A structural review** cannot be passed by a PASS alone. Each one uses an attempt. So does a
-  corrected answer that is sent with a verdict and still falls short: it is saved, and the step stays
-  held.
+  corrected answer that is sent with a verdict and still falls short. That one is saved, except on the
+  last attempt, where the step keeps the answer it had. Either way the step stays held.
 - **Advisory and informational gates** let the run move on after a FAIL, once it has the answer. An
   advisory gate adds a warning (`Gate soft failed`), and an informational one adds nothing. A verdict
   without the answer does not move the run.
@@ -342,19 +345,20 @@ pass.
 
 | The step                                                                    | Send                                                                                                | What another call does                                                                               |
 | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Has no answer yet                                                           | The answer, with its verdict if the step has gates                                                  | A verdict alone is refused: there is nothing to grade                                                |
+| Has no answer yet                                                           | The answer, with its verdict if the step has gates                                                  | A PASS alone is refused. A FAIL alone uses an attempt if the step has gates                          |
 | Has an answer nobody has judged                                             | The `gate_verdict`                                                                                  | A corrected answer sent alone is saved, and the verdict is still due                                 |
 | Failed its review, or a check its gate runs (`shell_verify`, `script_tool`) | The whole corrected answer, with its verdict                                                        | The answer alone is saved, and the verdict is still due. A PASS alone over a failed check is refused |
 | Lacks a section its framework requires                                      | The whole corrected answer, with a PASS                                                             | The answer alone is saved and uses no attempt. A verdict alone uses one and accepts nothing          |
 | Failed its `:: verify:` command, attempts left                              | The whole corrected answer, alone                                                                   | With a PASS it is saved too. With a FAIL it is refused if the step has no gate review                |
-| Is out of attempts on its `:: verify:` command or its review                | `gate_action:"retry"`, then the call it was asking for. Or `"skip"`, to go on with the saved answer | An answer sent alone is not saved: the first is kept. With a verdict it is refused                   |
+| Is out of attempts on its `:: verify:` command or its review                | `gate_action:"retry"`, then the call it was asking for. Or `"skip"`, to go on with the saved answer | If an answer is saved, one sent alone does not replace it. With a verdict it is refused              |
 | Waits for a written report (`semantic_evaluation`)                          | A PASS report. To change the answer: a FAIL report, the corrected answer alone, then a PASS report  | An answer and a verdict together are refused. A correction sent before the FAIL is not saved         |
 
 - **When both have run out,** send `retry` twice. The first opens the review, and the second says
   `Attempts Reset`.
 - **The FAIL that uses the last attempt** keeps the first answer, even with a correction in the same
   call.
-- **A review out of attempts on a step with no answer** takes only `retry`.
+- **A review out of attempts on a step with no answer** takes `retry`, or the answer alone, which is
+  saved. `skip` is refused until then, and afterwards goes on with that answer.
 - **A step that waits for a written report** also takes a corrected answer alone after a failed
   `:: verify:` command, or while sections are missing. It uses no attempt, and the reply has a fresh
   report form. See [Verdicts and reminders](../guides/gates.md#verdicts-and-reminders).
@@ -373,7 +377,7 @@ pass.
 | The saved chain itself: its `include` and its category, less its `exclude`             | The final step, once |
 
 - **`exclude` on a step** removes a gate for that step alone, wherever the gate came from, except a
-  gate the caller named in `gates`.
+  gate written out in the request's `gates` list. A registered gate named there by id is removed.
 - **A saved chain's own gates** judge the finished output, in one review with the final step's
   gates. That step's prompt names them, and so does its review. The bundled
   `implementation_plan` includes `plan-quality`, which is reviewed on its fifth step and not on the

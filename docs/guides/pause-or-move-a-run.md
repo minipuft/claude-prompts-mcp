@@ -101,7 +101,7 @@ prompt_engine(chain_id:"chain-release_note#1", gate_action:"abort")
 | `This call was refused and nothing changed`     | The run is paused                                                                  | Resume it, then send the answer again                                                        |
 | `is a control call: send it with chain_id only` | An answer was sent together with the pause or resume                               | Send the pause or resume alone, then the answer                                              |
 | `Claim Refused` and `no run carries this token` | The token was used, replaced by a newer one, or is from a folder with another name | Use the newest token, and start in the folder the run was paused in, or one of the same name |
-| `Control Not Applied`                           | The run has ended, or it was paused on a server that has since closed              | Claim it if you have its token. If not, send the chain again                                 |
+| `Control Not Applied`                           | The run has ended, or its server has since closed                                  | Claim it if you have its token. If not, send the chain again                                 |
 | `No stored execution blueprint found`           | This server does not hold the run                                                  | Claim it if you have its token. If not, send the chain again                                 |
 
 A claim gives you a newer token, and so does asking a paused run for a `handoff`.

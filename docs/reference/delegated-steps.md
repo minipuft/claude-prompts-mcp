@@ -43,8 +43,8 @@ found by position.
 
 ### Model selection
 
-`subagentModel` says how capable the worker should be. It can be set on a prompt or on a chain step,
-and the step wins. It is a hint: each client maps it to its own models.
+`subagentModel` says how capable the worker should be. It can be set on a chain step or on the
+prompt that step runs, and the step wins. It is a hint: each client maps it to its own models.
 
 | Hint       | Meaning                                |
 | ---------- | -------------------------------------- |
@@ -68,18 +68,19 @@ gets `spawn_agent` instructions, and its
 any agent can work from the brief.
 
 ```yaml
-agentType: Explore # every delegated step in this prompt
 chainSteps:
   - promptId: gather
     stepName: "Gather (1/2)"
-  - promptId: review
-    stepName: "Review (2/2)"
-    agentType: code-reviewer # ...except this one
+  - promptId: check_code
+    stepName: "Check (2/2)"
+    delegated: true
+    agentType: code-reviewer
 ```
 
-The step's own `agentType` wins, then the prompt's, then the client's default. For Claude Code the
-default is `general-purpose`. Other clients choose their own. Names are passed on exactly as written
-and are not checked. The plugin ships no agent of its own.
+The step's own `agentType` wins, then that of the prompt the step runs (`check_code` here), then the
+client's default. On the chain's own prompt, `agentType` and `subagentModel` do nothing for its
+steps. For Claude Code the default is `general-purpose`. Other clients choose their own. Names are
+passed on exactly as written and are not checked. The plugin ships no agent of its own.
 
 ## The execution brief
 
@@ -248,15 +249,20 @@ A step that asks for a detached step's answer before the worker has reported get
 
 Each refusal names the step and changes nothing.
 
-| The parent sends                                               | Reason, or what to send                                                                                                                                   |
-| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A block naming a step that is not detached, or not in this run | There is nothing to match it to                                                                                                                           |
-| A block naming a detached step that has already reported       | The first result stands, unless its review failed                                                                                                         |
-| A block naming a detached step the run has not shown yet       | No worker has been given it                                                                                                                               |
-| A reply with no block, while the run is on a detached step     | It could be a result without its block, or a note. The refusal gives both fixes. With `execution.delegation.evidence: advisory` it is taken as the result |
-| A second report while a verdict is due                         | Send the `gate_verdict` with the result block only                                                                                                        |
-| A verdict while a new result is due                            | Send the worker's new result, ending with the same block                                                                                                  |
-| A verdict for a detached step with no open review              | A verdict is taken only after the worker's result has opened a review                                                                                     |
+| The parent sends                                                       | Reason, or what to send                                                                                                                                   |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A block naming a step that is not detached, or not in this run         | There is nothing to match it to                                                                                                                           |
+| A block naming a detached step that has already reported               | The first result stands, unless its review failed                                                                                                         |
+| A block naming a detached step the run has not shown yet               | No worker has been given it                                                                                                                               |
+| A reply with no block, while the run is on a detached step             | It could be a result without its block, or a note. The refusal gives both fixes. With `execution.delegation.evidence: advisory` it is taken as the result |
+| A second report while a verdict is due                                 | Send the `gate_verdict` with the result block only                                                                                                        |
+| A verdict while a new result is due                                    | Send the worker's new result, ending with the same block                                                                                                  |
+| A verdict for a detached step that has reported and has no open review | There is no review to answer                                                                                                                              |
+
+**Send no verdict before the worker has reported.** It is not refused. The server saves its two
+`HANDOFF RESULT` lines as the worker's result, and then refuses the real report with
+`already reported; its result is recorded and is not replaced`. If the step has gates, those two lines
+open its review. Answer it with a FAIL, which uses an attempt, and the real report is taken.
 
 ### When the run can finish
 
