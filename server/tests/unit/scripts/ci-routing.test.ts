@@ -12,7 +12,7 @@ type Job = {
   if?: string;
   name: string;
   strategy?: { matrix: { node: string[]; shard?: number[] } };
-  steps: Array<{ name: string; run?: string }>;
+  steps: Array<{ name: string; if?: string; run?: string }>;
 };
 const { on, jobs } = parseYamlOrThrow<{
   on: { pull_request: { types: string[] } };
@@ -49,6 +49,17 @@ describe('CI routing', () => {
     expect(jobs['classify']!.steps.find((s) => s.name === 'Classify changed paths')!.run).toContain(
       'git diff --raw --no-renames -z'
     );
+  });
+
+  it('installs the server packages on the hooks route, before the hook tests run', () => {
+    const names = jobs['lint']!.steps.map((step) => step.name);
+    const install = names.indexOf('Install dependencies');
+    const hookTests = jobs['lint']!.steps[names.indexOf('Validate Python hooks')]!;
+    expect(hookTests.run).toContain('validate:python');
+    // test_ts_parity.py imports the server's parser, so it cannot run without them.
+    expect(jobs['lint']!.steps[install]!.if).toContain("scope == 'hooks'");
+    expect(install).toBeGreaterThanOrEqual(0);
+    expect(install).toBeLessThan(names.indexOf('Validate Python hooks'));
   });
 
   it('reroutes on ready and never certifies a deferred or incomplete candidate', () => {
