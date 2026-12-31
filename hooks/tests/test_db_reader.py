@@ -858,6 +858,36 @@ def test_a_stored_spent_check_is_read_as_spent(state_db, fallback):
     assert db_reader.load_active_chain_state("chain-demo").get("retries_exhausted") is True
 
 
+_CHECK = {"shellVerify": {"command": "npm test"}, "attemptCount": 0, "maxAttempts": 1}
+_HELD = {"gateIds": ["code-quality"], "kind": "gate", "semanticContext": {"target": {"content": "x"}}}
+
+
+@pytest.mark.parametrize("fallback", [False, True], ids=["view", "session-table"])
+@pytest.mark.parametrize(
+    ("check", "review", "waiting"),
+    [
+        (_CHECK, {**_HELD, "semanticContext": {}}, True),
+        (_CHECK, _HELD, False),
+        ({**_CHECK, "nodeId": "n1"}, _HELD, True),
+        (_CHECK, {**_HELD, "kind": "detached"}, True),
+        (_CHECK, None, True),
+    ],
+    ids=["not-run-yet", "passed-on-the-held-answer", "failed", "a-detached-nodes-answer", "no-review"],
+)
+def test_a_check_is_pending_only_while_the_run_waits_on_it(state_db, fallback, check, review, waiting):
+    """The server saves a passed check again while the review holds the answer it passed."""
+    saved = _chain_session_state(current=1, total=2, current_step_review=review, pending_shell_verification=check)
+    _insert_session(state_db, str(LIVE_PID), saved)
+    if fallback:
+        state_db.execute("DROP VIEW v_execution_status")
+        state_db.commit()
+
+    loaded = db_reader.load_active_chain_state("chain-demo")
+
+    assert loaded.get("pending_shell_verify") == ("npm test" if waiting else None)
+    assert loaded.get("shell_verify_max_attempts") == (1 if waiting else None)
+
+
 class TestLoaderReturnedShape:
     """PIN (P6.20, R193, as of 2026-10-04 · flips when the hook module API is meant to change).
 
