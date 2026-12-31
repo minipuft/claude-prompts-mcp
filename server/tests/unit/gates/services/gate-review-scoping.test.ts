@@ -385,6 +385,21 @@ describe('gate review scoping (P4-F3)', () => {
       expect(result.review).toEqual([HELD_GATE]);
     });
 
+    test('(f2) a gate aimed by position reviews an inserted step standing there', async () => {
+      const forPosition = (position: number) =>
+        reviewGatesFor({
+          gateSpecs: [{ name: 'By place', criteria: ['cite'], apply_to_steps: [position] }],
+          view: insertedRunView({
+            originUnknownId: 'cache-ttl',
+            unknownTargetNodeId: 'write-body',
+          }),
+        });
+      const at = MUTATED_NODE_IDS.indexOf('inv-cache-ttl') + 1;
+
+      expect((await forPosition(at)).review).toEqual([TEMP_ID]);
+      expect((await forPosition(at + 1)).review).toEqual([]);
+    });
+
     test('(g) the skipped-node veto still applies to an inherited target', async () => {
       const result = await reviewGatesFor({
         gateSpecs: [BODY_GATE],

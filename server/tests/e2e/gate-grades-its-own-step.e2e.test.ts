@@ -47,7 +47,10 @@
  * - A registered gate named with a step target reviewed step one, whichever step it named.
  * - The step added for a blocking unknown took no review from a gate named for every step. Once it
  *   did, its reply asked for the answer alone and the review opened after it.
- * - The framework gate typed on step one took the framework's own review off every later step.
+ * - The framework gate typed on step one took the framework's own review off later `general` steps.
+ *   `development` steps kept it, so a case written on those passes without the fix.
+ * - A gate for steps 1 to 6 reviewed a step added among them; the first cut of this change lost that
+ *   without a word (second reader, 2026-12-30).
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from '@jest/globals';
 
@@ -258,7 +261,7 @@ describe('a step is graded on its own gates', () => {
 
   test('the framework gate typed on step one leaves the later steps their own', async () => {
     const { first, answer } = await workspace.start({
-      command: '>>simple_development :: framework-compliance --> >>simple_development',
+      command: '>>simple_general :: framework-compliance --> >>simple_general',
     });
     expect(first).toContain('### Framework Compliance');
     const sections = ['Context', 'Analysis', 'Goals', 'Execution', 'Evaluation', 'Refinement'];
@@ -281,6 +284,36 @@ describe('a step is graded on its own gates', () => {
     expect(first).not.toContain('Kind Tone');
     expect(await answer({ user_response: 'ONE' })).toContain('Kind Tone');
   }, 90000);
+
+  test.each([
+    { steps: [1, 2, 3, 4, 5, 6], due: true },
+    { steps: [1, 2, 3, 4, 5, 6], due: true, registered: true },
+    { steps: [2], due: true },
+    { steps: [3], due: false },
+  ])(
+    'a gate for positions $steps reviews a step added at 2: $due (registered: $registered)',
+    async ({ steps, due, registered = false }) => {
+      const gate = registered
+        ? { id: 'tone' }
+        : { name: 'Kind Tone', criteria: ['names the deadline'] };
+      const { answer } = await workspace.start({
+        command: '>>plain_a --> plain_b',
+        gates: [{ ...gate, apply_to_steps: steps }],
+      });
+      const added = await answer({
+        user_response: 'ONE',
+        ...(steps.includes(1) ? { gate_verdict: PASS } : {}),
+        observations: [
+          { type: 'unknown_discovered', id: 'u1', statement: 'rest?', blocking: true },
+        ],
+      });
+      expect(added).toContain('Progress 2/3');
+      expect(added.includes('Kind Tone')).toBe(due);
+      const held = await answer({ user_response: 'FOUND' });
+      expect(held.includes('Gate Review Required')).toBe(due);
+    },
+    90000
+  );
 
   test('the step added for a blocking unknown names its gates and takes answer and verdict together', async () => {
     const { answer } = await workspace.start({

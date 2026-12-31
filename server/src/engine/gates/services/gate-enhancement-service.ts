@@ -1308,11 +1308,10 @@ export class GateEnhancementService {
    * step's output must answer to. The two rejected alternatives were `[]` (loses the review the
    * investigation exists to serve) and the run-wide accumulator (the P4-F3 shape itself).
    *
-   * Only the NODE address is supplied to the filter, never an ordinal. A gate addressed by
-   * ordinal alone (`target_step_number` / `apply_to_steps` with no `target_step_id`) names a
-   * parse-time position, and the run's ordinal space stopped agreeing with that array the moment
-   * a node was inserted — inheriting it would be the same silent retarget `filterGatesForTarget`
-   * exists to prevent. So those drop, which is the conservative direction.
+   * Only the blocked step's NODE address is inherited, never its ordinal: that would be the same
+   * silent retarget `filterGatesForTarget` exists to prevent. A gate aimed by position
+   * (`apply_to_steps`) is answered by the inserted step's OWN place in the run, as it is for a step a
+   * `remainder` added, so a gate for steps 1 to 6 also reviews a step inserted among them.
    *
    * With no target to inherit (`unknownTargetNodeId` absent — the unknown named none, or its
    * ledger entry is gone) the node address is `null`, which drops every step-addressed gate and
@@ -1327,14 +1326,26 @@ export class GateEnhancementService {
     reach: StepReach
   ): string[] {
     const targetNodeId = runStepView.currentNodeOrigin?.unknownTargetNodeId;
-    const nodeId = targetNodeId !== undefined && targetNodeId.length > 0 ? targetNodeId : null;
-    return filterGatesForTarget(
-      gateIds,
-      { nodeId },
-      runStepView,
-      reach,
-      this.acceptsTemporaryGateTarget.bind(this)
+    const inheritedFrom = {
+      nodeId: targetNodeId !== undefined && targetNodeId.length > 0 ? targetNodeId : null,
+    };
+    const { currentNodeId, nodeIds } = runStepView;
+    const itself =
+      typeof currentNodeId === 'string'
+        ? [{ nodeId: currentNodeId, stepNumber: nodeIds.indexOf(currentNodeId) + 1 }]
+        : [];
+    const reviewing = new Set(
+      [inheritedFrom, ...itself].flatMap((target) =>
+        filterGatesForTarget(
+          gateIds,
+          target,
+          runStepView,
+          reach,
+          this.acceptsTemporaryGateTarget.bind(this)
+        )
+      )
     );
+    return gateIds.filter((gateId) => reviewing.has(gateId));
   }
 
   /** Whether a gate no step binds fires on `target`, by its own declared target. */
