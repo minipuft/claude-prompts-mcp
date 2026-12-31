@@ -377,7 +377,9 @@ pass.
 | The saved chain itself: its `include` and its category, less its `exclude`             | The final step, once |
 
 - **`exclude` on a step** removes a gate for that step alone, wherever the gate came from, except a
-  gate written out in the request's `gates` list. A registered gate named there by id is removed.
+  gate the request's `gates` list names or writes out.
+- **A registered gate first named on a later call** reviews the step that call answers and no other,
+  whatever step it names. To have one review later steps, name it on the call that starts the run.
 - **A saved chain's own gates** judge the finished output, in one review with the final step's
   gates. That step's prompt names them, and so does its review. The bundled
   `implementation_plan` includes `plan-quality`, which is reviewed on its fifth step and not on the
@@ -387,8 +389,10 @@ pass.
   investigation step inserted before the final one does not. A chain used as a step inside a saved
   chain counts as one step, and that step holds the inner chain's gates.
 - **An [investigation step](#steps-added-or-skipped-during-a-run)** added during the run gets the
-  gates of the step its unknown names in `target_step_id`. A registered gate in the `gates` list opens
-  no review on it, and it is not checked for framework sections. If the call that answers it also
+  gates of the step its unknown names in `target_step_id`, and every registered gate the `gates` list
+  names for every step. The reply that shows the step shows those gates and asks for the answer with
+  its verdict. Its answer is not checked for framework sections, unless the list names a framework
+  gate: that review asks for them here too. If the call that answers it also
   replaces the rest of the run, its gates are worked out again from the new steps.
 - **When a step is replaced,** the gates and `:: verify:` commands set on it move to the new steps.
   A gate in the `gates` list that was aimed at the old step does not, and the reply says so on a

@@ -41,6 +41,13 @@
  * - A registered gate named in `gates` was removed by a prompt's `exclude`, though a gate written
  *   out there was not.
  * - An answer refused with "Nothing was recorded" had opened the skipped review again.
+ *
+ * Driven against main at `91246a940` the same day:
+ *
+ * - A registered gate named with a step target reviewed step one, whichever step it named.
+ * - The step added for a blocking unknown took no review from a gate named for every step. Once it
+ *   did, its reply asked for the answer alone and the review opened after it.
+ * - The framework gate typed on step one took the framework's own review off every later step.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from '@jest/globals';
 
@@ -222,6 +229,74 @@ describe('a step is graded on its own gates', () => {
     },
     90000
   );
+
+  test.each([
+    { target: { apply_to_steps: [1] }, reviewed: [1] },
+    { target: { apply_to_steps: [1, 3] }, reviewed: [1, 3] },
+    { target: { target_step_number: 3 }, reviewed: [3] },
+    { target: { target_step_id: 'n2' }, reviewed: [2] },
+  ])(
+    'a registered gate named with $target reviews steps $reviewed, also one that excludes it',
+    async ({ target, reviewed }) => {
+      const { first, answer } = await workspace.start({
+        command: '>>refuses_tone --> >>refuses_tone --> >>refuses_tone',
+        gates: [{ id: 'tone', ...target }],
+      });
+      let shown = first;
+      for (const step of [1, 2, 3]) {
+        const due = reviewed.includes(step);
+        expect({ step, shown: shown.includes('Kind Tone') }).toEqual({ step, shown: due });
+        shown = await answer({
+          user_response: `ANSWER ${step}`,
+          ...(due ? { gate_verdict: PASS } : {}),
+        });
+      }
+      expect(shown).toContain('Chain complete');
+    },
+    90000
+  );
+
+  test('the framework gate typed on step one leaves the later steps their own', async () => {
+    const { first, answer } = await workspace.start({
+      command: '>>simple_development :: framework-compliance --> >>simple_development',
+    });
+    expect(first).toContain('### Framework Compliance');
+    const sections = ['Context', 'Analysis', 'Goals', 'Execution', 'Evaluation', 'Refinement'];
+    const second = await answer({
+      user_response: sections.map((name) => `## ${name}\nWhat was found here.`).join('\n\n'),
+      gate_verdict: PASS,
+    });
+    expect(second).toContain('Progress 2/2');
+    expect(second).toContain('### Framework Compliance');
+  }, 90000);
+
+  test('a workflow aims a registered gate at one of its steps', async () => {
+    const { first, answer } = await workspace.start({
+      workflow: {
+        version: 1,
+        nodes: ['one', 'two'].map((id) => ({ id, promptId: 'plain_a' })),
+        gates: [{ id: 'tone', target_step_id: 'two' }],
+      },
+    });
+    expect(first).not.toContain('Kind Tone');
+    expect(await answer({ user_response: 'ONE' })).toContain('Kind Tone');
+  }, 90000);
+
+  test('the step added for a blocking unknown names its gates and takes answer and verdict together', async () => {
+    const { answer } = await workspace.start({
+      command: '>>plain_a --> plain_b',
+      gates: ['tone'],
+    });
+    const added = await answer({
+      user_response: 'ONE',
+      gate_verdict: PASS,
+      observations: [{ type: 'unknown_discovered', id: 'u1', statement: 'rest?', blocking: true }],
+    });
+    expect(added).toContain('Progress 2/3');
+    expect(added).toContain('Kind Tone');
+    expect(added).toContain('gate_verdict={"overall"');
+    expect(await answer({ user_response: 'FOUND', gate_verdict: PASS })).toContain('Progress 3/3');
+  }, 90000);
 
   test('a single prompt that excludes a gate the caller names still shows it', async () => {
     const named = await workspace.read('prompt_engine', {
@@ -619,16 +694,22 @@ describe('a step is graded on its own gates', () => {
     { steps: [2], graded: false },
     { steps: [3], graded: true },
     { steps: [2, 3], graded: true },
+    { steps: [2], graded: false, registered: true },
+    { steps: [3], graded: true, registered: true },
   ])(
-    'a gate for positions $steps, both steps replaced by one at 3, grades it: $graded',
-    async ({ steps, graded }) => {
+    'a gate for positions $steps, both steps replaced by one at 3, grades it: $graded (registered: $registered)',
+    async ({ steps, graded, registered = false }) => {
+      const gate = registered
+        ? { id: 'tone' }
+        : { name: 'Deadline', criteria: ['names the deadline'] };
       const { answer } = await workspace.start({
         command: '>>plain_a --> plain_b --> plain_b',
-        gates: [{ name: 'Deadline', criteria: ['names the deadline'], apply_to_steps: steps }],
+        gates: [{ ...gate, apply_to_steps: steps }],
       });
       const next = await replaceWith(answer, 'u1', plain('only'));
-      expect(next.includes('names the deadline')).toBe(graded);
-      expect(next.includes('Gate dropped: `Deadline` names step `n2`')).toBe(!graded);
+      const [text, name] = registered ? ['Kind Tone', 'tone'] : ['names the deadline', 'Deadline'];
+      expect(next.includes(text)).toBe(graded);
+      expect(next.includes(`Gate dropped: \`${name}\` names step \`n2\``)).toBe(!graded);
       expect((await answer({ user_response: 'ONLY' })).includes('Chain complete')).toBe(!graded);
     },
     90000

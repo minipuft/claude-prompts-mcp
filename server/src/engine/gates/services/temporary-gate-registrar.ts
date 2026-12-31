@@ -1,5 +1,6 @@
 // @lifecycle canonical - Registers temporary gates from normalized specifications.
 import { mergeGateBody } from './gate-body-merge.js';
+import { declaredStepTarget } from './gate-step-target.js';
 import {
   admitRequestGate,
   assertNotBareReference,
@@ -12,8 +13,10 @@ import { formatCriteriaAsGuidance } from '../../execution/pipeline/criteria-guid
 import { parseGateVerdict } from '../core/gate-verdict-contract.js';
 
 import type { Logger } from '#infra/logging/index.js';
+import type { GateStepTarget } from '#shared/types/index.js';
 import type { GateBody } from './gate-body-merge.js';
 import type { GateReferenceResolver } from './gate-reference-resolver.js';
+import type { GateAims } from './gate-step-target.js';
 import type { RunStepView, RunStepViewProvider } from './run-step-view.js';
 import type { PromptRequestContext } from '../../execution/context/index.js';
 import type { TemporaryGateInput } from '../../execution/types.js';
@@ -39,6 +42,8 @@ export interface InlineDefinitionCarrier {
 export interface RegisteredGateResult {
   readonly temporaryGateIds: string[];
   readonly canonicalGateIds: string[];
+  /** The canonical gates this call aimed at a step, on the call that starts a run. */
+  readonly aims?: GateAims;
 }
 
 /**
@@ -129,6 +134,7 @@ export class TemporaryGateRegistrar {
       import('#shared/types/execution.js').GateSpecification[] | undefined;
 
     const canonicalGateIds = new Set<string>();
+    const canonicalTargets: CanonicalTarget[] = [];
     const createdIds: string[] = [];
 
     const tempGateInputs: RawGateInput[] = normalizedGates ?? [];
@@ -207,6 +213,11 @@ export class TemporaryGateRegistrar {
       }
       if (reference.kind === 'canonical') {
         canonicalGateIds.add(reference.gateId);
+        canonicalTargets.push({
+          gateId: reference.gateId,
+          target:
+            typeof rawGate === 'string' ? undefined : this.resolvedStepTarget(rawGate, nodeIds),
+        });
         continue;
       }
       assertNotBareReference(rawGate, gateIdCandidate, isRecorded);
@@ -335,12 +346,17 @@ export class TemporaryGateRegistrar {
       }
       context.state.gates.canonicalGateIdsFromTemporary = Array.from(canonicalGateIds);
     }
+    // Only the call that starts the run is kept by it: a registered gate first named later reviews
+    // the step in hand, so its target could not be honored on the calls that follow.
+    const aims = this.continuesRun(context) ? new Map() : canonicalAims(canonicalTargets);
+    context.state.gates.aimedCanonicalGates = aims;
 
     return {
       temporaryGateIds: registryAvailable
         ? [...new Set([...runRequestGateIds, ...createdIds])]
         : [],
       canonicalGateIds: Array.from(canonicalGateIds),
+      aims,
     };
   }
 
@@ -360,7 +376,7 @@ export class TemporaryGateRegistrar {
    */
   unreachableStepTargets(context: PromptRequestContext): StepTargetRefusal[] {
     const view = this.resolveRunView(context);
-    if (view === undefined || view.complete === true || context.mcpRequest.force_restart === true) {
+    if (view === undefined || !this.continuesRun(context)) {
       return [];
     }
     const lastStepOf = context.parsedCommand?.declaredNodes?.lastStepOf ?? {};
@@ -379,7 +395,8 @@ export class TemporaryGateRegistrar {
       const held =
         rejection !== undefined &&
         typeof gate.id === 'string' &&
-        this.resolveHeldForThisRun(context, gate.id, []) !== undefined;
+        (this.resolveHeldForThisRun(context, gate.id, []) !== undefined ||
+          Object.hasOwn(context.executionPlan?.aimedGates ?? {}, gate.id));
       return rejection === undefined || held ? [] : [rejection];
     });
   }
@@ -519,6 +536,33 @@ export class TemporaryGateRegistrar {
   private resolveRunNodeIds(context: PromptRequestContext): readonly string[] | undefined {
     const view = this.resolveRunView(context);
     return view !== undefined && view.nodeIds.length > 0 ? view.nodeIds : undefined;
+  }
+
+  /** Whether this call goes on with a run, rather than starting one. */
+  private continuesRun(context: PromptRequestContext): boolean {
+    const view = this.resolveRunView(context);
+    return (
+      view !== undefined && view.complete !== true && context.mcpRequest.force_restart !== true
+    );
+  }
+
+  /** The step target an entry carries, in both addressing forms, or undefined when it has none. */
+  private resolvedStepTarget(
+    gate: GateStepTarget,
+    nodeIds: readonly string[]
+  ): GateStepTarget | undefined {
+    const given = declaredStepTarget(gate);
+    if (given === undefined) return undefined;
+    const { targetStepNumber, targetStepId } = this.resolveStepTarget(
+      given.target_step_number,
+      given.target_step_id,
+      nodeIds
+    );
+    return {
+      ...given,
+      ...(targetStepNumber !== undefined ? { target_step_number: targetStepNumber } : {}),
+      ...(targetStepId !== undefined ? { target_step_id: targetStepId } : {}),
+    };
   }
 
   /** The run the request's chain id names, or undefined when this call has none to ask about. */
@@ -1041,6 +1085,24 @@ export class TemporaryGateRegistrar {
 // ============================================================================
 // Pure helpers for inline gate definitions
 // ============================================================================
+
+/** One time the request named a registered gate, with the step target sent beside its id. */
+interface CanonicalTarget {
+  readonly gateId: string;
+  readonly target: GateStepTarget | undefined;
+}
+
+/** The targets of each gate every mention of which has one: named once without, it is for every step. */
+function canonicalAims(named: readonly CanonicalTarget[]): GateAims {
+  const everyStep = new Set(named.flatMap((n) => (n.target === undefined ? [n.gateId] : [])));
+  const aims = new Map<string, GateStepTarget[]>();
+  for (const { gateId, target } of named) {
+    if (target !== undefined && !everyStep.has(gateId)) {
+      aims.set(gateId, [...(aims.get(gateId) ?? []), target]);
+    }
+  }
+  return aims;
+}
 
 /** One chain-prompt inline definition a step names, by the reference the step carries. */
 export interface StepGateDefinition {

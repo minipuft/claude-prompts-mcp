@@ -9,11 +9,9 @@ import { replacedCheckNotices } from '../../gates/shell/index.js';
 
 import type { ChainSession } from '#shared/types/chain-session.js';
 import type { GateSpecification } from '#shared/types/execution.js';
+import type { GateStepTarget } from '#shared/types/index.js';
 import type { RemainderApplication } from './remainder-processor.js';
-import type {
-  TemporaryGateDefinition,
-  TemporaryGateRegistry,
-} from '../../gates/core/temporary-gate-registry.js';
+import type { TemporaryGateRegistry } from '../../gates/core/temporary-gate-registry.js';
 import type { PromptRequestContext } from '../context/index.js';
 
 import { currentOrdinal } from '#shared/utils/node-order.js';
@@ -47,11 +45,11 @@ export function remainderNotices(
     ...replacedCheckNotices(parsed?.namedInlineGates, session.replacedSteps),
     ...(state.gates.chainWalkSettings?.seedGateIds ?? []).flatMap((gateId) => {
       const gate = temporaryGates?.getTemporaryGate(gateId);
-      return gate === undefined
-        ? []
-        : stepsLostBy(gate, session, planned)
-            .filter((nodeId) => removed.includes(nodeId))
-            .map((nodeId) => gateDropped(gate.name, nodeId));
+      const targets = gate === undefined ? state.gates.chainWalkSettings?.aims.get(gateId) : [gate];
+      return (targets ?? [])
+        .flatMap((target) => stepsLostBy(target, session, planned))
+        .filter((nodeId) => removed.includes(nodeId))
+        .map((nodeId) => gateDropped(gate?.name ?? gateId, nodeId));
     }),
   ];
 }
@@ -61,7 +59,7 @@ export function remainderNotices(
  * counts positions, so a new step standing at one of them is graded by it.
  */
 function stepsLostBy(
-  gate: TemporaryGateDefinition,
+  gate: GateStepTarget,
   session: ChainSession,
   planned: ReadonlyArray<string | undefined>
 ): string[] {

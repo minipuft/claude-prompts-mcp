@@ -2,6 +2,7 @@
 import type { GateReview } from '#shared/types/chain-execution.js';
 import type {
   ConfirmationRequired,
+  GateStepTarget,
   GateSystemSettings,
   GateVerdictSummary,
   RequestIdentityContext,
@@ -197,6 +198,11 @@ export interface PipelineInternalState {
     frameworkGateIds: string[];
     /** IDs of canonical gates that were resolved from temporary inputs */
     canonicalGateIdsFromTemporary: string[];
+    /**
+     * Those of them this call aimed at a step, on the call that starts a run. Writer:
+     * `TemporaryGateRegistrar`. Reader: the session stage, which saves them in the run's plan.
+     */
+    aimedCanonicalGates?: ReadonlyMap<string, readonly GateStepTarget[]>;
     /** IDs of inline gates registered during extraction */
     registeredInlineGateIds: string[];
     /** Whether the gate retry limit has been exceeded */
@@ -264,6 +270,12 @@ export interface PipelineInternalState {
      */
     steplessRunSteps?: ChainStepPrompt[];
     /**
+     * The investigation step the run stands on, with the gate instructions of the review it takes.
+     * No walk visits it, so its text has no other place. Writer: `GateEnhancementService`. Reader:
+     * stage 18, which shows the text with the step.
+     */
+    insertedStep?: ChainStepPrompt;
+    /**
      * What this call's chain gate walk resolved against (P6.170): its settings and the gates the
      * call held before the walk. Writers: `GateEnhancementService.enhanceChainSteps` (stage 11), and
      * `enhanceSinglePrompt`, for a prompt a `remainder` grows on the same call.
@@ -279,6 +291,8 @@ export interface PipelineInternalState {
       readonly inlineDefinitionGateIds: readonly string[];
       readonly stepDefinitionIds: ReadonlyMap<string, string>;
       readonly seedGateIds: readonly string[];
+      /** The registered gates among them the caller aimed, and the steps each names. */
+      readonly aims: ReadonlyMap<string, readonly GateStepTarget[]>;
       /**
        * Each gate a step of the walk's own resolution accepted, with the steps that accepted it: a
        * gate the step declared inline (R194) or its own prompt supplied (R204) is that step's and

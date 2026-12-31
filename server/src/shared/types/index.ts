@@ -90,6 +90,7 @@ export type {
   ExecutionModifier,
   ExecutionModifiers,
   ExecutionPlan,
+  GateStepTarget,
   GateSystemSettings,
   ClientFamily,
   DelegationProfile,

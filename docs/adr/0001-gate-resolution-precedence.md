@@ -128,7 +128,7 @@ category gates (the F3 conflation is not carried forward), and it must be read f
 - When an inline definition declares an ID that already resolves to a registered gate, the ID stays
   a **single entry** in the set and the body is resolved field by field: **a field the
   higher-ranked source declares replaces it wholesale; a field it omits is inherited unchanged.**
-  At rank 60 a prompt's inline definition overrides a `registry-auto` or `framework` body, and is
+  At rank 60 a prompt's inline definition overrides a `registry-auto` body, and is
   itself overridden by a caller-supplied `temporary-request` spec.
 
 | Field kind                                                                          | Strategy                                                  | Why                                                                                                                                                 |

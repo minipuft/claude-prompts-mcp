@@ -9,13 +9,17 @@
 import {
   chainPromptBindings,
   chainPromptGates,
+  runWideGatesOf,
   withStepGates,
 } from './chain-step-gate-bindings.js';
 import { suppressingModifier } from './gate-suppression-refusal.js';
 import { walkedStepResolutionInput } from './step-gate-resolution-input.js';
+import { planNodeDrivenRender } from '../../execution/operators/node-step-projection.js';
 
-import type { RunWideGates, StepGateBindings } from './chain-step-gate-bindings.js';
+import type { ChainNode } from '#shared/types/chain-execution.js';
+import type { StepGateBindings } from './chain-step-gate-bindings.js';
 import type { GateSetResolver } from './gate-set-resolver.js';
+import type { GateAims } from './gate-step-target.js';
 import type { RunStepView } from './run-step-view.js';
 import type { StepWalkResolutionSettings } from './step-gate-resolution-input.js';
 import type { PromptRequestContext } from '../../execution/context/index.js';
@@ -27,7 +31,10 @@ interface RunWalkInput {
   readonly steps: readonly ChainStepPrompt[];
   readonly runStepView: RunStepView | undefined;
   readonly activeFrameworkId: string | undefined;
-  readonly settings: StepWalkResolutionSettings & { readonly seedGateIds: readonly string[] };
+  readonly settings: StepWalkResolutionSettings & {
+    readonly seedGateIds: readonly string[];
+    readonly aims: GateAims;
+  };
 }
 
 /** The run's steps, every gate they and the call supply, and which step each gate is bound to. */
@@ -43,10 +50,7 @@ export async function walkRunGates(
   { context, steps, runStepView, activeFrameworkId, settings }: RunWalkInput
 ): Promise<RunWalk> {
   const gateIds = new Set(settings.seedGateIds);
-  const runWide: RunWideGates = {
-    seedGateIds: new Set(settings.seedGateIds),
-    frameworkGateIds: settings.frameworkGateIds,
-  };
+  const runWide = runWideGatesOf(settings.seedGateIds, settings.frameworkGateIds, settings.aims);
   const chainGates = await chainPromptGates(
     resolver,
     context,
@@ -72,4 +76,48 @@ export async function walkRunGates(
     stepBindings = withStepGates(stepBindings, step, resolution.accepted, runWide);
   }
   return { steps, gateIds, stepBindings, chainGates };
+}
+
+/**
+ * The gate walk in the run's node order (P6.160, R71), or undefined when it is `parseSteps` as
+ * given: no run, no contributed node, or a legacy chain whose parse steps carry no node ids. PURE.
+ *
+ * Per node: the parse step naming it, by reference (gate enhancement writes onto that object);
+ * else, for a contributed node, the step `synthesizeStep` builds from it (listed again in
+ * `contributed`); an inserted node is skipped. A parse step no node names — one a `replace`
+ * remainder dropped — is not in the walk.
+ */
+export function runOrderWalk(
+  nodes: readonly ChainNode[],
+  parseSteps: readonly ChainStepPrompt[]
+): { steps: ChainStepPrompt[]; contributed: ChainStepPrompt[] } | undefined {
+  const byNodeId = new Map(
+    parseSteps.flatMap((step) =>
+      typeof step.nodeId === 'string' && step.nodeId.length > 0 ? [[step.nodeId, step]] : []
+    )
+  );
+  const isContributed = (node: ChainNode): boolean =>
+    node.origin === 'remainder' && !byNodeId.has(node.id);
+  if (byNodeId.size === 0 || !nodes.some(isContributed)) {
+    return undefined;
+  }
+  const planned = planNodeDrivenRender({
+    nodes,
+    parseSteps,
+    currentNodeId: undefined,
+    fallbackOrdinal: 1,
+  }).steps;
+  const steps: ChainStepPrompt[] = [];
+  const contributed: ChainStepPrompt[] = [];
+  nodes.forEach((node, index) => {
+    const parsed = byNodeId.get(node.id);
+    const synthesized = planned[index];
+    if (parsed !== undefined) {
+      steps.push(parsed);
+    } else if (isContributed(node) && synthesized !== undefined) {
+      steps.push(synthesized);
+      contributed.push(synthesized);
+    }
+  });
+  return { steps, contributed };
 }

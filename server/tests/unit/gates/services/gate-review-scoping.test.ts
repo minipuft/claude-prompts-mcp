@@ -789,6 +789,7 @@ describe('gate review scoping (P4-F3)', () => {
       } as never;
       context.state.gates.chainWalkSettings = {
         stepDefinitionIds: new Map(),
+        aims: new Map(),
         stepBindings: new Map([[gateId, [{ nodeId: 'write-body', stepNumber: 2 }]]]),
       } as never;
       return context;

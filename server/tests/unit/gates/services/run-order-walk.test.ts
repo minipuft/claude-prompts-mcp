@@ -1,7 +1,7 @@
 // @lifecycle canonical - P6.160 / R71: the gate walk follows the run's node order, every contributed node included.
 import { describe, expect, test } from '@jest/globals';
 
-import { runOrderWalk } from '../../../../src/engine/gates/services/gate-enhancement-service.js';
+import { runOrderWalk } from '../../../../src/engine/gates/services/run-gate-walk.js';
 
 import type { ChainStepPrompt } from '../../../../src/engine/execution/operators/types.js';
 import type { ChainNode } from '../../../../src/shared/types/chain-execution.js';
