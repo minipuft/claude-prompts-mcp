@@ -252,16 +252,14 @@ server/resources/gates/
 | Priority | Source                 | Example                            |
 | -------- | ---------------------- | ---------------------------------- |
 | 100      | Inline operator (`::`) | `>>prompt :: "validate citations"` |
-| 90       | Client selection       | `gates: ["research-quality"]`      |
-| 80       | Temporary request      | Request-scoped gates               |
+| 80       | The request's `gates`  | `gates: ["research-quality"]`      |
 | 60       | Prompt config          | Gates in prompt metadata           |
 | 50       | Chain-level            | Gates for entire chain             |
-| 40       | Framework              | Framework-specific gates           |
 | 20       | Registry auto          | Default gates                      |
 
 **Why Priority-Based?**
 
-User intent should override defaults. Higher-priority sources (inline, client) represent explicit user decisions.
+User intent should override defaults. Higher-priority sources (inline, the request's `gates`) represent explicit user decisions.
 
 ---
 

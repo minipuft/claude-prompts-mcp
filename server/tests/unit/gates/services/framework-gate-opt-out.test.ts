@@ -263,20 +263,29 @@ describe('the default framework gate honours `exclude` (issue #228)', () => {
  * accepted gates there. `stepApplicableGateIds` read that accumulator raw, so a gate that arrived
  * from anywhere but this step's own resolution reached the step without passing its vetoes.
  *
- * The seeded canonical gate is the witness: it arrives at rank 40 (`framework-guide`), below the
- * rank `exclude` binds to, so the resolver would have removed it — and did, on the single-prompt
- * path, from the byte-identical `gateConfiguration`.
+ * The witness is a framework gate step one's plan holds: it is run-wide, so it reaches step two
+ * through the accumulator below the rank `exclude` binds to. A gate the caller named in `gates` is
+ * no witness: registered or written out, it enters at rank 80 and no `exclude` removes it.
  */
-const SEEDED_CANONICAL_GATE = 'seeded-canonical-gate';
-const SEEDED_CALLER_GATE = 'seeded-caller-gate';
+const CALLER_GATE = 'caller-gate';
 
 interface ChainScenario {
   /** `gateConfiguration.exclude` on step 1 only — step 2 is its twin without the key. */
   readonly excludeOnStepOne?: readonly string[];
-  /** Canonical ids the run seeds at rank 40, as a resolved `gates` parameter does. */
+  /** The same on step 2 only. */
+  readonly excludeOnStepTwo?: readonly string[];
+  /** Registered ids the caller named in `gates` on this call. */
   readonly seededCanonical?: readonly string[];
-  /** Temporary gate ids the run seeds at rank 80, as the caller's own `gates` spec does. */
+  /** Ids of the gates the caller wrote out in `gates`. */
   readonly seededTemporary?: readonly string[];
+  /** Registered ids the run's plan recorded from its first call, which is all a later call has. */
+  readonly requestedGates?: readonly string[];
+  /** The registered gates the caller named with a step on this call, and that step. */
+  readonly aimedAt?: Readonly<Record<string, number>>;
+  /** The same, as the run's plan recorded them, which is all a later call has. */
+  readonly plannedAims?: Readonly<Record<string, number>>;
+  /** Adds a third step whose own plan holds only the planned gate and which excludes nothing. */
+  readonly withStepThree?: boolean;
 }
 
 /** promptId → the gate ids the service handed that step's enhancement. */
@@ -319,16 +328,28 @@ const resolveChainStepGateIds = async (
       promptId: 'step-one',
       args: {},
       convertedPrompt: makePrompt('step-one', scenario.excludeOnStepOne),
-      executionPlan: { gates: [PLANNED_GATE] },
+      executionPlan: { gates: [PLANNED_GATE, FRAMEWORK_GATE] },
     },
     {
       stepNumber: 2,
       nodeId: 'n2',
       promptId: 'step-two',
       args: {},
-      convertedPrompt: makePrompt('step-two'),
+      convertedPrompt: makePrompt('step-two', scenario.excludeOnStepTwo),
       executionPlan: { gates: [PLANNED_GATE] },
     },
+    ...(scenario.withStepThree === true
+      ? [
+          {
+            stepNumber: 3,
+            nodeId: 'n3',
+            promptId: 'step-three',
+            args: {},
+            convertedPrompt: makePrompt('step-three'),
+            executionPlan: { gates: [PLANNED_GATE] },
+          },
+        ]
+      : []),
   ];
 
   const service = new GateEnhancementService(
@@ -341,6 +362,9 @@ const resolveChainStepGateIds = async (
     createLogger()
   );
 
+  const { aimedAt = {}, plannedAims = {} } = scenario;
+  const targets = (aims: Readonly<Record<string, number>>) =>
+    Object.entries(aims).map(([id, step]) => [id, [{ target_step_number: step }]] as const);
   const context = new PromptRequestContext({ command: '>>step-one --> >>step-two' } as never);
   context.executionPlan = {
     strategy: 'chain',
@@ -349,6 +373,10 @@ const resolveChainStepGateIds = async (
     requiresFramework: true,
     requiresSession: true,
     llmValidationEnabled: false,
+    ...(scenario.requestedGates === undefined
+      ? {}
+      : { requestedGates: [...scenario.requestedGates] }),
+    aimedGates: Object.fromEntries(targets(plannedAims)),
   } as never;
 
   await service.enhanceChainSteps(
@@ -356,7 +384,8 @@ const resolveChainStepGateIds = async (
     context,
     {
       temporaryGateIds: [...(scenario.seededTemporary ?? [])],
-      canonicalGateIds: [...(scenario.seededCanonical ?? [SEEDED_CANONICAL_GATE])],
+      canonicalGateIds: [...(scenario.seededCanonical ?? []), ...Object.keys(aimedAt)],
+      aims: new Map(targets(aimedAt)),
     },
     GATES_CONFIG,
     new Set([FRAMEWORK_GATE])
@@ -366,29 +395,48 @@ const resolveChainStepGateIds = async (
 };
 
 describe('a chain step honours its own `exclude` against the run-seeded set (P4.110)', () => {
-  test('control: a chain step that excludes nothing gets the seeded canonical gate', async () => {
+  test('control: a run-wide framework gate reaches a step that excludes nothing', async () => {
     const applied = await resolveChainStepGateIds();
 
-    expect(applied['step-one']).toContain(SEEDED_CANONICAL_GATE);
-    expect(applied['step-two']).toContain(SEEDED_CANONICAL_GATE);
+    expect(applied['step-one']).toContain(FRAMEWORK_GATE);
+    expect(applied['step-two']).toContain(FRAMEWORK_GATE);
   });
 
-  test('a step excluding the seeded gate does not get it — the shipped defect', async () => {
-    const applied = await resolveChainStepGateIds({
-      excludeOnStepOne: [SEEDED_CANONICAL_GATE],
-    });
+  test('a step excluding a gate an earlier step left does not get it', async () => {
+    const applied = await resolveChainStepGateIds({ excludeOnStepTwo: [FRAMEWORK_GATE] });
 
-    expect(applied['step-one']).not.toContain(SEEDED_CANONICAL_GATE);
+    expect(applied['step-two']).not.toContain(FRAMEWORK_GATE);
     // Discriminates "this gate was withheld" from "this step resolved nothing".
-    expect(applied['step-one']).toContain(PLANNED_GATE);
+    expect(applied['step-two']).toContain(PLANNED_GATE);
+    // The sibling, which excludes nothing, keeps it.
+    expect(applied['step-one']).toContain(FRAMEWORK_GATE);
   });
 
-  test('the SIBLING step, which excludes nothing, keeps it', async () => {
+  test('a step after the one that excluded the gate still gets it', async () => {
     const applied = await resolveChainStepGateIds({
-      excludeOnStepOne: [SEEDED_CANONICAL_GATE],
+      excludeOnStepTwo: [FRAMEWORK_GATE],
+      withStepThree: true,
     });
 
-    expect(applied['step-two']).toContain(SEEDED_CANONICAL_GATE);
+    expect(applied['step-two']).not.toContain(FRAMEWORK_GATE);
+    expect(applied['step-three']).toContain(FRAMEWORK_GATE);
+  });
+
+  test.each([
+    ['on the call that names it', { aimedAt: { [CALLER_GATE]: 2 } }],
+    ['on a later call of the run', { plannedAims: { [CALLER_GATE]: 2 } }],
+  ])('a gate aimed at step two reaches that step alone, %s', async (_when, named) => {
+    const applied = await resolveChainStepGateIds({ ...named, excludeOnStepTwo: [CALLER_GATE] });
+
+    expect(applied['step-one']).not.toContain(CALLER_GATE);
+    expect(applied['step-two']).toContain(CALLER_GATE);
+  });
+
+  test('a framework gate aimed at step one leaves step two the framework gate it takes anyway', async () => {
+    const applied = await resolveChainStepGateIds({ aimedAt: { [FRAMEWORK_GATE]: 1 } });
+
+    expect(applied['step-one']).toContain(FRAMEWORK_GATE);
+    expect(applied['step-two']).toContain(FRAMEWORK_GATE);
   });
 
   /**
@@ -397,13 +445,15 @@ describe('a chain step honours its own `exclude` against the run-seeded set (P4.
    * been written with `acceptsUnrankedGate` — which ignores every binding rank — and every other
    * case here would still pass while a prompt author silently overruled the person invoking it.
    */
-  test('a step`s exclude does NOT remove a gate the caller supplied at rank 80', async () => {
-    const applied = await resolveChainStepGateIds({
-      seededTemporary: [SEEDED_CALLER_GATE],
-      excludeOnStepOne: [SEEDED_CALLER_GATE],
-    });
+  test.each([
+    ['written out in `gates`', { seededTemporary: [CALLER_GATE] }],
+    ['a registered id in `gates`', { seededCanonical: [CALLER_GATE] }],
+    ['a registered id, on a later call of the run', { requestedGates: [CALLER_GATE] }],
+  ])('a step`s exclude does NOT remove a gate the caller named: %s', async (_how, named) => {
+    const applied = await resolveChainStepGateIds({ ...named, excludeOnStepOne: [CALLER_GATE] });
 
-    expect(applied['step-one']).toContain(SEEDED_CALLER_GATE);
+    expect(applied['step-one']).toContain(CALLER_GATE);
+    expect(applied['step-two']).toContain(CALLER_GATE);
   });
 
   /**

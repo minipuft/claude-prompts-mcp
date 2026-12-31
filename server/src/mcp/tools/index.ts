@@ -483,7 +483,7 @@ export class McpToolRouter {
    * `validateContent` pair that no longer exists; the claim now names the stage that does it.
    *
    * The adjacent `gatesConfig.enableFrameworkGates` switch is deliberately not
-   * consulted. It vetoes only the `framework-guide` rank — gates the server
+   * consulted. It vetoes only gates of type `framework` — gates the server
    * loads from the active framework — and leaves client-supplied gates fully
    * functional, so reading it here would withdraw a parameter that still works.
    *

@@ -7,6 +7,7 @@
 // which reads the temporary gate registry, so the caller passes that check in too
 // (`acceptsTemporaryGateTarget`) and this module holds no state.
 
+import { aimsWithout, firesOnStep } from './gate-step-target.js';
 import { liveNodeIds } from './run-step-view.js';
 
 import type {
@@ -15,6 +16,7 @@ import type {
   GateSetResolver,
   ResolvedGate,
 } from './gate-set-resolver.js';
+import type { GateAims, GateTargetStep } from './gate-step-target.js';
 import type { RunStepView } from './run-step-view.js';
 import type { PromptRequestContext } from '../../execution/context/index.js';
 import type { ChainStepPrompt } from '../../execution/operators/types.js';
@@ -48,36 +50,39 @@ export type StepGateBindings = ReadonlyMap<string, readonly StepAddress[]>;
 /**
  * The gates a chain walk leaves run-wide whichever step also supplies them: what the call held
  * before the walk (request and framework gates), and the framework's own gates, unless a step
- * wrote one inline. Built by {@link runWideGates}.
+ * wrote one inline. Built by {@link runWideGatesOf}.
  */
 export interface RunWideGates {
   readonly seedGateIds: ReadonlySet<string>;
   readonly frameworkGateIds: ReadonlySet<string>;
 }
 
-/**
- * The run-wide gates of a walk. A gate named by id in the run's first call is held by the call only
- * there: on every later one it comes back through each planned step's stored plan, and read as those
- * steps' own it reached no step the server inserted, which moved on with no review. The run's plan
- * keeps the ones it named (`requestedGates`), so they stay run-wide for the whole run. PURE.
- */
-export function runWideGates(
-  { executionPlan }: Pick<PromptRequestContext, 'executionPlan'>,
-  seedGateIds: readonly string[],
-  frameworkGateIds: ReadonlySet<string>
-): RunWideGates {
-  return {
-    seedGateIds: new Set([...seedGateIds, ...(executionPlan?.requestedGates ?? [])]),
-    frameworkGateIds,
-  };
+/** Which steps the walk's gates reach: those a step supplied, and those the caller aimed. */
+export interface StepReach {
+  readonly stepBindings: StepGateBindings;
+  readonly aims: GateAims;
 }
 
 export const NO_STEP_BINDINGS: StepGateBindings = new Map();
 
+/**
+ * The gates a walk leaves run-wide, given what the call held before it. A gate the caller aimed at a
+ * step is not one of them, so a step whose own prompt also supplies it keeps it too. PURE.
+ */
+export function runWideGatesOf(
+  seedGateIds: readonly string[],
+  frameworkGateIds: ReadonlySet<string>,
+  aims: GateAims
+): RunWideGates {
+  const unaimed = (ids: Iterable<string>): Set<string> =>
+    new Set([...ids].filter((id) => !aims.has(id)));
+  return { seedGateIds: unaimed(seedGateIds), frameworkGateIds: unaimed(frameworkGateIds) };
+}
+
 /** Whether a gate no step binds fires on `target`, by its own declared target. */
 type TemporaryGateTargetCheck = (
   gateId: string,
-  target: { readonly nodeId?: string | null; readonly stepNumber?: number },
+  target: GateTargetStep,
   runStepView: RunStepView | undefined
 ) => boolean;
 
@@ -140,21 +145,41 @@ export async function chainPromptGates(
  *
  * A gate a step declared inline (R194) or its own prompt supplied (R204) is addressed by the
  * step (`stepBindings`): it reaches the steps that supplied it and no other, so the render, the
- * review, the post-advance review and an inherited review all read the one answer given here.
+ * review, the post-advance review and an inherited review all read the one answer given here. One
+ * the caller aimed (`aims`) reaches the steps it names, and any step that supplied it too.
  */
 export function filterGatesForTarget(
   gateIds: string[],
-  target: { readonly nodeId?: string | null; readonly stepNumber?: number },
+  target: GateTargetStep,
   runStepView: RunStepView | undefined,
-  stepBindings: StepGateBindings,
+  { stepBindings, aims }: StepReach,
   acceptsTemporaryGateTarget: TemporaryGateTargetCheck
 ): string[] {
   return gateIds.filter((gateId) => {
     const boundTo = stepBindings.get(gateId);
-    return boundTo !== undefined
-      ? isBoundToTarget(boundTo, target)
-      : acceptsTemporaryGateTarget(gateId, target, runStepView);
+    if (boundTo !== undefined && isBoundToTarget(boundTo, target)) {
+      return true;
+    }
+    const aimedAt = aims.get(gateId);
+    if (aimedAt !== undefined) {
+      return aimedAt.some((aim) => firesOnStep(aim, target, runStepView));
+    }
+    return boundTo === undefined && acceptsTemporaryGateTarget(gateId, target, runStepView);
   });
+}
+
+/**
+ * What one walked step is filtered against: a gate its own resolution accepted (`ownGateIds`) is this
+ * step's, whichever step also wrote it and whatever step the caller aimed it at. PURE.
+ */
+export function reachWithoutOwn(
+  { stepBindings, aims }: StepReach,
+  ownGateIds: ReadonlySet<string>
+): StepReach {
+  return {
+    stepBindings: new Map([...stepBindings].filter(([gateId]) => !ownGateIds.has(gateId))),
+    aims: aimsWithout(aims, ownGateIds),
+  };
 }
 
 /**

@@ -226,6 +226,7 @@ export class StepExecutionStage extends BasePipelineStage {
       currentNodeId: run?.state.currentNodeId ?? session.currentNodeId,
       fallbackOrdinal: session.currentStep ?? 1,
       ledger: run?.unknownsLedger,
+      insertedStep: context.state.gates.insertedStep,
     });
     const renderSteps = plan.steps;
     const currentStepIndex = plan.currentIndex;

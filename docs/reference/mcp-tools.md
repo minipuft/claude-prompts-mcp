@@ -577,6 +577,10 @@ a run can mutate (see [Adaptive Mutation](#adaptive-mutation)): binding by node 
 insertion ahead of the gate's target cannot silently retarget it to whatever step now sits at that
 ordinal. A gate whose target node is later skipped never fires — see below.
 
+A registered gate sent as `{"id": "my-gate"}` takes the same targets on the call that starts the run.
+First named on a later call, it reviews only the step that call answers. See
+[Which step a gate reviews](chain-runs.md#which-step-a-gate-reviews).
+
 ```bash
 # Target by position
 prompt_engine(command:"draft-outline --> draft --> polish", gates:[

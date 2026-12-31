@@ -315,6 +315,60 @@ describe('what a run passes over is told the same way in the reply and the histo
     expect(reply).toContain('Skipped step 3 `n2` (replaced by `fresh`).');
   }, 60000);
 
+  // A registered gate keeps its target on the run's plan, a written-out one on the gate itself.
+  test.each([
+    { how: 'by step id', aim: { target_step_id: 'n3' } },
+    { how: 'by step number', aim: { target_step_number: 3 } },
+    { how: 'by position', aim: { apply_to_steps: [3] } },
+  ])(
+    'a registered gate aimed $how at a skipped or replaced step is named with it',
+    async ({ aim }) => {
+      const gates = [{ id: 'tone', ...aim }];
+      const start = () => run('>>pa --> pb --> pb', { gates });
+      const skipped = await start();
+      const reply = await skipped.send({
+        user_response: 'ONE',
+        observations: [opens('u1', { target_step_id: 'n3' }), irrelevant('u1')],
+      });
+      expect(reply).toContain(
+        'Skipped step 3 `n3` (unknown `u1` is irrelevant), and with it its gate `tone`.'
+      );
+      expect(await skipped.steps()).toMatch(/↪ `tone` BYPASS — Skipped the gate `tone` with its/);
+
+      const replaced = await start();
+      await replaced.send({
+        user_response: 'ONE',
+        observations: [opens('u1', { blocking: true })],
+      });
+      const next = await replaced.send({
+        user_response: 'looked',
+        remainder: { mode: 'replace', nodes: [{ id: 'fresh', promptId: 'pa' }] },
+      });
+      expect(next).toContain('`n2` (replaced by `fresh`).');
+      // A position counts the run's steps, so the new step 3 takes a gate aimed by position.
+      const moves = 'apply_to_steps' in aim;
+      expect(next).toContain(
+        `\`n3\` (replaced by \`fresh\`)${moves ? '.' : ', and with it its gate `tone`.'}`
+      );
+      const ended = await replaced.send({ user_response: 'FRESH' });
+      expect(ended).toContain(moves ? 'Gate Review Required' : 'Chain complete');
+    },
+    60000
+  );
+
+  test('a gate both typed on a replaced step and aimed at it moves, so the line leaves it out', async () => {
+    const { send } = await run('>>pa --> pb :: tone', {
+      gates: [{ id: 'tone', target_step_id: 'n2' }],
+    });
+    await send({ user_response: 'ONE', observations: [opens('u1', { blocking: true })] });
+    const reply = await send({
+      user_response: 'looked',
+      remainder: { mode: 'replace', nodes: [{ id: 'fresh', promptId: 'pa' }] },
+    });
+    expect(reply).toContain('Skipped step 3 `n2` (replaced by `fresh`).');
+    expect(await send({ user_response: 'FRESH' })).toContain('Gate Review Required');
+  }, 60000);
+
   test('gate_action "skip" uses the same words for a check and a review of a step that ran', async () => {
     const checked = await run(`>>pa :: verify:"${never}" max:1 --> pb`);
     await checked.send({ user_response: 'ONE' });

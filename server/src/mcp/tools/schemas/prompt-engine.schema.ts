@@ -363,7 +363,7 @@ export interface ToolSurfaceState {
    * `validateContent` pair; neither symbol exists.
    *
    * Deliberately NOT the `gatesConfig.enableFrameworkGates` switch. That one is
-   * a veto over the `framework-guide` rank only: it withholds gates the server
+   * a veto over gates of type `framework` only: it withholds gates the server
    * loads from the active framework, and never touches what a client supplies
    * through `gates`. Reading it here would strip a parameter that still works.
    */

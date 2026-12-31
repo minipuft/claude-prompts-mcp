@@ -46,6 +46,8 @@ export interface NodeRenderPlanInput {
   readonly fallbackOrdinal: number;
   /** The run's unknowns ledger, used to recover an inserted node's investigation arguments. */
   readonly ledger?: readonly UnknownLedgerEntry[] | undefined;
+  /** The inserted step the run stands on, with the gate instructions its review takes. */
+  readonly insertedStep?: ChainStepPrompt | undefined;
 }
 
 /**
@@ -97,9 +99,23 @@ export function planNodeDrivenRender(input: NodeRenderPlanInput): NodeRenderPlan
   }
   const positional = byNodeId.size === 0;
 
-  const steps = nodes.map((node, index) =>
-    resolveStepForNode(node, index, byNodeId, positional ? parseSteps : undefined, ledger)
-  );
+  const steps = nodes.map((node, index) => {
+    const step = resolveStepForNode(
+      node,
+      index,
+      byNodeId,
+      positional ? parseSteps : undefined,
+      ledger
+    );
+    const gated = input.insertedStep;
+    return step.inserted === true && gated?.nodeId === node.id
+      ? {
+          ...step,
+          ...(gated.metadata !== undefined ? { metadata: gated.metadata } : {}),
+          ...(gated.reminders !== undefined ? { reminders: gated.reminders } : {}),
+        }
+      : step;
+  });
 
   const currentIndex =
     typeof currentNodeId === 'string' ? nodes.findIndex((node) => node.id === currentNodeId) : -1;

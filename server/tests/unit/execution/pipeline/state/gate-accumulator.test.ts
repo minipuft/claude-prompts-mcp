@@ -43,7 +43,7 @@ describe('GateAccumulator', () => {
 
     test('getAll returns all gate IDs', () => {
       accumulator.add('gate-1', 'registry-auto');
-      accumulator.add('gate-2', 'framework-guide');
+      accumulator.add('gate-2', 'chain-level');
       accumulator.add('gate-3', 'inline-operator');
 
       const allGates = accumulator.getAll();
@@ -54,14 +54,14 @@ describe('GateAccumulator', () => {
     });
 
     test('addAll adds multiple gates from same source', () => {
-      const count = accumulator.addAll(['gate-1', 'gate-2', 'gate-3'], 'framework-guide');
+      const count = accumulator.addAll(['gate-1', 'gate-2', 'gate-3'], 'chain-level');
       expect(count).toBe(3);
       expect(accumulator.size).toBe(3);
     });
 
     test('addAll handles undefined and non-array inputs', () => {
-      expect(accumulator.addAll(undefined, 'framework-guide')).toBe(0);
-      expect(accumulator.addAll(null as any, 'framework-guide')).toBe(0);
+      expect(accumulator.addAll(undefined, 'chain-level')).toBe(0);
+      expect(accumulator.addAll(null as any, 'chain-level')).toBe(0);
       expect(accumulator.size).toBe(0);
     });
   });
@@ -74,17 +74,17 @@ describe('GateAccumulator', () => {
     });
 
     test('deduplicates gates from different sources with same/lower priority', () => {
-      accumulator.add('code-quality', 'framework-guide'); // priority 40
+      accumulator.add('code-quality', 'chain-level'); // priority 50
       const added = accumulator.add('code-quality', 'registry-auto'); // priority 20
       expect(added).toBe(false);
       expect(accumulator.size).toBe(1);
 
       const entry = accumulator.getEntries().find((e) => e.id === 'code-quality');
-      expect(entry?.source).toBe('framework-guide');
+      expect(entry?.source).toBe('chain-level');
     });
 
     test('logs when skipping duplicate gate', () => {
-      accumulator.add('code-quality', 'framework-guide');
+      accumulator.add('code-quality', 'chain-level');
       accumulator.add('code-quality', 'registry-auto');
 
       expect(mockLogger.debug).toHaveBeenCalledWith(
@@ -92,7 +92,7 @@ describe('GateAccumulator', () => {
         expect.objectContaining({
           gateId: 'code-quality',
           attemptedSource: 'registry-auto',
-          existingSource: 'framework-guide',
+          existingSource: 'chain-level',
         })
       );
     });
@@ -125,7 +125,6 @@ describe('GateAccumulator', () => {
     test('priority order matches GATE_SOURCE_PRIORITY', () => {
       const sources: GateSource[] = [
         'registry-auto', // 20
-        'framework-guide', // 40
         'chain-level', // 50
         'prompt-config', // 60
         'temporary-request', // 80
@@ -158,7 +157,7 @@ describe('GateAccumulator', () => {
     beforeEach(() => {
       accumulator.add('gate-1', 'registry-auto');
       accumulator.add('gate-2', 'registry-auto');
-      accumulator.add('gate-3', 'framework-guide');
+      accumulator.add('gate-3', 'chain-level');
       accumulator.add('gate-4', 'inline-operator');
     });
 
@@ -168,9 +167,9 @@ describe('GateAccumulator', () => {
       expect(categoryGates).toContain('gate-1');
       expect(categoryGates).toContain('gate-2');
 
-      const frameworkGates = accumulator.getBySource('framework-guide');
-      expect(frameworkGates).toHaveLength(1);
-      expect(frameworkGates).toContain('gate-3');
+      const chainGates = accumulator.getBySource('chain-level');
+      expect(chainGates).toHaveLength(1);
+      expect(chainGates).toContain('gate-3');
     });
 
     test('getBySource returns empty array for unused source', () => {
@@ -181,7 +180,7 @@ describe('GateAccumulator', () => {
     test('getSourceCounts returns correct counts', () => {
       const counts = accumulator.getSourceCounts();
       expect(counts['registry-auto']).toBe(2);
-      expect(counts['framework-guide']).toBe(1);
+      expect(counts['chain-level']).toBe(1);
       expect(counts['inline-operator']).toBe(1);
     });
 

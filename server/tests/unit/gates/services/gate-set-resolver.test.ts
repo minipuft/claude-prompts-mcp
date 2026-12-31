@@ -343,7 +343,7 @@ describe('GateSetResolver — fixes delivered by routing enhancement through one
     expect(result.vetoed.get('content-structure')).toBe('exclude');
   });
 
-  test('framework_gates:false removes a framework-tier gate, not just a planned one', async () => {
+  test('framework_gates:false removes a planned framework gate', async () => {
     const resolver = buildResolver(
       createLogger(),
       createGateManager(),
@@ -353,8 +353,7 @@ describe('GateSetResolver — fixes delivered by routing enhancement through one
     const result = await resolver.resolve(
       baseInput({
         prompt: makePrompt({ gateConfiguration: { framework_gates: false } }),
-        // rank 40 — the tier the opt-out previously could not reach
-        frameworkGateIds: ['framework-compliance'],
+        plannedGateIds: ['framework-compliance'],
       })
     );
 
