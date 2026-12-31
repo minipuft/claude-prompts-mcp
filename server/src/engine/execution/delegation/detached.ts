@@ -19,6 +19,7 @@
 
 import {
   HANDOFF_RESULT_HEADING,
+  classifyHandoffBody,
   handoffNodeToken,
   parseHandoffTrailer,
   withHandoffTrailer,
@@ -150,6 +151,25 @@ export interface CurrentNodeFacts {
   readonly detached: boolean;
 }
 
+/** The facts of the node a resume stands on, read off its step. PURE. */
+export function currentNodeFacts(
+  nodeId: string | null,
+  step:
+    | (Parameters<typeof handoffNodeToken>[0] & {
+        readonly delegated?: boolean;
+        readonly await?: 'node' | 'run';
+      })
+    | undefined
+): CurrentNodeFacts | null {
+  return nodeId === null || step === undefined
+    ? null
+    : {
+        token: handoffNodeToken(step),
+        delegated: step.delegated === true,
+        detached: step.await === 'run',
+      };
+}
+
 /** What a resume means for a run's detached nodes. */
 export type DetachedReportDecision =
   /** Nothing detached is involved — the ordinary resume path handles it, unchanged. */
@@ -239,6 +259,44 @@ export function resolveDetachedReport(input: {
   return input.mode === 'required'
     ? { kind: 'refuse', message: describeUntaggedDetachedReply(standing) }
     : { kind: 'not-detached' };
+}
+
+/**
+ * The refusal of a worker's result that is only its `HANDOFF RESULT` block, when this resume would
+ * record it as a step's output; `undefined` otherwise. PURE.
+ *
+ * Recorded, such a reply became the step's result: a detached node then refused the worker's real
+ * report as already reported, and a blocking step's saved answer was replaced by the two lines.
+ * A detached review's verdict is not recorded as a result, so its trailer-only reply passes. My
+ * choice: the same reply with a verdict on a blocking step is refused too, not read as an address.
+ */
+export function describeEmptyReport(
+  decision: DetachedReportDecision,
+  reply: string,
+  current: CurrentNodeFacts | null
+): string | undefined {
+  let token: string | undefined;
+  if (decision.kind === 'report') {
+    token = decision.node.token;
+  } else if (
+    (decision.kind === 'not-detached' || decision.kind === 'review-pending') &&
+    current?.delegated === true
+  ) {
+    token = current.token;
+  }
+  if (
+    token === undefined ||
+    parseHandoffTrailer(reply).node !== token ||
+    classifyHandoffBody(reply).kind !== 'routing-only'
+  ) {
+    return undefined;
+  }
+  return (
+    `❌ This result holds only its \`${HANDOFF_RESULT_HEADING}\` block, with no work before it. ` +
+    `Nothing was recorded.\nSend the worker's whole result in user_response, ending with that ` +
+    `block (\`node: ${token}\`). To grade an answer already saved, send the gate_verdict with no ` +
+    `user_response.`
+  );
 }
 
 function routeNamedToken(

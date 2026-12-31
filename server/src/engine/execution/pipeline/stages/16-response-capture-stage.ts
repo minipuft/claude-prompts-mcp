@@ -16,6 +16,8 @@ import {
   describeDetachedReview,
   describeDetachedReviewOutcome,
   describeLandedReport,
+  currentNodeFacts,
+  describeEmptyReport,
   resolveDetachedReport,
 } from '../../delegation/detached.js';
 import {
@@ -507,6 +509,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     const reply = context.mcpRequest.user_response?.trim() ?? '';
     const current = this.resolveResumeStep(context, currentNodeIdAtStart, currentStepAtStart);
     context.state.session.delegatedStep = delegatedStepOf(currentNodeIdAtStart, current);
+    const standing = currentNodeFacts(currentNodeIdAtStart, current);
     const decision = resolveDetachedReport({
       reply,
       mode: this.resolveEvidenceMode(),
@@ -515,17 +518,16 @@ export class StepResponseCaptureStage extends BasePipelineStage {
         verdict: context.getGateVerdict() !== undefined,
         action: context.mcpRequest.gate_action !== undefined,
       },
-      current:
-        currentNodeIdAtStart === null || current === undefined
-          ? null
-          : {
-              token: handoffNodeToken(current),
-              delegated: current.delegated === true,
-              detached: current.await === 'run',
-            },
+      current: standing,
       detachedNodes: collectDetachedNodeFacts(context.parsedCommand?.steps, session),
       holds: collectRunHolds(session),
     });
+
+    const emptyReport = describeEmptyReport(decision, reply, standing);
+    if (emptyReport !== undefined) {
+      context.setResponse(this.buildErrorResponse(emptyReport));
+      return false;
+    }
 
     switch (decision.kind) {
       case 'refuse':

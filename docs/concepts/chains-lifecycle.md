@@ -573,7 +573,7 @@ item is rejected when the prompt loads, naming the allowed values.
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `previous_step_output` | The `{{previous_step_output}}` / `{{previous_step_result}}` template context. Withheld → a neutral `**[CONTEXT WITHHELD]**` instruction takes its place, and a handed-off step's brief has no entry for it |
 | `chain_history`        | The `step_results`, `previous_step_results`, `step{N}_result` and `outputs.*` template context — stripped before `inputMapping` runs, so an alias can't re-publish a withheld entry under a new name       |
-| `unknowns_ledger`      | The [Unknowns Ledger](#unknowns-ledger) section rendered into a step's instructions — suppressed entirely, not summarized, on both the normal render and the gate-review render                            |
+| `unknowns_ledger`      | The [Unknowns Ledger](#unknowns-ledger) section of a step's instructions and the `{{unknowns_ledger}}` template variable — absent, not summarized, on both the normal render and the gate-review render    |
 
 **Semantics**: a step's `withhold` withholds those items from every LATER step's default render;
 a later step's own `expose` overrides that withhold for itself only — a step's own `withhold`
@@ -896,7 +896,8 @@ chainSteps:
     agentType: code-reviewer # ...except this one
 ```
 
-**Resolution priority**: step-level `agentType` > prompt-level `agentType` > the host's default.
+**Resolution priority**: the `chainSteps` entry's `agentType` > the step prompt's > the chain
+prompt's > the host's default.
 Names are host-defined, pass through exactly as written, and are not validated by the server.
 
 ---
