@@ -19,7 +19,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { zodLocalesTrimPlugin } from "./esbuild-plugins/zod-locales-trim.mjs";
+import { zodUnusedTrimPlugin } from "./esbuild-plugins/zod-unused-trim.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SERVER_ROOT = join(__dirname, "..", "server");
@@ -183,6 +183,12 @@ const JSONC_PARSER_ESM_ENTRY = resolveEsmEntry("jsonc-parser", SERVER_ROOT);
  * The third row is tree-shaking: `cpm` now carries the 10 entries its code reads, not all 16.
  * 507,960 leaves 4,040 B; the ledger grows with every retirement, and each entry `cpm` reaches
  * costs its text. Re-measure before quoting this figure.
+ *
+ * BUNDLE_BUDGET_BYTES held again on 2026-12-30. Main at `9bd001aae` measured 510,136 B, and refusing
+ * a framework's retired `min_length` took it to 513,426: `cpm validate` and `cpm rollback` now run
+ * the server's own phases check, which tree-shaking had dropped before. Reclaimed by leaving out
+ * zod's JSON Schema reader, which nothing calls (`esbuild-plugins/zod-unused-trim.mjs`):
+ * 502,531 B. Only a production build applies this ceiling (`npm run build:prod` in `server/`).
  */
 export const BUNDLE_BUDGET_BYTES = 512_000; // 500KB — shipped (minified)
 export const DEV_BUNDLE_BUDGET_BYTES = 1_100_000; // ~1074KB — unminified dev build
@@ -296,8 +302,9 @@ const require = __createRequire(import.meta.url);`,
     metafile: true,
 
     // zod 4 re-exports all 53 locales as a namespace, which tree shaking cannot
-    // eliminate — 279KB of an 842KB bundle. See esbuild-plugins/zod-locales-trim.mjs.
-    plugins: [zodLocalesTrimPlugin()],
+    // eliminate — 279KB of an 842KB bundle — and a JSON Schema reader nothing calls.
+    // See esbuild-plugins/zod-unused-trim.mjs.
+    plugins: [zodUnusedTrimPlugin()],
   };
 }
 
