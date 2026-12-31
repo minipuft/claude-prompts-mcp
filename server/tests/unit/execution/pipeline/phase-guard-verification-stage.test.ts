@@ -297,7 +297,7 @@ describe('PhaseGuardVerificationStage', () => {
         id: 'context',
         name: 'Context',
         section_header: '## Context',
-        guards: { required: true, min_length: 10 },
+        guards: { required: true, contains_any: ['section'] },
       },
     ]);
     const stage = createPhaseGuardVerificationStage(
@@ -310,7 +310,7 @@ describe('PhaseGuardVerificationStage', () => {
       createContext(
         createMcpRequest(
           '>>test',
-          '## Context\n\nThis is a sufficiently long context section that passes min_length.'
+          '## Context\n\nThis is a context section that passes contains_any.'
         )
       )
     );
@@ -328,7 +328,7 @@ describe('PhaseGuardVerificationStage', () => {
         id: 'context',
         name: 'Context',
         section_header: '## Context',
-        guards: { required: true, min_length: 10 },
+        guards: { required: true, contains_any: ['section'] },
       },
     ]);
     const stage = createPhaseGuardVerificationStage(
@@ -341,7 +341,7 @@ describe('PhaseGuardVerificationStage', () => {
       createContext(
         createMcpRequest(
           '>>test',
-          '## Context\n\nThis is a sufficiently long context section that passes min_length.'
+          '## Context\n\nThis is a context section that passes contains_any.'
         )
       )
     );
@@ -429,7 +429,7 @@ describe('PhaseGuardVerificationStage', () => {
         id: 'context',
         name: 'Context',
         section_header: '## Context',
-        guards: { required: true, min_length: 10 },
+        guards: { required: true, contains_any: ['section'] },
       },
     ]);
     const stage = createPhaseGuardVerificationStage(
@@ -442,7 +442,7 @@ describe('PhaseGuardVerificationStage', () => {
       createContext(
         createMcpRequest(
           '>>test',
-          '## Context\n\nThis is a sufficiently long context section that passes min_length.'
+          '## Context\n\nThis is a context section that passes contains_any.'
         )
       )
     );
@@ -778,13 +778,13 @@ describe('PhaseGuardVerificationStage', () => {
         id: 'context',
         name: 'Context',
         section_header: '## Context',
-        guards: { required: true, min_length: 10 },
+        guards: { required: true, contains_any: ['section'] },
       },
       {
         id: 'analysis',
         name: 'Analysis',
         section_header: '## Analysis',
-        guards: { required: true, min_length: 10 },
+        guards: { required: true, contains_any: ['section'] },
       },
     ]);
     const stage = createPhaseGuardVerificationStage(
@@ -924,11 +924,11 @@ describe('PhaseGuardVerificationStage', () => {
   /**
    * The two fixtures below differ in ONE thing — the number of characters in the `## Context`
    * body — and in nothing else: same guards, same header, same store, same framework. That is
-   * what makes the short one evidence about LENGTH rather than about the header being absent.
+   * what makes the long one evidence about LENGTH rather than about the header being absent.
    */
-  const SHORT_CONTEXT_OUTPUT = '## Context\n\nToo short.';
-  const LONG_CONTEXT_OUTPUT = `## Context\n\n${'Substantive context. '.repeat(12)}`;
-  const MIN_LENGTH_GUARDS = { required: true, min_length: 120 };
+  const WITHIN_LIMIT_OUTPUT = '## Context\n\nBrief enough.';
+  const OVER_LIMIT_OUTPUT = `## Context\n\n${'Substantive context. '.repeat(12)}`;
+  const MAX_LENGTH_GUARDS = { required: true, max_length: 120 };
 
   function runContextGuard(output: string) {
     const guide = createMockGuide([
@@ -936,7 +936,7 @@ describe('PhaseGuardVerificationStage', () => {
         id: 'context',
         name: 'Context',
         section_header: '## Context',
-        guards: MIN_LENGTH_GUARDS,
+        guards: MAX_LENGTH_GUARDS,
       },
     ]);
     const store = createMockSessionStore(['## Context']);
@@ -952,8 +952,8 @@ describe('PhaseGuardVerificationStage', () => {
     return { stage, store, ctx };
   }
 
-  test('a PRESENT-but-short section is told its length, not told to add the header', async () => {
-    const { stage, store, ctx } = runContextGuard(SHORT_CONTEXT_OUTPUT);
+  test('a PRESENT-but-long section is told its length, not told to add the header', async () => {
+    const { stage, store, ctx } = runContextGuard(OVER_LIMIT_OUTPUT);
 
     await stage.execute(ctx);
 
@@ -963,12 +963,14 @@ describe('PhaseGuardVerificationStage', () => {
     // contradicts the retry feedback directly above it, which names the measured length.
     expect(hints).not.toContain('includes the required');
     expect(hints).toContain('## Context');
-    expect(hints).toContain(`${SHORT_CONTEXT_OUTPUT.length - '## Context\n\n'.length} chars`);
-    expect(hints).toContain('at least 120 characters');
+    expect(hints).toContain(
+      `${OVER_LIMIT_OUTPUT.trimEnd().length - '## Context\n\n'.length} chars`
+    );
+    expect(hints).toContain('at most 120 characters');
   });
 
   test('an ABSENT section is told to add the header — the two messages differ', async () => {
-    const { stage, store, ctx } = runContextGuard('Prose with no headers at all, long enough.');
+    const { stage, store, ctx } = runContextGuard('Prose with no headers at all.');
 
     await stage.execute(ctx);
 
@@ -978,8 +980,8 @@ describe('PhaseGuardVerificationStage', () => {
     expect(hints).not.toContain('chars');
   });
 
-  test('positive control: the same fixture, long enough, raises no review at all', async () => {
-    const { stage, store, ctx } = runContextGuard(LONG_CONTEXT_OUTPUT);
+  test('positive control: the same fixture, within the limit, raises no review at all', async () => {
+    const { stage, store, ctx } = runContextGuard(WITHIN_LIMIT_OUTPUT);
 
     await stage.execute(ctx);
 

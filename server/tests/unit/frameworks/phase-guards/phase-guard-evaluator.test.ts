@@ -94,47 +94,14 @@ describe('evaluatePhaseGuards', () => {
       makePhase({
         id: 'context',
         section_header: '## Context',
-        guards: { required: true, min_length: 10 },
+        guards: { required: true, contains_any: ['scope'] },
       }),
     ];
     const result = evaluatePhaseGuards('No matching section here.', phases);
 
-    // Should only have the required check, not min_length
+    // Should only have the required check, not contains_any
     expect(result.results[0]!.checks).toHaveLength(1);
     expect(result.results[0]!.checks[0]!.type).toBe('required');
-  });
-
-  // --- min_length guard ---
-
-  it('passes min_length when content is long enough', () => {
-    const phases = [
-      makePhase({
-        id: 'analysis',
-        section_header: '## Analysis',
-        guards: { min_length: 10 },
-      }),
-    ];
-    const output = '## Analysis\nThis is a sufficiently long analysis section.';
-    const result = evaluatePhaseGuards(output, phases);
-
-    expect(result.allPassed).toBe(true);
-  });
-
-  it('fails min_length when content is too short', () => {
-    const phases = [
-      makePhase({
-        id: 'analysis',
-        section_header: '## Analysis',
-        guards: { min_length: 100 },
-      }),
-    ];
-    const output = '## Analysis\nShort.';
-    const result = evaluatePhaseGuards(output, phases);
-
-    expect(result.allPassed).toBe(false);
-    const check = result.results[0]!.checks.find((c) => c.type === 'min_length');
-    expect(check!.passed).toBe(false);
-    expect(result.retryFeedback).toContain('too short');
   });
 
   // --- max_length guard ---
@@ -334,7 +301,7 @@ describe('evaluatePhaseGuards', () => {
         section_header: '## Context',
         guards: {
           required: true,
-          min_length: 20,
+          max_length: 200,
           contains_any: ['context', 'background'],
           forbidden_terms: ['TODO'],
         },
@@ -353,7 +320,7 @@ describe('evaluatePhaseGuards', () => {
         id: 'context',
         section_header: '## Context',
         guards: {
-          min_length: 1000,
+          max_length: 5,
           contains_all: ['background', 'environment'],
           forbidden_terms: ['hack'],
         },
@@ -364,7 +331,7 @@ describe('evaluatePhaseGuards', () => {
 
     expect(result.allPassed).toBe(false);
     const failedChecks = result.results[0]!.checks.filter((c) => !c.passed);
-    expect(failedChecks.length).toBeGreaterThanOrEqual(3); // min_length, contains_all, forbids
+    expect(failedChecks.length).toBeGreaterThanOrEqual(3); // max_length, contains_all, forbids
   });
 
   // --- Multiple phases ---
@@ -374,12 +341,12 @@ describe('evaluatePhaseGuards', () => {
       makePhase({
         id: 'context',
         section_header: '## Context',
-        guards: { required: true, min_length: 10 },
+        guards: { required: true, contains_any: ['context'] },
       }),
       makePhase({
         id: 'analysis',
         section_header: '## Analysis',
-        guards: { required: true, min_length: 10 },
+        guards: { required: true, contains_any: ['evidence'] },
       }),
     ];
     const output = [
@@ -436,7 +403,7 @@ describe('evaluatePhaseGuards', () => {
       makePhase({
         id: 'evaluation',
         section_header: '## Evaluation',
-        guards: { required: false, min_length: 50 },
+        guards: { required: false, contains_any: ['score'] },
       }),
     ];
     const output = 'No evaluation section here.';
@@ -461,7 +428,7 @@ describe('buildPhaseGuardPassSummary', () => {
           found: true,
           checks: [
             { type: 'required', passed: true, expected: true, actual: true, feedback: '' },
-            { type: 'min_length', passed: true, expected: 20, actual: 45, feedback: '' },
+            { type: 'max_length', passed: true, expected: 200, actual: 45, feedback: '' },
           ],
           passed: true,
         },

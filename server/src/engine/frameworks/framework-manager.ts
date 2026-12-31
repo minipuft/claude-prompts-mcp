@@ -11,6 +11,8 @@
  * - FrameworkStateStore: Runtime enable/disable state
  */
 
+import { dirname } from 'node:path';
+
 import { FrameworkRegistry, createFrameworkRegistry } from './definitions/index.js';
 import { isShippedFrameworkId } from './definitions/shipped-frameworks.js';
 import { substituteTemplateVariables } from './prompt-guidance/template-variables.js';
@@ -28,7 +30,11 @@ import { Logger } from '#infra/logging/index.js';
 import { BaseResourceHandler } from '#shared/core/resource-manager/index.js';
 import { DEFAULT_FRAMEWORK_ID } from '#shared/utils/constants.js';
 import { frameworkLabel } from '#shared/utils/framework-label.js';
-import { lazyQuarantineView, type QuarantineView } from '#shared/utils/resource-quarantine.js';
+import {
+  lazyQuarantineView,
+  type QuarantinedResource,
+  type QuarantineView,
+} from '#shared/utils/resource-quarantine.js';
 
 /**
  * Framework switch request (matches FrameworkStateStore interface)
@@ -46,6 +52,15 @@ interface FrameworkStateAccessor {
   getActiveFramework(scope?: StateStoreOptions): { id: string; type: string } | null | undefined;
   switchFramework(request: FrameworkSwitchRequest, scope?: StateStoreOptions): Promise<boolean>;
   selectDefaultForRemovedFrameworks(): Promise<void>;
+  announceLoadedSelection(frameworkId: string): void;
+  getCurrentState(scope?: StateStoreOptions): { selectionNotice?: string };
+}
+
+/** Why an id names no usable framework, for the caller that was asked to use it. */
+export interface UnavailableFramework {
+  /** True when a file for the id is on disk and was refused; false when nothing answers to it. */
+  readonly refused: boolean;
+  readonly message: string;
 }
 
 /**
@@ -195,7 +210,7 @@ export class FrameworkManager extends BaseResourceHandler<
     const definition = this.generateSingleFrameworkDefinition(guide);
     if (definition) {
       // Store with lowercase key for consistent lookup
-      this.frameworks.set(definition.id.toLowerCase(), definition);
+      this.storeLoaded(definition.id.toLowerCase(), definition);
       this.logger.debug(`Reloaded framework: ${definition.id}`);
       return true;
     }
@@ -293,13 +308,7 @@ export class FrameworkManager extends BaseResourceHandler<
     // 2. Validate framework exists and is enabled
     const framework = this.getFramework(normalizedId);
     if (!framework) {
-      const available = this.listFrameworks(true)
-        .map((f) => f.id)
-        .join(', ');
-      return {
-        success: false,
-        error: `Framework '${frameworkId}' not found. Available: ${available}`,
-      };
+      return { success: false, error: this.explainUnavailable(frameworkId).message };
     }
 
     if (!framework.enabled) {
@@ -348,6 +357,8 @@ export class FrameworkManager extends BaseResourceHandler<
    */
   async removeFramework(frameworkId: string): Promise<boolean> {
     const removed = this.unregister(frameworkId);
+    // First, so a selection waiting for this file to be repaired moves to the default with the rest.
+    this.frameworkRegistry?.getRuntimeLoader().forgetDeletedFiles(frameworkId);
     if (this.frameworkStateStore !== undefined) {
       await this.frameworkStateStore.selectDefaultForRemovedFrameworks();
     }
@@ -387,14 +398,74 @@ export class FrameworkManager extends BaseResourceHandler<
     }
 
     // Fallback to default framework
-    const defaultFrameworkId = this.readDefaultFramework();
-    const defaultFw = this.getFramework(defaultFrameworkId);
+    const defaultFw = this.getDefaultFramework();
     if (!defaultFw) {
-      throw new Error(`Default framework ${defaultFrameworkId} not found`);
+      throw new Error(`Default framework ${this.readDefaultFramework()} not found`);
     }
 
     this.logger.debug(`Framework selected: ${defaultFw.name} (default fallback)`);
     return defaultFw;
+  }
+
+  /**
+   * The configured default framework. When its file was refused, the shipped default instead, so one
+   * refused file does not stop the server; undefined when the configured id names nothing at all,
+   * which is a configuration error the caller reports.
+   */
+  getDefaultFramework(): FrameworkDefinition | undefined {
+    const configured = this.readDefaultFramework();
+    return (
+      this.getFramework(configured) ??
+      (this.isRefused(configured) ? this.getFramework(DEFAULT_FRAMEWORK_ID) : undefined)
+    );
+  }
+
+  /** Whether a file for this id was refused and nothing else serves the id. */
+  isRefused(id: string): boolean {
+    return !this.has(id) && this.refusedFile(id) !== undefined;
+  }
+
+  /**
+   * Why `id` cannot be used: its file was refused (with the reason, which names the repair), or no
+   * framework has that id. For an id {@link getFramework} did not resolve.
+   */
+  explainUnavailable(id: string): UnavailableFramework {
+    const file = this.refusedFile(id);
+    if (file !== undefined) {
+      return {
+        refused: true,
+        message: `Framework '${id}' did not load from ${dirname(file.path)}: ${file.error}`,
+      };
+    }
+    return {
+      refused: false,
+      message: `Framework '${id}' not found. Available: ${this.getFrameworkIds(true).join(', ')}`,
+    };
+  }
+
+  /**
+   * The sentence a reply carries when `id` runs from another copy because the person's own was
+   * refused: a workspace copy of a shipped framework that does not load leaves the shipped one.
+   * Nothing is said when the served copy came from that same folder: a loaded framework stays in
+   * use when a later edit breaks its file, so there the person's own copy is the one running.
+   */
+  getPassedOverCopyNotice(id: string): string | undefined {
+    const file = this.frameworkRegistry?.getRuntimeLoader().getRefusedTopCopy(id.toLowerCase());
+    const served = this.frameworks.get(id.toLowerCase());
+    if (file === undefined || served === undefined || served.sourceRoot === file.root) {
+      return undefined;
+    }
+    return (
+      `⚠️ Your copy of framework '${file.id}' is not in use; another copy of it is used until yours ` +
+      `loads. It did not load from ${dirname(file.path)}: ${file.error}`
+    );
+  }
+
+  /** The sentence a reply carries while the scope's selected framework is refused; else undefined. */
+  getSelectionNotice(scope?: StateStoreOptions): string | undefined {
+    return this.frameworkStateStore?.isFrameworkSystemEnabled(scope) === true
+      ? this.frameworkStateStore.getCurrentState(scope).selectionNotice
+      : undefined;
   }
 
   /**
@@ -563,7 +634,7 @@ export class FrameworkManager extends BaseResourceHandler<
       const definition = this.generateSingleFrameworkDefinition(guide);
       if (definition) {
         // Store with lowercase key for consistent lookup
-        this.frameworks.set(normalizedId, definition);
+        this.storeLoaded(normalizedId, definition);
         this.logger.info(`Framework '${frameworkId}' registered`);
         return true;
       }
@@ -578,6 +649,20 @@ export class FrameworkManager extends BaseResourceHandler<
   // ============================================================================
   // Private Helper Methods
   // ============================================================================
+
+  /** Store a definition read from disk; one that was missing may be a selection waiting for it. */
+  private storeLoaded(key: string, definition: FrameworkDefinition): void {
+    const wasMissing = !this.frameworks.has(key);
+    this.frameworks.set(key, definition);
+    if (wasMissing) this.frameworkStateStore?.announceLoadedSelection(key);
+  }
+
+  private refusedFile(id: string): QuarantinedResource | undefined {
+    const key = id.toLowerCase();
+    return this.getQuarantine()
+      .list()
+      .find((record) => record.id.toLowerCase() === key);
+  }
 
   /**
    * Get framework by ID (all keys are stored lowercase)

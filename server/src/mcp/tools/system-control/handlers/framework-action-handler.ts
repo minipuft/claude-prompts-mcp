@@ -97,6 +97,9 @@ export class FrameworkActionHandler extends ActionHandler {
     const frameworkIds = runtimeLoader.discoverFrameworks();
 
     let response = `📋 **Available Frameworks**\n\n`;
+    if (currentState?.selectionNotice !== undefined) {
+      response += `${currentState.selectionNotice}\n\n`;
+    }
 
     frameworks.forEach((framework: any) => {
       const isActive = framework.id.toUpperCase() === activeFramework.toUpperCase();
@@ -313,6 +316,8 @@ export class FrameworkActionHandler extends ActionHandler {
       this.requestScope
     );
     await this.refreshToolSurface();
+    // Read again: with the system on, a refused selection is answered by its stand-in.
+    const { activeFramework } = this.frameworkStateStore.getCurrentState(this.requestScope);
 
     const persistence = describeTogglePersistence({
       persist: args.persist,
@@ -324,7 +329,7 @@ export class FrameworkActionHandler extends ActionHandler {
       `✅ **Framework System Enabled**\n\n` +
       `**Reason**: ${args.reason || 'User requested to enable framework system'}\n` +
       `**Status**: Framework system is now active\n` +
-      `**Active Framework**: ${currentState.activeFramework}\n\n` +
+      `**Active Framework**: ${activeFramework}\n\n` +
       `🎯 All prompt executions will now use framework-guided processing.` +
       `\n\n${persistence}`;
 

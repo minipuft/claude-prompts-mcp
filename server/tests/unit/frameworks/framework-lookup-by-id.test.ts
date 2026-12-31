@@ -51,6 +51,8 @@ function stateStoreActiveOn(manager: FrameworkManager) {
     getActiveFramework: () => manager.getFramework(CUSTOM_ID),
     switchFramework: async () => true,
     selectDefaultForRemovedFrameworks: async () => {},
+    announceLoadedSelection: () => {},
+    getCurrentState: () => ({}),
   };
 }
 

@@ -8,7 +8,7 @@
  * `resources/frameworks/`. Prompt files hand-restate that vocabulary so the model knows what to emit — `resource_manager` edits
  * are the only sanctioned way to change them, and nothing checked that the restated copy still
  * named a header the framework actually declares. `verification/user-message.md` drifted on a
- * *value* (min_length 80 vs the framework's 100) without the header STRINGS ever disagreeing —
+ * *value* (a number, 80 vs the framework's 100) without the header STRINGS ever disagreeing —
  * plan `phase-guard-declaration-contract-2026-08-15.md` (OQ-3) resolved that by deleting the
  * value columns outright (task 4.0) rather than tracking them here. What is left to drift, and
  * what this checks, is the header string itself: rename `## Context` to `## Setup` in a
@@ -43,7 +43,7 @@
  * under `resources/frameworks/`.
  * Both names the same concept — the literal heading the splitter/marker matcher looks for — so
  * both feed one set. This check is header-string-only, per the OQ-3 ruling: it does not compare
- * `min_length` or any other guard value, because task 4.0 deleted that class of restatement
+ * any guard value, because task 4.0 deleted that class of restatement
  * rather than asking a gate to track it.
  *
  * `--self-test` proves: a clean tree reports nothing, ordinary-heading fixtures extract zero

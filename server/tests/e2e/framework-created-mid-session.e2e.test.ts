@@ -3,14 +3,14 @@
  * real server — the same path a client takes.
  *
  * The command parser only treats `^word` as a framework operator when the word names a registered
- * framework, so other `^word` text stays literal. It used to hold a copy of the framework ids
+ * framework. It used to hold a copy of the framework ids
  * taken once at startup. `resource_manager` then created a framework that every other surface
  * could see, while `^<new id> >>prompt` was parsed as literal text and failed with a parse error
  * until the server restarted. The `@<id>` refusal asks the same live lookup.
  *
  * Each case pairs with a control that must hold on either side of that change: a bundled
- * framework is recognized, and a word that names no framework, or names one that was deleted,
- * stays literal. Without the negative controls a parser that accepted every `^word` would pass.
+ * framework is recognized, and a word that names no framework, or names one that was deleted, is
+ * refused by name. Without the negative controls a parser that accepted every `^word` would pass.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
@@ -96,9 +96,10 @@ describe('framework created mid-session (Streamable HTTP)', () => {
     expect(outcome.text).toContain('C.A.G.E.E.R.F');
   }, 45000);
 
-  it('control: a ^word that names no framework stays literal text', async () => {
+  it('control: a ^word that names no framework is refused by name', async () => {
     const outcome = await render(`^not_a_framework >>${PROMPT_ID}`);
     expect(outcome.isError).toBe(true);
+    expect(outcome.text).toContain("Framework 'not_a_framework' not found");
     expect(outcome.text).not.toContain(FRAMEWORK_GUIDANCE);
   }, 45000);
 
@@ -135,7 +136,7 @@ describe('framework created mid-session (Streamable HTTP)', () => {
     expect(atSpelling.text).toContain(`\`^${FRAMEWORK_ID}\``);
   }, 45000);
 
-  it('after the framework is deleted, ^id is literal text again', async () => {
+  it('after the framework is deleted, ^id is refused by name', async () => {
     const deleted = await callTool('resource_manager', {
       resource_type: 'framework',
       action: 'delete',

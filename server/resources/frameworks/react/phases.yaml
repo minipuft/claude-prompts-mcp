@@ -11,7 +11,6 @@ processingSteps:
     section_header: '## Reasoning'
     guards:
       required: true
-      min_length: 100
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
 
   - id: action_planning
@@ -23,7 +22,6 @@ processingSteps:
     section_header: '## Action'
     guards:
       required: true
-      min_length: 80
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
 
   - id: action_execution
@@ -42,7 +40,6 @@ processingSteps:
     section_header: '## Observation'
     guards:
       required: true
-      min_length: 80
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
 
   - id: reasoning_adjustment

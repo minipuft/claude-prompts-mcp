@@ -37,7 +37,6 @@ processingSteps:
     marker: '## Voice'
     assertions:
       required: true
-      min_length: 30
       contains_any:
         - bio.md
         - voice
@@ -53,7 +52,6 @@ processingSteps:
     marker: '## Evidence'
     assertions:
       required: true
-      min_length: 50
       contains_any:
         - claim
         - bio.md
@@ -72,7 +70,6 @@ processingSteps:
     marker: '## Resonance'
     assertions:
       required: true
-      min_length: 50
       contains_any:
         - JD
         - requirement
@@ -88,7 +85,6 @@ processingSteps:
     marker: '## Inspect'
     assertions:
       required: true
-      min_length: 30
       contains_any:
         - em-dash
         - gerund
@@ -105,7 +101,6 @@ processingSteps:
     marker: '## Isolation'
     assertions:
       required: true
-      min_length: 30
       contains_any:
         - overlap
         - distinct
@@ -121,7 +116,6 @@ processingSteps:
     marker: '## Yield'
     assertions:
       required: true
-      min_length: 100
       contains_any:
         - before
         - after

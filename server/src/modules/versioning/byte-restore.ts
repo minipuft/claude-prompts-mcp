@@ -24,7 +24,7 @@
  * advertises while silently delivering something else.
  */
 
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 
@@ -301,6 +301,22 @@ export async function writeRestoredFiles(
     await mkdir(path.dirname(file.absolutePath), { recursive: true });
     await writeFile(file.absolutePath, recorded);
   }
+}
+
+/**
+ * Reads a file as it would be once `plan` had run: the recorded bytes where it writes, else what is
+ * on disk. For a caller deciding whether to run the plan at all.
+ */
+export function readAsRestored(
+  plan: RestorePlan,
+  bytes: ReadonlyMap<string, Uint8Array>
+): (name: string) => string | undefined {
+  return (name) => {
+    const recorded = bytes.get(plan.write.find((file) => file.path === name)?.hash ?? '');
+    if (recorded !== undefined) return Buffer.from(recorded).toString('utf8');
+    const onDisk = path.join(plan.destinationRoot, name);
+    return existsSync(onDisk) ? readFileSync(onDisk, 'utf8') : undefined;
+  };
 }
 
 /** Every path a plan writes, as the transaction targets that restore it on a failed record. */

@@ -167,7 +167,6 @@ describe('YAML Framework Loading', () => {
           '    required: true',
           '    guards:',
           '      required: true',
-          '      min_length: 10',
           'executionSteps: []',
           '',
         ].join('\n')
@@ -202,7 +201,6 @@ describe('YAML Framework Loading', () => {
           "    section_header: '## Context'",
           '    guards:',
           '      required: true',
-          '      min_length: 10',
           'executionSteps: []',
           '',
         ].join('\n')

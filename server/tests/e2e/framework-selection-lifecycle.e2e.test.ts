@@ -706,7 +706,7 @@ describe('P6.154: the framework-compliance title names no framework (Streamable 
  * not the framework system is enabled; with no override a disabled system still renders none.
  */
 describe('P6.198: a framework override needs no system toggle on a step added mid-run (Streamable HTTP)', () => {
-  const REACT_SECTION = '- `## Reasoning` (required; at least 100 characters)';
+  const REACT_SECTION = '- `## Reasoning` (required)';
   const SECTIONS = ['Reasoning', 'Action', 'Observation']
     .map(
       (header) =>
