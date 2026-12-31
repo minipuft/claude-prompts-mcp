@@ -2,49 +2,39 @@
 
 # Chain runs
 
-What the server does with a run, rule by rule. For what a chain is, see
-[Chains](../concepts/chains-lifecycle.md). For steps given to another agent, see
-[Delegated steps](delegated-steps.md).
+For a worked example, see [Chains](../concepts/chains-lifecycle.md). For agent handoff and results,
+see [Delegated steps](delegated-steps.md).
 
-| Your question                                      | Section                                                               |
-| -------------------------------------------------- | --------------------------------------------------------------------- |
-| How does a prompt read an earlier answer?          | [What a step can read](#what-a-step-can-read)                         |
-| Why did the next step get the old answer?          | [After a correction](#which-answer-is-carried-after-a-correction)     |
-| How do I hide an earlier answer from a later step? | [Visibility](#visibility-policy)                                      |
-| Why was my chain refused, or a step not found?     | [Step references](#step-references-must-resolve)                      |
-| How do I name a step so that it stays named?       | [Step identity](#step-identity)                                       |
-| How do I continue a run, or find one?              | [Continuing a run](#continuing-a-run)                                 |
-| Where is a run stored?                             | [Where a run is kept](#where-a-run-is-kept)                           |
-| What exactly do a pause and a claim do?            | [Pausing](#pausing-a-run), [Claiming](#claiming-a-run)                |
-| How do I stop a run for good?                      | [Stopping a run](#stopping-a-run)                                     |
-| When does a gate hold a step, and what clears it?  | [Gate reviews](#gate-reviews)                                         |
-| What does each way of correcting an answer do?     | [Corrections, case by case](#corrections-case-by-case)                |
-| Which steps does a gate apply to?                  | [Which step a gate reviews](#which-step-a-gate-reviews)               |
-| When is a run finished?                            | [When a run is finished](#when-a-run-is-finished)                     |
-| How does a step record something it does not know? | [What a run does not know yet](#what-a-run-does-not-know-yet)         |
-| Why did a step appear or disappear?                | [Steps added or skipped](#steps-added-or-skipped-during-a-run)        |
-| Why did the run stop and ask?                      | [When a blocking unknown comes up](#when-a-blocking-unknown-comes-up) |
-| What is counted when a run ends?                   | [What is counted](#what-is-counted-when-a-run-ends)                   |
+| Your question                                          | Section                                                               |
+| ------------------------------------------------------ | --------------------------------------------------------------------- |
+| Why is an answer missing, or marked `CONTEXT PENDING`? | [What a step can read](#what-a-step-can-read)                         |
+| Why did the next step get the old answer?              | [After a correction](#after-a-correction)                             |
+| Why was my chain refused, or a step not found?         | [Step references](#step-references-must-resolve)                      |
+| Which step ID stays the same when steps are added?     | [Step identity](#step-identity)                                       |
+| What does a held step want from me?                    | [What a held step needs](#what-a-held-step-needs)                     |
+| Why is the run still open after its last step?         | [When a run is finished](#when-a-run-is-finished)                     |
+| Why did a step appear or disappear?                    | [Steps added or skipped](#steps-added-or-skipped-during-a-run)        |
+| Why did the run stop and ask?                          | [When a blocking unknown comes up](#when-a-blocking-unknown-comes-up) |
 
 ## What a step can read
 
 Steps run one at a time, in the order written, unless [edges](chain-schema.md#edges) reorder them.
 A prompt's template can use:
 
-| Write                              | You get                                                                      |
-| ---------------------------------- | ---------------------------------------------------------------------------- |
-| `{{previous_step_output}}`         | The answer just before this step                                             |
-| `{{step2_result}}`                 | The **first** step's answer. The number is one more than the step's position |
-| `{{step_results}}`                 | Every answer so far, as a set. Take one with `{{step_results["1"]}}`         |
-| `{{outputs.bullet}}`               | The answer of the step that declares `outputMapping: { bullet: output }`     |
-| An argument the chain itself takes | Its value, in every step                                                     |
+| Write                      | You get                                                                                                                                                         |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{{previous_step_output}}` | The answer just before this step                                                                                                                                |
+| `{{step1_result}}`         | The first step's answer. `{{step2_result}}` is the second's, and so on                                                                                          |
+| `{{step_results}}`         | Every answer so far, as a set. Take one with `{{step_results["1"]}}`                                                                                            |
+| `{{outputs.bullet}}`       | The answer of the step that declares `outputMapping: { bullet: output }`                                                                                        |
+| `{{change}}`               | The run's value for that argument, in every step: one the chain takes, or one typed on the first step of a `-->` line. A value typed on a later step wins there |
+| `{{original_args}}`        | All of the run's arguments, as JSON                                                                                                                             |
 
-`{{step1_result}}` is always empty. The first answer is `{{step2_result}}`.
+A [detached step](delegated-steps.md#detached-steps-await-run) that has not reported reads as:
 
-`{{previous_step_output}}` is blank when a step is shown together with its own
-[gate review](#gate-reviews): when you ask for the step again with `chain_id` alone, when its answer
-opens the review, and from the start if a gate on it needs a written report. `{{step2_result}}` is
-filled in there too.
+```text
+**[CONTEXT PENDING]**: Step 2 has not reported an answer yet. Proceed without it.
+```
 
 `inputMapping` on a step gives an earlier answer to an ordinary argument:
 
@@ -55,19 +45,30 @@ chainSteps:
   - promptId: shorten # its template reads {{text}}
     stepName: Short
     inputMapping:
-      text: step2_result
+      text: step1_result
 ```
 
-The right-hand side is a name from the table, without the braces. `previous_step_output` does not
-work there, because it is filled in after the mapping. A name the server does not find leaves the
-argument empty, with no warning. So does an argument that the step needs and neither the chain nor
-the step's own [`args`](chain-schema.md#step-args) supplies.
+The right-hand side is a name from the table, without the braces, or `steps.Note.result`. Every
+source, and which value wins when two apply, is in [Input
+Mapping](chain-schema.md#input-mapping).
 
-### Which answer is carried after a correction
+- **A source the step can never read** is refused when the chain is saved, and the reply names what
+  to write. In a chain already on disk, the step reads a `**[CONTEXT MISSING]**` line that names the
+  argument and the source.
+- **An argument nobody supplies** is left empty, with no warning.
 
-The next step reads the correction only if the server saved it. Otherwise it reads the first answer,
-and the server may not warn you. To have it saved, send the whole corrected answer and a PASS in one
-call:
+### After a correction
+
+A correction is not always saved. The reply says which answer the next step gets:
+
+| The reply says                                                       | The next step gets                   |
+| -------------------------------------------------------------------- | ------------------------------------ |
+| `Saved the corrected answer for step 1.`                             | The correction                       |
+| `Step 1 kept its saved answer.` or `The step kept its saved answer.` | The answer it was meant to replace   |
+| `Nothing was recorded.`                                              | The same: the whole call was refused |
+
+For a step held by its gate review, this saves it: the whole corrected answer and a PASS, in one
+call.
 
 ```text
 prompt_engine(
@@ -77,15 +78,8 @@ prompt_engine(
 )
 ```
 
-Two replies ask for something else first:
-
-| The reply says                                                  | Send this first                                                                                                                |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `Retry Limit Reached` or `Maximum Attempts Reached`             | `gate_action:"retry"`, alone. A step can run out of both. Send it once for each: the second reply says `Attempts Reset`        |
-| `To change work, submit FAIL against the captured output first` | The FAIL it asks for, then the corrected answer alone. See [Verdicts and reminders](../guides/gates.md#verdicts-and-reminders) |
-
-What happens when a correction is sent another way is under
-[Corrections, case by case](#corrections-case-by-case).
+A step out of attempts, or with a gate that needs a written report, takes something else first. See
+[What a held step needs](#what-a-held-step-needs).
 
 ## Visibility policy
 
@@ -113,12 +107,10 @@ Where the bullet would be, the second step reads:
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `previous_step_output` | `{{previous_step_output}}` and `{{previous_step_result}}`. The step reads a `**[CONTEXT WITHHELD]**` line in their place, and a delegated step's brief has no entry for that answer |
 | `chain_history`        | `step_results`, `previous_step_results`, `step{N}_result` and `outputs.*`. They are removed before `inputMapping` runs, so a mapping cannot bring one back under another name       |
-| `unknowns_ledger`      | The [Unknowns Ledger](#what-a-run-does-not-know-yet) section, in ordinary steps and in gate reviews. It is left out whole, not summarized                                           |
+| `unknowns_ledger`      | The [Unknowns Ledger](#unknowns-ledger) section, in ordinary steps and in gate reviews. It is left out whole, not summarized                                                        |
 
 - `withhold` applies to every **later** step. It does not affect the step that declares it.
-- `expose` on a later step lifts the withholding for that step alone. Exposing an item nobody
-  withheld does nothing.
-- A chain with no `visibility` withholds nothing.
+- `expose` on a later step lifts the withholding for that step alone.
 - [Named outputs](chain-schema.md#named-outputs) go with `chain_history`. Withholding
   `previous_step_output` leaves them, and `step{N}_result`, in place.
 
@@ -167,15 +159,22 @@ that hooks read, in the `chain_sessions` state and in the `v_execution_status` v
 A gate can name a step by `target_step_id` as well as by `target_step_number`. See
 [Chain Step Targeting](mcp-tools.md#chain-step-targeting).
 
+A step added by a [`remainder`](#when-a-blocking-unknown-comes-up) with an id the run already uses
+gets a new one, and the reply says so:
+
+```text
+Step renamed: `last` is already used in this run, so the new step is `last-2`.
+```
+
 ## Continuing a run
 
-A run goes on when its answer is sent with its name:
+Send the step's answer as `user_response`, with the run's `chain_id`:
 
 ```text
 prompt_engine(chain_id:"chain-release_note#1", user_response:"- Search results now load 50 at a time.")
 ```
 
-The reply holds the next prompt, and ends with the run's name, its place and the next call:
+The reply is the next prompt, and its last lines are the next call to make:
 
 ```text
 Turn this release note into a two-sentence post for the people who use the software:
@@ -187,27 +186,27 @@ Chain: chain-release_note#1
 Next: chain_id="chain-release_note#1", user_response="<your step output>"
 ```
 
-| Question                        | Answer                                                                                                                                                                                                                                                                                        |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| How do I continue a run?        | Send `chain_id` and `user_response`. Without `chain_id` the call is an error                                                                                                                                                                                                                  |
-| Which name do I send?           | The whole one, including any folder and the number: `chain-implementation_plan/plan_table#1`. Numbers start at `#1`. A numbered name that matches no run is an error, and the server does not look for a near match. A name without a number matches only a stored run with exactly that name |
-| What is open now?               | `system_control(action:"session", operation:"list")`. With [Identity Scope](../guides/identity-scope.md) set up, a workspace sees only its own runs                                                                                                                                           |
-| What if I send the chain again? | A second run starts with the next number, and the first stays where it was. `force_restart` does the same                                                                                                                                                                                     |
-| What if the run is finished?    | The reply says it is already complete, and nothing reopens. A cancelled run says `Chain run was cancelled. Nothing in this call was saved.`                                                                                                                                                   |
-| What if the server stops?       | A run that was not paused cannot be continued, even if a [detached step](delegated-steps.md#detached-steps-await-run) still owes its result. A [paused](#pausing-a-run) one can                                                                                                               |
+| Question                        | Answer                                                                                                                                                                                                                                                                                                    |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| What if I leave out `chain_id`? | The call is an error                                                                                                                                                                                                                                                                                      |
+| Which ID do I send?             | The whole value after `Chain:`, including any folder and the number: `chain-implementation_plan/plan_table#1`. Numbers start at `#1`. A numbered ID that matches no run is an error, and the server does not look for a near match. An ID without a number matches only a stored run with exactly that ID |
+| What is open now?               | `system_control(action:"session", operation:"list")`. With [Identity Scope](../guides/identity-scope.md) set up, a workspace sees only its own runs                                                                                                                                                       |
+| What if I send the chain again? | A second run starts with the next number, and the first stays where it was. `force_restart` does the same                                                                                                                                                                                                 |
+| What if the run is finished?    | The reply says it is already complete, and nothing reopens. A cancelled run says `Chain run was cancelled. Nothing in this call was saved.`                                                                                                                                                               |
+| What if the server stops?       | A run that was not paused cannot be continued, even if a [detached step](delegated-steps.md#detached-steps-await-run) still owes its result. A [paused](#pausing-a-run) one can                                                                                                                           |
 
 The parameters this page uses. Each is optional in the schema, and
 [MCP Tools](mcp-tools.md) has the full list:
 
 | Parameter       | Type    | What it is for                                                      |
 | --------------- | ------- | ------------------------------------------------------------------- |
-| `chain_id`      | string  | Names the run                                                       |
+| `chain_id`      | string  | The run's ID                                                        |
 | `user_response` | string  | The step's answer                                                   |
 | `gate_verdict`  | object  | The result of a [gate review](#gate-reviews)                        |
 | `gate_action`   | enum    | `pause`, `resume`, `abort`, `retry`, `skip` or `accept_alternative` |
 | `handoff`       | boolean | Asks for a token that [moves the run](#claiming-a-run)              |
 | `claim_token`   | string  | Takes over the run the token belongs to                             |
-| `observations`  | array   | [What the step does not know](#what-a-run-does-not-know-yet)        |
+| `observations`  | array   | Unknowns to add to [the ledger](#unknowns-ledger), or resolve       |
 | `remainder`     | object  | New steps [in place of the rest](#when-a-blocking-unknown-comes-up) |
 
 ## Where a run is kept
@@ -223,17 +222,17 @@ tables, their owners and their scope are in
 `gate_action:"pause"` stops a run from taking answers. The steps are in
 [How to pause a run, or move it](../guides/pause-or-move-a-run.md).
 
-| Rule                 | What the server does                                                                                                                                                                                                                                                                                |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| What is recorded     | `{kind:"conversation", nodeId, pausedAt}` and a recovery token. The current step, the answers, open reviews and their attempts, a pending `:: verify:` command and an owed detached report stay as they were                                                                                        |
-| Sent alone           | A `pause` or `resume` sent with `user_response`, `gate_verdict`, [`remainder`](#when-a-blocking-unknown-comes-up), `observations`, `command`, `workflow`, `force_restart`, `handoff`, `claim_token`, `inputs` or `gates` is refused, and nothing changes. An empty string or `false` counts as sent |
-| While paused         | Every other workflow call on the run is refused, with how to resume or abort. Reading is allowed: `system_control` session list and inspect, and the session resources, show the pause and what the run still owes                                                                                  |
-| Pausing again        | Keeps the original pause                                                                                                                                                                                                                                                                            |
-| Busy                 | A pause while another request on the run is still being handled is refused. It can be sent again                                                                                                                                                                                                    |
-| Resume               | Clears the pause and returns the step or review the run already owed. It takes no answer and moves nothing. If the run is also held on a [blocking unknown](#when-a-blocking-unknown-comes-up), that hold remains and needs its own answer                                                          |
-| Abort                | Ends a paused run like any other                                                                                                                                                                                                                                                                    |
-| A run that has ended | Pausing or resuming it is refused as an error (`run-terminal`)                                                                                                                                                                                                                                      |
-| Ending by itself     | Never. A timer, a reconnect, compaction and a restart all leave the pause in place                                                                                                                                                                                                                  |
+| Rule                 | What the server does                                                                                                                                                                                                                                                                                       |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| What is recorded     | `{kind:"conversation", nodeId, pausedAt}` and a recovery token. The current step, the answers, open reviews and their attempts, a pending `:: verify:` command and an owed detached report stay as they were                                                                                               |
+| Sent alone           | A `pause` or `resume` sent with `user_response`, `gate_verdict`, [`remainder`](#when-a-blocking-unknown-comes-up), `observations`, `command`, `workflow`, `force_restart`, `handoff`, `claim_token`, `inputs` or `gates` is refused, and nothing changes. An empty string or `false` counts as sent        |
+| While paused         | Every other workflow call on the run is refused, with how to resume or abort. One is not: `handoff:true` gives a new token, and the one from the pause stops working. Reading is allowed: `system_control` session list and inspect, and the session resources, show the pause and what the run still owes |
+| Pausing again        | Keeps the original pause                                                                                                                                                                                                                                                                                   |
+| Busy                 | A pause while another request on the run is still being handled is refused. It can be sent again                                                                                                                                                                                                           |
+| Resume               | Clears the pause and names the call the run still waits for. It takes no answer and moves nothing. `chain_id` alone then shows the whole step again. If the run is also held on a [blocking unknown](#when-a-blocking-unknown-comes-up), that hold remains and needs its own answer                        |
+| Abort                | Ends a paused run like any other                                                                                                                                                                                                                                                                           |
+| A run that has ended | Pausing or resuming it is refused as an error (`run-terminal`)                                                                                                                                                                                                                                             |
+| Ending by itself     | Never. A timer, a reconnect, compaction and a restart all leave the pause in place                                                                                                                                                                                                                         |
 
 **When the server stops.** A paused run is kept through startup cleanup, the inactivity sweep and
 history pruning, which all remove ordinary runs. A new server does not take it over by itself:
@@ -259,19 +258,18 @@ prompt_engine(claim_token:"hnd_…")
 
 The first call goes to the client that has the run, and the second to the one that takes it.
 
-| Rule                      | What the server does                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Token                     | Works once. It is sent without a run name, because two scopes sharing one database can each hold a `chain-research#1`                                                                                                                                                                                                                                                                                                                     |
-| The last answer           | Is not shown to the new client, so whoever claims the run has to bring it. Where the step's prompt has `{{previous_step_output}}`, the server writes `Use the response you produced for Step 1`                                                                                                                                                                                                                                           |
-| Answers asked for by name | Are left empty, with no warning, if they were given before the claim: `{{step2_result}}`, `{{outputs.bullet}}` and whatever `inputMapping` takes from them. Answers given after the claim are filled in                                                                                                                                                                                                                                   |
-| Without a pause           | The token goes when the first client's server is gone and a new one starts. Only a paused run waits for its token                                                                                                                                                                                                                                                                                                                         |
-| A running chain           | The new owner is recorded and the token is used up in one step. The same call then returns the current step                                                                                                                                                                                                                                                                                                                               |
-| A paused run              | The claim changes the owner and stops there. The run is still paused, and the reply holds a new token, so it can be recovered again after another restart                                                                                                                                                                                                                                                                                 |
-| The first client          | Can go on answering until the claim lands. It keeps its copy until the next time it saves. It then finds the run is no longer its own and drops it                                                                                                                                                                                                                                                                                        |
-| Refused claims            | A run that has ended, or that this server cannot run, is refused before anything moves. The owner and the token stay as they were                                                                                                                                                                                                                                                                                                         |
-| Two claims at once        | Only the one whose change was saved is told it succeeded                                                                                                                                                                                                                                                                                                                                                                                  |
-| Scope                     | A request with a scope must match the run's. If it does not, the claim is refused, and the token can be used from the right scope. For a paused run, a claim from another organization, workspace or scope is answered as an unknown token                                                                                                                                                                                                |
-| How scope is worked out   | As for any request: launch defaults apply when no headers are sent, and always apply where overriding them is locked or disabled. By default the workspace is [the name of the project folder](../guides/identity-scope.md#derived-project-scope), not its path: `CLAUDE_PROJECT_DIR` if it is set, or else the folder the server starts in. A new server matches from any folder of that name, and is refused from one with another name |
+| Rule                    | What the server does                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Token                   | Works once. It is sent without a `chain_id`, because two scopes sharing one database can each hold a `chain-research#1`                                                                                                                                                                                                                                                                                                                   |
+| Earlier answers         | Go with the run. The next step gets them as if it had never moved: `{{previous_step_output}}`, `{{step1_result}}`, `{{outputs.bullet}}` and whatever `inputMapping` takes from them                                                                                                                                                                                                                                                       |
+| Without a pause         | The token goes when the first client's server is gone and a new one starts. Only a paused run waits for its token                                                                                                                                                                                                                                                                                                                         |
+| A running chain         | The new owner is recorded and the token is used up in one step. The same call then returns the current step                                                                                                                                                                                                                                                                                                                               |
+| A paused run            | The claim changes the owner and stops there. The run is still paused, and the reply holds a new token, so it can be recovered again after another restart                                                                                                                                                                                                                                                                                 |
+| The first client        | Can go on answering until the claim lands. It keeps its copy until the next time it saves. It then finds the run is no longer its own and drops it                                                                                                                                                                                                                                                                                        |
+| Refused claims          | A run that has ended, or that this server cannot run, is refused before anything moves. The owner and the token stay as they were                                                                                                                                                                                                                                                                                                         |
+| Two claims at once      | Only the one whose change was saved is told it succeeded                                                                                                                                                                                                                                                                                                                                                                                  |
+| Scope                   | A request with a scope must match the run's. If it does not, the claim is refused, and the token can be used from the right scope. For a paused run, a claim from another organization, workspace or scope is answered as an unknown token                                                                                                                                                                                                |
+| How scope is worked out | As for any request: launch defaults apply when no headers are sent, and always apply where overriding them is locked or disabled. By default the workspace is [the name of the project folder](../guides/identity-scope.md#derived-project-scope), not its path: `CLAUDE_PROJECT_DIR` if it is set, or else the folder the server starts in. A new server matches from any folder of that name, and is refused from one with another name |
 
 A claim never changes the run's workspace. A request with no scope can read runs from every scope,
 which does not relax the storage or ownership checks.
@@ -281,11 +279,11 @@ which does not relax the storage or ownership checks.
 `prompt_engine(chain_id:"...", gate_action:"abort")` needs nothing else: no command, answer, step or
 spent attempts. It works on running and paused runs, and on any review or detached step.
 
-| The run is                                 | Reply to an abort                                                              |
-| ------------------------------------------ | ------------------------------------------------------------------------------ |
-| Open                                       | Cancelled. `runStatus` becomes `cancelled`, and its answers and files are kept |
-| Already cancelled                          | Cancelled, as before. Sending it twice does no harm                            |
-| Completed, failed, missing or out of scope | Not applied, and nothing changes                                               |
+| The run is                                 | Reply to an abort                                                                                                                                                       |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Open                                       | Cancelled. `runStatus` becomes `cancelled`, and its answers and files are kept. The reply to a later answer also names each step that was handed off and never reported |
+| Already cancelled                          | Cancelled, as before. Sending it twice does no harm                                                                                                                     |
+| Completed, failed, missing or out of scope | Not applied, and nothing changes                                                                                                                                        |
 
 A cancelled run cannot go on, even after a reload.
 
@@ -305,17 +303,18 @@ That step is not always the one the run stands on:
 | Review                   | Opens when                                                                  | What it judges, and how to answer                                                                                                                                                        |
 | ------------------------ | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A chain step's review    | The step is shown, if it has gates                                          | The answer to that step. Send the answer first and the `gate_verdict` on the next call to use the recorded check results. A review without semantic criteria also takes both in one call |
-| A structural review      | An answer lacks a section its framework requires, or a section is too short | The answer that was sent. The run stays on that step until a `gate_verdict` passes the review, or it is skipped once its attempts are spent.                                             |
+| A structural review      | An answer lacks a section its framework requires, or a section is too short | The answer that was sent. The run stays on that step until a corrected answer has the sections, or it is skipped once its attempts are spent                                             |
 | A detached step's review | Its late report arrives, not when its brief is shown                        | The report. The verdict is sent with the report's `HANDOFF RESULT` lines as `user_response`. See [Detached steps](delegated-steps.md#detached-steps-await-run)                           |
 | The final step's review  | The final step is shown, if it has gates                                    | The last answer. The run stays open past its last step and completes on the call that closes the review                                                                                  |
 
 - **Blocking gates** hold the step when an answer arrives without a verdict, or with a FAIL. A PASS
   that is accepted clears the review, and the run moves on once it has the answer.
-- **A structural review** accepts the answer as it is on a PASS sent alone. A changed answer sent
-  with a PASS has its sections graded again. If they still fall short, the step stays held and no
-  attempt is used.
-- **Advisory and informational gates** let the run move on after a FAIL, with a warning, once it has
-  the answer. A verdict without the answer does not move it.
+- **A structural review** cannot be passed by a PASS alone. Each one uses an attempt. So does a
+  corrected answer that is sent with a verdict and still falls short: it is saved, and the step stays
+  held.
+- **Advisory and informational gates** let the run move on after a FAIL, once it has the answer. An
+  advisory gate adds a warning (`Gate soft failed`), and an informational one adds nothing. A verdict
+  without the answer does not move the run.
 - **A single prompt** opens no review when it starts, even if its gate is declared blocking. A FAIL
   can open one later. See [Single prompts and pending
   reviews](../guides/gates.md#single-prompts-and-pending-reviews).
@@ -330,57 +329,49 @@ Each FAIL on a blocking review uses one attempt, shown as `attempt n/m`. The lim
 its [phase guard](../guides/phase-guards.md). The FAIL that uses the last one gets a "Retry Limit
 Reached" reply. After that a `gate_verdict` is refused and nothing is recorded. Use `gate_action`:
 
-| `gate_action` | Effect                                                                                                                                                                                 |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `"retry"`     | Sets the attempts back to the start and opens the review for another verdict                                                                                                           |
-| `"skip"`      | Closes the review without a verdict. If nothing else holds the run, it shows the next prompt, or finishes at the end. A detached step's result stands. Refused while attempts are left |
-| `"abort"`     | Stops the whole run. Works at any time, not only here                                                                                                                                  |
+| `gate_action` | Effect                                                                                                                                                                                                                                                             |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `"retry"`     | Sets the attempts back to the start and opens the review for another verdict                                                                                                                                                                                       |
+| `"skip"`      | Closes the review without a verdict. If nothing else holds the run, it shows the next prompt, or finishes at the end. It goes on with the saved answer, so it is refused on a step that has none. A detached step's result stands. Refused while attempts are left |
+| `"abort"`     | Stops the whole run. Works at any time, not only here                                                                                                                                                                                                              |
 
-### Corrections, case by case
+### What a held step needs
 
-[Which answer is carried after a correction](#which-answer-is-carried-after-a-correction) has the
-call that works. This is what the other calls do. "Saved" means the later steps read the correction.
-"First kept" means they read the answer it was meant to replace. A `:: verify:` command is a shell
-check that has to pass.
+Each reply about a held step asks for one call. A `:: verify:` command is a shell check that has to
+pass.
 
-| What holds the step                                                        | Sent alone                                                      | Sent with a PASS                                | Sent with a FAIL                                  |
-| -------------------------------------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------- |
-| A failed `:: verify:` command with attempts left                           | Saved                                                           | Saved                                           | Saved if the step has a gate review, else refused |
-| A gate review with a check the server runs (`shell_verify`, `script_tool`) | Saved                                                           | Saved                                           | Saved                                             |
-| A gate review with reminders only                                          | First kept, unless a FAIL was sent on its own after that answer | Saved                                           | Saved                                             |
-| A structural review, with no gate review                                   | First kept                                                      | Saved, and its sections are graded again        | First kept                                        |
-| A review with no attempts left                                             | First kept                                                      | Refused                                         | Refused                                           |
-| A `:: verify:` command with no attempts left                               | First kept                                                      | First kept. Saved if the step has a gate review | Refused. Saved if the step has a gate review      |
+| The step                                                                    | Send                                                                                                | What another call does                                                                               |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Has no answer yet                                                           | The answer, with its verdict if the step has gates                                                  | A verdict alone is refused: there is nothing to grade                                                |
+| Has an answer nobody has judged                                             | The `gate_verdict`                                                                                  | A corrected answer sent alone is saved, and the verdict is still due                                 |
+| Failed its review, or a check its gate runs (`shell_verify`, `script_tool`) | The whole corrected answer, with its verdict                                                        | The answer alone is saved, and the verdict is still due. A PASS alone over a failed check is refused |
+| Lacks a section its framework requires                                      | The whole corrected answer, with a PASS                                                             | The answer alone is saved and uses no attempt. A verdict alone uses one and accepts nothing          |
+| Failed its `:: verify:` command, attempts left                              | The whole corrected answer, alone                                                                   | With a PASS it is saved too. With a FAIL it is refused if the step has no gate review                |
+| Is out of attempts on its `:: verify:` command or its review                | `gate_action:"retry"`, then the call it was asking for. Or `"skip"`, to go on with the saved answer | An answer sent alone is not saved: the first is kept. With a verdict it is refused                   |
+| Waits for a written report (`semantic_evaluation`)                          | A PASS report. To change the answer: a FAIL report, the corrected answer alone, then a PASS report  | An answer and a verdict together are refused. A correction sent before the FAIL is not saved         |
 
-- **When a step has run out of both,** a correction sent with a verdict is refused, as for the
-  review alone. After one `gate_action:"retry"` the review is open again and the command is not.
-- **The FAIL that uses a review's last attempt** keeps the first answer, even with a correction in
-  the same call. `gate_action:"retry"` opens the review again, and it then takes one.
-- **A correction sent alone** to a step with a gate review leaves the review open. The
-  `gate_verdict` goes on the next call.
-- **The reply to a correction sent with a PASS** to an open review names the step it was saved for:
-  `Saved the corrected answer for step 1.` The next step is answered in a separate call. A step with
-  no review saves the correction without that line.
-- **When a `:: verify:` command is out of attempts and the step also has a gate review,** a
-  correction sent with a verdict is saved, but the command does not run on it.
-- **A gate that needs a written report** (`semantic_evaluation`) refuses a changed answer sent with
-  a verdict. After a failed `:: verify:` command, a correction sent alone is saved and gets a fresh
-  report form. The other cases are in [Verdicts and
-  reminders](../guides/gates.md#verdicts-and-reminders).
+- **When both have run out,** send `retry` twice. The first opens the review, and the second says
+  `Attempts Reset`.
+- **The FAIL that uses the last attempt** keeps the first answer, even with a correction in the same
+  call.
+- **A review out of attempts on a step with no answer** takes only `retry`.
+- **A step that waits for a written report** also takes a corrected answer alone after a failed
+  `:: verify:` command, or while sections are missing. It uses no attempt, and the reply has a fresh
+  report form. See [Verdicts and reminders](../guides/gates.md#verdicts-and-reminders).
 
 ### Which step a gate reviews
 
 | Where the gate comes from                                                              | Steps it reviews     |
 | -------------------------------------------------------------------------------------- | -------------------- |
 | Written on a step: `>>a :: "criteria"`, `:: id:"…"`, or a chain step's `inlineGateIds` | That step only       |
+| A `:: verify:` command typed on a step                                                 | That step only       |
 | The step's own prompt: its `gateConfiguration.include`, or its category                | That step only       |
-| The request's `gates` list, with no step named                                         | Every step           |
+| The request's `gates` list, by the id of a registered gate                             | Every step           |
+| The request's `gates` list, written out there or as a sentence, with no step named     | The first step       |
 | A gate with `target_step_id`, `target_step_number` or `apply_to_steps`                 | The steps it names   |
 | The framework                                                                          | Every step           |
 | The saved chain itself: its `include` and its category, less its `exclude`             | The final step, once |
 
-- **Example.** In `>>a --> >>b --> >>c`, where only `b`'s prompt includes `code-quality`, that gate
-  is shown and reviewed on `b` alone. Another step has it too if its own prompt supplies it.
 - **`exclude` on a step** removes a gate for that step alone, wherever the gate came from, except a
   gate the caller named in `gates`.
 - **A saved chain's own gates** judge the finished output, in one review with the final step's
@@ -392,16 +383,20 @@ check that has to pass.
   investigation step inserted before the final one does not. A chain used as a step inside a saved
   chain counts as one step, and that step holds the inner chain's gates.
 - **An [investigation step](#steps-added-or-skipped-during-a-run)** added during the run gets the
-  gates that reach every step, and those of the step its unknown names in `target_step_id`. It is
-  not checked for framework sections. If the call that answers it also replaces the rest of the run,
-  its gates are worked out again from the new steps.
-- **A gate on a step that is skipped** never runs.
+  gates of the step its unknown names in `target_step_id`. A registered gate in the `gates` list opens
+  no review on it, and it is not checked for framework sections. If the call that answers it also
+  replaces the rest of the run, its gates are worked out again from the new steps.
+- **When a step is replaced,** the gates and `:: verify:` commands set on it move to the new steps.
+  A gate in the `gates` list that was aimed at the old step does not, and the reply says so on a
+  `Gate dropped:` line. See [Gates on a Replaced Step](../guides/gates.md#gates-on-a-replaced-step).
+- **When a step is skipped,** its `:: verify:` command never runs, and the reply says so on a
+  `Check dropped:` line. See [A Check Belongs to Its
+  Step](../guides/ralph-loops.md#a-check-belongs-to-its-step).
 
 ## When a run is finished
 
 A run completes once its last answer is in and nothing holds it open: no review on any step, no
-`:: verify:` command, and no detached step that still owes its report. A chain with no gates
-completes without a verdict.
+`:: verify:` command, and no detached step that still owes its report.
 
 - **Decided once per call,** after the answer in that call is judged. An answer that opens a review
   cannot complete the run.
@@ -410,20 +405,21 @@ completes without a verdict.
 - **`notifications/chain/complete`** is sent on the call that finishes the run, and not before.
 - **A `:: verify:` command that fails on the last step** leaves the run `working`. When a later run
   of the command passes, the chain can complete. A corrected `user_response`, sent alone, runs it
-  again.
+  again while attempts are left.
 - **A command that passes on an answer whose sections fall short** does not release the step. The
   reply shows the command's result and asks for a correction, for the first answer and for later
-  ones. Passing that review, or skipping it once its attempts are spent, shows the next prompt. On
-  the last step it can finish the run and release its `loop:true` check.
+  ones. A corrected answer that has the sections, or `skip` once the attempts are spent, shows the
+  next prompt. On the last step it can finish the run and release its `loop:true` check.
 - **The first step is recorded when the chain starts,** so
   `system_control(action:"execution_history")` counts it from the first reply.
-- **After completion** the reply offers `Re-run`, and asks for no answer or verdict.
+- **After completion** the reply offers `Re-run`, and asks for no answer or verdict. That line holds
+  the arguments, and the gates and checks typed in the command. Gates sent in the `gates` list are not
+  on it, so send them again.
 
-## What a run does not know yet
+## Unknowns ledger
 
-A step can answer and still leave something open, such as a claim nobody has checked. Sent as
-`observations` beside the answer, it goes on a list called the **unknowns ledger**, and every later
-step is shown that list:
+A step can record an open question as an `observation` beside its answer. Every later step is shown
+the list:
 
 ```text
 prompt_engine(

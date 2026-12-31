@@ -2133,7 +2133,7 @@ that kernel to the frozen server review and retains its derived result alongside
 
 Chain steps declare typed unknowns via the `observations` parameter. The server accumulates
 them into a per-run ledger and surfaces it back into every subsequent step's context — see
-[Unknowns Ledger lifecycle](chain-runs.md#what-a-run-does-not-know-yet) for the full
+[Unknowns Ledger lifecycle](chain-runs.md#unknowns-ledger) for the full
 transition table.
 
 ```bash

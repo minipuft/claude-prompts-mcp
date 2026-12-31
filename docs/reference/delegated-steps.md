@@ -3,24 +3,22 @@
 # Delegated steps
 
 What the server writes when a chain step goes to another agent, and what it accepts back. For the
-steps to follow, see [How to hand a step to a sub-agent](../guides/delegation.md).
+steps to follow, see [How to delegate a step to a sub-agent](../guides/delegation.md).
 
 The server writes the brief and the handoff instructions. It cannot tell whether a client really
 started an agent. On this page, the **parent** is the agent running the chain, and the **worker** is
 the one a step is given to.
 
-| Your question                                 | Section                                              |
-| --------------------------------------------- | ---------------------------------------------------- |
-| What makes a step delegated?                  | [Declaring it](#declaring-a-delegated-step)          |
-| Which model and which agent do the work?      | [Model](#model-selection), [Agent](#agent-selection) |
-| What is the worker told?                      | [The execution brief](#the-execution-brief)          |
-| What must the worker's reply end with?        | [The result block](#the-result-block)                |
-| Why was the reply refused?                    | [Returning the result](#returning-the-result)        |
-| How does a step run without being waited for? | [Detached steps](#detached-steps-await-run)          |
+| Your question                                    | Section                                       |
+| ------------------------------------------------ | --------------------------------------------- |
+| What is the worker told?                         | [The execution brief](#the-execution-brief)   |
+| What must the worker's reply end with?           | [The result block](#the-result-block)         |
+| Why was the reply refused?                       | [Returning the result](#returning-the-result) |
+| Can the run go on while a worker is still going? | [Detached steps](#detached-steps-await-run)   |
 
 ## Declaring a delegated step
 
-Any one of these hands a step over:
+Any one of these delegates a step:
 
 | Where                                        | Write                                      | The run       |
 | -------------------------------------------- | ------------------------------------------ | ------------- |
@@ -29,7 +27,7 @@ Any one of these hands a step over:
 | Saved chain                                  | `subagentModel`, on the step or its prompt | Waits         |
 | Saved chain, [workflow node](workflow-ir.md) | `await: run`                               | Does not wait |
 
-`agentType` alone does not hand a step over. The fields, all optional on a chain step:
+`agentType` alone does not delegate a step. The fields, all optional on a chain step:
 
 | Field           | Type    | Values                      | Default                                               | Also on the prompt |
 | --------------- | ------- | --------------------------- | ----------------------------------------------------- | ------------------ |
@@ -57,7 +55,7 @@ and the step wins. It is a hint: each client maps it to its own models.
 ```yaml
 - promptId: announcement
   stepName: Post
-  subagentModel: fast # this also hands the step over
+  subagentModel: fast # this also delegates the step
 ```
 
 What each client does with it is in [Subagent Model](chain-schema.md#subagent-model). A Codex client
@@ -92,6 +90,7 @@ and say which tool to call and what to pass. The parts of the brief, in order:
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------- |
 | System instructions                      | The prompt's own, once. If they already hold framework guidance, no second framework block is added | The prompt has none       |
 | The step's prompt                        | The same text and arguments an ordinary step would get                                              | Never                     |
+| `**Required Sections**`                  | The headings the result is graded on                                                                | The framework has none    |
 | `### Chain History (prior step outputs)` | Earlier answers. See [below](#which-answers-the-brief-lists)                                        | No answer is left to list |
 | `### Quality Gates`                      | The step's own gates. Python hooks look for this heading                                            | The step has no gates     |
 | `### Result Contract`                    | What to return, and the [result block](#the-result-block) to end with                               | Never                     |
@@ -119,8 +118,7 @@ and say which tool to call and what to pass. The parts of the brief, in order:
 
 The brief tells the worker not to call `prompt_engine` or any other chain tool. That is an
 instruction, and the server does not enforce it. Which tools a worker has is up to the client. The
-brief does not add the run's name. A prompt can let the name through, by using `{{chain_id}}` or by
-quoting a detached step that has not reported.
+brief does not add the run ID. A prompt lets it through only by using `{{chain_id}}`.
 
 ### When a review asks for another try
 
@@ -143,6 +141,7 @@ Proposed Gate Review:
 - **`Proposed Gate Review`** is there only when the step has gates. The worker proposes. The parent
   checks each line against the same criteria, can change any of them, and is the only one that sends
   `gate_verdict`.
+- **An ordinary step that reads the answer** gets the block with it. Only a brief takes it off.
 
 ### Worker response format
 
@@ -177,8 +176,20 @@ prompt_engine(
 )
 ```
 
-On the last step, the reply to that call ends with `✓ Chain complete (2/2)`. The server checks the
-result block first:
+On the last step, the reply to that call ends with `✓ Chain complete (2/2)`.
+
+If the step has gates, the handoff says whether the verdict goes with the result. For most gates it
+goes on the same call. A gate that needs a written report (`semantic_evaluation`) refuses the two
+together: the result goes alone, and the reply carries the form for the report.
+
+Once the result is saved, the step is not handed off again. A reply that shows it again opens with
+that, and asks for the review:
+
+```text
+The sub-agent's result for step 2 is saved. Do not hand the step off again; review that result.
+```
+
+The server checks the result block first:
 
 | The reply has                      | `handoff_evidence` | With `required` (default) | With `advisory` |
 | ---------------------------------- | ------------------ | ------------------------- | --------------- |
@@ -218,31 +229,34 @@ YAML or on a [`workflow` node](workflow-ir.md), and has no symbol.
 ### What the parent sends
 
 1. It starts the worker in the background. Claude Code's instructions say `run_in_background: true`.
-2. It sends `chain_id` with no `user_response`, and the run shows the next step. If the reply with
-   the brief also asks for a `gate_verdict`, the verdict goes on this same call and decides whether
-   the run moves on.
+2. It sends `chain_id` at once with no `user_response`, and the run shows the next step. If the
+   reply with the brief also asks for a `gate_verdict`, the verdict goes on this same call and
+   decides whether the run moves on.
 3. When the worker finishes, it sends the reply as `user_response`, whatever step the run is on. The
    `node:` line takes the result to the detached step, and the run stays where it was.
 
 The worker can finish before the parent has sent call 2, the one with no answer. Its reply is sent
 in the same way. Call 2 then moves the run past the detached step, and the result is kept.
 
-A step right after a detached one that uses `{{previous_step_output}}` gets a line saying the step
-was marked complete, unless the worker has already reported.
+A step that asks for a detached step's answer before the worker has reported gets this in its place:
+
+```text
+**[CONTEXT PENDING]**: Step 2 has not reported an answer yet. Proceed without it.
+```
 
 ### What the server refuses
 
 Each refusal names the step and changes nothing.
 
-| The parent sends                                               | Refused because                                                                                                                                           |
+| The parent sends                                               | Reason, or what to send                                                                                                                                   |
 | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A block naming a step that is not detached, or not in this run | There is nothing to match it to                                                                                                                           |
 | A block naming a detached step that has already reported       | The first result stands, unless its review failed                                                                                                         |
 | A block naming a detached step the run has not shown yet       | No worker has been given it                                                                                                                               |
 | A reply with no block, while the run is on a detached step     | It could be a result without its block, or a note. The refusal gives both fixes. With `execution.delegation.evidence: advisory` it is taken as the result |
-| A second report while a verdict is due                         | The review is waiting for the verdict                                                                                                                     |
-| A verdict while a new result is due                            | The review is waiting for the result                                                                                                                      |
-| A verdict for a detached step with no open review              | Nothing is waiting for it                                                                                                                                 |
+| A second report while a verdict is due                         | Send the `gate_verdict` with the result block only                                                                                                        |
+| A verdict while a new result is due                            | Send the worker's new result, ending with the same block                                                                                                  |
+| A verdict for a detached step with no open review              | A verdict is taken only after the worker's result has opened a review                                                                                     |
 
 ### When the run can finish
 
@@ -270,16 +284,19 @@ prompt_engine(
 )
 ```
 
-A `gate_verdict` without those lines is for the step the
-run stands on. The two reviews never mix.
+A `gate_verdict` without those lines is for the step the run stands on. The reply to a verdict says
+how to go on with the run, which has not moved.
 
 | Verdict or action                           | Effect                                                                                                                    |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| PASS                                        | The review closes, and the result stands                                                                                  |
+| PASS                                        | The review closes, and the result stands. Not when sections are missing: see below                                        |
 | FAIL                                        | Uses one attempt and asks for a new result, ending with the same block. It replaces the first, and the review opens again |
 | `gate_action:"retry"`, with the block       | After the last attempt: allows another new result                                                                         |
 | `gate_action:"skip"`, with the block        | After the last attempt: accepts the result as it is                                                                       |
 | `gate_action:"abort"`, with `chain_id` only | At any time: stops the whole run                                                                                          |
+
+**Missing sections.** A PASS cannot accept a result that lacks its framework's required sections. It
+counts as a failure and uses an attempt. Send FAIL, which asks the worker for a new result.
 
 Shell and script checks (`shell_verify`, `script_tool`) run when the verdict arrives, on the
 recorded result and not on the text sent with the verdict. A PASS over a failing check is refused.
@@ -287,7 +304,7 @@ The worker's Proposed Gate Review is inside its result, for the parent to read.
 
 ## See also
 
-- [How to hand a step to a sub-agent](../guides/delegation.md): the steps to follow
+- [How to delegate a step to a sub-agent](../guides/delegation.md): the steps to follow
 - [Chain runs](chain-runs.md): the rules for every run
 - [Chain Schema](chain-schema.md): every field of `chainSteps`
 - [Workflow IR](workflow-ir.md): the same steps sent as structured data

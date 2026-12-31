@@ -1,18 +1,17 @@
 <!-- diataxis: explanation -->
 
-# Chains: the next prompt starts from the last answer
+# Chains
 
-In [the first tutorial](../tutorials/build-first-prompt.md) you made `release_note`, which turns a
-code change into one bullet. Now you want a short post about the same change.
-
-You could copy the bullet and paste it into a second prompt. A chain carries it for you.
+This line writes a release note, then a short post from it:
 
 ```text
 %clean >>release_note change:'Search results now load in pages of 50' --> >>announcement
 ```
 
-Read `-->` as "then". `%clean` keeps the replies short. This page follows that one bullet from the
-first prompt to the second, and shows you how to step in between.
+`release_note` is the prompt from [the first tutorial](../tutorials/build-first-prompt.md), and you
+make `announcement` below. `%clean` leaves out the reasoning framework and the review criteria.
+Between the two steps you can read the note, change it, stop to talk, or give the post to another
+agent.
 
 ## Make the second prompt
 
@@ -23,7 +22,7 @@ Write me a prompt called announcement that turns a release note into a two-sente
 It takes no arguments. Put {{previous_step_output}} where the release note goes.
 ```
 
-Claude writes the wording and saves it. Yours will differ from the one on this page, which is:
+Claude writes the wording and saves it. Ours reads:
 
 ```text
 Turn this release note into a two-sentence post for the people who use the software:
@@ -31,13 +30,12 @@ Turn this release note into a two-sentence post for the people who use the softw
 {{previous_step_output}}
 ```
 
-The line that matters is the last one. `{{previous_step_output}}` is where the last answer lands. If
-it is missing from yours, ask Claude to put it back.
+If yours has no `{{previous_step_output}}`, ask Claude to put it in.
 
-## Follow the bullet
+## Run it
 
-Send the chain line from the top of the page. The server gives Claude the first prompt and nothing
-of the second. Shortened, its reply reads:
+Send the chain line. The server gives Claude the first prompt and nothing of the second. Shortened,
+its reply reads:
 
 ```text
 Write one release-note bullet of at most 20 words for this change, in words a user of the software would recognize:
@@ -48,16 +46,14 @@ Chain: chain-release_note#1
 → Progress 1/2
 ```
 
-The `Chain:` line holds a name. Claude sends it back with each answer, so the server knows where the
-answer belongs.
-
-Claude writes the bullet and sends it back. Suppose it wrote:
+`chain-release_note#1` is the run ID, which Claude sends back with each answer. Suppose its first
+answer is:
 
 ```text
 - Search results now load 50 at a time, so long lists open faster.
 ```
 
-The server keeps that answer, and replies with the second prompt. The bullet is already in it:
+The server replies with the second prompt:
 
 ```text
 Turn this release note into a two-sentence post for the people who use the software:
@@ -68,13 +64,8 @@ Chain: chain-release_note#1
 → Progress 2/2
 ```
 
-Claude writes the post and sends that back too, and the server closes the chain:
-
-```text
-✓ Chain complete (2/2)
-```
-
-In Claude Code, Claude does all of this without stopping, then shows you both answers:
+Claude sends the post, and the server closes the run with `✓ Chain complete (2/2)`. Claude Code does
+all of this without stopping, then shows you both answers:
 
 ```text
 Release note
@@ -84,10 +75,9 @@ Announcement
 Search results now load 50 at a time. That means your long lists open faster.
 ```
 
-Read that beside the change you typed. You said pages of 50. Nobody said faster. Claude added it to
-the bullet, and the chain carried it into the post. You could have caught it in between.
+You said pages of 50. Nobody said faster. Claude added it to the bullet, and it reached the post.
 
-## Catch it in between
+## Check the first answer before it goes on
 
 Send the chain again, and this time ask Claude to wait:
 
@@ -96,21 +86,13 @@ Send the chain again, and this time ask Claude to wait:
 Show me the first answer, and wait for me before you send it.
 ```
 
-Suppose Claude shows you the same bullet. Now you can answer:
+If Claude shows you the same bullet, answer:
 
 ```text
 Nobody timed it. Take out the part about opening faster, then send it.
 ```
 
-The second prompt holds a different bullet:
-
-```text
-Turn this release note into a two-sentence post for the people who use the software:
-
-- Search results now load 50 at a time.
-```
-
-And the post promises nothing you didn't say:
+The post now reads:
 
 ```text
 Search results now load 50 at a time. When you run a search, you'll get the results in pages of 50.
@@ -118,40 +100,34 @@ Search results now load 50 at a time. When you run a search, you'll get the resu
 
 It says the same thing twice, because the prompt asks for two sentences.
 
-## Why Claude gets one prompt at a time
+## What can happen between two steps
 
-One pass through a chain is called a **run**. The name on the `Chain:` line is the run's name: your
-first was `chain-release_note#1`, and sending the line again started `chain-release_note#2`.
+The server sends the next prompt only when an answer comes in. Before that, you can edit the answer
+or [pause the run](#talk-a-step-over). A [gate](../guides/gates.md) can check the answer and hold the
+step until it passes. The next step can go to [a sub-agent](../guides/delegation.md).
 
-The second prompt contains the first answer, so it cannot be written until that answer exists. The
-server therefore keeps the rest of the chain to itself and hands over the next prompt when an answer
-comes in.
+One pass through a chain is a **run**. Sending the line again starts another, with its own ID:
+`chain-release_note#2`.
 
-That leaves a gap between every two steps, and you just used one. Most of what you can do with a
-chain happens there: an answer can be checked, you can stop and talk, or the next step can go to
-somebody else.
+## What the next step gets
 
-## What is carried, and what is not
-
-- **Everything Claude sends for a step is carried**, not only the part you wanted. If it adds a
-  summary under the bullet, the next prompt gets the summary too. `%clean` leaves out the reasoning
-  framework and the review criteria you met in the tutorial. Without it, the tutorial's four headings
-  (Context, Analysis, Goals and Execution) travel with the bullet as well.
-- **The last answer goes only where a prompt asks for it.** If `announcement` had no
-  `{{previous_step_output}}`, the server would not add the bullet, and would not warn you, because a
-  prompt is allowed to ignore the last answer. Claude might still use the bullet, because it wrote
-  it earlier in your conversation.
-- **It is the answer just before.** In a chain of three, the third prompt gets the second answer. To
-  reach further back, see [What a step can read](../reference/chain-runs.md#what-a-step-can-read).
-- **If an answer is corrected, the next prompt gets the corrected one.** You can put a check on a
-  step, called a [gate](../guides/gates.md). When the check sends the bullet back and Claude writes
-  a better one, the better one is carried. There are a few exceptions, such as a check that has run
-  out of attempts: [Which answer is carried after a
-  correction](../reference/chain-runs.md#which-answer-is-carried-after-a-correction).
+- **Everything Claude sends for a step,** not only the part you wanted. If it adds a summary under
+  the bullet, the next prompt gets the summary too. Without `%clean`, it also gets the tutorial's
+  four headings (Context, Analysis, Goals and Execution).
+- **Only what its prompt asks for.** If `announcement` had no `{{previous_step_output}}`, the server
+  would leave the bullet out and would not warn you, because a prompt is allowed to ignore the last
+  answer. Claude might still use the bullet, because it wrote it earlier in your conversation.
+- **Earlier answers by number.** `{{step1_result}}` is the first step's answer, in any later step.
+  See [What a step can read](../reference/chain-runs.md#what-a-step-can-read).
+- **A corrected answer, if the server saved it.** When a gate sends the bullet back, Claude's
+  correction usually replaces it. Not always: a gate that has run out of attempts keeps the first
+  one. The reply says which, as in `Saved the corrected answer for step 1.` or
+  `Step 1 kept its saved answer.` See
+  [After a correction](../reference/chain-runs.md#after-a-correction).
 
 ## While it is running
 
-### If I talk to Claude, does that count as the answer?
+### Talk a step over
 
 What you type is not the answer. The answer is whatever Claude sends to the server, and the server
 cannot tell a remark from a result. If Claude sent "Hmm, should it say pages or results?", that
@@ -161,18 +137,17 @@ question would become the release note. So when you want to talk a step over, sa
 Pause the chain. I want to talk about this step.
 ```
 
-While a run is paused, the server refuses any answer to it. When you are ready, say "Resume the
-chain." The step is still waiting, exactly as you left it.
+Until you say "Resume the chain," the server refuses any answer to the run.
 
-### Can I stop it?
+### Stop it
 
 Say "Stop the chain." A stopped run cannot be picked up again, but you can send the line again to
 start a new one.
 
-### What if I close Claude Code?
+### Close Claude Code
 
-A run that is not paused ends with it. A paused run is kept, and a token brings it back. Before you
-close, ask Claude for that token and for the last answer:
+A run that is not paused ends with it. A paused run is kept, and a token brings it back with its
+answers. Ask Claude for that token before you close:
 [How to pause a run, or move it](../guides/pause-or-move-a-run.md).
 
 ## Keep the chain
@@ -189,8 +164,8 @@ Then one name runs both:
 %clean >>release_post change:'Search results now load in pages of 50'
 ```
 
-`release_post` has to take `change` itself, because that is how the first step gets it. If it did
-not, `release_note` would be sent with nothing where the change goes, again without a warning.
+`release_post` has to take `change` itself. If it did not, `release_note` would be sent with nothing
+where the change goes, and without a warning.
 
 ## When one prompt is enough
 
@@ -201,6 +176,6 @@ want to keep, a point where you might step in, or a prompt you already use on it
 ## Next
 
 - **Check a step before the next one starts:** [Gates](../guides/gates.md)
-- **Give a step to a separate agent:** [How to hand a step to a sub-agent](../guides/delegation.md)
+- **Give a step to another agent:** [How to delegate a step to a sub-agent](../guides/delegation.md)
 - **Look up a field:** [Chain Schema](../reference/chain-schema.md)
 - **Find out exactly what a run does:** [Chain runs](../reference/chain-runs.md)

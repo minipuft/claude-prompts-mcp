@@ -30,8 +30,8 @@ _I have a specific problem to solve._
 - **[Gates](guides/gates.md)**: Quality validation with criteria, shell verification, and canonical gates.
 - **[Phase Guards](guides/phase-guards.md)**: Deterministic structural validation of LLM output against framework phases.
 - **[Injection Control](guides/injection-control.md)**: Configure frequency, targets, and modifiers for framework, gate, and style injection.
-- **[Hand a Step to a Sub-agent](guides/delegation.md)**: Give one step of a chain to a separate agent.
-- **[Pause a Run, or Move It](guides/pause-or-move-a-run.md)**: Pause part-way, come back later, or carry on in another client.
+- **[Delegate a Step to a Sub-agent](guides/delegation.md)**: With `==>` or `delegated: true`, and how to go on without waiting for the answer.
+- **[Pause a Run, or Move It](guides/pause-or-move-a-run.md)**: What to say, and the token to save before you close the client.
 - **[Judge Mode](guides/judge-mode.md)**: Route a gate review to a separate reviewer context.
 - **[Ralph Loops](guides/ralph-loops.md)**: Autonomous verification loops until tests pass.
 - **[Script Tools](guides/script-tools.md)**: Run Python scripts inside prompts.
@@ -52,8 +52,8 @@ _I need to look up syntax or API details._
 - **[Configuration](reference/configuration.md)**: `config.jsonc`/`config.json` lookup order, value precedence, and editor validation.
 - **[Prompt Schema](reference/prompt-yaml-schema.md)**: `prompt.yaml` configuration.
 - **[Chain Schema](reference/chain-schema.md)**: `chainSteps` configuration.
-- **[Chain Runs](reference/chain-runs.md)**: What the server does with a run, rule by rule.
-- **[Delegated Steps](reference/delegated-steps.md)**: What a sub-agent is told, and what its reply must contain.
+- **[Chain Runs](reference/chain-runs.md)**: Step inputs, held steps, recovery and completion.
+- **[Delegated Steps](reference/delegated-steps.md)**: The execution brief, the result block, and what the server refuses.
 - **[Workflow IR](reference/workflow-ir.md)**: Node/edge shape, caps, and rejection vocabulary for a submitted workflow.
 - **[Semantic Module Catalog](reference/module-catalog.md)**: Generated boundary responsibilities and observed imports.
 - **[Gate Configuration](reference/gate-configuration.md)**: `gate.yaml` configuration.
@@ -68,7 +68,7 @@ _I need to look up syntax or API details._
 
 _I want to understand how it works._
 
-- **[Chains](concepts/chains-lifecycle.md)**: Run one prompt after another, and what is carried between them.
+- **[Chains](concepts/chains-lifecycle.md)**: What you can do between two steps, and what the next one gets.
 - **[Quality Gates](concepts/quality-gates.md)**: Precedence ladder and verification types.
 - **[Architecture Overview](architecture/overview.md)**: Runtime, transports, pipeline.
 - **[SQLite Persistence](architecture/sqlite-persistence.md)**: Table contracts, durability, scope, schema bumps, and writer ownership.
