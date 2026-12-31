@@ -71,13 +71,23 @@ function fillMappedNames(
     if (value !== undefined) {
       context[name] = value;
       if (path !== undefined) mappedFrom[name] = path;
-      // A withheld history is empty on purpose. A chain argument is missing only when the step is
+      // A withheld history or ledger is empty on purpose. A chain argument is missing only when the step is
       // left with nothing: its own value or default is something to work from.
-    } else if (fromChain ? isBlank(context[name]) : !withheld.has('chain_history')) {
+    } else if (fromChain ? isBlank(context[name]) : !isEmptiedByWithholding(path, withheld)) {
       unfilled.push(`\`${name}\` from \`${source}\``);
     }
   }
   return { mappedFrom, unfilled };
+}
+
+/** Whether a mapped source reads nothing because this step's visibility withholds it. */
+function isEmptiedByWithholding(
+  path: string | undefined,
+  withheld: ReadonlySet<VisibilityItem>
+): boolean {
+  return (
+    withheld.has('chain_history') || (path === 'unknowns_ledger' && withheld.has('unknowns_ledger'))
+  );
 }
 
 function isBlank(value: unknown): boolean {
