@@ -381,8 +381,9 @@ pass.
   also when it names a later one. A `target_step_id` or `target_step_number` for the step being
   answered, or for one already passed, is refused. To have a registered gate review later steps, name
   it on the call that starts the run. Naming it again later with another target changes nothing.
-- **A target the run has no step for** reviews nothing, and the reply does not say so: with
-  `apply_to_steps: [2, 9]` in a run of four, only step 2 is reviewed. An empty `apply_to_steps`
+- **A position past the end of the run**, in `target_step_number` or `apply_to_steps`, reviews
+  nothing, and the reply does not say so: with `apply_to_steps: [2, 9]` in a run of four, only step 2
+  is reviewed. A `target_step_id` that names no step of the run is refused. An empty `apply_to_steps`
   counts as naming no step.
 - **A saved chain's own gates** judge the finished output, in one review with the final step's
   gates. That step's prompt names them, and so does its review. The bundled
