@@ -267,20 +267,27 @@ export function resolveDetachedReport(input: {
  *
  * Recorded, such a reply became the step's result: a detached node then refused the worker's real
  * report as already reported, and a blocking step's saved answer was replaced by the two lines.
- * A detached review's verdict is not recorded as a result, so its trailer-only reply passes. My
- * choice: the same reply with a verdict on a blocking step is refused too, not read as an address.
+ * A detached review's verdict is not recorded as a result, so its trailer-only reply passes. So
+ * does `retry` or `skip` on a step the run waits for: text sent with them is never recorded there.
+ * A detached node's first report is recorded whatever action rides with it. My choice: a verdict
+ * with a trailer-only reply on a blocking step is refused, not read as an address.
  */
 export function describeEmptyReport(
   decision: DetachedReportDecision,
   reply: string,
-  current: CurrentNodeFacts | null
+  current: CurrentNodeFacts | null,
+  request: { readonly gate_action?: string }
 ): string | undefined {
+  const action = request.gate_action;
+  const reported = decision.kind === 'report';
   let token: string | undefined;
   if (decision.kind === 'report') {
     token = decision.node.token;
   } else if (
-    (decision.kind === 'not-detached' || decision.kind === 'review-pending') &&
-    current?.delegated === true
+    decision.kind === 'not-detached' &&
+    current?.delegated === true &&
+    action !== 'retry' &&
+    action !== 'skip'
   ) {
     token = current.token;
   }
@@ -294,8 +301,11 @@ export function describeEmptyReport(
   return (
     `❌ This result holds only its \`${HANDOFF_RESULT_HEADING}\` block, with no work before it. ` +
     `Nothing was recorded.\nSend the worker's whole result in user_response, ending with that ` +
-    `block (\`node: ${token}\`). To grade an answer already saved, send the gate_verdict with no ` +
-    `user_response.`
+    `block (\`node: ${token}\`).` +
+    // A verdict sent alone answers the step the run stands on, which a detached node is not.
+    (reported
+      ? ''
+      : ` If this step's answer is already saved, send the gate_verdict with no user_response.`)
   );
 }
 

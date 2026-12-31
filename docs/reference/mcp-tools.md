@@ -272,7 +272,7 @@ parent spawns the worker in the background and resumes with `chain_id` and no `u
 move on, and the worker's result reports later on any resume whose `HANDOFF RESULT` trailer names
 the step's node token. A run cannot complete while a detached step it spawned has not reported.
 There is no symbolic spelling for it. See [Detached
-steps](../concepts/chains-lifecycle.md#detached-steps-await-run).
+steps](delegated-steps.md#detached-steps-await-run).
 
 **Repetition (`* N`) - Same Arguments:**
 
@@ -463,7 +463,7 @@ token: after the server stops, `prompt_engine(claim_token:"hnd_…")` from the s
 run, still paused, and returns a successor token. This is not the
 [blocking-unknown interrupt](#blocking-unknown-interrupt) pause that `budget.pauseOnBlocking`
 raises. Behavior, recovery and limits:
-[Pausing a Run for Conversation](../concepts/chains-lifecycle.md#pausing-a-run-for-conversation).
+[Pausing a Run for Conversation](chain-runs.md#pausing-a-run).
 
 A pause, a resume, a call refused because the run is paused, and a paused claim each carry
 `structuredContent.conversation_control`, so a client or hook can act without parsing text:
@@ -629,7 +629,7 @@ declares no `visibility` anywhere withholds nothing.
 
 A delegated (`==>`) step's envelope excludes withheld items and reports their names on one
 manifest line so the sub-agent knows what it does not have. See [Visibility
-Policy](../concepts/chains-lifecycle.md#visibility-policy) for full semantics, the per-item
+Policy](chain-runs.md#visibility-policy) for full semantics, the per-item
 meaning, and its honest ceiling.
 
 ### Workflow Submission
@@ -813,7 +813,7 @@ Existing external `promptId` references must resolve. A new owned reference
 `<chain_id>/<child>` with one child segment scaffolds a placeholder child when the parent is
 created. Inspect the loaded child ID, fill its content and settings through MCP, and reload/render
 the assembled workflow before treating the scaffold as complete. See
-[step reference resolution](../concepts/chains-lifecycle.md#step-references-must-resolve).
+[step reference resolution](chain-runs.md#step-references-must-resolve).
 
 Dependency edges compile into an ordered chain; they supply neither conditional branching nor a
 parallel DAG scheduler. `prompt_engine(workflow:{version:1,nodes:...,edges:...,budget:...})`
@@ -1458,7 +1458,7 @@ A chain step naming a prompt that does not exist refuses the whole call, with on
 per step (`step 2 references unknown promptId 'run_smoke_tests'`) — nothing is written, nothing is
 scaffolded, and no version is consumed. The one exemption is a step named `<promptId>/<step>`, one
 level deep, which this same call scaffolds into a sub-prompt directory. See
-[Step References Must Resolve](../concepts/chains-lifecycle.md#step-references-must-resolve).
+[Step References Must Resolve](chain-runs.md#step-references-must-resolve).
 
 The last five are written into `prompt.yaml` verbatim and are otherwise carried forward untouched:
 supply one and it is set, omit it and the prompt keeps whatever it already declared. Two of them
@@ -2130,7 +2130,7 @@ that kernel to the frozen server review and retains its derived result alongside
 
 Chain steps declare typed unknowns via the `observations` parameter. The server accumulates
 them into a per-run ledger and surfaces it back into every subsequent step's context — see
-[Unknowns Ledger lifecycle](../concepts/chains-lifecycle.md#unknowns-ledger) for the full
+[Unknowns Ledger lifecycle](chain-runs.md#unknowns-ledger) for the full
 transition table.
 
 ```bash
@@ -2168,7 +2168,7 @@ Two observation shapes drive a deterministic server-side policy that can insert 
 the run's remaining step list. The model only ever declares typed observations (D2); the server
 owns every graph edit, and only ever makes one in reaction to a declared observation — never
 predictively (D6, advisory by construction). Full lifecycle:
-[Adaptive Mutation](../concepts/chains-lifecycle.md#adaptive-mutation).
+[Adaptive Mutation](chain-runs.md#steps-added-or-skipped-during-a-run).
 
 **Insert** — a blocking discovery inserts one investigation step (prompt `investigate_unknown`)
 immediately after the current node, regardless of whether `target_step_id` was supplied:

@@ -110,9 +110,32 @@ describe('Streamable HTTP: a handed-off step’s result and settings', () => {
         const early = await call({ chain_id: id, user_response: HEADINGS, ...extra });
         expect({ command, refused: early.refused }).toEqual({ command, refused: true });
         expect(early.text).toContain(NOT_WORK);
+        // A verdict sent alone cannot answer a detached node, so only the waited-for step says so.
+        expect(early.text.includes('already saved')).toBe(command === '>>hs_blocking');
       }
       const real = await call({ chain_id: id, user_response: REPORT });
       expect({ command, text: real.text, refused: real.refused }).toMatchObject({
+        refused: false,
+      });
+    }
+  });
+
+  test('retry and skip at the limit are taken with the two lines, and keep the report', async () => {
+    const call = await connect();
+    await author(call, 'hs_blocking', {
+      chain_steps: [step('gather'), step('check', { delegated: true }), step('post')],
+    });
+    const FAIL = { overall: 'FAIL', rationale: 'no' };
+
+    for (const action of ['retry', 'skip']) {
+      const id = chainIdOf(await call({ command: '%lean >>hs_blocking', gates: ['code-quality'] }));
+      await call({ chain_id: id, user_response: 'Gathered.' });
+      await call({ chain_id: id, gate_verdict: PASS });
+      await call({ chain_id: id, user_response: REPORT });
+      await call({ chain_id: id, gate_verdict: FAIL });
+      await call({ chain_id: id, user_response: REPORT, gate_verdict: FAIL });
+      const taken = await call({ chain_id: id, gate_action: action, user_response: HEADINGS });
+      expect({ action, text: taken.text, refused: taken.refused }).toMatchObject({
         refused: false,
       });
     }

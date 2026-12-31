@@ -523,7 +523,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       holds: collectRunHolds(session),
     });
 
-    const emptyReport = describeEmptyReport(decision, reply, standing);
+    const emptyReport = describeEmptyReport(decision, reply, standing, context.mcpRequest);
     if (emptyReport !== undefined) {
       context.setResponse(this.buildErrorResponse(emptyReport));
       return false;
