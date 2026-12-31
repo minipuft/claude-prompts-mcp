@@ -101,7 +101,7 @@ export {
   investigatedUnknownIds,
   MAX_INSERTIONS_PER_RUN,
 } from './mutation/index.js';
-export type { ChainMutation, DecideMutationInput, MutationNoneReason } from './mutation/index.js';
+export type { InsertionDecision, SkipDecision } from './mutation/index.js';
 
 // Mid-chain blocking-unknown interrupt (row 1.1 — pure; wired into stage 16 at row 2.1)
 export {

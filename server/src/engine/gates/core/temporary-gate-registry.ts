@@ -371,14 +371,18 @@ export class TemporaryGateRegistry {
    * under a server-wide stand-in (`chain:execution`) shared by every run's start call: the run's
    * own `chain:<chainId>` scope never listed them, and anything reading or clearing that bucket
    * reached every run's at once. `chainId` absent re-keys nothing.
+   *
+   * @returns whether the run took a gate it did not own before.
    */
-  adoptIntoRun(runId: string, gateIds: readonly string[], chainId?: string): void {
+  adoptIntoRun(runId: string, gateIds: readonly string[], chainId?: string): boolean {
     this.markRunUsed(runId);
+    let adopted = false;
     for (const gateId of gateIds) {
       const gate = this.temporaryGates.get(gateId);
       if (gate === undefined || this.gateOwners.has(gateId)) {
         continue;
       }
+      adopted = true;
       this.gateOwners.set(gateId, runId);
       const owned = this.runGates.get(runId) ?? new Set<string>();
       owned.add(gateId);
@@ -388,6 +392,7 @@ export class TemporaryGateRegistry {
         this.fileUnderChain(gate, chainId);
       }
     }
+    return adopted;
   }
 
   /**

@@ -94,7 +94,9 @@ describe('TemporaryGateRegistry at capacity', () => {
       gates: [{ id: 'cites', criteria: ['Cites a source'] }],
     };
     const started = await registrar.registerTemporaryGates(start);
-    registry.adoptIntoRun('run-1', started.temporaryGateIds);
+    expect(registry.adoptIntoRun('run-1', started.temporaryGateIds)).toBe(true);
+    // A gate the run already owns is not taken again.
+    expect(registry.adoptIntoRun('run-1', started.temporaryGateIds)).toBe(false);
     for (let i = 1; i < MAX; i += 1) registry.createTemporaryGate(gate(`u${i}`), 'other-call');
 
     const resume = new PromptRequestContext({ command: '>>demo' });

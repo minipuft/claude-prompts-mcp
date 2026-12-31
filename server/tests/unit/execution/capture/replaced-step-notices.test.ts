@@ -3,7 +3,7 @@ import { describe, expect, test } from '@jest/globals';
 
 import {
   addStepNotices,
-  remainderNotices,
+  renamedStepNotices,
   replacedTargetNotices,
 } from '../../../../src/engine/execution/capture/replaced-step-notices.js';
 
@@ -16,43 +16,11 @@ const run = (...ahead: string[]) =>
     replacedSteps: [{ removed: ['n2'], added: ahead }],
   }) as unknown as ChainSession;
 
-type Applied = Parameters<typeof remainderNotices>[0];
-
-const said = (
-  gate: Record<string, unknown>,
-  session: ChainSession,
-  application: Partial<Applied> = {}
-) =>
-  remainderNotices(
-    { kind: 'applied', mode: 'replace', unknownId: 'u', nodes: [], renamed: [], ...application },
-    session,
-    {
-      parsedCommand: { steps: [{ nodeId: 'n1' }, { nodeId: 'n2' }] },
-      state: { gates: { chainWalkSettings: { seedGateIds: ['g'] } } },
-    } as unknown as Parameters<typeof remainderNotices>[2],
-    { getTemporaryGate: () => ({ id: 'g', name: 'Aim', ...gate }) as never }
-  );
-
-describe('remainderNotices', () => {
-  test.each([
-    { name: 'aimed at the replaced step', gate: { target_step_id: 'n2' }, lines: 1 },
-    { name: 'aimed at a step that stays', gate: { target_step_id: 'n1' }, lines: 0 },
-    { name: 'aimed at no step', gate: {}, lines: 0 },
-    { name: 'for a position a new step holds', gate: { apply_to_steps: [2] }, lines: 0 },
-    { name: 'for a position behind the run', gate: { apply_to_steps: [1] }, lines: 0 },
-  ])('a gate $name: $lines line(s)', ({ gate, lines }) => {
-    expect(said(gate, run('r1'))).toHaveLength(lines);
-  });
-
-  test('an append names a renamed step and drops no gate', () => {
-    const lines = said({ target_step_id: 'n2' }, run('r1'), {
-      mode: 'append',
-      renamed: [{ asked: 'n2', given: 'n2-2' }],
-    });
-    expect(lines).toEqual([
-      'Step renamed: `n2` is already used in this run, so the new step is `n2-2`.',
-    ]);
-  });
+test('a new step whose id was taken is named by the one it got', () => {
+  expect(renamedStepNotices({ renamed: [{ asked: 'n2', given: 'n2-2' }] })).toEqual([
+    'Step renamed: `n2` is already used in this run, so the new step is `n2-2`.',
+  ]);
+  expect(renamedStepNotices({ renamed: [] })).toEqual([]);
 });
 
 describe('replacedTargetNotices', () => {

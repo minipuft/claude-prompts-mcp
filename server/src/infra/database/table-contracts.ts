@@ -474,6 +474,9 @@ export const TABLE_CONTRACTS: readonly TableContract[] = [
       'they ride the same getRunTelemetry object both terminal writers spread, so neither ' +
       'writer can bind the v21 group and miss these. They are the surviving audit of adaptive ' +
       'mutation once chain_run_nodes (ephemeral, PID-deleted at cleanup) is gone. ' +
+      'A step the run passes over, as irrelevant or replaced, has one `skipped` row of its own ' +
+      '(engine/execution/capture/passed-over-steps.ts): evidence_json carries skippedBy, ' +
+      'unknownId, reason and replacedBy, and gate_verdicts a BYPASS per check that went with it. ' +
       'handoff_evidence (v30, replacing the v24 acknowledgment boolean) is bound by a THIRD ' +
       'row type: the capture-time step row StepCaptureService writes when a chain ' +
       'resume captures real step output. It is bound for EVERY delegated step, in both evidence ' +

@@ -33,3 +33,6 @@ export const NAMED_OUTPUT_NAMESPACE = 'outputs';
  * arguments, and this fact is neither printable by a template nor overwritable by an argument.
  */
 export const UNANSWERED_STEPS = Symbol('unansweredSteps');
+
+/** Chain-context key for the step positions the run skipped, which never hold an answer. */
+export const SKIPPED_STEPS = Symbol('skippedSteps');

@@ -11,10 +11,11 @@ export {
 export { MAX_INSERTIONS_PER_RUN, UNKNOWN_INTERRUPT_GATE_ID } from './types.js';
 export type {
   ChainInterrupt,
-  ChainMutation,
   DecideInterruptInput,
   DecideMutationInput,
   InterruptResolutionAction,
   InterruptNodeSummary,
-  MutationNoneReason,
+  InsertionDecision,
+  MutationDecision,
+  SkipDecision,
 } from './types.js';

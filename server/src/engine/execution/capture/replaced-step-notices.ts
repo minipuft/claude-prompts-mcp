@@ -1,19 +1,13 @@
-// @lifecycle canonical - What a reply says when a `remainder` renames a step or leaves one behind.
+// @lifecycle canonical - What a reply says of a step id that stopped naming a step.
 /**
  * A step id the client knows can stop naming a step: a `replace` removes the step, and an id used
  * before is given to no later one. Each function returns the lines that say so, for the call that
  * caused it and for a later call that still uses the id. PURE, but for `addStepNotices`.
  */
 
-import { replacedCheckNotices } from '../../gates/shell/index.js';
-
 import type { ChainSession } from '#shared/types/chain-session.js';
 import type { GateSpecification } from '#shared/types/execution.js';
 import type { RemainderApplication } from './remainder-processor.js';
-import type {
-  TemporaryGateDefinition,
-  TemporaryGateRegistry,
-} from '../../gates/core/temporary-gate-registry.js';
 import type { PromptRequestContext } from '../context/index.js';
 
 import { currentOrdinal } from '#shared/utils/node-order.js';
@@ -28,49 +22,14 @@ export function addStepNotices(context: PromptRequestContext, notices: readonly 
   gates.stepNotices = [...new Set([...(gates.stepNotices ?? []), ...notices])];
 }
 
-/** What an accepted remainder leaves for the reply to say. */
-export function remainderNotices(
-  application: Extract<RemainderApplication, { kind: 'applied' }>,
-  session: ChainSession,
-  { parsedCommand: parsed, state }: Pick<PromptRequestContext, 'parsedCommand' | 'state'>,
-  temporaryGates: Pick<TemporaryGateRegistry, 'getTemporaryGate'> | undefined
-): string[] {
-  const renamed = application.renamed.map(
+/** The new steps whose asked id the run had already used. */
+export function renamedStepNotices({
+  renamed,
+}: Pick<Extract<RemainderApplication, { kind: 'applied' }>, 'renamed'>): string[] {
+  return renamed.map(
     ({ asked, given }) =>
       `Step renamed: \`${asked}\` is already used in this run, so the new step is \`${given}\`.`
   );
-  if (application.mode !== 'replace') return renamed;
-  const removed = session.replacedSteps?.at(-1)?.removed ?? [];
-  const planned = (parsed?.steps ?? []).map(({ nodeId }) => nodeId);
-  return [
-    ...renamed,
-    ...replacedCheckNotices(parsed?.namedInlineGates, session.replacedSteps),
-    ...(state.gates.chainWalkSettings?.seedGateIds ?? []).flatMap((gateId) => {
-      const gate = temporaryGates?.getTemporaryGate(gateId);
-      return gate === undefined
-        ? []
-        : stepsLostBy(gate, session, planned)
-            .filter((nodeId) => removed.includes(nodeId))
-            .map((nodeId) => gateDropped(gate.name, nodeId));
-    }),
-  ];
-}
-
-/**
- * The steps a gate of the call was meant for, unless it still grades a step ahead. `apply_to_steps`
- * counts positions, so a new step standing at one of them is graded by it.
- */
-function stepsLostBy(
-  gate: TemporaryGateDefinition,
-  session: ChainSession,
-  planned: ReadonlyArray<string | undefined>
-): string[] {
-  if (gate.target_step_id !== undefined) return [gate.target_step_id];
-  const positions = gate.apply_to_steps ?? [];
-  const { nodes, currentNodeId } = session.state;
-  const here = currentOrdinal(nodes, currentNodeId);
-  if (positions.some((position) => position > here && position <= nodes.length)) return [];
-  return positions.flatMap((position) => planned[position - 1] ?? []);
 }
 
 /** What this call names by the id of a step an earlier `replace` removed. */

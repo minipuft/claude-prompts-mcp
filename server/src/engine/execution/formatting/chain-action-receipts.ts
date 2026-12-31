@@ -9,6 +9,7 @@ import { standingStructuralFailures } from '../pipeline/decisions/gates/structur
 import type { PromptRequestContext } from '../context/index.js';
 
 import { attemptInHand, formatAttempt } from '#shared/utils/attempt-number.js';
+import { skippedOnStepSentence } from '#shared/utils/skip-sentences.js';
 
 /** The receipt follows the captured replacement, including replies that end at shell verification. */
 export function correctionReceipt(context: PromptRequestContext, isComplete: boolean): string[] {
@@ -34,17 +35,20 @@ export function correctionReceipt(context: PromptRequestContext, isComplete: boo
   return lines;
 }
 
+/** What `gate_action:"skip"` let go on this call. */
 export function reviewSkipReceipt(context: PromptRequestContext): string[] {
+  const cause = { by: 'gate_action' } as const;
   const shell = context.state.gates.shellVerificationSkip;
   if (shell?.step !== undefined) {
-    const skipped = `Skipped the shell check for step ${shell.step}.`;
+    const skipped = skippedOnStepSentence({ shellCheck: shell.command }, cause, shell.step);
     return shell.heldForReview
       ? [skipped, `Step ${shell.step} is still waiting for its review.`]
       : [skipped];
   }
-  return context.state.gates.reviewActionDetection === undefined
+  const review = context.state.gates.reviewActionDetection;
+  return review === undefined
     ? []
-    : ['Skipped the gate review.'];
+    : [skippedOnStepSentence('gate review', cause, review.stepNumber)];
 }
 
 /** Show the review's outcome even when the shell reply ends the pipeline before review rendering. */

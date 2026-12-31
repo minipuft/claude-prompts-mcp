@@ -48,11 +48,28 @@ export type StepGateBindings = ReadonlyMap<string, readonly StepAddress[]>;
 /**
  * The gates a chain walk leaves run-wide whichever step also supplies them: what the call held
  * before the walk (request and framework gates), and the framework's own gates, unless a step
- * wrote one inline.
+ * wrote one inline. Built by {@link runWideGates}.
  */
 export interface RunWideGates {
   readonly seedGateIds: ReadonlySet<string>;
   readonly frameworkGateIds: ReadonlySet<string>;
+}
+
+/**
+ * The run-wide gates of a walk. A gate named by id in the run's first call is held by the call only
+ * there: on every later one it comes back through each planned step's stored plan, and read as those
+ * steps' own it reached no step the server inserted, which moved on with no review. The run's plan
+ * keeps the ones it named (`requestedGates`), so they stay run-wide for the whole run. PURE.
+ */
+export function runWideGates(
+  { executionPlan }: Pick<PromptRequestContext, 'executionPlan'>,
+  seedGateIds: readonly string[],
+  frameworkGateIds: ReadonlySet<string>
+): RunWideGates {
+  return {
+    seedGateIds: new Set([...seedGateIds, ...(executionPlan?.requestedGates ?? [])]),
+    frameworkGateIds,
+  };
 }
 
 export const NO_STEP_BINDINGS: StepGateBindings = new Map();

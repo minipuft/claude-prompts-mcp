@@ -3,36 +3,16 @@
 import type { ChainNode } from '#shared/types/chain-execution.js';
 import type { UnknownLedgerEntry, UnknownObservation } from '#shared/types/chain-session.js';
 import type { NodeOrderInput } from '#shared/utils/node-order.js';
+import type { NoSkipReason } from '#shared/utils/skip-sentences.js';
 
 /**
- * Named rejection reasons for `{ kind: 'none' }`. Every rejection is a distinct branch so a
- * caller (and a test) can tell "nothing qualified" apart from "something qualified but was
- * capped or targeted an invalid step" — a bare boolean or a generic `false` would collapse all
- * four into one unobservable outcome.
+ * Whether a call's blocking unknown gets an investigation step.
  *
- * - `no-trigger`    — the delta contained no qualifying discovery or resolution at all.
- * - `cap-reached`   — a qualifying blocking discovery existed but OQ-P4-5's cap rejected it
- *                      (either this unknown id already received its one insertion, or the run
- *                      already holds 3 insertions).
- * - `target-absent` — a qualifying irrelevant resolution existed but its ledger entry names no
- *                      `targetStepId`, or names one that is not in `nodes` (deleted/never
- *                      existed). Both read as "there is nothing valid to skip".
- * - `target-passed` — the named target exists but its ordinal is at-or-behind `currentNodeId`
- *                      (OQ-P4-2: the policy may not skip the current node or a node already
- *                      passed).
+ * `no-trigger` is a call that declared none; `cap-reached` one that did, where this unknown already
+ * has its step or the run has had its {@link MAX_INSERTIONS_PER_RUN}. They are kept apart so a
+ * refused insertion never reads as nothing asked.
  */
-export type MutationNoneReason = 'no-trigger' | 'cap-reached' | 'target-passed' | 'target-absent';
-
-/**
- * A deterministic mutation decision for one step's observation delta.
- *
- * Pure data — `decideMutation` never applies this. The caller (stage 16, Tier 3) owns turning
- * `insert_investigation`/`skip_node` into real `ChainSessionStore` calls; this module answers
- * only "what, if anything, should happen" for a single step's delta, and returns at most one
- * mutation per call (see {@link decideMutation} docblock for the insert-vs-skip precedence
- * rule).
- */
-export type ChainMutation =
+export type InsertionDecision =
   | {
       readonly kind: 'insert_investigation';
       /** The node the new investigation step is inserted immediately after — always the node
@@ -43,15 +23,28 @@ export type ChainMutation =
        * per OQ-P4-1's synthetic-inline-node default. */
       readonly statement: string;
     }
-  | {
-      readonly kind: 'skip_node';
-      readonly nodeId: string;
-      readonly unknownId: string;
-    }
+  | { readonly kind: 'none'; readonly reason: 'no-trigger' | 'cap-reached' };
+
+/**
+ * What one unknown resolved as irrelevant does to the plan: its step is skipped, or it is not, for
+ * a {@link NoSkipReason}. The unknown named no step (`target-unnamed`), named one the run does not
+ * hold (`target-absent`), one the run stands on or has left (`target-passed`, OQ-P4-2), or one it
+ * already skipped (`target-skipped`).
+ */
+export type SkipDecision =
+  | { readonly kind: 'skip_node'; readonly nodeId: string; readonly unknownId: string }
   | {
       readonly kind: 'none';
-      readonly reason: MutationNoneReason;
+      readonly reason: NoSkipReason;
+      readonly unknownId: string;
+      readonly nodeId?: string;
     };
+
+/** Everything one call's observations change. Pure data: `decideMutation` never applies it. */
+export interface MutationDecision {
+  readonly insertion: InsertionDecision;
+  readonly skips: readonly SkipDecision[];
+}
 
 /**
  * Inputs to {@link decideMutation}. Deliberately not `PromptRequestContext` or any pipeline type —
@@ -78,13 +71,16 @@ export interface DecideMutationInput {
   /** The node the run is currently standing at; `null` once the run has advanced past its
    * terminal node. */
   readonly currentNodeId: string | null;
-  /** Count of insertions already applied earlier in this run (OQ-P4-5's 3-per-run cap). */
+  /** Inserted steps in the plan now, run or not (OQ-P4-5's 3-per-run cap; `countInsertedSteps`).
+   * One a `replace` removed no longer counts. */
   readonly insertedCount: number;
   /** Unknown ids that have already received an investigation insertion since their CURRENT
    * discovery (OQ-P4-5's 1-per-unknown-id cap, counted per declaration since R127 — a re-opened
    * unknown's step from before it was resolved does not count). `investigatedUnknownIds` is the
    * one derivation. */
   readonly insertedUnknownIds: readonly string[];
+  /** The steps the run has already skipped. */
+  readonly skippedNodeIds: readonly string[];
   /**
    * A run-level insertion cap the SUBMISSION declared — today only a Workflow IR's
    * `budget.maxInsertions` (P6 Tier 5), read back off the run's blueprint on every step.

@@ -10,8 +10,9 @@ import {
 import { ChainSessionStore } from '../../../../src/modules/chains/manager.js';
 
 import type {
-  ChainMutation,
   DecideMutationInput,
+  InsertionDecision,
+  SkipDecision,
 } from '../../../../src/engine/execution/pipeline/decisions/mutation/index.js';
 import type { ChainNode } from '../../../../src/shared/types/chain-execution.js';
 import type {
@@ -20,10 +21,8 @@ import type {
 } from '../../../../src/shared/types/chain-session.js';
 
 /**
- * Every `ChainMutation.kind` and every `MutationNoneReason` gets its own named test, plus the
- * two caps (per-unknown vs per-run are separate rejection paths) and insert-vs-skip precedence
- * — 9 criteria total. Each test's comment names the guard in `mutation-policy.ts` it exercises,
- * so a future regression review can map a failing test straight back to the line that broke.
+ * Each outcome of the two halves has its own named test. The halves are answered apart, so a test
+ * of one asserts the other stayed quiet.
  */
 const NODES = ['n1', 'n2', 'n3', 'n4'];
 
@@ -63,20 +62,30 @@ function buildInput(overrides: Partial<DecideMutationInput> = {}): DecideMutatio
     currentNodeId: 'n1',
     insertedCount: 0,
     insertedUnknownIds: [],
+    skippedNodeIds: [],
     ...overrides,
   };
 }
 
-/**
- * `expect(x).toEqual<T>(...)` generic call syntax is not supported by this repo's
- * `@jest/globals` type definitions (`tsc` rejects it with TS2558 — confirmed via
- * `typecheck:tests:ratchet`, D-T1-2). Routing every assertion through a helper typed on
- * `expected: ChainMutation` keeps the same compile-time shape-checking `toEqual<ChainMutation>`
- * would have given, without depending on generic-method support `expect()` doesn't have here.
- */
-function expectMutation(actual: ChainMutation, expected: ChainMutation): void {
-  expect(actual).toEqual(expected);
+type Decision = ReturnType<typeof decideMutation>;
+
+/** Typed on `expected`: this repo's `@jest/globals` types take no generic on `toEqual`. */
+function expectInsertion(actual: Decision, expected: InsertionDecision): void {
+  expect(actual).toEqual({ insertion: expected, skips: [] });
 }
+
+function expectSkips(actual: Decision, ...expected: SkipDecision[]): void {
+  expect(actual).toEqual({ insertion: { kind: 'none', reason: 'no-trigger' }, skips: expected });
+}
+
+/** `id` resolved as irrelevant, naming `targetStepId` when given. */
+const irrelevant = (id: string, targetStepId?: string): UnknownLedgerEntry =>
+  ledgerEntry({
+    id,
+    state: 'resolved',
+    resolution: 'irrelevant',
+    ...(targetStepId === undefined ? {} : { targetStepId }),
+  });
 
 describe('decideMutation', () => {
   test('insert_investigation: a blocking discovery with no cap issue inserts after currentNodeId', () => {
@@ -90,7 +99,7 @@ describe('decideMutation', () => {
       })
     );
 
-    expectMutation(result, {
+    expectInsertion(result, {
       kind: 'insert_investigation',
       afterNodeId: 'n2',
       unknownId: 'cache-ttl',
@@ -98,34 +107,7 @@ describe('decideMutation', () => {
     });
   });
 
-  test('skip_node: an irrelevant resolution with a valid, strictly-ahead target skips it', () => {
-    // Guard: decideSkip's targetOrdinal !== -1 and targetOrdinal > current branches.
-    const result = decideMutation(
-      buildInput({
-        delta: [resolveIrrelevant('cache-ttl')],
-        ledger: [
-          ledgerEntry({
-            id: 'cache-ttl',
-            state: 'resolved',
-            resolution: 'irrelevant',
-            targetStepId: 'n3',
-          }),
-        ],
-        currentNodeId: 'n1',
-      })
-    );
-
-    expectMutation(result, {
-      kind: 'skip_node',
-      nodeId: 'n3',
-      unknownId: 'cache-ttl',
-    });
-  });
-
   test('none/no-trigger: neither a blocking discovery nor an irrelevant resolution is present', () => {
-    // Guard: decideInsertion returns undefined (no blocking entry match) AND decideSkip
-    // returns undefined (no observation with resolution === 'irrelevant') — decideMutation
-    // falls through to its own default.
     const nonBlocking = decideMutation(
       buildInput({
         delta: [discover('cache-ttl', { blocking: false })],
@@ -142,9 +124,9 @@ describe('decideMutation', () => {
       })
     );
 
-    expectMutation(nonBlocking, { kind: 'none', reason: 'no-trigger' });
-    expectMutation(empty, { kind: 'none', reason: 'no-trigger' });
-    expectMutation(answeredResolution, { kind: 'none', reason: 'no-trigger' });
+    expectInsertion(nonBlocking, { kind: 'none', reason: 'no-trigger' });
+    expectInsertion(empty, { kind: 'none', reason: 'no-trigger' });
+    expectInsertion(answeredResolution, { kind: 'none', reason: 'no-trigger' });
   });
 
   test('none/cap-reached (per-unknown): an id already in insertedUnknownIds is rejected even under the run cap', () => {
@@ -160,7 +142,7 @@ describe('decideMutation', () => {
       })
     );
 
-    expectMutation(result, { kind: 'none', reason: 'cap-reached' });
+    expectInsertion(result, { kind: 'none', reason: 'cap-reached' });
   });
 
   test('none/cap-reached (3-per-run): a fresh, never-inserted unknown is still rejected once insertedCount hits the run cap', () => {
@@ -177,7 +159,7 @@ describe('decideMutation', () => {
       })
     );
 
-    expectMutation(result, { kind: 'none', reason: 'cap-reached' });
+    expectInsertion(result, { kind: 'none', reason: 'cap-reached' });
   });
 
   describe('a submission-declared maxInsertions NARROWS the run cap, never widens it (P6 Tier 5)', () => {
@@ -190,14 +172,14 @@ describe('decideMutation', () => {
       // Discriminating: insertedCount 1 is well under MAX_INSERTIONS_PER_RUN, so without the
       // declared cap this input inserts. The bound is seeded PAST the declared value and under
       // the server one — a fixture inside both bounds could not fail.
-      expectMutation(
+      expectInsertion(
         decideMutation(buildInput({ ...blockingDiscovery(), insertedCount: 1, maxInsertions: 1 })),
         { kind: 'none', reason: 'cap-reached' }
       );
     });
 
     test('a declared cap of 0 opts the run out of insertion entirely', () => {
-      expectMutation(
+      expectInsertion(
         decideMutation(buildInput({ ...blockingDiscovery(), insertedCount: 0, maxInsertions: 0 })),
         { kind: 'none', reason: 'cap-reached' }
       );
@@ -206,7 +188,7 @@ describe('decideMutation', () => {
     test('a declared cap ABOVE the server ceiling does not widen it', () => {
       // The validator rejects a widening budget at submit time, but this function is the last
       // place the ceiling is applied and must hold on its own.
-      expectMutation(
+      expectInsertion(
         decideMutation(
           buildInput({
             ...blockingDiscovery(),
@@ -221,116 +203,120 @@ describe('decideMutation', () => {
     test('an undeclared cap leaves the server default in force', () => {
       // Bounds the narrowing: a cap that always applied would make every run refuse insertion.
       const result = decideMutation(buildInput({ ...blockingDiscovery(), insertedCount: 1 }));
-      expect(result.kind).toBe('insert_investigation');
+      expect(result.insertion.kind).toBe('insert_investigation');
     });
 
     test('a declared cap still under-run allows the insertion', () => {
       const result = decideMutation(
         buildInput({ ...blockingDiscovery(), insertedCount: 1, maxInsertions: 2 })
       );
-      expect(result.kind).toBe('insert_investigation');
+      expect(result.insertion.kind).toBe('insert_investigation');
     });
   });
 
-  test('none/target-absent (no target declared): an irrelevant resolution whose ledger entry never named a target', () => {
-    // Guard: decideSkip's `targetStepId === undefined` branch. This is the discriminating
-    // probe: the entry WAS resolved irrelevant (a real candidate was found and processed), so a
-    // 'no-trigger' or a crash here would mean the input was silently dropped rather than
-    // evaluated and rejected.
+  test('an unknown the same call also resolved gets no investigation step', () => {
+    const delta = [
+      discover('cache-ttl', { blocking: true }),
+      { ...resolveIrrelevant('cache-ttl'), resolution: 'answered' as const },
+    ];
+    const ledger = [
+      ledgerEntry({ id: 'cache-ttl', blocking: true, state: 'resolved', resolution: 'answered' }),
+    ];
+    expectInsertion(decideMutation(buildInput({ delta, ledger })), {
+      kind: 'none',
+      reason: 'no-trigger',
+    });
+  });
+
+  test.each<{
+    name: string;
+    target?: string;
+    at?: string | null;
+    skipped?: string[];
+    decision: Record<string, unknown>;
+  }>([
+    { name: 'a step ahead is skipped', target: 'n3', decision: { kind: 'skip_node' } },
+    { name: 'no step named', decision: { kind: 'none', reason: 'target-unnamed' } },
+    {
+      name: 'a step the run does not hold',
+      target: 'ghost',
+      decision: { kind: 'none', reason: 'target-absent' },
+    },
+    {
+      name: 'the step the run stands on (OQ-P4-2)',
+      target: 'n2',
+      at: 'n2',
+      decision: { kind: 'none', reason: 'target-passed' },
+    },
+    {
+      name: 'a step the run has left',
+      target: 'n1',
+      at: 'n3',
+      decision: { kind: 'none', reason: 'target-passed' },
+    },
+    {
+      name: 'any step of a finished run',
+      target: 'n4',
+      at: null,
+      decision: { kind: 'none', reason: 'target-passed' },
+    },
+    {
+      name: 'a step already skipped',
+      target: 'n3',
+      skipped: ['n3'],
+      decision: { kind: 'none', reason: 'target-skipped' },
+    },
+  ])('irrelevant, $name', ({ target, at = 'n1', skipped = [], decision }) => {
     const result = decideMutation(
       buildInput({
-        delta: [resolveIrrelevant('cache-ttl')],
-        ledger: [ledgerEntry({ id: 'cache-ttl', state: 'resolved', resolution: 'irrelevant' })],
+        delta: [resolveIrrelevant('u')],
+        ledger: [irrelevant('u', target)],
+        currentNodeId: at,
+        skippedNodeIds: skipped,
       })
     );
-
-    expectMutation(result, { kind: 'none', reason: 'target-absent' });
+    expectSkips(result, {
+      ...decision,
+      unknownId: 'u',
+      ...(target === undefined ? {} : { nodeId: target }),
+    } as SkipDecision);
   });
 
-  test('none/target-absent (dangling target): a declared target that no longer exists among nodes', () => {
-    // Guard: decideSkip's `ordinalOf(...) === -1` branch, distinct from the undefined-target
-    // branch above — the entry DOES carry a targetStepId, it just does not resolve to a node.
-    const result = decideMutation(
-      buildInput({
-        delta: [resolveIrrelevant('cache-ttl')],
-        ledger: [
-          ledgerEntry({
-            id: 'cache-ttl',
-            state: 'resolved',
-            resolution: 'irrelevant',
-            targetStepId: 'ghost-node',
-          }),
-        ],
-      })
-    );
-
-    expectMutation(result, { kind: 'none', reason: 'target-absent' });
-  });
-
-  test('none/target-passed (OQ-P4-2): a target at-or-behind currentNodeId is rejected, including the current node itself', () => {
-    // Guard: decideSkip's `targetOrdinal <= current` branch. Targeting currentNodeId itself
-    // (ordinal equal, not just behind) is the specific case OQ-P4-2 rules out — the policy may
-    // never skip the node the client is currently rendering.
-    const targetsCurrentNode = decideMutation(
-      buildInput({
-        delta: [resolveIrrelevant('cache-ttl')],
-        ledger: [
-          ledgerEntry({
-            id: 'cache-ttl',
-            state: 'resolved',
-            resolution: 'irrelevant',
-            targetStepId: 'n2',
-          }),
-        ],
-        currentNodeId: 'n2',
-      })
-    );
-    const targetsPastNode = decideMutation(
-      buildInput({
-        delta: [resolveIrrelevant('cache-ttl')],
-        ledger: [
-          ledgerEntry({
-            id: 'cache-ttl',
-            state: 'resolved',
-            resolution: 'irrelevant',
-            targetStepId: 'n1',
-          }),
-        ],
-        currentNodeId: 'n3',
-      })
-    );
-
-    expectMutation(targetsCurrentNode, { kind: 'none', reason: 'target-passed' });
-    expectMutation(targetsPastNode, { kind: 'none', reason: 'target-passed' });
-  });
-
-  test('insert-precedence: a delta qualifying for both insert and skip returns insert, never skip', () => {
-    // Guard: decideMutation's early return on decideInsertion's result — decideSkip is never
-    // even reached when a qualifying blocking discovery is present. Isolated from the
-    // no-trigger/cap tests above by making BOTH candidates fully valid and uncapped.
+  test('every irrelevant unknown is answered, beside an insertion too, and one step is skipped once', () => {
     const discovery = discover('cache-ttl', { blocking: true });
     const result = decideMutation(
       buildInput({
-        delta: [discovery, resolveIrrelevant('other-unknown')],
+        delta: [discovery, resolveIrrelevant('a'), resolveIrrelevant('b'), resolveIrrelevant('c')],
         ledger: [
           ledgerEntry({ id: 'cache-ttl', blocking: true }),
-          ledgerEntry({
-            id: 'other-unknown',
-            state: 'resolved',
-            resolution: 'irrelevant',
-            targetStepId: 'n3',
-          }),
+          irrelevant('a', 'n3'),
+          irrelevant('b', 'n4'),
+          irrelevant('c', 'n3'),
         ],
-        currentNodeId: 'n1',
       })
     );
-
-    expectMutation(result, {
+    expect(result.insertion).toEqual({
       kind: 'insert_investigation',
       afterNodeId: 'n1',
       unknownId: 'cache-ttl',
       statement: discovery.statement,
     });
+    expect(result.skips).toEqual([
+      { kind: 'skip_node', unknownId: 'a', nodeId: 'n3' },
+      { kind: 'skip_node', unknownId: 'b', nodeId: 'n4' },
+      { kind: 'none', unknownId: 'c', nodeId: 'n3', reason: 'target-skipped' },
+    ]);
+  });
+
+  test('an unknown the same call opened again skips nothing', () => {
+    expectSkips(
+      decideMutation(
+        buildInput({
+          delta: [resolveIrrelevant('u'), discover('u')],
+          ledger: [ledgerEntry({ id: 'u', targetStepId: 'n3' })],
+        })
+      )
+    );
   });
 });
 
@@ -369,7 +355,7 @@ describe('investigatedUnknownIds (R127)', () => {
 
   test('(a) a re-opened unknown whose only step predates the re-open gets a new step', () => {
     expect([...investigatedUnknownIds(ledger, nodes, 'inserted')]).toEqual(['new']);
-    expectMutation(
+    expectInsertion(
       decideMutation(
         buildInput({
           delta: [discover('old', { blocking: true })],
@@ -390,7 +376,7 @@ describe('investigatedUnknownIds (R127)', () => {
   });
 
   test('(b) control: an unknown with a step since its discovery keeps the per-id cap', () => {
-    expectMutation(
+    expectInsertion(
       decideMutation(
         buildInput({
           delta: [discover('new', { blocking: true })],
