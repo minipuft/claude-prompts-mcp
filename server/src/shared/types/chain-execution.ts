@@ -74,8 +74,8 @@ export type ChainRunStatus = 'working' | 'input_required' | 'completed' | 'faile
  * {@link StepSubstate} flags.
  *
  * `skipped` is terminal and is NOT a member of {@link ChainRunStatus} — a run is never skipped,
- * only a step within it. It has no `execution_records` row: a step that never executed produces
- * no execution record, so nothing widens the record status vocabulary in practice.
+ * only a step within it. Its one `execution_records` row is written when it is passed over and
+ * says by what means ({@link EvidencePayload.skippedBy}).
  */
 export type StepLifecycle =
   'pending' | 'working' | 'input_required' | 'completed' | 'failed' | 'cancelled' | 'skipped';
@@ -135,7 +135,11 @@ export interface GateVerdictSummary {
   reviewBinding?: SemanticEvaluationBinding;
   requestedEvaluation?: ResolvedJudgeConfig;
   disposition?: 'passed' | 'held' | 'advisory-cleared' | 'informational-cleared' | 'bypassed';
-  source?: 'gate_action';
+  /**
+   * How a bypassed gate was passed over: the client let it go on a step that ran (`gate_action`),
+   * or it went with a step that never ran (`step_skip`).
+   */
+  source?: 'gate_action' | 'step_skip';
   /** Server review at authorized bypass; no generation prompts or fabricated evaluation. */
   bypassReview?: Pick<
     GateReview,
@@ -197,6 +201,18 @@ export interface EvidencePayload {
   }>;
   risks?: string[];
   followups?: string[];
+  /**
+   * On a `skipped` step's row: by what means the run passed over the step. `irrelevant` is an
+   * unknown resolved as irrelevant, `replaced` a `replace` remainder. Written and read back by
+   * `shared/utils/skip-sentences.ts`.
+   */
+  skippedBy?: 'irrelevant' | 'replaced';
+  /** The unknown behind it. */
+  unknownId?: string;
+  /** What the client said when it resolved that unknown. */
+  reason?: string;
+  /** The ids of the steps that took its place. */
+  replacedBy?: string[];
   [key: string]: unknown;
 }
 
@@ -209,12 +225,12 @@ export interface EvidencePayload {
  * `gatesFired` counts gate VERDICT SUBMISSIONS (not distinct gate ids); `gateRetries`
  * counts the subset of those submissions whose verdict was FAIL.
  *
- * `nodesInserted`/`nodesSkipped` (P4) count what the adaptive mutation policy did to the run's
- * node list. Both are derived from the node list and its step states at read time — the same
- * posture as `unknownsOpened`, which reads the ledger rather than a parallel counter, because a
- * counter alongside a list that already holds the fact is a second source that can drift.
- * `stepsPlanned` is the node count AFTER any insertions, so `stepsPlanned - nodesInserted` is
- * what the run started with.
+ * `nodesInserted`/`nodesSkipped` count, over the run's whole life, the investigation steps the
+ * server inserted and the steps the run passed over: skipped as irrelevant or replaced, one
+ * `skipped` record each. Both are derived at read time from the node list, its step states and the
+ * steps a `replace` removed (`run-plan-tally.ts`) — the same posture as `unknownsOpened`, which
+ * reads the ledger rather than a parallel counter that can drift from it. `stepsPlanned` is the
+ * plan as it stood at the end, skipped steps in it and replaced ones not.
  *
  * `interruptsRaised`/`remaindersAccepted` (D-8) are the surviving record of the mid-chain
  * interrupt once the run's ledger and node rows are gone — both are `ephemeral` and PID-deleted,

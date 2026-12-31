@@ -4,6 +4,7 @@ import {
   chainPromptBindings,
   chainPromptGates,
   filterGatesForTarget,
+  runWideGates,
   withStepGates,
 } from './chain-step-gate-bindings.js';
 import {
@@ -34,7 +35,7 @@ import type { StateStoreOptions } from '#infra/database/stores/interface.js';
 import type { Logger } from '#infra/logging/index.js';
 import type { ChainNode } from '#shared/types/chain-execution.js';
 import type { GateSystemSettings } from '#shared/types/index.js';
-import type { RunWideGates, StepGateBindings } from './chain-step-gate-bindings.js';
+import type { StepGateBindings } from './chain-step-gate-bindings.js';
 import type { GateMetricsRecorder } from './gate-metrics-recorder.js';
 import type { GateService } from './gate-service-interface.js';
 import type {
@@ -460,17 +461,20 @@ export class GateEnhancementService {
       'framework-guide'
     );
     const seedGateIds = [...context.gates.getAll()];
-    const runWide: RunWideGates = { seedGateIds: new Set(seedGateIds), frameworkGateIds };
-    const stepInput: ChainStepEnhancementInput = {
-      context,
-      gateService,
+    const runWide = runWideGates(context, seedGateIds, frameworkGateIds);
+    const walkSettings = {
       gatesConfig,
       frameworkGateIds,
       coveredGateIds,
       inlineDefinitionGateIds,
+      stepDefinitionIds,
+    };
+    const stepInput: ChainStepEnhancementInput = {
+      ...walkSettings,
+      context,
+      gateService,
       runStepView,
       currentStepKey: this.resolveCurrentStepKey(runStepView),
-      stepDefinitionIds,
       stepBindings: NO_STEP_BINDINGS,
     };
 
@@ -498,13 +502,10 @@ export class GateEnhancementService {
       stepBindings = withStepGates(stepBindings, step, outcome.accepted, runWide);
     }
     context.state.gates.chainWalkSettings = {
-      gatesConfig,
-      frameworkGateIds,
-      coveredGateIds,
-      inlineDefinitionGateIds,
-      stepDefinitionIds,
+      ...walkSettings,
       seedGateIds,
       stepBindings,
+      chainPromptGateIds: [...chainPromptBindings(chainGates, runWide).keys()],
     };
 
     this.publishChainGateState(context, runStepView, stepBindings, totalGatesApplied);

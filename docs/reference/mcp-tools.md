@@ -734,7 +734,7 @@ prompt_engine(command:">>bugfix :: verify:'npm test' :full loop:true")
    While shell attempts remain and any open review accepts corrections, send the whole corrected `user_response` on its own to save it and rerun the command. If the gate review is exhausted, answer it first with `gate_action`. Where the review accepts a combined call, the same answer can carry a verdict. The reply names the step that saved it. A gate needing a written judgment takes the correction on its own and opens a fresh review attempt on the new text without spending an attempt.
    A passing check can still leave a missing-sections review open. Its counter survives a shell failure. A changed answer submitted with a `PASS` spends one review attempt if it still misses the required sections.
 3. If the check fails with attempts remaining and the review accepts a correction, the reply asks for a corrected answer.
-4. If FAIL + max reached → escalation (user chooses `retry`/`skip` via `gate_action`; `abort` stops the whole run at any time). The exhausted reply asks for a `gate_action`. `retry` reopens the check for a corrected answer. `skip` confirms that the shell check was skipped and says when the step still awaits its gate review. A replacement sent with a verdict for that step is refused while the check is exhausted. A verdict for a detached step still goes to that step’s review.
+4. If FAIL + max reached → escalation (user chooses `retry`/`skip` via `gate_action`; `abort` stops the whole run at any time). The exhausted reply asks for a `gate_action`. `retry` reopens the check for a corrected answer. `skip` answers with a line naming the check and the step, says that it did not pass, and says when the step still awaits its gate review. A replacement sent with a verdict for that step is refused while the check is exhausted. A verdict for a detached step still goes to that step’s review.
 5. When a step has both an exhausted gate review and a pending check, a `retry` or `skip` action answers the review only. After a review skip, the check still holds the step. If it has attempts left, a corrected answer reruns it. If it is exhausted, send `retry` to reset the shell check or `skip` to bypass it. Skipping the review and then the check moves the run on. If you sent a new answer after skipping the review, that answer gets a review of its own.
 6. With `loop:true` → Stop hook blocks completion until tests pass
 
@@ -1756,7 +1756,8 @@ behind:
 `input_required` while the run holds the step for a review, a missing section or a shell check,
 and `completed` once nothing does. A held step shown again after it was answered reads
 `input_required` too. A call that fails never marks a step `completed`. A shell check you skip is
-noted on the step it held as a `BYPASS`, as a skipped review is. When a run is cancelled or ended by
+noted on the step it held as a `BYPASS`, as a skipped review is. A step the run skipped, as irrelevant
+or because a `remainder` replaced it, has one `skipped` row that says why. When a run is cancelled or ended by
 a failed start, or removed before it finished (`clear`, the limit of 10 runs kept per chain, the
 idle cleanup), its unfinished steps read `cancelled` or `failed`.
 
@@ -1790,19 +1791,19 @@ A session whose newest record is terminal also renders one line of run-level fac
 planned 3 / executed 3 · gates fired 2 (retries 1) · unknowns opened 1 / closed 1
 ```
 
-| Fact              | Means                                                                              |
-| ----------------- | ---------------------------------------------------------------------------------- |
-| `planned`         | `totalSteps` the run was created with                                              |
-| `executed`        | Distinct step numbers present in the returned page — a clamped page reports fewer  |
-| `gates fired`     | **Gate verdict submissions**, not distinct gate ids: two verdicts on one gate is 2 |
-| `retries`         | The subset of those submissions whose verdict was `FAIL`                           |
-| `unknowns opened` | Entries in the run's unknowns ledger (cumulative — resolving does not decrement)   |
-| `unknowns closed` | Ledger entries in state `resolved`                                                 |
+| Fact              | Means                                                                                             |
+| ----------------- | ------------------------------------------------------------------------------------------------- |
+| `planned`         | `totalSteps` the run was created with                                                             |
+| `executed`        | Steps that ran, in the returned page: a skipped step is not one, and a clamped page reports fewer |
+| `gates fired`     | **Gate verdict submissions**, not distinct gate ids: two verdicts on one gate is 2                |
+| `retries`         | The subset of those submissions whose verdict was `FAIL`                                          |
+| `unknowns opened` | Entries in the run's unknowns ledger (cumulative — resolving does not decrement)                  |
+| `unknowns closed` | Ledger entries in state `resolved`                                                                |
 
-Schema v23 added two more terminal-row facts alongside these six — `nodes_inserted` and
-`nodes_skipped`, the [adaptive mutation](#adaptive-mutation) audit counters. They are persisted
-the same terminal-row-only way and returned by `ExecutionRecordStore.queryRecent`, but this
-handler's rendered line above does not include them yet; read them via a direct store query.
+A run whose plan changed also shows `nodes inserted 1 / skipped 2`, the
+[adaptive mutation](#adaptive-mutation) counters: steps the server inserted, and steps skipped or
+replaced, over the run's life. A run that raised an interrupt or took a `remainder` shows
+`interrupts 1 / remainders 1`. Each pair is left out when both of its counts are zero.
 
 **These are recorded, never modeled.** Nothing in the server scores, weights, ranks, or routes on
 them; they exist so history is available to reason about later. The line is omitted entirely for a
@@ -2058,7 +2059,7 @@ the server target and consumes the old same-node response; send replacement outp
 capture call before its new report. Exhausted FAIL waits for `gate_action:retry` rather than
 renewing immediately. Stale/misaddressed bindings refuse without charging or replacing fresh pins.
 Tool siblings do not substitute for required semantic evidence. Advisory/informational clearing
-preserves failed evaluation facts; skip is an operational BYPASS, not an evaluated PASS or FAIL.
+preserves failed evaluation facts, and records each gate the run went on without; skip is an operational BYPASS, not an evaluated PASS or FAIL.
 
 This example illustrates the shape only: copy the actual server-issued binding and captured-target span; never invent pins from its placeholders.
 
@@ -2199,10 +2200,20 @@ prompt_engine(
 #    (never rendered); the run proceeds past it.
 ```
 
-A `:: verify:` check typed on the skipped step does not run. The reply names it on a
-`Check dropped:` line.
+The reply names the step, the reason, and any `:: verify:` check or gate that went with it:
 
-- **Caps**: 1 insertion per unknown id, 3 insertions per run. A capped or non-qualifying
+```
+Skipped step 3 `review` (unknown `cache-ttl-unknown` is irrelevant), and with it its shell check `npm test` and its gate `tone`.
+```
+
+An `irrelevant` that skips nothing gets a line too: ``No step skipped (unknown `x` is irrelevant):``
+followed by the reason. `execution_history` keeps a `skipped` row for the step with the same reason
+and the statement you sent. See
+[what a run passes over](chain-runs.md#what-a-run-passes-over) for how this differs from
+`gate_action:"skip"`.
+
+- **Caps**: 1 insertion per unknown id, 3 insertions per run, counting inserted steps a `remainder`
+  has since replaced. A capped or non-qualifying
   observation still applies to the ledger — it just mutates nothing in the node list. The per-id
   cap counts steps inserted since the unknown's current discovery: a re-opened unknown's step from
   before it was resolved does not count, so it can get a new one within the per-run cap.
@@ -2213,11 +2224,9 @@ A `:: verify:` check typed on the skipped step does not run. The reply names it 
   (within the caps), resolve it, or cover it in a `remainder`.
 - The current node can never be a skip target — only strictly-ahead, not-yet-executed nodes.
 - A run's terminal `execution_records` row carries two more terminal-row facts for this: how many
-  nodes were inserted and how many were skipped over the run's life (`nodes_inserted`,
+  nodes were inserted and how many were skipped or replaced over the run's life (`nodes_inserted`,
   `nodes_skipped` — same terminal-row-only pattern as the [run telemetry line](#run-telemetry-line)
-  facts). They are persisted and returned by `ExecutionRecordStore.queryRecent`; the
-  `execution_history` action's rendered telemetry line does not include them yet — query the store
-  directly to read them today.
+  facts). `execution_history` shows them in that line when either is above zero.
 
 ### Blocking-unknown interrupt
 

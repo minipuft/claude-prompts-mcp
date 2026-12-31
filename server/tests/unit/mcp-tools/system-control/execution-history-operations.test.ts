@@ -220,6 +220,7 @@ describe('execution_history list', () => {
         {
           recent: [
             record({
+              nodeId: 'n2',
               stepNumber: 2,
               stepsPlanned: 3,
               gatesFired: 4,
@@ -229,6 +230,8 @@ describe('execution_history list', () => {
             }),
             record({ stepNumber: 1 }),
             record({ stepNumber: 1 }),
+            // Passed over, so not executed.
+            record({ nodeId: 'n3', stepNumber: 3, status: 'skipped' }),
             record({ stepNumber: undefined }),
           ],
         }

@@ -75,9 +75,9 @@ insertion count, never "has this unknown id already had its insertion", so both 
 rather than one encoding the other (an id-in-the-node-id encoding was rejected: `mintInsertionId`'s
 slugify is lossy and not a decodable inverse). NULL on planned rows is partial population BY ROW
 TYPE, the same reading as the v21 columns above, not a value-dead column. The skip path has no
-symmetrical column: `markNodeSkipped`'s triggering unknown id is logged only, never persisted —
-skips are uncapped in v1 (each requires its own declared target, which is its own bound) and
-nothing reads it back.
+symmetrical column: a skip's unknown id is kept in the ledger, in `evidence_json` on the step's
+`skipped` row (`skippedBy`, `unknownId`, `reason`, `replacedBy`), which `execution_history` reads.
+Skips are uncapped (each requires its own declared target, which is its own bound).
 
 `execution_records` gained two more terminal-row columns at v23, `nodes_inserted` and
 `nodes_skipped` — the adaptive mutation policy's audit counters. They extend the same v21

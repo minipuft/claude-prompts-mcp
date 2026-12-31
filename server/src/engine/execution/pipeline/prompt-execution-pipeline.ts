@@ -260,10 +260,12 @@ export class PromptExecutionPipeline {
    * after this one no longer knows.
    */
   private reportStepNotices(context: PromptRequestContext): void {
-    const notices = context.state.gates.stepNotices ?? [];
     const response = context.response;
     const [first, ...rest] = response?.content ?? [];
-    if (notices.length === 0 || response === undefined || first?.type !== 'text') return;
+    if (response === undefined || first?.type !== 'text') return;
+    const printed = new Set(first.text.split('\n'));
+    const notices = (context.state.gates.stepNotices ?? []).filter((line) => !printed.has(line));
+    if (notices.length === 0) return;
     context.setResponse({
       ...response,
       content: [{ ...first, text: [first.text, ...notices].join('\n') }, ...rest],

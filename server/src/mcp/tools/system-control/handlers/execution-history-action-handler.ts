@@ -13,6 +13,7 @@ import {
   isLegacyUnverifiedAcceptance,
 } from '#engine/gates/services/gate-verdict-summary.js';
 import { formatAttempt } from '#shared/utils/attempt-number.js';
+import { describeSkipCause, skipCauseOf } from '#shared/utils/skip-sentences.js';
 
 /**
  * The record of how one run ended. A `failed` run-level record is a call that failed, and the run
@@ -123,7 +124,9 @@ export class ExecutionHistoryActionHandler extends ActionHandler {
     for (const record of records) {
       const step = record.stepNumber !== undefined ? `step ${record.stepNumber}` : 'step ?';
       const prompt = record.promptId !== undefined ? ` · ${record.promptId}` : '';
-      lines.push(`- ${statusIcon(record.status)} \`${record.status}\` ${step}${prompt}`);
+      lines.push(
+        `- ${statusIcon(record.status)} \`${record.status}\` ${step}${prompt}${skipNote(record)}`
+      );
       lines.push(...formatLatestGateFacts(record, latestGates));
     }
     return this.createMinimalSystemResponse(lines.join('\n'), 'execution_history_steps');
@@ -151,7 +154,7 @@ export class ExecutionHistoryActionHandler extends ActionHandler {
 }
 
 /** Terminal statuses, listed so the summary can separate finished runs from live ones. */
-const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled']);
+const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled', 'skipped']);
 
 /** Render the ledger page as markdown, grouped by session, newest session first. */
 function formatRecords(records: readonly ExecutionRecord[]): string {
@@ -205,14 +208,24 @@ function formatRecordLines(record: ExecutionRecord): string[] {
   const prompt = record.promptId !== undefined ? ` · ${record.promptId}` : '';
   // A run's own row marks a moment, not a stretch of work.
   const elapsed =
-    record.completedAt !== undefined && record.stepNumber !== undefined
+    record.completedAt !== undefined &&
+    record.stepNumber !== undefined &&
+    record.status !== 'skipped'
       ? ` · ${record.completedAt - record.startedAt}ms`
       : '';
   const error = record.errorMessage !== undefined ? ` · ⚠️ ${record.errorMessage}` : '';
   return [
-    `- \`${record.status}\` ${step}${prompt} · ${new Date(record.recordedAt).toISOString()}${elapsed}${error}`,
+    `- \`${record.status}\` ${step}${prompt} · ${new Date(record.recordedAt).toISOString()}${elapsed}${skipNote(record)}${error}`,
     ...formatGateVerdictLines(record),
   ];
+}
+
+/** By what means a step was passed over, and what the client said, on the row that records it. */
+function skipNote({ evidence }: ExecutionRecord): string {
+  const cause = skipCauseOf(evidence);
+  if (cause === undefined) return '';
+  const said = evidence?.reason === undefined ? '' : `: ${evidence.reason}`;
+  return ` · ${describeSkipCause(cause)}${said}`;
 }
 
 interface RecordedGateFact {
@@ -400,8 +413,8 @@ function formatTelemetryLine(
 
   const stepsExecuted = new Set(
     sessionRecords
-      .filter((record) => record.stepNumber !== undefined)
-      .map((record) => record.stepNumber)
+      .filter((record) => record.stepNumber !== undefined && record.status !== 'skipped')
+      .map((record) => record.nodeId ?? record.stepNumber)
   ).size;
 
   // Mutation counters render only when a mutation happened: an unmutated run's line stays
@@ -436,6 +449,8 @@ function statusIcon(status: string): string {
       return '🚫';
     case 'input_required':
       return '⏸️';
+    case 'skipped':
+      return '⏭️';
     default:
       return '⏳';
   }

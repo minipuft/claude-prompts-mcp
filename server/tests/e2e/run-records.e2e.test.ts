@@ -277,7 +277,9 @@ describe('the records of a run agree with the run', () => {
     const rows = await steps(chainId);
     expect(await standing(chainId)).toEqual(['1 completed', '2 working']);
     expect(rows).toContain('BYPASS (after attempt 1)');
-    expect(rows).toContain(`Operator skipped the shell check \`test -f ${never}\``);
+    expect(rows).toContain(
+      `Skipped the shell check \`test -f ${never}\` (gate_action "skip"). It did not pass.`
+    );
     // One note: the release and the skip are one row.
     expect((await series(chainId)).match(/`completed` step 1/g)).toHaveLength(1);
   });

@@ -361,7 +361,10 @@ describe('a step is graded on its own gates', () => {
     });
     const third = await replaceRest(answer, ['only']);
     expect(third).toContain(`Check: \`${workspace.stepTwo.command}\``);
-    expect(third).toContain(`Check dropped: \`${workspace.stepOne.command}\``);
+    expect(third).toMatch(
+      /^Skipped step 3 `n2` \(replaced by `only`\), and with it its shell check `[^`]+`\.$/m
+    );
+    expect(third).toMatch(/^Skipped step 4 `n3` \(replaced by `only`\)\.$/m);
     expect(await answer({ user_response: 'ONLY' })).toContain('Shell Verification FAILED');
   }, 90000);
 
@@ -377,9 +380,9 @@ describe('a step is graded on its own gates', () => {
       });
       const failed = await replaceRest(answer, ['only']);
       expect(failed).toContain(heading);
-      expect(failed).toContain(`Check dropped: \`${stepTwo.command}\``);
-      // Said once, on the call that dropped it.
-      expect(await answer({})).not.toContain('Check dropped:');
+      expect(failed).toContain(`and with it its shell check \`${stepTwo.command}\`.`);
+      // Said once, on the call that skipped the step.
+      expect(await answer({})).not.toContain('Skipped step');
     },
     90000
   );
@@ -496,7 +499,8 @@ describe('a step is graded on its own gates', () => {
         ...(named ? {} : { gate_verdict: PASS }),
       });
       expect(next).toContain('BODY-plain_a');
-      expect(next.includes('Gate dropped: `Deadline` names step `n2` as its target')).toBe(named);
+      expect(next).toContain('Skipped step 3 `n2` (replaced by `new-one`)');
+      expect(next.includes('and with it its gate `Deadline`.')).toBe(named);
       expect(next).not.toContain('names the deadline');
     },
     90000
@@ -565,8 +569,9 @@ describe('a step is graded on its own gates', () => {
     const { answer } = await workspace.start({ command: '>>plain_a --> plain_b', gates });
     const again: Call = (args) => answer({ ...args, gates });
     const next = await replaceWith(again, 'u1', plain('new-one', 'new-two'));
-    expect(next.match(/^Gate dropped:/gm)).toHaveLength(1);
-    expect(await again({ user_response: 'NEW ONE' })).not.toContain('Gate dropped:');
+    expect(next.match(/its gate `Deadline`/g)).toHaveLength(1);
+    expect(next).not.toContain('Gate dropped:');
+    expect(await again({ user_response: 'NEW ONE' })).not.toContain('`Deadline`');
   }, 90000);
 
   test.each([
@@ -582,7 +587,9 @@ describe('a step is graded on its own gates', () => {
       });
       const next = await replaceWith(answer, 'u1', plain('only'));
       expect(next.includes('names the deadline')).toBe(graded);
-      expect(next.includes('Gate dropped: `Deadline` names step `n2`')).toBe(!graded);
+      expect(next.includes('`n2` (replaced by `only`), and with it its gate `Deadline`.')).toBe(
+        !graded
+      );
       expect((await answer({ user_response: 'ONLY' })).includes('Chain complete')).toBe(!graded);
     },
     90000
@@ -655,8 +662,8 @@ describe('a step is graded on its own gates', () => {
         user_response: 'not needed',
         observations: [{ type: 'unknown_resolved', ...unknown, resolution: 'irrelevant' }],
       });
-      const line = `Check dropped: \`${stepTwo.command}\` was the check for step \`${skipped}\``;
-      expect(next.includes(line)).toBe(named);
+      expect(next).toContain(`\`${skipped}\` (unknown \`u1\` is irrelevant)`);
+      expect(next.includes(`, and with it its shell check \`${stepTwo.command}\`.`)).toBe(named);
       expect(next.includes(`Check: \`${stepTwo.command}\``)).toBe(!named);
     },
     90000

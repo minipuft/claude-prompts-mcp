@@ -389,7 +389,7 @@ On a prompt that is itself a chain, `>>my-chain :: verify:"npm test"` checks eve
 
 A step you append while the chain runs has no check. When a `remainder` replaces a checked step, the check moves to the new steps: one check goes to the last of them, and several keep their order, counted back from the last. A step holds one check, so if there are fewer new steps than checks, the earliest checks are dropped. A gate typed on a replaced step moves the same way, and none is dropped: see [Gates](gates.md#gates-on-a-replaced-step).
 
-A step the run skips, because an unknown about it was resolved as `irrelevant`, takes its check with it, and the run can finish without that command having run. The reply names every dropped check, from a skip or a replacement, on a `Check dropped:` line.
+A step the run skips, because an unknown about it was resolved as `irrelevant`, takes its check with it, and the run can finish without that command having run. The reply names the check on the line that says the step was skipped, and does the same for a check a replacement drops. The history keeps a `BYPASS` line saying that the check did not run.
 
 `gate_action: "skip"` skips the check for that step only. It does not run again there, even if a gate review still holds the step and you send a corrected answer.
 
