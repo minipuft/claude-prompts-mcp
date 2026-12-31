@@ -555,11 +555,11 @@ context.diagnostics.info(this.name, "Gate enhancement complete", {
 
 Assertions (structural, deterministic) and LLM quality gates (subjective) check orthogonal dimensions. When both are active, their results compose rather than compete:
 
-| Gate Type                                    | Stage | Checks                                                         | Nature        |
-| -------------------------------------------- | ----- | -------------------------------------------------------------- | ------------- |
-| Assertion gates (`__assertion_structural__`) | 19    | Structure — are required sections present, minimum length met? | Deterministic |
-| Shell verification (`:: verify:`)            | 17    | Command output — does shell command pass?                      | Deterministic |
-| LLM quality gates                            | 16    | Content quality — depth of analysis, actionability?            | Subjective    |
+| Gate Type                                    | Stage | Checks                                                             | Nature        |
+| -------------------------------------------- | ----- | ------------------------------------------------------------------ | ------------- |
+| Assertion gates (`__assertion_structural__`) | 19    | Structure — are required sections present, forbidden terms absent? | Deterministic |
+| Shell verification (`:: verify:`)            | 17    | Command output — does shell command pass?                          | Deterministic |
+| LLM quality gates                            | 16    | Content quality — depth of analysis, actionability?                | Subjective    |
 
 **The review entity**: a gate review is a record of one node's output. `GateReview`
 (`shared/types/chain-execution.ts`) carries `nodeId` (the node whose answer it grades), `kind`

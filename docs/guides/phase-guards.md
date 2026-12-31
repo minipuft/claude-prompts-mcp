@@ -10,8 +10,8 @@ When a framework defines `processingSteps` with `section_header` and `guards` fi
 LLM Output → Section Splitter → Phase Guard Evaluator → Result
                    │                      │
              Finds sections by         Checks each phase:
-             section_header            required, min_length,
-             (e.g., "## Context")      contains_any, etc.
+             section_header            required, contains_any,
+             (e.g., "## Context")      forbidden_terms, etc.
 ```
 
 ### Requirements
@@ -49,7 +49,6 @@ processingSteps:
 | Rule              | Type     | Description                                                         |
 | ----------------- | -------- | ------------------------------------------------------------------- |
 | `required`        | boolean  | Section must exist in the output                                    |
-| `min_length`      | number   | Minimum character count for the section                             |
 | `max_length`      | number   | Maximum character count for the section                             |
 | `contains_any`    | string[] | Section must include at least one of these terms (case-insensitive) |
 | `contains_all`    | string[] | Section must include ALL of these terms (case-insensitive)          |
@@ -60,7 +59,6 @@ processingSteps:
 
 - A step with `guards` **must** also have a `section_header` (validation error otherwise)
 - A step with `section_header` but no `guards` triggers a warning (the header serves no purpose without guards)
-- `min_length` must not exceed `max_length` when both are defined
 
 ## Declared Sections
 
@@ -103,13 +101,14 @@ evaluation and declarability per criterion:
 | `contains_any`    | yes                    | An unguessable keyword list — discovering it by trial costs a retry         |
 | `contains_all`    | yes                    | Same                                                                        |
 | `max_length`      | yes                    | An unstated ceiling is invisible until breached and cannot be fixed in-turn |
-| `min_length`      | yes                    | A minimum first named in the refusal is a rule no answer could have met     |
 | `forbidden_terms` | **never**              | Declaring what is rejected hands over the evasion target                    |
 | `matches_pattern` | **never**              | Same                                                                        |
 
-An optional section's line reads `(optional; if included, at least 50 characters)`: its rules apply
-only when the answer contains the section. CAGEERF sets no minimum length. ReACT, 5W1H, SCAMPER and
-FOCUS do.
+An optional section's line reads `(optional; if included, mentions one of "risk", "cost")`: its rules
+apply only when the answer contains the section.
+
+There is no rule for how long a section must be. A header with nothing under it satisfies `required`;
+whether a section says enough is a question for a [gate](./gates.md).
 
 `required` is not in this table: it addresses _which_ header must be present, not what its content
 must satisfy, so it is not a criterion. The two negative criteria carry `declare?: never` in their

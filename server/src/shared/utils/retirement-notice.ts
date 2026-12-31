@@ -20,3 +20,8 @@ export interface RetirementNotice {
   readonly replacement: string;
   readonly refusedIn: string;
 }
+
+/** The refusal sentence for a retired spelling, for a site that adds no words of its own. */
+export function retiredSpellingRefusal(notice: RetirementNotice): string {
+  return `${notice.retired} is no longer accepted (retired in ${notice.refusedIn}); use ${notice.replacement}`;
+}

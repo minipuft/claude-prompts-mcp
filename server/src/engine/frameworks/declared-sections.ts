@@ -10,7 +10,7 @@
  * Two shapes are exported:
  *
  * - `resolveGuardedProcessingSteps` returns the full `ProcessingStep[]` phase-guard evaluation
- *   needs (min_length, contains_any, matches_pattern, ...). This is the extracted replacement for
+ *   needs (max_length, contains_any, matches_pattern, ...). This is the extracted replacement for
  *   the private `getPhasesWithGuards` method `19-phase-guard-verification-stage.ts` used to own
  *   alone — invisible to `rg`, unreachable by a second consumer.
  * - `resolveDeclaredSections` derives the narrower `{header, required, phaseId}` vocabulary that

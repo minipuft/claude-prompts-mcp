@@ -26,7 +26,6 @@ const PLACEHOLDERS = ['TODO', 'TBD', 'placeholder'];
 describe('GUARD_CRITERIA registry', () => {
   it('registers every content criterion the guards schema allows, and not `required`', () => {
     expect(GUARD_CRITERIA.map((c) => c.key)).toEqual([
-      'min_length',
       'max_length',
       'contains_any',
       'contains_all',
@@ -36,8 +35,8 @@ describe('GUARD_CRITERIA registry', () => {
   });
 
   it('only applies a criterion the phase actually configures', () => {
-    const guards: PhaseGuards = { min_length: 10 };
-    expect(criterion('min_length').applies(guards)).toBe(true);
+    const guards: PhaseGuards = { max_length: 10 };
+    expect(criterion('max_length').applies(guards)).toBe(true);
     expect(criterion('contains_any').applies(guards)).toBe(false);
     // An empty list is not a configured criterion — it would otherwise pass vacuously forever.
     expect(criterion('contains_any').applies({ contains_any: [] })).toBe(false);
@@ -46,10 +45,10 @@ describe('GUARD_CRITERIA registry', () => {
 });
 
 describe('criterion evaluation', () => {
-  it('min_length fails short content and names the threshold', () => {
-    const result = criterion('min_length').evaluate({ min_length: 100 }, 'too short', '## Context');
-    expect(result).toMatchObject({ type: 'min_length', passed: false, expected: 100, actual: 9 });
-    expect(result.feedback).toContain('at least 100 characters');
+  it('max_length fails long content and names the threshold', () => {
+    const result = criterion('max_length').evaluate({ max_length: 5 }, 'too long!', '## Context');
+    expect(result).toMatchObject({ type: 'max_length', passed: false, expected: 5, actual: 9 });
+    expect(result.feedback).toContain('at most 5 characters');
   });
 
   it('contains_any passes on one match, case-insensitively', () => {
@@ -99,9 +98,8 @@ describe('declarability', () => {
     ]);
   });
 
-  it('declares both length limits', () => {
+  it('declares the length limit', () => {
     expect(declareCriteria({ max_length: 400 })).toEqual(['at most 400 characters']);
-    expect(declareCriteria({ min_length: 100 })).toEqual(['at least 100 characters']);
   });
 
   it('never declares a negative criterion', () => {
@@ -117,10 +115,10 @@ describe('declarability', () => {
     }
   });
 
-  it('declares a minimum and leaves the forbidden terms beside it unspoken', () => {
+  it('declares a limit and leaves the forbidden terms beside it unspoken', () => {
     expect(
-      declareCriteria({ required: true, min_length: 100, forbidden_terms: PLACEHOLDERS })
-    ).toEqual(['at least 100 characters']);
+      declareCriteria({ required: true, max_length: 400, forbidden_terms: PLACEHOLDERS })
+    ).toEqual(['at most 400 characters']);
   });
 
   it('treats absent guards as declaring nothing', () => {

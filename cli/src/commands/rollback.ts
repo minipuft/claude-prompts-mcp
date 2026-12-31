@@ -10,6 +10,7 @@ import { declaredResourceId } from '@cli-shared/resource-operations.js';
 import { projectResourceSnapshot } from '@cli-shared/resource-snapshot.js';
 import {
   exemptPreExistingUnloadableGates,
+  ResourceVerificationService,
   type ResourceVerificationResult,
 } from '@modules/resources/services/resource-verification-service.js';
 import { describeRestorePlan } from '@modules/versioning/restore-plan.js';
@@ -156,6 +157,22 @@ export async function rollback(options: RollbackOptions): Promise<number> {
     }
   };
 
+  // A framework version the server would not load is refused from its recorded bytes, so a preview
+  // says so too and nothing is written. The check above still covers what only the write can show.
+  let refusedBeforeWriting = false;
+  const refuses = (readRestored: (name: string) => string | undefined): boolean => {
+    if (priorVerdict === undefined || type !== 'frameworks') return false;
+    const errors = new ResourceVerificationService().findFrameworkRefusals(match.id, readRestored);
+    restoreVerdict = exemptPreExistingUnloadableGates(priorVerdict, {
+      ...priorVerdict,
+      valid: errors.length === 0,
+      errors,
+      warnings: [],
+    });
+    refusedBeforeWriting = !restoreVerdict.valid;
+    return refusedBeforeWriting;
+  };
+
   const notRestored: string[] = [];
   const applyRestore = async (
     snapshot: Record<string, unknown>,
@@ -231,6 +248,7 @@ export async function rollback(options: RollbackOptions): Promise<number> {
         notRestored.length = 0;
         return (await projectResourceSnapshot(resourceType, match.id, yamlPath, onDisk)).snapshot;
       },
+      refuses,
       ...(options.preview === true ? { preview: true } : {}),
     },
   );
@@ -239,8 +257,9 @@ export async function rollback(options: RollbackOptions): Promise<number> {
     printValidationFailure(restoreVerdict, {
       json: options.json,
       action: `rollback ${singularName(type)} '${options.id}' to v${targetVersion}`,
-      rolledBack: true,
+      rolledBack: !refusedBeforeWriting,
     });
+    if (refusedBeforeWriting && !options.json) console.error('  Nothing was written.');
     return 1;
   }
   if (!result.success) {

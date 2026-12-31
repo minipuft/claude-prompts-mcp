@@ -21,18 +21,14 @@ import type { RetirementNotice } from '#shared/utils/retirement-notice.js';
 
 import { SUPPORTED_RUNTIMES } from '#shared/types/automation.js';
 import * as retirementNotices from '#shared/utils/_generated/retirement-notices.js';
-
-/** The refusal sentence for a retired field, composed from its ledger entry. */
-function retiredFieldRefusal(notice: RetirementNotice): string {
-  return `${notice.retired} is no longer accepted (retired in ${notice.refusedIn}); use ${notice.replacement}`;
-}
+import { retiredSpellingRefusal } from '#shared/utils/retirement-notice.js';
 
 /**
  * A field a tool.yaml no longer accepts. Declared only so a document carrying it is refused with
  * the ledger's replacement; the schema would otherwise drop an unknown key without a word.
  */
 function retiredField(notice: RetirementNotice): z.ZodOptional<z.ZodNever> {
-  return z.never({ error: () => retiredFieldRefusal(notice) }).optional();
+  return z.never({ error: () => retiredSpellingRefusal(notice) }).optional();
 }
 
 // ============================================================================
@@ -53,7 +49,7 @@ function retiredField(notice: RetirementNotice): z.ZodOptional<z.ZodNever> {
 export const TriggerTypeSchema = z.enum(['schema_match', 'explicit', 'always', 'never'], {
   error: (issue) =>
     issue.input === 'parameter_match'
-      ? retiredFieldRefusal(retirementNotices.scriptToolTriggerParameterMatch)
+      ? retiredSpellingRefusal(retirementNotices.scriptToolTriggerParameterMatch)
       : undefined,
 });
 

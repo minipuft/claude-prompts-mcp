@@ -8,7 +8,6 @@ processingSteps:
     section_header: '## Who'
     guards:
       required: true
-      min_length: 60
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
   - id: objective_definition
     name: Objective Definition (What)
@@ -19,7 +18,6 @@ processingSteps:
     section_header: '## What'
     guards:
       required: true
-      min_length: 80
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
   - id: timing_establishment
     name: Timing Establishment (When)
@@ -30,7 +28,6 @@ processingSteps:
     section_header: '## When'
     guards:
       required: true
-      min_length: 50
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
   - id: context_determination
     name: Context Determination (Where)
@@ -41,7 +38,6 @@ processingSteps:
     section_header: '## Where'
     guards:
       required: true
-      min_length: 50
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
   - id: purpose_understanding
     name: Purpose Understanding (Why)
@@ -52,7 +48,6 @@ processingSteps:
     section_header: '## Why'
     guards:
       required: true
-      min_length: 80
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
   - id: method_planning
     name: Method Planning (How)
@@ -63,7 +58,6 @@ processingSteps:
     section_header: '## How'
     guards:
       required: true
-      min_length: 100
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
 executionSteps:
   - id: comprehensive_who_analysis

@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { UnifiedCommandParser } from '../../../src/engine/execution/parsers/command-parser.js';
+import { RuntimeFrameworkLoader } from '../../../src/engine/frameworks/definitions/runtime-framework-loader.js';
 import { validateGateSchema } from '../../../src/engine/gates/core/gate-schema.js';
 import { ConfigLoader } from '../../../src/infra/config/index.js';
 import { TransportRouter } from '../../../src/infra/http/transport/index.js';
@@ -167,7 +168,45 @@ function scriptToolRefusal(scratch: string, executionYaml: string): string {
   }
 }
 
+/**
+ * Loads two frameworks that differ in one line, `min_length: 50`, through the loader the server
+ * uses. Returns why the one carrying it was refused; throws if it loaded or its sibling did not.
+ */
+function frameworkGuardRefusal(scratch: string): string {
+  for (const [id, minimum] of [
+    ['retired_probe', '      min_length: 50\n'],
+    ['current_probe', ''],
+  ] as const) {
+    const dir = path.join(scratch, id);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      path.join(dir, 'framework.yaml'),
+      `id: ${id}\nname: ${id}\ntype: PROBE\nversion: 1.0.0\nenabled: true\nphasesFile: phases.yaml\n`
+    );
+    writeFileSync(
+      path.join(dir, 'phases.yaml'),
+      'processingSteps:\n  - id: context\n    name: Context\n    description: probe\n' +
+        '    frameworkBasis: probe\n    order: 1\n    required: true\n' +
+        `    section_header: '## Context'\n    guards:\n      required: true\n${minimum}`
+    );
+  }
+  const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const loader = new RuntimeFrameworkLoader({ frameworksDir: scratch, enableCache: false });
+    if (loader.loadFramework('current_probe') === undefined) {
+      throw new Error('the current-form framework next to the refused one did not load');
+    }
+    if (loader.loadFramework('retired_probe') !== undefined) {
+      throw new Error('the loader accepted the retired spelling');
+    }
+    return loader.getQuarantine().byId('retired_probe')[0]?.error ?? '';
+  } finally {
+    error.mockRestore();
+  }
+}
+
 const DRIVERS: Readonly<Record<string, Driver>> = {
+  'framework-guard-min-length': frameworkGuardRefusal,
   'env-mcp-resources-path': (scratch) => {
     const locations = withResourceLocations();
     try {

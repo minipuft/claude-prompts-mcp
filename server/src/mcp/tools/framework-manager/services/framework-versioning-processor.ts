@@ -1,5 +1,8 @@
 // @lifecycle canonical - Framework versioning operations: history, rollback, compare.
 
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { reregisterFramework } from './framework-reregistration.js';
 import { frameworkSnapshotContract } from './framework-snapshot-contract.js';
 import { isPreviewRequest } from '../../shared/preview-action.js';
@@ -10,16 +13,24 @@ import type { ToolResponse } from '#shared/types/index.js';
 import type { FrameworkResourceContext } from '../core/context.js';
 import type { FrameworkManagerInput } from '../core/types.js';
 
+import { ResourceVerificationService } from '#modules/resources/services/index.js';
 import {
   applyByteRestore,
   describeIncompleteSnapshot,
   describeRestorePlan,
   describeRollbackPreview,
   describeRollbackRecord,
+  readAsRestored,
   rebuildRoot,
 } from '#modules/versioning/index.js';
 
+function readIfPresent(path: string): string | undefined {
+  return existsSync(path) ? readFileSync(path, 'utf8') : undefined;
+}
+
 export class FrameworkVersioningProcessor {
+  private readonly verification = new ResourceVerificationService();
+
   constructor(private readonly ctx: FrameworkResourceContext) {}
 
   async handleHistory(args: FrameworkManagerInput): Promise<ToolResponse> {
@@ -121,17 +132,26 @@ export class FrameworkVersioningProcessor {
     // the write the rollback below performs — same write model, same merge base — so it names the
     // framework files that write lands in rather than the snapshot's fields rendered as one YAML
     // document.
+    const changes = await this.ctx.fileService.projectFrameworkWrite(
+      restore.writeModel,
+      existingData,
+      { root }
+    );
+    const servedRoot = existingFramework.sourceRoot;
+    const refusal = this.refuseUnloadable(id, version, (name) => {
+      const written = changes.find((change) => change.path === `${id}/${name}`)?.after;
+      if (written !== undefined) return written ?? undefined;
+      return servedRoot === undefined ? undefined : readIfPresent(join(servedRoot, id, name));
+    });
+    if (refusal !== undefined) return refusal;
+
     if (isPreviewRequest(args)) {
       return this.success(
         describeRollbackPreview(
           'framework',
           id,
           version,
-          this.ctx.textDiffService.generateFileChangeDiff(
-            await this.ctx.fileService.projectFrameworkWrite(restore.writeModel, existingData, {
-              root,
-            })
-          ),
+          this.ctx.textDiffService.generateFileChangeDiff(changes),
           restore.unrecordedFields
         )
       );
@@ -246,12 +266,39 @@ export class FrameworkVersioningProcessor {
     if (byteRestore.status !== 'ready') {
       return undefined;
     }
+    const { plan, bytes } = byteRestore;
+    const refusal = this.refuseUnloadable(id, version, readAsRestored(plan, bytes));
+    if (refusal !== undefined) return refusal;
+
     if (isPreviewRequest(args)) {
       return this.success(
         describeRollbackPreview('framework', id, version, undefined, undefined, byteRestore.plan)
       );
     }
     return this.restoreFrameworkBytes(id, version, byteRestore.plan, byteRestore.bytes, states);
+  }
+
+  /**
+   * The refusal of a rollback to a version the server would not load, such as one holding a retired
+   * rule. Asked before a preview and before a write, so nothing is put on disk that would take the
+   * framework out of use at the next start.
+   */
+  private refuseUnloadable(
+    id: string,
+    version: number,
+    readFile: (name: string) => string | undefined
+  ): ToolResponse | undefined {
+    const issues = this.verification.findFrameworkRefusals(id, readFile);
+    if (issues.length === 0) return undefined;
+    return this.error(
+      `Rollback refused: framework '${id}' would not load from version ${version}.\n` +
+        this.verification
+          .formatIssues(issues)
+          .map((line) => `  - ${line}`)
+          .join('\n') +
+        `\n\nNothing was written. To bring back the rest of that version, read it with ` +
+        `\`action:"compare"\` and send what you want to keep with \`action:"update"\`.`
+    );
   }
 
   /**

@@ -24,7 +24,6 @@ processingSteps:
     section_header: '## Frame'
     guards:
       required: true
-      min_length: 80
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
   - id: observe_processing
     name: Information Gathering
@@ -35,7 +34,6 @@ processingSteps:
     section_header: '## Observe'
     guards:
       required: true
-      min_length: 80
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
   - id: undertake_processing
     name: Implementation
@@ -46,7 +44,6 @@ processingSteps:
     section_header: '## Undertake'
     guards:
       required: true
-      min_length: 100
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
 executionSteps:
   - id: frame_execution
