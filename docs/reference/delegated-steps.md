@@ -44,7 +44,8 @@ found by position.
 ### Model selection
 
 `subagentModel` says how capable the worker should be. It can be set on a chain step or on the
-prompt that step runs, and the step wins. It is a hint: each client maps it to its own models.
+prompt that step runs, and the step wins. The chain's own prompt can set one too (see
+[Agent selection](#agent-selection) for the order). It is a hint: each client maps it to its own models.
 
 | Hint       | Meaning                                |
 | ---------- | -------------------------------------- |
@@ -78,8 +79,9 @@ chainSteps:
 ```
 
 The step's own `agentType` wins, then that of the prompt the step runs (`check_code` here), then the
-client's default. On the chain's own prompt, `agentType` and `subagentModel` do nothing for its
-steps. For Claude Code the default is `general-purpose`. Other clients choose their own. Names are
+chain prompt's, then the client's default. `subagentModel` follows the same order. A chain prompt's
+`subagentModel` delegates no step by itself: it picks the model for steps delegated some other way.
+A chain run as a step of another chain counts there as the prompt the step runs. For Claude Code the default is `general-purpose`. Other clients choose their own. Names are
 passed on exactly as written and are not checked. The plugin ships no agent of its own.
 
 ## The execution brief
@@ -199,6 +201,9 @@ The server checks the result block first:
 | A block with no `node:` line       | `node-line`        | Refused                   | Accepted        |
 | A `node:` line naming another step | `node-mismatch`    | Refused                   | Accepted        |
 
+On a step the run waits for, a reply that is only those two lines is refused too, whatever the
+setting, unless it goes with `gate_action` `retry` or `skip`, which record no text.
+
 A refusal names the step and what was missing. No answer or verdict is recorded:
 
 ````text
@@ -259,10 +264,9 @@ Each refusal names the step and changes nothing.
 | A verdict while a new result is due                                    | Send the worker's new result, ending with the same block                                                                                                  |
 | A verdict for a detached step that has reported and has no open review | There is no review to answer                                                                                                                              |
 
-**Send no verdict before the worker has reported.** It is not refused. The server saves its two
-`HANDOFF RESULT` lines as the worker's result, and then refuses the real report with
-`already reported; its result is recorded and is not replaced`. If the step has gates, those two lines
-open its review. Answer it with a FAIL, which uses an attempt, and the real report is taken.
+**The two `HANDOFF RESULT` lines alone are not a result.** Sent before the worker has reported, or
+while a new result is due, with or without a `gate_verdict`, they are refused and nothing is
+recorded. Send the worker's whole reply.
 
 ### When the run can finish
 

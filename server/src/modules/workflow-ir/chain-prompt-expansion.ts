@@ -35,7 +35,10 @@ import type { ChainStepPrompt } from '#engine/execution/operators/types.js';
 import type { ConvertedPrompt } from '#engine/execution/types.js';
 import type { ExpandedWorkflow, WorkflowEdge, WorkflowIR, WorkflowNode } from './types.js';
 
-import { projectChainPromptSteps } from '#engine/execution/parsers/chain-step-projection.js';
+import {
+  chainModelFor,
+  projectChainPromptSteps,
+} from '#engine/execution/parsers/chain-step-projection.js';
 import { mintInsertionId } from '#shared/utils/node-order.js';
 
 /**
@@ -53,16 +56,20 @@ export function expandChainPromptNodes(
   for (const node of ir.nodes) {
     const prompt = lookupPrompt(node.promptId);
     // An unregistered prompt is the compiler's error to raise, with its own message.
-    const projection =
-      prompt === undefined
-        ? undefined
-        : projectChainPromptSteps(prompt, { ...(node.args ?? {}) }, lookupPrompt);
+    if (prompt === undefined) continue;
+    const projection = projectChainPromptSteps(prompt, { ...(node.args ?? {}) }, lookupPrompt);
     if (projection === undefined) continue;
 
     const expanded = projection.steps.map((step, index) => {
       const id = mintInsertionId(`${node.id}-${step.nodeId ?? `n${index + 1}`}`, taken);
       taken.push(id);
-      return toExpandedNode(id, step, node, index, projection.steps.length);
+      // The segment can hand a step off (`==>`) after the projection, so the chain's model is
+      // asked again with the segment's declarations.
+      const chainModel = chainModelFor(prompt, {
+        delegated: node.delegated ?? step.delegated,
+        await: node.await ?? step.await,
+      });
+      return toExpandedNode(id, step, node, index, projection.steps.length, chainModel);
     });
     expansions.set(node.id, expanded);
   }
@@ -127,7 +134,8 @@ function toExpandedNode(
   step: ChainStepPrompt,
   segment: WorkflowNode,
   index: number,
-  count: number
+  count: number,
+  chainModel: ConvertedPrompt['subagentModel']
 ): WorkflowNode {
   const gateIds = union(step.inlineGateIds, segment.inlineGateIds);
   const criteria = union(step.inlineGateCriteria, segment.inlineGateCriteria);
@@ -139,7 +147,7 @@ function toExpandedNode(
     index === count - 1 && segment.outputMapping !== undefined
       ? { ...step.outputMapping, ...segment.outputMapping }
       : step.outputMapping;
-  const subagentModel = segment.subagentModel ?? step.subagentModel;
+  const subagentModel = segment.subagentModel ?? step.subagentModel ?? chainModel;
   const agentType = segment.agentType ?? step.agentType;
   const framework = segment.framework ?? step.framework;
   const retries = segment.retries ?? step.retries;

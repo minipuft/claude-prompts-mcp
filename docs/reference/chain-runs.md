@@ -108,12 +108,11 @@ Where the bullet would be, the second step reads:
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `previous_step_output` | `{{previous_step_output}}` and `{{previous_step_result}}`. The step reads a `**[CONTEXT WITHHELD]**` line in their place, and a delegated step's brief has no entry for that answer |
 | `chain_history`        | `step_results`, `previous_step_results`, `step{N}_result` and `outputs.*`. They are removed before `inputMapping` runs, so a mapping cannot bring one back under another name       |
-| `unknowns_ledger`      | The [Unknowns Ledger](#unknowns-ledger) section, in ordinary steps and in gate reviews. It is left out whole, not summarized                                                        |
+| `unknowns_ledger`      | The [Unknowns Ledger](#unknowns-ledger) section, in ordinary steps and in gate reviews, and `{{unknowns_ledger}}`. Both are left out whole, not summarized                          |
 
 - `withhold` applies to every **later** step. It does not affect the step that declares it.
 - `expose` on a later step lifts the withholding for that step alone.
-- Withholding `unknowns_ledger` does not empty `{{unknowns_ledger}}`. A template that uses it still
-  prints every entry.
+- An `inputMapping` from a withheld `unknowns_ledger` reads empty, with no `[CONTEXT MISSING]` line.
 - [Named outputs](chain-schema.md#named-outputs) go with `chain_history`. Withholding
   `previous_step_output` leaves them, and `step{N}_result`, in place.
 
