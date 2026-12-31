@@ -264,7 +264,7 @@ describe('a refused framework on a running server', () => {
     90000
   );
 
-  it('with the framework system off, status names the selection and says nothing stands in', async () => {
+  it('with the framework system off, status names the selection; turning it on names the stand-in', async () => {
     writeMine(false);
     let call = await start('stdio');
     await call('system_control', { action: 'framework', operation: 'switch', framework: 'mine' });
@@ -275,6 +275,8 @@ describe('a refused framework on a running server', () => {
     expect(status).toContain('Disabled (mine selected)');
     expect(status).toContain(REPAIR);
     expect(status).not.toContain('CAGEERF is used');
+    const enabled = await call('system_control', { action: 'framework', operation: 'enable' });
+    expect(enabled).toContain('**Active Framework**: CAGEERF');
   }, 90000);
 
   it('switching to it names the reason, and another choice made meanwhile is kept', async () => {
