@@ -11,6 +11,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -27,6 +28,7 @@ import { stdioClient, type ToolReply } from './helpers/stdio-mcp-client.js';
 const RETIRED_LINE = '      min_length: 50\n';
 const REPAIR = 'delete the line';
 const GUIDANCE = 'GUIDANCE-OF-MINE';
+const CPM = path.resolve(process.cwd(), 'dist/cpm.js');
 
 type Call = (name: string, args: Record<string, unknown>) => Promise<string>;
 
@@ -116,10 +118,10 @@ describe.each(['stdio', 'http'] as const)('a refused framework over %s', (transp
     call = await start(transport);
     const held = await run(call, '>>first --> >>second');
     expect(held).not.toContain(GUIDANCE);
-    expect(held).toContain("selected framework 'mine' is not in use; CAGEERF is used");
+    expect(held).toContain("Framework 'mine' is not in use; CAGEERF is used");
     expect(held).toContain(REPAIR);
     expect(await call('system_control', { action: 'status' })).toContain(
-      "selected framework 'mine' is not in use"
+      "Framework 'mine' is not in use"
     );
 
     // A second start must not turn the stand-in into the selection.
@@ -187,7 +189,7 @@ describe.each(['stdio', 'http'] as const)('a refused framework over %s', (transp
     );
     const reply = await run(await start(transport), '>>first --> >>second');
     expect(reply).toContain('first-body');
-    expect(reply).toContain("selected framework 'mine' is not in use; CAGEERF is used");
+    expect(reply).toContain("Framework 'mine' is not in use; CAGEERF is used");
   }, 60000);
 });
 
@@ -209,6 +211,70 @@ describe('a refused framework on a running server', () => {
       reply = await run(call, '>>first --> >>second');
     }
     expect(reply).toContain(GUIDANCE);
+  }, 90000);
+
+  it('keeps running, and is not called another copy, when the line is added while it is loaded', async () => {
+    writeMine(false);
+    const call = await start('stdio');
+    await call('system_control', { action: 'framework', operation: 'switch', framework: 'mine' });
+    // Past the second the watcher takes to arm; see the case above.
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    writeMine(true);
+    let status = '';
+    for (let i = 0; i < 40 && !status.includes(REPAIR); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      status = await call('system_control', { action: 'status' });
+    }
+    expect(status).toContain(REPAIR);
+    const reply = await run(call, '>>first');
+    expect(reply).toContain(GUIDANCE);
+    expect(reply).not.toContain('is not in use');
+  }, 90000);
+
+  it.each(['by hand', 'with resource_manager'])(
+    'is forgotten once it is deleted %s, and the default is selected',
+    async (how) => {
+      writeMine(false);
+      let call = await start('stdio');
+      await call('system_control', { action: 'framework', operation: 'switch', framework: 'mine' });
+      writeMine(true);
+      call = await start('stdio');
+      expect(await run(call, '>>first')).toContain("Framework 'mine' is not in use");
+      if (how === 'by hand') {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        rmSync(path.dirname(phasesPath()), { recursive: true });
+      } else {
+        await call('resource_manager', {
+          resource_type: 'framework',
+          action: 'delete',
+          id: 'mine',
+          confirm: true,
+        });
+      }
+      let status = 'mine';
+      for (let i = 0; i < 40 && status.includes('mine'); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        status = await call('system_control', { action: 'status' });
+      }
+      expect(status).toContain('Enabled (CAGEERF)');
+      expect(status).toContain('healthy');
+      expect(status).not.toContain('mine');
+      expect(await run(call, '>>first')).not.toContain('is not in use');
+    },
+    90000
+  );
+
+  it('with the framework system off, status names the selection and says nothing stands in', async () => {
+    writeMine(false);
+    let call = await start('stdio');
+    await call('system_control', { action: 'framework', operation: 'switch', framework: 'mine' });
+    writeMine(true);
+    call = await start('stdio');
+    await call('system_control', { action: 'framework', operation: 'disable' });
+    const status = await call('system_control', { action: 'status' });
+    expect(status).toContain('Disabled (mine selected)');
+    expect(status).toContain(REPAIR);
+    expect(status).not.toContain('CAGEERF is used');
   }, 90000);
 
   it('switching to it names the reason, and another choice made meanwhile is kept', async () => {
@@ -281,6 +347,35 @@ describe('a refused framework on a running server', () => {
       }
     }
     expect(before).not.toContain('min_length');
+    // `cpm` answers the same way over the same versions, in a preview and for real.
+    const cpm = (version: number, ...extra: string[]) =>
+      spawnSync(
+        process.execPath,
+        [CPM, 'rollback', 'framework', 'mine', `${version}`, '-w', workspace(), ...extra],
+        {
+          encoding: 'utf8',
+          env: {
+            PATH: process.env['PATH'],
+            HOME: path.join(root, 'home'),
+            MCP_RUNTIME_ROOT: path.join(root, 'runtime'),
+          },
+        }
+      );
+    const refusedVersions = versions.filter((_, index) =>
+      replies[index * 2]?.includes('Rollback refused')
+    );
+    expect(refusedVersions.length).toBeGreaterThan(0);
+    for (const version of refusedVersions) {
+      for (const extra of [['--preview'], []]) {
+        const result = cpm(version, ...extra);
+        expect(result.stderr).toContain(REPAIR);
+        expect(result.stderr).toContain('Nothing was written.');
+        expect(result.status).toBe(1);
+        expect(readFileSync(phasesPath(), 'utf8')).not.toContain('min_length');
+      }
+    }
+    const good = versions.find((version) => !refusedVersions.includes(version)) ?? 0;
+    expect(cpm(good, '--preview').status).toBe(0);
     // Both kinds must occur, or one of the two behaviours was never exercised.
     expect(replies.filter((reply) => reply.includes('Rollback refused')).length).toBeGreaterThan(1);
     expect(replies.some((reply) => reply.includes('rolled back to version'))).toBe(true);

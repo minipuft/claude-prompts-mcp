@@ -144,11 +144,18 @@ function findUnloadableInlineGates(data: unknown): ResourceVerificationIssue[] {
 /** The code of an error in the phases file a framework names. */
 const FRAMEWORK_PHASES_CODE = 'framework_phases_invalid';
 
-/** What the server would refuse in the phases file `framework` names, read through `readFile`. */
-function findPhasesErrors(
+interface PhasesFindings {
+  /** What stops the server loading the framework. */
+  readonly errors: ResourceVerificationIssue[];
+  /** What it loads the framework without. */
+  readonly warnings: ResourceVerificationIssue[];
+}
+
+/** What the server would find in the phases file `framework` names, read through `readFile`. */
+function checkPhases(
   framework: unknown,
   readFile: (name: string) => string | undefined
-): ResourceVerificationIssue[] {
+): PhasesFindings {
   const { phasesFile, phases } = framework as { phasesFile?: unknown; phases?: unknown };
   const issue = (message: string): ResourceVerificationIssue => ({
     code: FRAMEWORK_PHASES_CODE,
@@ -158,13 +165,16 @@ function findPhasesErrors(
   let document = phases;
   if (typeof phasesFile === 'string') {
     const text = readFile(phasesFile);
-    if (text === undefined) return [];
+    if (text === undefined) return { errors: [], warnings: [] };
     const parsed = parseYaml<unknown>(text, { filename: phasesFile });
-    if (!parsed.success) return [issue('Failed to parse YAML file')];
+    if (!parsed.success) {
+      const message = 'does not parse, so the server loads this framework without its phases';
+      return { errors: [], warnings: [issue(message)] };
+    }
     document = parsed.data;
   }
-  if (document === undefined || document === null) return [];
-  return validatePhasesSchema(document).errors.map(issue);
+  if (document === undefined || document === null) return { errors: [], warnings: [] };
+  return { errors: validatePhasesSchema(document).errors.map(issue), warnings: [] };
 }
 
 /** Identity, across a write, of an error the write may have found already there. */
@@ -177,8 +187,8 @@ function carriedIssueKey(issue: ResourceVerificationIssue): string | undefined {
 /**
  * Differential for inline gate definitions the loader drops (R117 amended), and for errors in a
  * framework's phases file: one the resource already carried before the write is reported as a
- * warning, never blocking, so an unrelated edit (a rename, a move, a gate link, a skills-sync re-import) of such a prompt still lands; only
- * one the write introduced keeps the result invalid. Every other error stays as the validator
+ * warning, never blocking, so an unrelated edit (a rename, a move, a gate link, a skills-sync
+ * re-import) of such a resource still lands; only one the write introduced keeps the result invalid. Every other error stays as the validator
  * reported it. `before` is the verdict on the file the write replaces, or `null` when there was
  * none — a fresh file carries nothing, so every definition it brings is refused.
  */
@@ -283,11 +293,16 @@ export class ResourceVerificationService {
     if (resourceType !== 'frameworks' || checks.frameworkPhases !== true || !result.valid) {
       return result;
     }
-    const errors = findPhasesErrors(data, (name) => {
+    const { errors, warnings } = checkPhases(data, (name) => {
       const phasesPath = join(dirname(filePath), name);
       return existsSync(phasesPath) ? readFileSync(phasesPath, 'utf8') : undefined;
     });
-    return errors.length === 0 ? result : { ...result, valid: false, errors };
+    return {
+      ...result,
+      valid: errors.length === 0,
+      errors,
+      warnings: [...result.warnings, ...warnings],
+    };
   }
 
   /**
@@ -306,7 +321,7 @@ export class ResourceVerificationService {
       return [{ code: 'yaml_load_failed', path: 'framework.yaml', message: 'Does not parse' }];
     }
     const document = this.validateDocument('frameworks', id, 'framework.yaml', parsed.data);
-    return document.valid ? findPhasesErrors(parsed.data, readFile) : document.errors;
+    return document.valid ? checkPhases(parsed.data, readFile).errors : document.errors;
   }
 
   /**

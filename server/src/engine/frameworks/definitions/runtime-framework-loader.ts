@@ -244,6 +244,15 @@ export class RuntimeFrameworkLoader {
     return this.quarantine.list().find((record) => record.id === id && record.root === top);
   }
 
+  /** Drop the refusals of `id`'s files that are no longer on disk: a deleted file refuses nothing. */
+  forgetDeletedFiles(id: string): void {
+    for (const { id: recorded, root, path } of this.quarantine.list()) {
+      if (recorded === id.toLowerCase() && !existsSync(path)) {
+        this.quarantine.sinkFor('framework', root).forget(path);
+      }
+    }
+  }
+
   /**
    * Get all directories that should be watched for changes (primary + additional)
    */
@@ -386,6 +395,7 @@ export class RuntimeFrameworkLoader {
    * cache.
    */
   private loadFromLookupOrder(id: string): FrameworkResourceDefinition | undefined {
+    this.forgetDeletedFiles(id);
     let served: FrameworkResourceDefinition | undefined;
     for (const base of this.entryRootsFor(id)) {
       const definition = this.loadFromDir(id, base);

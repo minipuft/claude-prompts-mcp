@@ -18,6 +18,7 @@ describe('rejectUnavailableFramework', () => {
     '>>a --> ^nosuch >>b',
     '>>a --> ^nosuch b',
     '>>a --> >>^nosuch >>b',
+    '>>a ==> ^nosuch >>b',
     '>>a + ^nosuch >>b',
   ])('an unknown name that opens a command or a step is refused: %s', (command) => {
     expect(() => check(command)).toThrow('Refused `^nosuch`, so nothing ran. why nosuch');
@@ -33,6 +34,7 @@ describe('rejectUnavailableFramework', () => {
   test.each([
     '^react >>a',
     '>>a x ^2',
+    '>>a ==> ^react >>b',
     '>>calc 3 + ^2 x',
     '>>a text:"--> ^nosuch >>b"',
     '>>a text:"^broken"',

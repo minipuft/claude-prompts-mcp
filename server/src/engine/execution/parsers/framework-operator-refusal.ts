@@ -24,12 +24,12 @@ export type UnavailableFrameworkLookup = (id: string) => {
 };
 
 /**
- * Whether the operator between `before` and `after` opens the command, a step after `-->`, or a
- * parallel prompt after `+`. A `+` is also ordinary arithmetic (`3 + ^2 x`), so there the prompt's own
+ * Whether the operator between `before` and `after` opens the command, a step after `-->` or `==>`, or
+ * a parallel prompt after `+`. A `+` is also ordinary arithmetic (`3 + ^2 x`), so there the prompt's own
  * `>>` must follow.
  */
 function opensCommandOrStep(before: string, after: string): boolean {
-  if (/(?:^|-->)\s*$/.test(before)) return true;
+  if (/(?:^|-->|==>)\s*$/.test(before)) return true;
   return /\+\s*$/.test(before) && /^\s*>>/.test(after);
 }
 

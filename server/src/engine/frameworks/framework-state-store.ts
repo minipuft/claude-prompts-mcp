@@ -91,9 +91,12 @@ export interface FrameworkStateStoreOptions {
  * Framework state information
  */
 export interface FrameworkState {
-  /** The framework in use: the selected one, or its stand-in while {@link selectionNotice} is set. */
+  /**
+   * The framework in use: the selected one, or its stand-in while that one's file is refused. With
+   * the framework system off nothing is in use, so it is the selected one either way.
+   */
   activeFramework: string;
-  /** Set while the selected framework's file is refused: which one, what stands in, and the repair. */
+  /** Set while the selected framework's file is refused: why, the repair, and what stands in. */
   selectionNotice?: string;
   previousFramework: string | null;
   switchedAt: Date;
@@ -268,10 +271,9 @@ export class FrameworkStateStore extends EventEmitter {
 
       // Validated against the frameworks the server actually has, workspace ones included.
       const persistedFramework = this.getOrCreateScopedState().activeFramework;
-      const standIn = this.findStandIn(frameworkManager, persistedFramework);
-      if (standIn !== undefined) {
+      if (this.findStandIn(frameworkManager, persistedFramework) !== undefined) {
         // Kept, not replaced: repairing the file brings the person's own choice back.
-        this.logger.warn(standIn.notice);
+        this.logger.warn(frameworkManager.explainUnavailable(persistedFramework).message);
       } else if (frameworkManager.getFramework(persistedFramework) === undefined) {
         // "Active", not "Persisted": a scope with no row starts on `frameworks.defaultFramework`,
         // so this fires for a config naming an unregistered default with nothing persisted at all.
@@ -301,14 +303,21 @@ export class FrameworkStateStore extends EventEmitter {
     const manager = this.ensureInitialized();
     const state = this.getOrCreateScopedState(scope);
     const standIn = this.findStandIn(manager, state.activeFramework);
-    return standIn === undefined
-      ? { ...state }
-      : { ...state, activeFramework: standIn.framework.id, selectionNotice: standIn.notice };
+    if (standIn === undefined) return { ...state };
+    const reason = manager.explainUnavailable(state.activeFramework).message;
+    if (!state.frameworkSystemEnabled) return { ...state, selectionNotice: `⚠️ ${reason}` };
+    return {
+      ...state,
+      activeFramework: standIn.id,
+      selectionNotice:
+        `⚠️ Framework '${state.activeFramework}' is not in use; ${standIn.id} is used until it ` +
+        `loads. ${reason}`,
+    };
   }
 
   /**
-   * What is used in place of a selected framework whose file was refused, and the sentence that says
-   * so. Undefined when the selection loads, and when it names nothing on disk.
+   * What is used in place of a selected framework whose file was refused. Undefined when the
+   * selection loads, and when it names nothing on disk.
    *
    * Worked out on each read and never stored, so the selection survives the refusal: once the file
    * loads, by a hot reload, a tool write or a restart, it is the active framework again.
@@ -316,14 +325,8 @@ export class FrameworkStateStore extends EventEmitter {
   private findStandIn(
     manager: FrameworkManager,
     selected: string
-  ): { framework: FrameworkDefinition; notice: string } | undefined {
-    if (!manager.isRefused(selected)) return undefined;
-    const framework = manager.getDefaultFramework();
-    if (framework === undefined) return undefined;
-    const notice =
-      `⚠️ Your selected framework '${selected}' is not in use; ${framework.id} is used until it ` +
-      `loads. ${manager.explainUnavailable(selected).message}`;
-    return { framework, notice };
+  ): FrameworkDefinition | undefined {
+    return manager.isRefused(selected) ? manager.getDefaultFramework() : undefined;
   }
 
   /**
@@ -567,7 +570,7 @@ export class FrameworkStateStore extends EventEmitter {
     const defaultState = this.getOrCreateScopedState(scope);
     const framework =
       manager.getFramework(defaultState.activeFramework) ??
-      this.findStandIn(manager, defaultState.activeFramework)?.framework;
+      this.findStandIn(manager, defaultState.activeFramework);
     if (!framework) {
       throw new Error(`Active framework '${defaultState.activeFramework}' not found`);
     }
@@ -779,8 +782,7 @@ export class FrameworkStateStore extends EventEmitter {
     if (selectionNotice !== undefined) {
       issues.push(selectionNotice);
       if (status === 'healthy') status = 'degraded';
-    }
-    if (!this.frameworkManager!.getFramework(activeFramework)?.enabled) {
+    } else if (!this.frameworkManager!.getFramework(activeFramework)?.enabled) {
       issues.push(`Active framework '${activeFramework}' is disabled`);
       status = 'error';
     }

@@ -74,6 +74,7 @@ import type {
 import {
   isByteRestorable,
   notByteRestorableReason,
+  readAsRestored,
   resolveByteRestore,
   restoreTargets,
   writeRestoredFiles,
@@ -612,6 +613,12 @@ export interface RollbackRestore {
    */
   reproject?: () => Promise<Record<string, unknown>>;
   /**
+   * Whether to refuse a byte restore, asked before a preview and before anything is written.
+   * `readRestored` answers with a file of the resource as the restore would leave it. The caller
+   * keeps the reason, as it does for a refusal thrown while writing.
+   */
+  refuses?: (readRestored: (name: string) => string | undefined) => boolean;
+  /**
    * Resolve the plan and return it WITHOUT writing a file or a row.
    *
    * The same value the apply runs, from the same call — not a second derivation. A preview built
@@ -633,7 +640,7 @@ async function resolveCliByteRestore(
   db: DatabaseSync,
   tenantId: string,
   request: HistoryRowRequest,
-  input: { targetVersion: number; location?: ResourceLocationResult }
+  input: { targetVersion: number } & Pick<RollbackRestore, 'location' | 'refuses'>
 ): Promise<Awaited<ReturnType<typeof resolveByteRestore>>> {
   const resourceType = request.resource_type;
   if (!isByteRestorable(resourceType)) {
@@ -666,7 +673,7 @@ async function resolveCliByteRestore(
       reason: `version ${input.targetVersion} recorded no file tree`,
     };
   }
-  return resolveByteRestore({
+  const available = await resolveByteRestore({
     db: asObjectStoreDatabase(db),
     tenantId,
     resourceType,
@@ -676,6 +683,11 @@ async function resolveCliByteRestore(
     recordedOrigin: (row.tree_origin ?? 'unknown') as ResourceRootOrigin,
     location: input.location,
   });
+  if (available.status !== 'ready') return available;
+  const refused = input.refuses?.(readAsRestored(available.plan, available.bytes)) === true;
+  return refused
+    ? { status: 'refused', reason: `Rollback to version ${input.targetVersion} refused` }
+    : available;
 }
 
 /**
@@ -732,6 +744,7 @@ export async function rollbackVersion(
     const available = await resolveCliByteRestore(db, tenantId, request, {
       targetVersion,
       location: restore.location,
+      refuses: restore.refuses,
     });
     if (available.status === 'refused') {
       return { success: false, error: available.reason };

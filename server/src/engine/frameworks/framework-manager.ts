@@ -357,6 +357,8 @@ export class FrameworkManager extends BaseResourceHandler<
    */
   async removeFramework(frameworkId: string): Promise<boolean> {
     const removed = this.unregister(frameworkId);
+    // First, so a selection waiting for this file to be repaired moves to the default with the rest.
+    this.frameworkRegistry?.getRuntimeLoader().forgetDeletedFiles(frameworkId);
     if (this.frameworkStateStore !== undefined) {
       await this.frameworkStateStore.selectDefaultForRemovedFrameworks();
     }
@@ -444,10 +446,15 @@ export class FrameworkManager extends BaseResourceHandler<
   /**
    * The sentence a reply carries when `id` runs from another copy because the person's own was
    * refused: a workspace copy of a shipped framework that does not load leaves the shipped one.
+   * Nothing is said when the served copy came from that same folder: a loaded framework stays in
+   * use when a later edit breaks its file, so there the person's own copy is the one running.
    */
   getPassedOverCopyNotice(id: string): string | undefined {
     const file = this.frameworkRegistry?.getRuntimeLoader().getRefusedTopCopy(id.toLowerCase());
-    if (file === undefined || !this.has(id)) return undefined;
+    const served = this.frameworks.get(id.toLowerCase());
+    if (file === undefined || served === undefined || served.sourceRoot === file.root) {
+      return undefined;
+    }
     return (
       `⚠️ Your copy of framework '${file.id}' is not in use; another copy of it is used until yours ` +
       `loads. It did not load from ${dirname(file.path)}: ${file.error}`

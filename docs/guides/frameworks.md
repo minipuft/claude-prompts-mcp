@@ -149,10 +149,11 @@ prompt_engine(command: "^REACT >>my_prompt")
 
 `^` recognizes the frameworks that exist when the command runs. A framework created with
 `resource_manager` applies through `^<id>` straight away, without a restart. A `^<id>` in front of a
-prompt that names no framework is refused with the ones available, and one whose framework's file was
-refused is refused with the reason, so a run never goes ahead under a framework you did not ask for.
-Elsewhere a word that names no framework is ordinary text, which is what keeps a caret such as `^2`
-from being read as an operator.
+prompt, whether it opens the command or a later step, is refused when it names no framework, and the
+reply lists the ones available. One whose framework's file was refused is refused wherever it stands,
+with the reason. After a prompt's name, a word that names no framework is ordinary text, which is
+what keeps a caret such as `^2` from being read as an operator, so `>>my_prompt ^REACTT` runs under
+the active framework.
 
 The override needs no system toggle: with the framework system disabled
 (`system_control(action:"framework", operation:"disable")`), `^REACT` still applies to every step

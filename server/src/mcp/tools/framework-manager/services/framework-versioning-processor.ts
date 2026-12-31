@@ -20,6 +20,7 @@ import {
   describeRestorePlan,
   describeRollbackPreview,
   describeRollbackRecord,
+  readAsRestored,
   rebuildRoot,
 } from '#modules/versioning/index.js';
 
@@ -266,12 +267,7 @@ export class FrameworkVersioningProcessor {
       return undefined;
     }
     const { plan, bytes } = byteRestore;
-    const refusal = this.refuseUnloadable(id, version, (name) => {
-      const recorded = bytes.get(plan.write.find((file) => file.path === name)?.hash ?? '');
-      return recorded === undefined
-        ? readIfPresent(join(plan.destinationRoot, name))
-        : Buffer.from(recorded).toString('utf8');
-    });
+    const refusal = this.refuseUnloadable(id, version, readAsRestored(plan, bytes));
     if (refusal !== undefined) return refusal;
 
     if (isPreviewRequest(args)) {
