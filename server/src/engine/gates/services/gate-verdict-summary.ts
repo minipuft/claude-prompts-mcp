@@ -11,6 +11,8 @@ import type {
 import type { ReviewEvent } from '../../execution/pipeline/decisions/gates/review-lifecycle.js';
 import type { ParsedGateVerdict } from '../core/gate-verdict-contract.js';
 
+import { shellCommandText, skippedOnStepSentence } from '#shared/utils/skip-sentences.js';
+
 /**
  * An operational bypass (`gate_action: skip`) recorded for a gate. It carries server facts and
  * never an evaluated PASS or FAIL, so every reader keeps it apart from graded outcomes.
@@ -70,6 +72,8 @@ function projectGate(input: {
   readonly reported: GateVerdictSummary | undefined;
   readonly semantic: SemanticGateSummaryFacts | undefined;
   readonly structuralFailure?: string;
+  /** The verdict failed the answer without naming this gate, and the gate was not passed either. */
+  readonly leftFailing: boolean;
   readonly review: GateReview;
   readonly original: ParsedGateVerdict;
   readonly disposition: NonNullable<GateVerdictSummary['disposition']>;
@@ -84,6 +88,7 @@ function projectGate(input: {
     ...(reported?.verdict === 'FAIL' ? [reported.rationale] : []),
   ].filter((reason): reason is string => reason !== undefined);
   const passed =
+    !input.leftFailing &&
     input.structuralFailure === undefined &&
     semantic?.result.passed !== false &&
     tools.every((check) => check.passed) &&
@@ -170,12 +175,20 @@ export function projectGateVerdictSummaries(input: {
   readonly outcome: string;
   readonly timestamp: number;
   readonly enforcement: 'blocking' | 'advisory' | 'informational';
+  readonly failedGateIds: readonly string[];
 }): GateVerdictSummary[] | undefined {
   if (input.original === undefined) return undefined;
   const { reported, semantic, review } = input;
+  // A FAIL the run goes on from closes the review, so the gates it leaves failing are recorded here
+  // or nowhere. One that holds the step is recorded by the verdict that ends the hold.
+  const leftFailing =
+    input.outcome === 'cleared' && input.original.verdict === 'FAIL'
+      ? gatesLeftFailing(review, reported, input.failedGateIds)
+      : [];
   const ids = new Set([
     ...reported.map((entry) => entry.gateId),
     ...semantic.map((entry) => entry.gateId),
+    ...leftFailing,
     ...(input.structuralFailure === undefined ? [] : [PHASE_GUARD_GATE_ID]),
     ...(review.checkResults ?? [])
       .filter((check) => review.gateIds.includes(check.gateId))
@@ -197,6 +210,7 @@ export function projectGateVerdictSummaries(input: {
       reported: reported.find((entry) => entry.gateId === gateId),
       semantic: semantic.find((entry) => entry.gateId === gateId),
       structuralFailure: gateId === PHASE_GUARD_GATE_ID ? input.structuralFailure : undefined,
+      leftFailing: leftFailing.includes(gateId),
       review,
       original,
       disposition,
@@ -231,12 +245,14 @@ export function projectVerdictDetection(
 /** Only an accepted skip event creates this server-only action receipt, before review clearing. */
 export function projectReviewActionDetection(
   review: GateReview,
-  event: ReviewEvent
+  event: ReviewEvent,
+  stepNumber: number
 ):
   | {
       readonly action: 'skip';
       readonly source: 'gate_action';
       readonly nodeId: string;
+      readonly stepNumber: number;
       readonly at: number;
       readonly review: GateReview;
     }
@@ -246,6 +262,7 @@ export function projectReviewActionDetection(
         action: 'skip',
         source: 'gate_action',
         nodeId: review.nodeId,
+        stepNumber,
         at: event.at,
         review: structuredClone(review),
       }
@@ -301,7 +318,7 @@ export function projectBypassSummaries(
       source: receipt.source,
       timestamp: receipt.at,
       attempt: attemptCount,
-      rationale: 'Operator skipped the exhausted gate review; no evaluation was performed.',
+      rationale: skippedOnStepSentence('gate review', { by: 'gate_action' }),
       bypassReview,
       ...(semanticContext !== undefined &&
       definition !== undefined &&
@@ -322,18 +339,17 @@ export function projectBypassSummaries(
 }
 
 /**
- * The entry for a shell check an operator skipped. It carries the command and the runs spent,
- * never a PASS or FAIL: the check did not pass. PURE.
+ * The entry for a shell check let go with `gate_action:"skip"`. It carries the command and the runs
+ * spent, never a PASS or FAIL: the check did not pass. PURE.
  */
 export function projectShellCheckBypass(
   check: {
     readonly gateId: string;
-    readonly shellVerify: { readonly command: string | string[] };
+    readonly shellVerify: { readonly command: string | readonly string[] };
     readonly attemptCount: number;
   },
   at: number
 ): GateVerdictSummary {
-  const { command } = check.shellVerify;
   return {
     gateId: check.gateId,
     verdict: 'BYPASS',
@@ -341,6 +357,9 @@ export function projectShellCheckBypass(
     source: 'gate_action',
     attempt: check.attemptCount,
     timestamp: at,
-    rationale: `Operator skipped the shell check \`${typeof command === 'string' ? command : command.join(' ')}\`; it did not pass.`,
+    rationale: skippedOnStepSentence(
+      { shellCheck: shellCommandText(check.shellVerify.command) },
+      { by: 'gate_action' }
+    ),
   };
 }

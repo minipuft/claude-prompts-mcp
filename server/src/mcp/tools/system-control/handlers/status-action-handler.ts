@@ -146,7 +146,11 @@ export class StatusActionHandler extends ActionHandler {
       response += `- Steps Recorded: ${ledger.steps}\n`;
       response += `- Completed: ${ledger.completed}\n`;
       response += `- Held for a review or check: ${ledger.held}\n`;
-      response += `- Failed: ${ledger.failed}\n\n`;
+      response += `- Failed: ${ledger.failed}\n`;
+      if (ledger.skipped > 0) {
+        response += `- Skipped or replaced, never run: ${ledger.skipped} (in none of the other figures)\n`;
+      }
+      response += '\n';
     }
 
     return this.createMinimalSystemResponse(response, 'status');

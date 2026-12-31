@@ -3017,7 +3017,7 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
         status: 'input_required',
       });
       expect(latest?.reason).toMatchObject({ kind: 'gate_review', attempt: 1 });
-      expect(await history(run.chainId)).toContain('⏸️ `input_required` step 1 · sv_a');
+      expect(await history(run.chainId)).toContain('⏸️ `input_required` step 1 `n1` · sv_a');
 
       // The PASS that clears the review completes the step, still naming the prompt
       await run.call({ gate_verdict: PASS });
@@ -3026,7 +3026,7 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
         prompt: 'sv_a',
         status: 'completed',
       });
-      expect(await history(run.chainId)).toContain('✅ `completed` step 1 · sv_a');
+      expect(await history(run.chainId)).toContain('✅ `completed` step 1 `n1` · sv_a');
     }, 120000);
 
     test('(b) control: a PASS on the same run completes it, every record naming sv_a', async () => {

@@ -400,6 +400,9 @@ export class PipelineBuilder {
       {
         gateEnhancementService,
         temporaryGates: temporaryGateRegistry,
+        ...(deps.executionRecordStore === null
+          ? {}
+          : { executionRecords: deps.executionRecordStore }),
         remainderProcessor,
         // A getter, not a resolved value: `config.json` hot-reloads, and the identity stage
         // above reads its config the same way for the same reason. Resolving once here would

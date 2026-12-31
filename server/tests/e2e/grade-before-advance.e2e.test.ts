@@ -558,7 +558,9 @@ const SHELL_RETRY_CASES = [
       expect(refused.text).toContain('gate_action');
       expect(refused.text).not.toContain(SHELL_PASS);
       const skipped = await resume({ gate_action: 'skip' });
-      expect(skipped.text).toContain('Skipped the shell check for step 1.');
+      expect(skipped.text).toMatch(
+        /^Skipped the shell check `[^`]+` for step 1 \(gate_action "skip"\)\. It did not pass\.$/m
+      );
       expect(skipped.text).toContain('Step 1 is still waiting for its review.');
       expect(skipped.text).not.toContain('user_response="<your step output>"');
       expect(skipped.text).toContain('attempt 1/2');
@@ -728,7 +730,9 @@ const SHELL_RETRY_CASES = [
       expect(passed.isError).toBe(false);
       if (limit === 1) expect(passed.text).toContain('Gate review accepted PASS for this answer.');
       const skipped = await resume({ gate_action: 'skip' });
-      expect(skipped.text).toContain('Skipped the shell check for step 1.');
+      expect(skipped.text).toMatch(
+        /^Skipped the shell check `[^`]+` for step 1 \(gate_action "skip"\)\. It did not pass\.$/m
+      );
       const reviewed = await resume({ gate_verdict: PASS });
       expect(reviewed.isError).toBe(false);
       expect(reviewed.text).toContain('BODY-gp PREV[ORIGINAL]');
@@ -755,7 +759,9 @@ const SHELL_RETRY_CASES = [
       expect(last.text).toContain('resolve the exhausted gate review first');
       expect(last.text).not.toContain('Bypass this shell check');
       const skip = await resume({ gate_action: 'skip' });
-      expect(skip.text).toContain("The skip answered the step's gate review.");
+      expect(skip.text).toMatch(
+        /^Skipped the gate review for step \d+ \(gate_action "skip"\)\. It did not pass\.$/m
+      );
       expect(skip.text).toContain('The shell check still holds the step.');
     },
   },
@@ -903,7 +909,9 @@ const SHELL_RETRY_CASES = [
 
       const skipped = await resume({ gate_action: 'skip', user_response: 'action note' });
       expect(skipped.text).toContain('ORIGINAL-ANSWER]');
-      expect(skipped.text).toContain('Skipped the shell check for step 1.');
+      expect(skipped.text).toMatch(
+        /^Skipped the shell check `[^`]+` for step 1 \(gate_action "skip"\)\. It did not pass\.$/m
+      );
       expect(skipped.text).not.toContain('UNTESTED-ANSWER');
       expect(readRun(runtimeRoot, chainId).current).toBe('n2');
     },
@@ -1205,7 +1213,9 @@ const MISSING_SECTION_CASES = [
       expectOwed();
 
       const skipped = await resume({ gate_action: 'skip' });
-      expect(skipped.text).toContain('Skipped the shell check for step 1.');
+      expect(skipped.text).toMatch(
+        /^Skipped the shell check `[^`]+` for step 1 \(gate_action "skip"\)\. It did not pass\.$/m
+      );
       const passed = await resume({ gate_verdict: PASS });
       expect(passed.text).toContain('required "## Observation" section');
       expect(passed.text).not.toContain('BODY-gp');

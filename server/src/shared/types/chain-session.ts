@@ -207,7 +207,7 @@ export interface RemainderNodeSpec {
 /**
  * Named refusal causes for {@link ChainSessionStore.replaceRemainder}.
  *
- * Same posture as `MutationNoneReason` (`decisions/mutation/types.ts`): every refusal is its own branch so a caller (and a
+ * Same posture as `NoSkipReason` (`shared/utils/skip-sentences.ts`): every refusal is its own branch so a caller (and a
  * test) can tell "the run is over" from "the cap is spent" from "that node is already running".
  * A single boolean would collapse four different client-facing answers into one unobservable
  * outcome — and this method's refusals ARE client-facing, since row 2.2 requires a refusal to
@@ -369,6 +369,22 @@ export class RunOperationRefusedError extends Error {
 export interface StepReplacement {
   readonly removed: readonly string[];
   readonly added: readonly string[];
+  /** What each removed step was. Absent on a run stored before the field existed. */
+  readonly steps?: readonly RemovedStep[];
+}
+
+/**
+ * A step a `replace` took out of the run's node list, kept because the run's history still counts
+ * it (`run-plan-tally.ts`) and names it.
+ */
+export interface RemovedStep extends Pick<
+  ChainNode,
+  'id' | 'promptId' | 'origin' | 'originUnknownId'
+> {
+  /** The position it held when it was removed. */
+  readonly stepNumber: number;
+  /** It was already skipped as irrelevant, so its record was written then. */
+  readonly skipped?: true;
 }
 
 /** One step's answer as the run keeps it. `ordinal` is the position the step held when stored. */
@@ -923,7 +939,7 @@ export interface ChainSessionService {
    * mutation contract in `architecture.md` — validate, mutate, await persist, only then report).
    * A REFUSAL is not a failure and does not throw: it comes back as
    * `{kind:'rejected', reason}` with a named {@link RemainderRejectionReason}, the same
-   * observable-rejection vocabulary `MutationNoneReason` uses, because "the cap is spent" and
+   * observable-rejection vocabulary `NoSkipReason` uses, because "the cap is spent" and
    * "the database is down" are different facts and a caller answers them differently.
    *
    * Every applied node carries `origin: 'remainder'`, `originUnknownId: unknownId` and
