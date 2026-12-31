@@ -1,4 +1,5 @@
 // @lifecycle canonical - Applies framework guidance to prompts.
+import { addStepNotices } from '../../capture/replaced-step-notices.js';
 import {
   anyStepRequiresFramework,
   containsFrameworkGate,
@@ -138,6 +139,8 @@ export class FrameworkResolutionStage extends BasePipelineStage {
       return;
     }
 
+    this.reportSelectionNotice(context, decision.source);
+
     try {
       if (context.hasChainCommand()) {
         const result = this.resolveChainFrameworks(
@@ -146,6 +149,7 @@ export class FrameworkResolutionStage extends BasePipelineStage {
           decision.frameworkId,
           decision.source
         );
+        this.reportPassedOverCopies(context, context.requireChainSteps());
         this.logExit(result);
         return;
       }
@@ -156,6 +160,7 @@ export class FrameworkResolutionStage extends BasePipelineStage {
       }
 
       const result = this.resolveSinglePromptFramework(context, decision.frameworkId);
+      this.reportPassedOverCopies(context, [context]);
       this.logExit(result);
     } catch (error) {
       this.handleError(error, 'Framework resolution failed');
@@ -233,7 +238,8 @@ export class FrameworkResolutionStage extends BasePipelineStage {
    *
    * An unresolvable id must not become the preference: `getFramework` is the only authority on
    * validity, and a renamed id passed through would silently produce a context for nothing. The
-   * step degrades to the run-wide choice rather than failing the whole chain.
+   * step degrades to the run-wide choice rather than failing the whole chain, and the reply names
+   * the step and the reason ({@link reportUnusedStepFrameworks}).
    *
    * `enabled` is part of the test, not just existence — `generateExecutionContext` honours a
    * `userPreference` only when the resolved framework is enabled, so checking existence alone
@@ -256,6 +262,47 @@ export class FrameworkResolutionStage extends BasePipelineStage {
         'known enabled framework — falling back to the run-wide framework.'
     );
     return undefined;
+  }
+
+  /** Say that the selected framework is refused, unless the command named its own with `^`. */
+  private reportSelectionNotice(
+    context: PromptRequestContext,
+    source: FrameworkDecision['source']
+  ): void {
+    if (source === 'operator') return;
+    const notice = this.frameworkManager.getSelectionNotice(context.getScopeOptions());
+    if (notice !== undefined) addStepNotices(context, [notice]);
+  }
+
+  /** Say, for each framework this call runs under, when the person's own copy of it was refused. */
+  private reportPassedOverCopies(
+    context: PromptRequestContext,
+    users: ReadonlyArray<{ readonly frameworkContext?: FrameworkExecutionContext | undefined }>
+  ): void {
+    const ids = users.flatMap(({ frameworkContext }) =>
+      frameworkContext === undefined ? [] : [frameworkContext.selectedFramework.id]
+    );
+    addStepNotices(
+      context,
+      [...new Set(ids)].flatMap((id) => this.frameworkManager.getPassedOverCopyNotice(id) ?? [])
+    );
+  }
+
+  /** Say, for each step that names a framework the server cannot use, which one it runs under. */
+  private reportUnusedStepFrameworks(
+    context: PromptRequestContext,
+    steps: ReturnType<PromptRequestContext['requireChainSteps']>
+  ): void {
+    const notices = steps.flatMap((step) => {
+      const { framework: declared, frameworkContext } = step;
+      if (declared === undefined || frameworkContext === undefined) return [];
+      if (this.frameworkManager.getFramework(declared)?.enabled === true) return [];
+      return [
+        `⚠️ Step \`${step.promptId}\` runs under ${frameworkContext.selectedFramework.id}, not the ` +
+          `framework it names. ${this.frameworkManager.explainUnavailable(declared).message}`,
+      ];
+    });
+    addStepNotices(context, notices);
   }
 
   /**
@@ -333,6 +380,8 @@ export class FrameworkResolutionStage extends BasePipelineStage {
       step.frameworkContext = frameworkContext;
       resolvedSteps.push(step.promptId);
     }
+
+    this.reportUnusedStepFrameworks(context, steps);
 
     // Surface the first resolved framework context for downstream telemetry/formatting
     if (resolvedSteps.length > 0) {

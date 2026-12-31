@@ -1,4 +1,7 @@
 // @lifecycle canonical - Canonical resource schema verification service for CLI and MCP write paths.
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
 import { validateScriptToolSchema } from '../../../modules/automation/core/script-schema.js';
 import { validateStyleSchema } from '../../../modules/formatting/core/style-schema.js';
 import {
@@ -14,9 +17,10 @@ import {
   FrameworkGateSchema,
   TemplateSuggestionSchema,
   validateFrameworkSchema,
+  validatePhasesSchema,
 } from '#engine/frameworks/definitions/framework-schema.js';
 import { validateGateSchema } from '#engine/gates/core/gate-schema.js';
-import { loadYamlFileSync } from '#shared/utils/yaml/index.js';
+import { loadYamlFileSync, parseYaml } from '#shared/utils/yaml/index.js';
 
 /**
  * `'categories'` (P4.7) names the `category.yaml` document, not the category DIRECTORY.
@@ -51,6 +55,12 @@ export interface ResourceVerificationChecks {
    * each stays differential through `exemptPreExistingUnloadableGates`.
    */
   unloadableInlineGates?: boolean;
+  /**
+   * Check the phases file a `framework.yaml` names, as the server does when it loads the framework.
+   * Opt-in for the reason above: a write that edits only `framework.yaml` verifies here too, and
+   * must not be rolled back for a phases file it did not touch.
+   */
+  frameworkPhases?: boolean;
 }
 
 export interface ResourceVerificationResult {
@@ -131,15 +141,43 @@ function findUnloadableInlineGates(data: unknown): ResourceVerificationIssue[] {
   });
 }
 
-/** Identity of an unloadable-inline-gate issue across a write: its definition and field. */
-function unloadableGateKey(issue: ResourceVerificationIssue): string | undefined {
-  return issue.code === UNLOADABLE_INLINE_GATE_CODE ? `${issue.path} ${issue.message}` : undefined;
+/** The code of an error in the phases file a framework names. */
+const FRAMEWORK_PHASES_CODE = 'framework_phases_invalid';
+
+/** What the server would refuse in the phases file `framework` names, read through `readFile`. */
+function findPhasesErrors(
+  framework: unknown,
+  readFile: (name: string) => string | undefined
+): ResourceVerificationIssue[] {
+  const { phasesFile, phases } = framework as { phasesFile?: unknown; phases?: unknown };
+  const issue = (message: string): ResourceVerificationIssue => ({
+    code: FRAMEWORK_PHASES_CODE,
+    path: typeof phasesFile === 'string' ? phasesFile : 'phases',
+    message,
+  });
+  let document = phases;
+  if (typeof phasesFile === 'string') {
+    const text = readFile(phasesFile);
+    if (text === undefined) return [];
+    const parsed = parseYaml<unknown>(text, { filename: phasesFile });
+    if (!parsed.success) return [issue('Failed to parse YAML file')];
+    document = parsed.data;
+  }
+  if (document === undefined || document === null) return [];
+  return validatePhasesSchema(document).errors.map(issue);
+}
+
+/** Identity, across a write, of an error the write may have found already there. */
+function carriedIssueKey(issue: ResourceVerificationIssue): string | undefined {
+  return issue.code === UNLOADABLE_INLINE_GATE_CODE || issue.code === FRAMEWORK_PHASES_CODE
+    ? `${issue.path} ${issue.message}`
+    : undefined;
 }
 
 /**
- * Differential for inline gate definitions the loader drops (R117 amended): one the resource
- * already carried before the write is reported as a warning, never blocking, so an unrelated
- * edit (a rename, a move, a gate link, a skills-sync re-import) of such a prompt still lands; only
+ * Differential for inline gate definitions the loader drops (R117 amended), and for errors in a
+ * framework's phases file: one the resource already carried before the write is reported as a
+ * warning, never blocking, so an unrelated edit (a rename, a move, a gate link, a skills-sync re-import) of such a prompt still lands; only
  * one the write introduced keeps the result invalid. Every other error stays as the validator
  * reported it. `before` is the verdict on the file the write replaces, or `null` when there was
  * none — a fresh file carries nothing, so every definition it brings is refused.
@@ -149,9 +187,9 @@ export function exemptPreExistingUnloadableGates(
   after: ResourceVerificationResult
 ): ResourceVerificationResult {
   if (before === null || after.valid) return after;
-  const held = new Set(before.errors.map(unloadableGateKey).filter((key) => key !== undefined));
+  const held = new Set(before.errors.map(carriedIssueKey).filter((key) => key !== undefined));
   const carried = after.errors.filter((issue) => {
-    const key = unloadableGateKey(issue);
+    const key = carriedIssueKey(issue);
     return key !== undefined && held.has(key);
   });
   if (carried.length === 0) return after;
@@ -241,7 +279,34 @@ export class ResourceVerificationService {
       };
     }
 
-    return this.validateDocument(resourceType, resourceId, filePath, data, checks);
+    const result = this.validateDocument(resourceType, resourceId, filePath, data, checks);
+    if (resourceType !== 'frameworks' || checks.frameworkPhases !== true || !result.valid) {
+      return result;
+    }
+    const errors = findPhasesErrors(data, (name) => {
+      const phasesPath = join(dirname(filePath), name);
+      return existsSync(phasesPath) ? readFileSync(phasesPath, 'utf8') : undefined;
+    });
+    return errors.length === 0 ? result : { ...result, valid: false, errors };
+  }
+
+  /**
+   * Why the server would refuse a framework whose files read as `readFile` answers, or an empty list
+   * when it would load. For a caller deciding whether to write those files at all. A `framework.yaml`
+   * the caller cannot read is not judged here: the write's own verification reads it from disk.
+   */
+  findFrameworkRefusals(
+    id: string,
+    readFile: (name: string) => string | undefined
+  ): ResourceVerificationIssue[] {
+    const text = readFile('framework.yaml');
+    if (text === undefined) return [];
+    const parsed = parseYaml<unknown>(text);
+    if (!parsed.success || typeof parsed.data !== 'object' || parsed.data === null) {
+      return [{ code: 'yaml_load_failed', path: 'framework.yaml', message: 'Does not parse' }];
+    }
+    const document = this.validateDocument('frameworks', id, 'framework.yaml', parsed.data);
+    return document.valid ? findPhasesErrors(parsed.data, readFile) : document.errors;
   }
 
   /**

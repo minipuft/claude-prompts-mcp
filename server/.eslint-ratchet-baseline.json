@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-31T01:07:54.034Z",
+  "generatedAt": "2026-12-31T02:31:12.288Z",
   "eslintTarget": "src,scripts,eslint-rules",
   "totals": {
     "errors": 2212,
-    "warnings": 671
+    "warnings": 670
   },
   "byRule": {
     "@typescript-eslint/strict-boolean-expressions": {
@@ -17,7 +17,7 @@
     },
     "@typescript-eslint/no-non-null-assertion": {
       "errors": 0,
-      "warnings": 67
+      "warnings": 66
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "errors": 278,

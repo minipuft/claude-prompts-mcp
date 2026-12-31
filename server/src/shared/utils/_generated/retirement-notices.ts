@@ -67,7 +67,7 @@ export const gateCriteriaPatternFields: RetirementNotice = {
 export const frameworkGuardMinLength: RetirementNotice = {
   retired: "the `min_length` rule under a framework phase's `guards`",
   replacement:
-    'no minimum: delete the line. `required: true` still holds a missing section, and a gate can judge what a section says',
+    '`required: true` to hold a missing section, or a gate to judge what a section says, and delete the line',
   refusedIn: '6.0.0',
 };
 

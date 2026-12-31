@@ -30,8 +30,8 @@ scenarios:
     # Without it this row still went green — but via the fixture's own argument validation, which
     # would have kept passing even if unknown frameworks were silently accepted.
     requests: [{ tool: prompt_engine, args: { command: '^NotARealFramework >>minimal_prompt' } }]
-    # Pins the offending command, so a parse failure for any OTHER reason cannot satisfy it.
-    expect: { error_contains: 'Parse error: "^NotARealFramework >>minimal_prompt"' }
+    # Pins the name and the reason, so a refusal for any OTHER reason cannot satisfy it.
+    expect: { error_contains: "Framework 'NotARealFramework' not found" }
 
   # ── Named arguments ────────────────────────────────────────────────────────
   # The ONE row that keeps `reference_demo`: its claim IS argument passing, so it needs a fixture

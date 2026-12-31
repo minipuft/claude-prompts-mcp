@@ -97,6 +97,9 @@ export class FrameworkActionHandler extends ActionHandler {
     const frameworkIds = runtimeLoader.discoverFrameworks();
 
     let response = `📋 **Available Frameworks**\n\n`;
+    if (currentState?.selectionNotice !== undefined) {
+      response += `${currentState.selectionNotice}\n\n`;
+    }
 
     frameworks.forEach((framework: any) => {
       const isActive = framework.id.toUpperCase() === activeFramework.toUpperCase();

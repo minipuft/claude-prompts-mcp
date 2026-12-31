@@ -27,7 +27,11 @@ import { isRequiredFrameworkId } from './shipped-frameworks.js';
 
 import type { FrameworkResourceDefinition } from './framework-definition-types.js';
 
-import { ResourceQuarantine, type QuarantineView } from '#shared/utils/resource-quarantine.js';
+import {
+  ResourceQuarantine,
+  type QuarantinedResource,
+  type QuarantineView,
+} from '#shared/utils/resource-quarantine.js';
 import {
   deriveLoaderRoots,
   resourceEntryRoots,
@@ -232,6 +236,15 @@ export class RuntimeFrameworkLoader {
   }
 
   /**
+   * The refused file that would serve `id` if it loaded: the one in the highest-precedence root that
+   * holds the id. While it is refused, another copy of the framework serves, or none does.
+   */
+  getRefusedTopCopy(id: string): QuarantinedResource | undefined {
+    const [top] = this.entryRootsFor(id);
+    return this.quarantine.list().find((record) => record.id === id && record.root === top);
+  }
+
+  /**
    * Get all directories that should be watched for changes (primary + additional)
    */
   getWatchDirectories(): string[] {
@@ -307,9 +320,9 @@ export class RuntimeFrameworkLoader {
       }
 
       // Inline referenced files
-      this.inlineReferencedFiles(definition, frameworkDir);
+      const phasesFile = this.inlineReferencedFiles(definition, frameworkDir);
 
-      const refusal = this.validationRefusal(definition, id);
+      const refusal = this.validationRefusal(definition, id, phasesFile);
       if (refusal !== undefined) {
         return refuse(refusal);
       }
@@ -470,9 +483,12 @@ export class RuntimeFrameworkLoader {
   }
 
   /**
-   * Inline referenced files into the definition
+   * Inline referenced files into the definition.
+   *
+   * @returns the name of the file the phases were written in, for a refusal to point at
    */
-  private inlineReferencedFiles(definition: any, frameworkDir: string): void {
+  private inlineReferencedFiles(definition: any, frameworkDir: string): string {
+    const phasesSource = (definition as { phasesFile?: string }).phasesFile ?? 'framework.yaml';
     // Inline phases.yaml if referenced
     if (definition.phasesFile) {
       const phasesPath = join(frameworkDir, definition.phasesFile);
@@ -508,6 +524,8 @@ export class RuntimeFrameworkLoader {
       }
       delete definition.judgePromptFile;
     }
+
+    return phasesSource;
   }
 
   /**
@@ -552,7 +570,8 @@ export class RuntimeFrameworkLoader {
    */
   private validationRefusal(
     definition: FrameworkResourceDefinition,
-    id: string
+    id: string,
+    phasesFile: string
   ): string | undefined {
     if (!this.validateOnLoad) return undefined;
 
@@ -584,8 +603,8 @@ export class RuntimeFrameworkLoader {
       );
       // The caller records this against framework.yaml, not phases.yaml: the entry point is what
       // the tool repairs and what `resolveExistingFrameworkDir` locates, and `phasesFile` is a
-      // reference the entry point owns. The text still names the phases failure.
-      return `phases: ${phasesValidation.errors.join('; ')}`;
+      // reference the entry point owns. The text names the file that holds the failing line.
+      return `${phasesFile}: ${phasesValidation.errors.join('; ')}`;
     }
     if (phasesValidation.warnings.length > 0) {
       console.warn(

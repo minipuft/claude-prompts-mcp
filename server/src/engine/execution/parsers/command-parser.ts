@@ -13,6 +13,10 @@
  */
 
 import { tokenizeCommand } from './command-tokenizer.js';
+import {
+  rejectUnavailableFramework,
+  type UnavailableFrameworkLookup,
+} from './framework-operator-refusal.js';
 import { RESERVED_OPERATORS } from './operator-patterns.js';
 import { normalizeSymbolicPrefixes, readPromptSelector } from './parser-utils.js';
 import { rejectAtFrameworkSigil, rejectEqualsGateOperator } from './retired-operators.js';
@@ -179,8 +183,14 @@ export class UnifiedCommandParser {
    * @param isRegisteredFramework - Optional lookup, asked on every parse. When provided, only
    *   ^framework operators it accepts are detected (any other ^word stays literal text), and an
    *   @framework spelling of an id it accepts is refused.
+   * @param explainUnavailable - Optional, asked about a ^framework operator the lookup rejects. When
+   *   provided, one that names a framework the server cannot use is refused with the reason.
    */
-  constructor(logger: Logger, isRegisteredFramework?: FrameworkIdLookup) {
+  constructor(
+    logger: Logger,
+    isRegisteredFramework?: FrameworkIdLookup,
+    private readonly explainUnavailable?: UnavailableFrameworkLookup
+  ) {
     this.logger = logger;
     this.isRegisteredFramework = isRegisteredFramework;
     this.symbolicParser = createSymbolicCommandParser(logger, isRegisteredFramework);
@@ -455,6 +465,7 @@ export class UnifiedCommandParser {
 
   private rejectOperatorText(command: string, tokens: TokenizedCommand): void {
     rejectAtFrameworkSigil(command, this.isRegisteredFramework);
+    rejectUnavailableFramework(command, this.isRegisteredFramework, this.explainUnavailable);
     rejectEqualsGateOperator(command);
     rejectReservedOperators(tokens);
     rejectEmptyGateText(command);
@@ -728,10 +739,12 @@ export class UnifiedCommandParser {
  * @param logger - Logger instance
  * @param isRegisteredFramework - Optional lookup, asked on every parse. When provided, only
  *   ^framework operators it accepts are detected, and an @framework spelling of one is refused.
+ * @param explainUnavailable - Optional reason lookup; see {@link UnifiedCommandParser}.
  */
 export function createUnifiedCommandParser(
   logger: Logger,
-  isRegisteredFramework?: FrameworkIdLookup
+  isRegisteredFramework?: FrameworkIdLookup,
+  explainUnavailable?: UnavailableFrameworkLookup
 ): UnifiedCommandParser {
-  return new UnifiedCommandParser(logger, isRegisteredFramework);
+  return new UnifiedCommandParser(logger, isRegisteredFramework, explainUnavailable);
 }

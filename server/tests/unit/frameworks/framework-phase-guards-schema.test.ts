@@ -226,7 +226,7 @@ describe('validatePhasesSchema', () => {
     expect(result.valid).toBe(false);
     expect(result.errors).toContainEqual(
       expect.stringMatching(
-        /^processingSteps\.test_step\.guards\.min_length: .*no minimum: delete the line/
+        /^processingSteps\.test_step\.guards\.min_length: .*and delete the line/
       )
     );
   });

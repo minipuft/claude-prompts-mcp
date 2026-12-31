@@ -389,13 +389,13 @@ describe('a retired section rule at the tool boundary', () => {
   it('answers min_length with its repair, never with a nearby key', () => {
     const refusal = guardMessages({ required: true, min_length: 50 });
     expect(refusal).toContain("'processing_steps[0].guards.min_length'");
-    expect(refusal).toContain('no minimum: delete the line');
+    expect(refusal).toContain('and delete the line');
     expect(refusal).not.toContain('max_length');
   });
 
   it('still names a misspelled key sent beside it', () => {
     const refusal = guardMessages({ min_length: 50, max_lenght: 90 });
-    expect(refusal).toContain('no minimum: delete the line');
+    expect(refusal).toContain('and delete the line');
     expect(refusal).toContain("did you mean 'max_length'?");
   });
 

@@ -113,6 +113,12 @@ The configured default is also where the selection goes when the active framewor
   selection;
 - at startup, a saved selection whose framework no longer exists is replaced by `defaultFramework`.
 
+A selected framework whose file is on disk but refused is kept, not replaced. `defaultFramework`
+stands in for it (or `CAGEERF`, when `defaultFramework` is the refused one), and each new run and
+`system_control(action:"status")` say so and name the repair. Once the file loads, your selection is
+active again without switching back. A refused copy of a shipped framework leaves the shipped one in
+use, and each new run under it says so.
+
 Because the selection has nowhere else to go, the last copy of the framework named by
 `defaultFramework` cannot be deleted: `resource_manager` refuses the delete, and its preview, and
 removes nothing until the setting names another framework. A copy can be deleted while another
@@ -142,9 +148,11 @@ prompt_engine(command: "^REACT >>my_prompt")
 ```
 
 `^` recognizes the frameworks that exist when the command runs. A framework created with
-`resource_manager` applies through `^<id>` straight away, without a restart, and once it is deleted
-`^<id>` is left as literal text. A word that names no framework is also left as literal text, which
-is what keeps a caret in ordinary command text, such as `^2`, from being read as an operator.
+`resource_manager` applies through `^<id>` straight away, without a restart. A `^<id>` in front of a
+prompt that names no framework is refused with the ones available, and one whose framework's file was
+refused is refused with the reason, so a run never goes ahead under a framework you did not ask for.
+Elsewhere a word that names no framework is ordinary text, which is what keeps a caret such as `^2`
+from being read as an operator.
 
 The override needs no system toggle: with the framework system disabled
 (`system_control(action:"framework", operation:"disable")`), `^REACT` still applies to every step
