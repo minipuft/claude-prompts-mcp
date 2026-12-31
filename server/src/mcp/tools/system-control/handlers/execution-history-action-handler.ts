@@ -17,6 +17,7 @@ import {
   isLegacyUnverifiedAcceptance,
 } from '#engine/gates/services/gate-verdict-summary.js';
 import { formatAttempt } from '#shared/utils/attempt-number.js';
+import { describeSkipCause, skipCauseOf } from '#shared/utils/skip-sentences.js';
 
 /**
  * The record of how one run ended. A `failed` run-level record is a call that failed, and the run
@@ -146,9 +147,11 @@ export class ExecutionHistoryActionHandler extends ActionHandler {
       lines.push(`Run ended: ${statusIcon(ended.status)} \`${ended.status}\`${cause}`, '');
     }
     for (const record of records) {
-      const step = record.stepNumber !== undefined ? `step ${record.stepNumber}` : 'step ?';
+      const step = stepName(record) ?? 'step ?';
       const prompt = record.promptId !== undefined ? ` · ${record.promptId}` : '';
-      lines.push(`- ${statusIcon(record.status)} \`${record.status}\` ${step}${prompt}`);
+      lines.push(
+        `- ${statusIcon(record.status)} \`${record.status}\` ${step}${prompt}${skipNote(record)}`
+      );
       lines.push(...formatLatestGateFacts(record, latestGates));
     }
     return this.createMinimalSystemResponse(lines.join('\n'), 'execution_history_steps');
@@ -176,7 +179,7 @@ export class ExecutionHistoryActionHandler extends ActionHandler {
 }
 
 /** Terminal statuses, listed so the summary can separate finished runs from live ones. */
-const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled']);
+const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled', 'skipped']);
 
 /** Render the ledger page as markdown, grouped by session, newest session first. */
 function formatRecords(records: readonly ExecutionRecord[]): string {
@@ -226,19 +229,38 @@ function formatSessionRecords(sessionId: string, records: readonly ExecutionReco
 }
 
 function formatRecordLines(record: ExecutionRecord): string[] {
-  const step = record.stepNumber !== undefined ? `step ${record.stepNumber}` : 'chain';
+  const step = stepName(record) ?? 'chain';
   const prompt = record.promptId !== undefined ? ` · ${record.promptId}` : '';
   // A run's own row marks a moment, not a stretch of work.
   const elapsed =
-    record.completedAt !== undefined && record.stepNumber !== undefined
+    record.completedAt !== undefined &&
+    record.stepNumber !== undefined &&
+    record.status !== 'skipped'
       ? ` · ${record.completedAt - record.startedAt}ms`
       : '';
   const error = record.errorMessage !== undefined ? ` · ⚠️ ${record.errorMessage}` : '';
   const cause = describeEndCause(record);
   return [
-    `- \`${record.status}\` ${step}${prompt} · ${new Date(record.recordedAt).toISOString()}${elapsed}${error}${cause}`,
+    `- \`${record.status}\` ${step}${prompt} · ${new Date(record.recordedAt).toISOString()}${elapsed}${skipNote(record)}${error}${cause}`,
     ...formatGateVerdictLines(record),
   ];
+}
+
+/**
+ * A step as the replies name it, by number and id. The number is the place it held when the row was
+ * written, which another step can hold later in the run; the id stays its own.
+ */
+function stepName({ stepNumber, nodeId }: ExecutionRecord): string | undefined {
+  if (stepNumber === undefined) return undefined;
+  return `step ${stepNumber}${nodeId === undefined ? '' : ` \`${nodeId}\``}`;
+}
+
+/** By what means a step was passed over, and what the client said, on the row that records it. */
+function skipNote({ evidence }: ExecutionRecord): string {
+  const cause = skipCauseOf(evidence);
+  if (cause === undefined) return '';
+  const said = evidence?.reason === undefined ? '' : `: ${evidence.reason}`;
+  return ` · ${describeSkipCause(cause)}${said}`;
 }
 
 interface RecordedGateFact {
@@ -426,8 +448,8 @@ function formatTelemetryLine(
 
   const stepsExecuted = new Set(
     sessionRecords
-      .filter((record) => record.stepNumber !== undefined)
-      .map((record) => record.stepNumber)
+      .filter((record) => record.stepNumber !== undefined && record.status !== 'skipped')
+      .map((record) => record.nodeId ?? record.stepNumber)
   ).size;
 
   // Mutation counters render only when a mutation happened: an unmutated run's line stays
@@ -462,6 +484,8 @@ function statusIcon(status: string): string {
       return '🚫';
     case 'input_required':
       return '⏸️';
+    case 'skipped':
+      return '⏭️';
     default:
       return '⏳';
   }

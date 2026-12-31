@@ -171,7 +171,7 @@ describe('execution_history list', () => {
     expect(out).toContain('### ✅ sess-b');
     expect(out).not.toContain('### ✅ sess-b `');
     // The time is when the row was written; the duration is shown to done.
-    expect(out).toContain('`failed` step 2 · p1 · 1970-01-01T00:00:03.000Z · 250ms · ⚠️ boom');
+    expect(out).toContain('`failed` step 2 `n1` · p1 · 1970-01-01T00:00:03.000Z · 250ms · ⚠️ boom');
     expect(out).toContain('`completed` chain · 1970-01-01T00:00:00.000Z');
   });
 
@@ -220,6 +220,7 @@ describe('execution_history list', () => {
         {
           recent: [
             record({
+              nodeId: 'n2',
               stepNumber: 2,
               stepsPlanned: 3,
               gatesFired: 4,
@@ -229,6 +230,8 @@ describe('execution_history list', () => {
             }),
             record({ stepNumber: 1 }),
             record({ stepNumber: 1 }),
+            // Passed over, so not executed.
+            record({ nodeId: 'n3', stepNumber: 3, status: 'skipped' }),
             record({ stepNumber: undefined }),
           ],
         }
@@ -494,7 +497,7 @@ describe('execution_history steps', () => {
     );
 
     expect(out).toContain('**Steps of `run-1`** (latest record per step)');
-    expect(out).toContain('- ❌ `failed` step 2 · review');
+    expect(out).toContain('- ❌ `failed` step 2 `n1` · review');
     expect(out).toContain('- ⏸️ `input_required` step ?');
   });
 

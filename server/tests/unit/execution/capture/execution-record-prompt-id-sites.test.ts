@@ -17,6 +17,7 @@
  * | `step-capture-service.ts` `ledgerCapturedStep` | step completed / input_required | `recordedStep` |
  * | `step-capture-service.ts` `ledgerSubmittedVerdict` | step verdict | `recordedStep` |
  * | `step-capture-service.ts` `ledgerSubmittedReviewAction` | skipped node's BYPASS | `recordedStep` |
+ * | `passed-over-steps.ts` `report` | step skipped | the step's node |
  * | `step-record-settlement.ts` `appendStepRow` | step released, held or bypassed | the step's latest row |
  *
  * The predicate is the writer's object literal naming `promptId`; the forwarder's spreads its
@@ -67,6 +68,7 @@ const SITES: Readonly<Record<string, number>> = {
   'engine/execution/capture/step-capture-service.ts': 4,
   'engine/execution/capture/step-record-settlement.ts': 1,
   'engine/execution/capture/run-end-records.ts': 2,
+  'engine/execution/capture/passed-over-steps.ts': 1,
 };
 
 const namesPrompt = (literal: string): boolean => /\bpromptId\b/.test(literal);

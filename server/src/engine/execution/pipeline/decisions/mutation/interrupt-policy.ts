@@ -61,7 +61,7 @@ export function isInterruptResolutionAction(
  *
  * Returns `undefined` — not a `{kind:'none'}` shape — when no blocking unknown is open. There is
  * exactly one rejection cause here, so a named-reason union would carry no information the
- * absence does not (contrast {@link decideMutation}, whose four causes are genuinely different
+ * absence does not (contrast `NoSkipReason`, whose four causes are genuinely different
  * outcomes a caller and a test need to tell apart).
  */
 export function decideInterrupt(input: DecideInterruptInput): ChainInterrupt | undefined {

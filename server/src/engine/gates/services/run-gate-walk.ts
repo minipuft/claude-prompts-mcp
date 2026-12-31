@@ -9,12 +9,13 @@
 import {
   chainPromptBindings,
   chainPromptGates,
+  runWideGates,
   withStepGates,
 } from './chain-step-gate-bindings.js';
 import { suppressingModifier } from './gate-suppression-refusal.js';
 import { walkedStepResolutionInput } from './step-gate-resolution-input.js';
 
-import type { RunWideGates, StepGateBindings } from './chain-step-gate-bindings.js';
+import type { StepGateBindings } from './chain-step-gate-bindings.js';
 import type { GateSetResolver } from './gate-set-resolver.js';
 import type { RunStepView } from './run-step-view.js';
 import type { StepWalkResolutionSettings } from './step-gate-resolution-input.js';
@@ -43,10 +44,7 @@ export async function walkRunGates(
   { context, steps, runStepView, activeFrameworkId, settings }: RunWalkInput
 ): Promise<RunWalk> {
   const gateIds = new Set(settings.seedGateIds);
-  const runWide: RunWideGates = {
-    seedGateIds: new Set(settings.seedGateIds),
-    frameworkGateIds: settings.frameworkGateIds,
-  };
+  const runWide = runWideGates(context, settings.seedGateIds, settings.frameworkGateIds);
   const chainGates = await chainPromptGates(
     resolver,
     context,

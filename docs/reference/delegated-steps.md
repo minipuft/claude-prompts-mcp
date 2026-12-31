@@ -265,7 +265,7 @@ Each refusal names the step and changes nothing.
 | A verdict for a detached step that has reported and has no open review | There is no review to answer                                                                                                                              |
 
 **The two `HANDOFF RESULT` lines alone are not a result.** Sent before the worker has reported, or
-while a new result is due, with or without a `gate_verdict`, they are refused and nothing is
+while a new result is due, with or without a `gate_verdict`, they are refused and no result is
 recorded. Send the worker's whole reply.
 
 ### When the run can finish

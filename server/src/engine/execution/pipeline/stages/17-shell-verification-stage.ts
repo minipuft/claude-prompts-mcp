@@ -40,6 +40,7 @@ import { reviewHolding } from '../../capture/step-capture-service.js';
 import { describeHandoffTrailer, workerTokenFor } from '../../delegation/handoff-contract.js';
 import {
   correctionReceipt,
+  reviewSkipReceipt,
   shellHeldReviewReceipt,
 } from '../../formatting/chain-action-receipts.js';
 import { BasePipelineStage } from '../stage.js';
@@ -61,6 +62,7 @@ import {
   buildIdentityScope,
   resolveContinuityScopeId,
 } from '#shared/utils/request-identity-scope.js';
+import { shellCommandText } from '#shared/utils/skip-sentences.js';
 
 /**
  * How to resume after the check held the step. A resent answer is graded like the first one,
@@ -396,7 +398,7 @@ export class ShellVerificationStage extends BasePipelineStage {
       content: [
         {
           type: 'text',
-          text: `## Shell Verification — Still Pending\n\nThe skip answered the step's gate review. The shell check still holds the step.\n\n**Command:** \`${String(pending.shellVerify.command)}\`\n**Last run:** ${formatLastShellRun(pending)}${next}`,
+          text: `## Shell Verification — Still Pending\n\n${reviewSkipReceipt(context).join('\n')}\n\nThe shell check still holds the step.\n\n**Command:** \`${String(pending.shellVerify.command)}\`\n**Last run:** ${formatLastShellRun(pending)}${next}`,
         },
       ],
     });
@@ -761,6 +763,7 @@ export class ShellVerificationStage extends BasePipelineStage {
         const release = await this.releaseHeldStep(context, heldNodeId, 'gate-skip');
         context.state.gates.shellVerificationSkip = {
           step,
+          command: shellCommandText(pending.shellVerify.command),
           heldForReview: release === 'left-to-review',
           ...(heldNodeId !== undefined
             ? { nodeId: heldNodeId, bypass: projectShellCheckBypass(pending, Date.now()) }

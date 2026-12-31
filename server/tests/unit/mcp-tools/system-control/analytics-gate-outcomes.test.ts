@@ -124,6 +124,24 @@ describe('analytics reports gate outcomes from the ledger', () => {
     expect(text).toContain('- `graded-gate`: effective acceptance 1 passed / 0 failed');
   });
 
+  test('a step the run passed over is counted by itself, and its gates not at all', async () => {
+    const bypassed = { gateId: 'tone', verdict: 'BYPASS', disposition: 'bypassed', timestamp: 0 };
+    const text = await render([
+      record({ executionId: 'z', status: 'skipped', gateVerdicts: [{ ...bypassed }] as never }),
+      record({ executionId: 'y' }),
+    ]);
+    expect(text).toContain('**Steps Recorded**: 1 (most recent page)');
+    expect(text).toContain('**Completed**: 1');
+    expect(text).toContain('**Skipped or replaced, never run**: 1');
+    expect(text).toContain('**Records With Gate Entries**: 0');
+    expect(text).not.toContain('`tone`');
+
+    // Control: the same gate let go on a step that ran is a bypass.
+    const ran = await render([record({ gateVerdicts: [{ ...bypassed }] as never })]);
+    expect(ran).toContain('`tone`: effective acceptance 0 passed / 0 failed\n  - Bypassed: 1');
+    expect(ran).not.toContain('never run');
+  });
+
   test('positive control: records with no verdicts keep the section absent and the count at 0', async () => {
     // The absence is evidence only because the same handler, over the same shape of record
     // WITH verdicts, does render the section — the case above.

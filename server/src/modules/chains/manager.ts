@@ -42,6 +42,7 @@ import type {
   ParsedCommandSnapshot,
   RemainderMode,
   RemainderNodeSpec,
+  RemovedStep,
   RemainderOutcome,
   RemainderRejectionReason,
   ReviewSlot,
@@ -77,6 +78,7 @@ import {
   runStandingOf,
 } from '#shared/types/chain-session.js';
 import { formatChainId, parseRunNumber, stripRunNumber } from '#shared/utils/chain-id-codec.js';
+import { SKIPPED_STEPS } from '#shared/utils/constants.js';
 // Node identity is what the store addresses by; every integer position it emits is derived
 // here and nowhere else, so the projection arithmetic has exactly one definition.
 import {
@@ -94,6 +96,12 @@ import {
   DEFAULT_IDENTITY_SCOPE_ID,
   resolveContinuityScopeId,
 } from '#shared/utils/request-identity-scope.js';
+import {
+  countInsertedSteps,
+  countPlannedSteps,
+  countRemainders,
+  countSkippedSteps,
+} from '#shared/utils/run-plan-tally.js';
 
 /**
  * Derive the sticky lifecycle value a milestone implies. `rendered` and `responded` are both
@@ -112,9 +120,9 @@ function lifecycleForMilestone(milestone: StepMilestone): StepLifecycle {
   }
 }
 
-/** Step lifecycles that mean "this step has already been rendered, run, or retired". */
+/** Step lifecycles that mean "this step has been shown to the client". A skipped one never is. */
 function hasStepStarted(state: StepLifecycle | undefined): boolean {
-  return state !== undefined && state !== 'pending';
+  return state !== undefined && state !== 'pending' && state !== 'skipped';
 }
 
 /**
@@ -133,24 +141,6 @@ function hasStepStarted(state: StepLifecycle | undefined): boolean {
  * before calling; this is the floor no caller can widen.
  */
 export const MAX_REMAINDERS_PER_RUN = 3;
-
-/**
- * How many remainders a run has accepted: DISTINCT unknown ids among its `origin: 'remainder'`
- * nodes.
- *
- * One expression with two callers, deliberately. `refuseRemainder` measures the per-run cap with
- * it and `getRunTelemetry` reports `remaindersAccepted` with it (D-8), so the recorded number and
- * the ceiling it is measured against cannot come to mean different things — a remainder of four
- * nodes is ONE remainder to both.
- */
-function countRemainderUnknownIds(nodes: readonly ChainNode[]): number {
-  return new Set(
-    nodes
-      .filter((node) => node.origin === 'remainder')
-      .map((node) => node.originUnknownId)
-      .filter((id): id is string => id !== undefined)
-  ).size;
-}
 
 /**
  * Turn a caller's remainder specs into run nodes with unique ids and remainder provenance.
@@ -2310,9 +2300,8 @@ export class ChainSessionStore implements ChainSessionService {
    * `advanceStep` is what makes the skip observable: it passes over `skipped` nodes when choosing
    * the next current node.
    *
-   * `unknownId` is the resolution that motivated the skip. It is recorded in the log and NOT
-   * persisted as a column: skips are uncapped in v1 (OQ-P4-5), so no reader needs to recover it,
-   * and a column nothing reads is the value-dead class this schema has already produced twice.
+   * `unknownId` is the resolution that motivated the skip. It goes in the log here; the step's
+   * `skipped` row in the ledger carries it for a reader (`PassedOverSteps`).
    *
    * Returns `false` (and warns) rather than throwing, matching the sibling operations. Refused
    * when the session does not exist, the node is not in the run, the node has already started
@@ -2421,12 +2410,20 @@ export class ChainSessionStore implements ChainSessionService {
       // one — the same arithmetic `insertNodeAfter` relies on. Everything from there is dropped.
       const removed = existing.splice(here, existing.length - here, ...minted);
       const stepStates = this.requireStepStates(session);
+      const steps = removed.map((node, index): RemovedStep => ({
+        id: node.id,
+        promptId: node.promptId,
+        stepNumber: here + index + 1,
+        ...(node.origin !== undefined ? { origin: node.origin } : {}),
+        ...(node.originUnknownId !== undefined ? { originUnknownId: node.originUnknownId } : {}),
+        ...(stepStates.get(node.id)?.state === 'skipped' ? { skipped: true as const } : {}),
+      }));
       for (const node of removed) {
         stepStates.delete(node.id);
       }
       session.replacedSteps = [
         ...(session.replacedSteps ?? []),
-        { removed: removed.map(({ id }) => id), added: minted.map(({ id }) => id) },
+        { removed: removed.map(({ id }) => id), added: minted.map(({ id }) => id), steps },
       ];
       this.logger.debug(
         `[ChainRemainder] Replaced ${removed.length} node(s) after ordinal ${here} with ${minted.length} in session ${sessionId} (unknown ${unknownId})`
@@ -2481,7 +2478,7 @@ export class ChainSessionStore implements ChainSessionService {
     ) {
       return 'cap-reached';
     }
-    if (countRemainderUnknownIds(existing) >= MAX_REMAINDERS_PER_RUN) {
+    if (countRemainders(existing) >= MAX_REMAINDERS_PER_RUN) {
       return 'cap-reached';
     }
 
@@ -2613,6 +2610,12 @@ export class ChainSessionStore implements ChainSessionService {
       original_args: argumentContext,
     };
 
+    const { nodes } = session.state;
+    const skipped = nodes.flatMap(({ id }, index) =>
+      this.getStepState(sessionId, id)?.state === 'skipped' ? [index + 1] : []
+    );
+    if (skipped.length > 0) Object.assign(contextData, { [SKIPPED_STEPS]: skipped });
+
     if (Object.keys(previousResults).length > 0) {
       contextData['previous_step_results'] = previousResults;
     }
@@ -2653,11 +2656,9 @@ export class ChainSessionStore implements ChainSessionService {
    * counters because the ledger is already cumulative: entries are never deleted, only
    * transitioned active -> resolved. A parallel counter would be a second, driftable source.
    *
-   * `nodesInserted`/`nodesSkipped` (P4) follow the same rule against the node list: `origin`
-   * and the step lifecycle already ARE the record of what the mutation policy did, and both
-   * reconstruct from persisted rows on a cold load, so a resumed run reports the same numbers
-   * a continuously-live one does. A skipped node is still IN the list, so a skip never lowers
-   * `stepsPlanned`.
+   * `stepsPlanned`/`nodesInserted`/`nodesSkipped`/`remaindersAccepted` follow the same rule against
+   * the node list and the steps a `replace` took out of it (`run-plan-tally.ts`): both reconstruct
+   * on a cold load, so a resumed run reports the same numbers a continuously-live one does.
    *
    * This is the one telemetry source all terminal-record writers read
    * (formatting on completion, the pipeline on failure, and terminal cancellation observers).
@@ -2676,21 +2677,25 @@ export class ChainSessionStore implements ChainSessionService {
   private readRunTelemetry(session: ChainSession): RunTelemetry {
     const ledger = session.unknownsLedger ?? [];
     const stepStates = this.requireStepStates(session);
+    const { replacedSteps } = session;
+    const { nodes } = session.state;
     return {
-      stepsPlanned: totalOf(session.state.nodes),
+      stepsPlanned: countPlannedSteps(nodes, replacedSteps),
       gatesFired: session.gatesFiredCount ?? 0,
       gateRetries: session.gateRetriesCount ?? 0,
       unknownsOpened: ledger.length,
       unknownsClosed: ledger.filter((entry) => entry.state === 'resolved').length,
-      nodesInserted: session.state.nodes.filter((node) => node.origin === 'inserted').length,
-      nodesSkipped: session.state.nodes.filter(
-        (node) => stepStates.get(node.id)?.state === 'skipped'
-      ).length,
+      nodesInserted: countInsertedSteps(nodes, replacedSteps),
+      nodesSkipped: countSkippedSteps(
+        nodes,
+        (nodeId) => stepStates.get(nodeId)?.state === 'skipped',
+        replacedSteps
+      ),
       // D-8. Derived from the same two lists as everything above, never from a counter — see
       // `RunTelemetry`'s docblock for what UNIT each one counts, which is the part a reader
       // cannot recover from the column name alone.
       interruptsRaised: ledger.filter((entry) => entry.blocking === true).length,
-      remaindersAccepted: countRemainderUnknownIds(session.state.nodes),
+      remaindersAccepted: countRemainders(nodes, replacedSteps),
     };
   }
 

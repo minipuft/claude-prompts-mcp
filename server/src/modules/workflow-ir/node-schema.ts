@@ -249,8 +249,8 @@ export interface WorkflowEdge {
 /**
  * Named rejection reasons.
  *
- * A vocabulary, not a boolean plus a message — mirroring `MutationNoneReason`
- * (`decisions/mutation/types.ts:23`) and `PatchRejection` (P7 `template-patch.ts`). Acceptance
+ * A vocabulary, not a boolean plus a message — mirroring `NoSkipReason`
+ * (`shared/utils/skip-sentences.ts`) and `PatchRejection` (P7 `template-patch.ts`). Acceptance
  * clause (b) requires rejections to be ACTIONABLE, which means addressed: every rejection names
  * the node or edge it is about.
  *

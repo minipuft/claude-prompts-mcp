@@ -73,17 +73,6 @@ import type { ParsedGateVerdict } from '../core/gate-verdict-contract.js';
 import { currentOrdinal, ordinalOf } from '#shared/utils/node-order.js';
 
 /**
- * Outcome of a mid-chain interrupt resolution attempt (row 2.2).
- *
- * A named refusal carrying its own message, never a boolean: the plan requires every refusal to
- * tell the submitter WHY, and three different refusals collapsed into `false` is how a caller
- * ends up retrying the one thing that cannot work.
- */
-export type InterruptResolution =
-  | { readonly kind: 'resolved'; readonly deferredAdvance?: DeferredAdvance }
-  | { readonly kind: 'refused'; readonly message: string };
-
-/**
  * A step advance this call DECIDED but has not performed (P4.89).
  *
  * Every advance this processor reaches — a PASS clearing a review, and an advisory or
@@ -185,6 +174,12 @@ export function addressedReview(
     nodeIds: session.state.nodes.map((node) => node.id),
     ...(trailerNodeId !== undefined ? { trailerNodeId } : {}),
   });
+}
+
+/** The review a call without a trailer addresses, when one is open. */
+function reviewAddressedBy(session: ChainSession): GateReview | undefined {
+  const target = addressedReview(session);
+  return target.kind === 'review' ? session.reviews?.[target.nodeId] : undefined;
 }
 
 /**
@@ -347,14 +342,9 @@ export class GateVerdictProcessor {
   }
 
   /**
-   * Resolve a mid-chain blocking-unknown interrupt with `resume` or `accept_alternative`
-   * (OQ-4, row 2.2).
-   *
-   * Separate entry point from {@link handleGateAction}, not a fifth case inside it: that method
-   * answers "the retry budget is spent, what now", and every branch of it addresses a gate the
-   * run failed. This one addresses a hold NO gate produced — the run's steps all passed, and what
-   * stopped it is a caller-declared unknown. Sharing an entry point would put a retry's counter
-   * reset in reach of a verb that means neither.
+   * Why the run cannot take `resume` or `accept_alternative` on this call, or undefined when it can
+   * (OQ-4, row 2.2). Asked before the call changes anything: asked after its remainder was applied,
+   * the reply said "refused" over a plan that had been replaced.
    *
    * BOTH verbs are refused, by name, in the two states where they could otherwise acquire an
    * unintended meaning:
@@ -367,55 +357,61 @@ export class GateVerdictProcessor {
    *   without answering it, which is exactly what `gate_action: 'skip'` is for and is deliberately
    *   gated behind retry exhaustion.
    *
-   * `accept_alternative` additionally requires that a `remainder` was accepted on this same call
-   * (plan §Interrupt payload). `remainderAccepted` is passed in rather than re-read, because the
-   * caller already applied it and the two facts must be the same fact — a check that re-derived
-   * "was there a remainder" could say yes for a submission the store refused.
+   * `accept_alternative` additionally requires a `remainder` on this same call (plan §Interrupt
+   * payload). A remainder that is sent and not accepted ends the call with its own refusal.
+   */
+  refuseInterruptAction(
+    context: PromptRequestContext,
+    sessionId: string,
+    action: InterruptResolutionAction
+  ): string | undefined {
+    const session = this.chainSessionStore.getSession(sessionId, context.getScopeOptions());
+    const pending = session === undefined ? undefined : reviewAddressedBy(session);
+
+    if (session === undefined || pending === undefined) {
+      return (
+        `gate_action:"${action}" refused: this run is not holding on a blocking-unknown ` +
+        'interrupt. It is only meaningful while the response reports ' +
+        '`chain_interrupt.paused: true`. Nothing was recorded.'
+      );
+    }
+    if (!isUnknownInterruptPending(pending)) {
+      return (
+        `gate_action:"${action}" refused: this run is holding on a gate review ` +
+        `(${gateLabels(pending.gateIds ?? [], pending.prompts).join(', ')}), not on a blocking-unknown interrupt. ` +
+        `Send ${readSavedStep(session, pending.nodeId).call}. Nothing was recorded.`
+      );
+    }
+    return action === 'accept_alternative' && context.mcpRequest.remainder === undefined
+      ? 'gate_action:"accept_alternative" refused: it accepts a plan, so it requires a ' +
+          '`remainder` in the SAME call. Send `remainder:{mode:"replace", nodes:[…]}` alongside ' +
+          'it, or use gate_action:"resume" to continue with the current plan. Nothing was recorded.'
+      : undefined;
+  }
+
+  /**
+   * Resolve a mid-chain blocking-unknown interrupt with `resume` or `accept_alternative`
+   * (OQ-4, row 2.2): the review is cleared and the run may continue into its step.
    *
-   * @returns `resolved` when the review was cleared and the run may continue into its step;
-   *   `refused` carrying the sentence the submitter reads. Never throws: an inadmissible verb is
-   *   a client error with an explanation, the posture `WorkflowCommandBuilder` and
-   *   `RemainderProcessor` both take.
+   * Separate entry point from {@link handleGateAction}, not a fifth case inside it: that method
+   * answers "the retry budget is spent, what now", and every branch of it addresses a gate the
+   * run failed. This one addresses a hold NO gate produced — the run's steps all passed, and what
+   * stopped it is a caller-declared unknown. Sharing an entry point would put a retry's counter
+   * reset in reach of a verb that means neither.
+   *
+   * @returns the advance the hold deferred, when the step it stood on had been answered.
+   * @throws when the run holds no such review: {@link refuseInterruptAction} answers that call.
    */
   async resolveUnknownInterrupt(
     context: PromptRequestContext,
     sessionId: string,
     action: InterruptResolutionAction,
-    sessionContext: SessionContext,
-    remainderAccepted: boolean
-  ): Promise<InterruptResolution> {
+    sessionContext: SessionContext
+  ): Promise<DeferredAdvance | undefined> {
     const session = this.chainSessionStore.getSession(sessionId, context.getScopeOptions());
-    const target = session === undefined ? undefined : addressedReview(session);
-    const pending = target?.kind === 'review' ? session?.reviews?.[target.nodeId] : undefined;
-
-    if (session === undefined || pending === undefined) {
-      return {
-        kind: 'refused',
-        message:
-          `gate_action:"${action}" refused: this run is not holding on a blocking-unknown ` +
-          'interrupt. It is only meaningful while the response reports ' +
-          '`chain_interrupt.paused: true`.',
-      };
-    }
-
-    if (!isUnknownInterruptPending(pending)) {
-      return {
-        kind: 'refused',
-        message:
-          `gate_action:"${action}" refused: this run is holding on a gate review ` +
-          `(${gateLabels(pending.gateIds ?? [], pending.prompts).join(', ')}), not on a blocking-unknown interrupt. ` +
-          `Send ${readSavedStep(session, pending.nodeId).call}. Nothing was recorded.`,
-      };
-    }
-
-    if (action === 'accept_alternative' && !remainderAccepted) {
-      return {
-        kind: 'refused',
-        message:
-          'gate_action:"accept_alternative" refused: it accepts a plan, so it requires a ' +
-          '`remainder` in the SAME call. Send `remainder:{mode:"replace", nodes:[…]}` alongside ' +
-          'it, or use gate_action:"resume" to continue with the current plan.',
-      };
+    const pending = session === undefined ? undefined : reviewAddressedBy(session);
+    if (session === undefined || !isUnknownInterruptPending(pending) || pending === undefined) {
+      throw new Error(`gate_action:"${action}" was admitted on a run that is not holding`);
     }
 
     await this.chainSessionStore.clearReview(sessionId, pending.nodeId);
@@ -430,15 +426,13 @@ export class GateVerdictProcessor {
     context.diagnostics.info('GateVerdictProcessor', 'Blocking-unknown interrupt resolved', {
       sessionId,
       action,
-      remainderAccepted,
     });
 
-    const deferredAdvance = resolveCompletedCaptureAdvance(
+    return resolveCompletedCaptureAdvance(
       session,
       pending.nodeId,
       this.chainSessionStore.getChainContext(sessionId, context.getScopeOptions())['step_results']
     );
-    return { kind: 'resolved', ...(deferredAdvance === undefined ? {} : { deferredAdvance }) };
   }
 
   /**
@@ -892,7 +886,11 @@ export class GateVerdictProcessor {
         verdict: event.verdict.verdict,
       });
     }
-    context.state.gates.reviewActionDetection = projectReviewActionDetection(review, event);
+    context.state.gates.reviewActionDetection = projectReviewActionDetection(
+      review,
+      event,
+      ordinalOf(session.state.nodes, review.nodeId)
+    );
     if (advance.review === null) {
       await this.chainSessionStore.clearReview(session.sessionId, review.nodeId);
     } else {
@@ -906,6 +904,7 @@ export class GateVerdictProcessor {
       original,
       outcome: advance.outcome,
       enforcement,
+      failedGateIds,
       timestamp: Date.now(),
     });
     return {

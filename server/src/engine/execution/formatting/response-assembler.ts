@@ -516,7 +516,12 @@ export class ResponseAssembler {
     // printed "✓ Chain complete (N/N) · No user_response needed" while the run was still
     // `working`, so a client that obeyed the banner never sent the call that finished it.
     const isComplete = this.isRunLatchedComplete(context);
-    lines.push(...correctionReceipt(context, isComplete), ...reviewSkipReceipt(context));
+    // What the call let go stands together, whichever way it was let go.
+    lines.push(
+      ...correctionReceipt(context, isComplete),
+      ...reviewSkipReceipt(context),
+      ...(context.state.gates.stepNotices ?? [])
+    );
     const standing = standingOf(context);
     lines.push(...this.progressLines(context, standing));
 

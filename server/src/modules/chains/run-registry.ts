@@ -16,6 +16,8 @@
  * `current_node_id` is the single source for where a run stands. The residual `state` document
  * does not carry it — see the v22 note in `sqlite-engine.ts`.
  */
+import { PROCESS_SPACE } from './owner-liveness.js';
+
 import type {
   ChainNode,
   ChainRunStatus,
@@ -33,7 +35,6 @@ import type {
 } from '#shared/types/chain-session.js';
 import type { DatabasePort, StateStoreOptions } from '#shared/types/persistence.js';
 
-import { PROCESS_SPACE } from './owner-liveness.js';
 import { isConversationPaused, isTerminalRunStatus } from '#shared/types/chain-session.js';
 import { stripRunNumber } from '#shared/utils/chain-id-codec.js';
 import { resolveContinuityScopeId } from '#shared/utils/request-identity-scope.js';
