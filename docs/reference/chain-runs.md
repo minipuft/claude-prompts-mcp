@@ -394,10 +394,10 @@ pass.
   gate: that review asks for them here too. If the call that answers it also
   replaces the rest of the run, its gates are worked out again from the new steps.
 - **When a step is replaced,** the gates and `:: verify:` commands set on it move to the new steps.
-  A gate in the `gates` list that was aimed at the old step does not, and the reply says so on a
-  `Gate dropped:` line. See [Gates on a Replaced Step](../guides/gates.md#gates-on-a-replaced-step).
-- **When a step is skipped,** its `:: verify:` command never runs, and the reply says so on a
-  `Check dropped:` line. See [A Check Belongs to Its
+  A gate in the `gates` list that was aimed at the old step does not. The line that says the step was
+  skipped names it. A later call that aims a gate at a replaced step gets a `Gate dropped:` line. See [Gates on a Replaced Step](../guides/gates.md#gates-on-a-replaced-step).
+- **When a step is skipped,** its `:: verify:` command never runs and its own gates grade nothing. The
+  line that says the step was skipped names them. See [A Check Belongs to Its
   Step](../guides/ralph-loops.md#a-check-belongs-to-its-step).
 
 ## When a run is finished
@@ -480,20 +480,54 @@ The model declares what it found and never edits the steps itself.
 
 - **Where the step goes.** Always right after the step that declared the unknown. `target_step_id`
   does not move it; it only says which step a later skip applies to.
-- **What cannot be skipped.** The current step, and any before it (`target-passed`).
-- **Limits.** One added step per unknown and three per run. Past the limit the call still succeeds
-  and adds nothing. An unknown that is opened again counts as new, within the limit per run.
+- **What cannot be skipped.** The current step, and any before it.
+- **Every `irrelevant` gets a line.** `Skipped step 3 ...`, or `No step skipped (...)` with the reason:
+  the unknown names no step, the step is not in the run, the run has already reached it, or it was
+  already skipped. One call can skip several steps, and can skip one while a new blocking unknown adds
+  another.
+- **Limits.** One added step per unknown, and three in the run's plan, those already run included. An
+  added step that a `remainder` replaced no longer counts. Past the limit the call still succeeds
+  and adds nothing, and a run set to pause does not pause for that unknown. An unknown that is opened
+  again counts as new, within the limit per run.
 - **Several in one call.** Only the first blocking unknown gets a step. The others stay open, and
   the reply names them. Declaring one again on a later call adds its step.
 - **When.** In the same call. The reply already shows the added step.
 - **Skipped steps** keep their row, marked `milestone:"skipped"`, so they still count in the step
-  total. They are never shown.
+  total. They are never shown. The next step reads the answer of the last step that ran.
 - **Added steps** use only their own definition: their own statement, the default attempt limit and
   no named output. Step totals, gate targets, the footer and what hooks read all follow the changed
   list.
 
 The run's record counts both kinds, as `nodes_inserted` and `nodes_skipped`. See
 [What is counted when a run ends](#what-is-counted-when-a-run-ends).
+
+### What a run passes over
+
+Four things let a run go on without a step or without a check. The first three say so in the reply in
+one form, `Skipped <what> (<why>)`. `execution_history` records all four.
+
+| What happened                                       | Line in the reply                                                           | In `execution_history`                                                                         |
+| --------------------------------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| An unknown resolved `irrelevant` skips its step     | ``Skipped step 3 `review` (unknown `ttl` is irrelevant).``                  | A `skipped` row with the reason, and a `BYPASS` line for each check or gate that went with it  |
+| A `remainder` replaces a step not yet run           | ``Skipped step 3 `review` (replaced by `draft`).``                          | The same                                                                                       |
+| `gate_action:"skip"` lets go of a review or a check | `Skipped the gate review for step 1 (gate_action "skip"). It did not pass.` | A `BYPASS` line on the step's row. The step did run                                            |
+| An advisory or informational gate gets a FAIL       | The review's own text                                                       | A `FAIL` line for each gate, marked `Disposition: advisory-cleared` or `informational-cleared` |
+
+`gate_action:"skip"` skips a check on a step that ran. An `irrelevant` unknown skips the step itself.
+
+A line and its row name the step by number and id. The number is the place it held when it was passed
+over. Another step can hold that number later in the run, and the id stays with the step.
+
+**A step stays skipped.** Opening its unknown again does not bring it back. To do
+the work after all, send a `remainder`, which needs an open blocking unknown.
+
+**Calls that are refused.** Unknowns are recorded before the rest of the call is judged, so an
+`irrelevant` skips its step, and a new blocking unknown adds one, even when the `gate_action`,
+`gate_verdict` or `remainder` sent with it is refused. The refusal says so:
+`Nothing was recorded except the unknowns you sent and what they skipped.`, or `and the step they added.`
+Gates sent with the call can be kept as well, and are then named as `the gates you sent`. A call
+refused before its unknowns are read, such as `gate_action:"resume"` on a run that is not paused,
+records none of them.
 
 ## When a blocking unknown comes up
 
@@ -536,10 +570,11 @@ the notice was shown. `remainders_accepted` counts the unknowns that had one.
 
 When a run ends, the server writes these to its last row in `execution_records`:
 
-- steps planned and steps executed
+- steps planned: every step the run held, those added, skipped and replaced included
 - gate verdicts sent, and how many were FAIL
 - unknowns opened and closed
-- steps added and skipped (`nodes_inserted`, `nodes_skipped`)
+- steps the server added, and steps skipped or replaced (`nodes_inserted`, `nodes_skipped`), over the
+  whole run
 - `interrupts_raised` and `remainders_accepted`
 
 A run that fails part-way records the same facts as one that completes. The rows for single steps

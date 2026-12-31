@@ -452,16 +452,19 @@ export class GateEnhancementService {
     this.addGatesToAccumulator(context, uncovered(callerGateIds), 'temporary-request');
     const seedGateIds = [...context.gates.getAll()];
     const runWide = runWideGatesOf(seedGateIds, frameworkGateIds, aims);
-    const stepInput: ChainStepEnhancementInput = {
-      context,
-      gateService,
+    const walkSettings = {
       gatesConfig,
       frameworkGateIds,
       coveredGateIds,
       inlineDefinitionGateIds,
+      stepDefinitionIds,
+    };
+    const stepInput: ChainStepEnhancementInput = {
+      ...walkSettings,
+      context,
+      gateService,
       runStepView,
       currentStepKey: this.resolveCurrentStepKey(runStepView),
-      stepDefinitionIds,
       stepBindings: NO_STEP_BINDINGS,
       aims,
     };
@@ -490,14 +493,11 @@ export class GateEnhancementService {
       stepBindings = withStepGates(stepBindings, step, outcome.accepted, runWide);
     }
     context.state.gates.chainWalkSettings = {
-      gatesConfig,
-      frameworkGateIds,
-      coveredGateIds,
-      inlineDefinitionGateIds,
-      stepDefinitionIds,
+      ...walkSettings,
       seedGateIds,
       stepBindings,
       aims,
+      chainPromptGateIds: [...chainPromptBindings(chainGates, runWide).keys()],
     };
 
     await this.publishChainGateState(

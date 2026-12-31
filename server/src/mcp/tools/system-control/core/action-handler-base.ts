@@ -33,8 +33,10 @@ export interface GateOutcomeTally {
 /** What one scoped page of the execution ledger says; acceptance is not model accuracy. */
 export interface LedgerTally {
   records: number;
-  /** Distinct steps the records describe; `completed` and `held` count them by latest record. */
+  /** Distinct steps that ran; `completed` and `held` count them by latest record. */
   steps: number;
+  /** Steps the run passed over. They never ran, so no other figure counts them or their gates. */
+  skipped: number;
   completed: number;
   held: number;
   failed: number;
@@ -131,12 +133,14 @@ function latestPerStep(records: readonly ExecutionRecord[]): ExecutionRecord[] {
 
 /** Pure fold over an already-scoped page of records — the whole derivation, in one place. */
 function foldLedger(
-  records: readonly ExecutionRecord[],
+  page: readonly ExecutionRecord[],
   isOpenRun: (record: ExecutionRecord) => boolean
 ): LedgerTally {
+  const records = page.filter((record) => record.status !== 'skipped');
   const tally: LedgerTally = {
     records: records.length,
     steps: 0,
+    skipped: page.length - records.length, // a passed-over step has one row
     completed: 0,
     held: 0,
     failed: 0,

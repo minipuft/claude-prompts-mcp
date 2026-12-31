@@ -373,6 +373,36 @@ export function resolveHandoffEvidence(input: {
   };
 }
 
+/** What the resume was missing, in the words a client sees. */
+const HANDOFF_MISSING_PHRASE: Readonly<
+  Record<Extract<HandoffEvidence, { kind: 'missing' }>['missing'], string>
+> = {
+  trailer: 'trailer',
+  'node-line': 'node line',
+  'node-mismatch': 'matching node',
+};
+
+/**
+ * The refusal a client reads when a delegated node's resume carries no acceptable trailer.
+ *
+ * Presentation only — every fact in it comes from the `missing` verdict this receives. Only a
+ * resume that carries a reply reaches it: an empty one is admitted before classification (R19).
+ */
+export function describeMissingHandoffEvidence(
+  evidence: Extract<HandoffEvidence, { kind: 'missing' }>
+): string {
+  return [
+    `❌ Delegated node ${evidence.expected}: the resume carries no ` +
+      `${HANDOFF_MISSING_PHRASE[evidence.missing]} (found: ${evidence.found ?? 'nothing'}). ` +
+      `End the worker's reply with:`,
+    '```',
+    HANDOFF_RESULT_HEADING,
+    `node: ${evidence.expected}`,
+    '```',
+    'Resubmit with chain_id and user_response containing that block.',
+  ].join('\n');
+}
+
 /**
  * Result contract closing section (R-2 continuation — worker proposes, parent ratifies). Carries
  * the plain-text instruction and worker-boundary line `buildResultContractSection` used to own,

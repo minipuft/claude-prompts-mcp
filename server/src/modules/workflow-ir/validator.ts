@@ -4,7 +4,7 @@
  *
  * Pure: every fact about the outside world arrives through {@link WorkflowValidatorDeps}. The
  * result is a discriminated `{ok:true, order} | {ok:false, rejections[]}` mirroring
- * `TemplatePatchResult` (P7) and `MutationNoneReason` (P4) — a named vocabulary, never a boolean
+ * `TemplatePatchResult` (P7) and `NoSkipReason` (P4) — a named vocabulary, never a boolean
  * plus a message.
  *
  * ALL rejections are collected, not the first one. A client fixing a submission one error per

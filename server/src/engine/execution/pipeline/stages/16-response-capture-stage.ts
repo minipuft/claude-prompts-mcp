@@ -1,7 +1,8 @@
 // @lifecycle canonical - Captures model responses and lifecycle decisions.
 import { addressedReview } from '../../../gates/services/gate-verdict-processor.js';
-import { skippedCheckNotices } from '../../../gates/shell/index.js';
-import { addStepNotices, remainderNotices } from '../../capture/replaced-step-notices.js';
+import { PassedOverSteps } from '../../capture/passed-over-steps.js';
+import { keepFromCall, keepSentGates, NOTHING_RECORDED } from '../../capture/refused-call.js';
+import { addStepNotices, renamedStepNotices } from '../../capture/replaced-step-notices.js';
 import { recordedStep } from '../../capture/step-capture-service.js';
 import {
   exhaustedShellCorrectionRefusal,
@@ -22,7 +23,7 @@ import {
 } from '../../delegation/detached.js';
 import {
   delegatedStepOf,
-  HANDOFF_RESULT_HEADING,
+  describeMissingHandoffEvidence,
   handoffNodeToken,
   resolveVerdictTrailerNode,
   resolveHandoffEvidence,
@@ -48,6 +49,7 @@ import { describeMutation, investigationNode } from '../decisions/mutation/index
 import { BasePipelineStage } from '../stage.js';
 
 import type { Logger } from '#infra/logging/index.js';
+import type { ExecutionRecordStore } from '#modules/chains/execution-record-store.js';
 import type { GateReview, PendingGateReview } from '#shared/types/chain-execution.js';
 import type {
   ChainSession,
@@ -73,41 +75,12 @@ import type { CorrectionGrading } from '../../capture/step-correction.js';
 import type { UnknownObservationProcessor } from '../../capture/unknown-observation-processor.js';
 import type { PromptRequestContext, SessionContext } from '../../context/index.js';
 import type { DetachedNodeFacts } from '../../delegation/detached.js';
-import type { HandoffEvidence, HandoffEvidenceMode } from '../../delegation/handoff-contract.js';
+import type { HandoffEvidenceMode } from '../../delegation/handoff-contract.js';
 import type { ChainStepPrompt } from '../../operators/types.js';
-import type { ChainInterrupt, ChainMutation } from '../decisions/index.js';
+import type { ChainInterrupt, InsertionDecision } from '../decisions/index.js';
 
 import { currentOrdinal, totalOf } from '#shared/utils/node-order.js';
-
-/** What the resume was missing, in the words a client sees. */
-const HANDOFF_MISSING_PHRASE: Readonly<
-  Record<Extract<HandoffEvidence, { kind: 'missing' }>['missing'], string>
-> = {
-  trailer: 'trailer',
-  'node-line': 'node line',
-  'node-mismatch': 'matching node',
-};
-
-/**
- * The refusal a client reads when a delegated node's resume carries no acceptable trailer.
- *
- * Presentation only — every fact in it comes from the `missing` verdict this receives. Only a
- * resume that carries a reply reaches it: an empty one is admitted before classification (R19).
- */
-function describeMissingHandoffEvidence(
-  evidence: Extract<HandoffEvidence, { kind: 'missing' }>
-): string {
-  return [
-    `❌ Delegated node ${evidence.expected}: the resume carries no ` +
-      `${HANDOFF_MISSING_PHRASE[evidence.missing]} (found: ${evidence.found ?? 'nothing'}). ` +
-      `End the worker's reply with:`,
-    '```',
-    HANDOFF_RESULT_HEADING,
-    `node: ${evidence.expected}`,
-    '```',
-    'Resubmit with chain_id and user_response containing that block.',
-  ].join('\n');
-}
+import { countInsertedSteps } from '#shared/utils/run-plan-tally.js';
 
 /**
  * Outcome of handing this call's observation batch to the processor.
@@ -137,6 +110,7 @@ type ObservationOutcome =
  */
 export class StepResponseCaptureStage extends BasePipelineStage {
   readonly name = 'StepResponseCapture';
+  private readonly passedOverSteps: PassedOverSteps;
 
   constructor(
     private readonly verdictProcessor: GateVerdictProcessor,
@@ -151,8 +125,10 @@ export class StepResponseCaptureStage extends BasePipelineStage {
      *
      * - `gateEnhancementService` — post-advance review re-evaluation (P5-F6). Absent, this stage
      *   falls back to the pre-existing behavior (no post-advance review).
-     * - `temporaryGates` — the call's own gates, to name one whose step a remainder replaced.
-     *   Absent, none is named.
+     * - `temporaryGates` — the call's own gates, to name one whose step the run passed over.
+     *   Absent, a gate is named by its id.
+     * - `executionRecords` — the ledger a passed-over step is recorded in. Absent when the server
+     *   has no database; the reply still names the step.
      * - `remainderProcessor` — the `remainder` parameter (row 2.3). Absent, a submitted remainder
      *   is REFUSED rather than dropped (see `applyRemainder`).
      * - `handoffEvidenceMode` — the configured delegation evidence mode, read as a GETTER so a
@@ -174,6 +150,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     private readonly collaborators: {
       readonly gateEnhancementService?: GateEnhancementService;
       readonly temporaryGates?: Pick<TemporaryGateRegistry, 'getTemporaryGate'>;
+      readonly executionRecords?: Pick<ExecutionRecordStore, 'append'>;
       readonly remainderProcessor?: RemainderProcessor;
       readonly handoffEvidenceMode?: () => HandoffEvidenceMode;
       readonly gradeLateReport?: (
@@ -190,6 +167,11 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     } & CorrectionGrading = {}
   ) {
     super(logger);
+    this.passedOverSteps = new PassedOverSteps(
+      chainSessionStore,
+      collaborators.temporaryGates,
+      collaborators.executionRecords
+    );
   }
 
   async execute(context: PromptRequestContext): Promise<void> {
@@ -432,10 +414,11 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       return session;
     }
     const joined = await authority.joinSentGates(context, session.sessionId, review);
-    return joined === review
-      ? session
-      : (this.chainSessionStore.getSession(session.sessionId, context.getScopeOptions()) ??
-          session);
+    if (joined === review) return session;
+    keepSentGates(context);
+    return (
+      this.chainSessionStore.getSession(session.sessionId, context.getScopeOptions()) ?? session
+    );
   }
 
   /** The run's step review — the one a call without a trailer addresses (`resolveReviewTarget`). */
@@ -552,6 +535,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
           },
           { keepRecordedOutput: decision.node.reported }
         );
+        keepFromCall(context, `the move past step ${decision.node.stepNumber}`);
         return true;
       case 'review-pending':
       case 'not-detached': {
@@ -816,15 +800,18 @@ export class StepResponseCaptureStage extends BasePipelineStage {
    * method owns the ORDER and nothing else, which is the one thing about this phase that is not
    * expressible anywhere but here:
    *
-   * 1. **observations** — ahead of everything, so this call's rendering sees the ledger it just
+   * An interrupt verb the run cannot take is refused before any of them: the reply says nothing was
+   * changed, so nothing may have been.
+   *
+   * 1. **observations** — ahead of the rest, so this call's rendering sees the ledger it just
    *    wrote, and because gate-action and verdict handling below can each exit early. A resume
    *    carrying a gate verdict is exactly where an unknown tends to surface, so applying the
    *    batch later would be silent loss. Entries stamp the step being REPORTED on, not the one
    *    this call advances to, and re-submitting a batch is idempotent (`computeUnknownLedger`).
    * 2. **mutation** — after the ledger write succeeded, so no mutation can ride on a ledger that
    *    was never written, and before the chain-context refresh so the CTA sees the new node list.
-   * 3. **remainder** — before the verb that accepts it, so `accept_alternative` can be told
-   *    whether the plan LANDED rather than merely arrived.
+   * 3. **remainder** — before the verb that accepts it, so `accept_alternative` never releases
+   *    the hold over a plan the run refused.
    * 4. **interrupt verb** — before the interrupt is re-decided, so a `resume` that just cleared
    *    the hold is not immediately re-held by the same still-open unknown. Reversed, the pause
    *    would be unanswerable.
@@ -839,6 +826,16 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     sessionContext: SessionContext,
     currentNodeIdAtStart: string | null
   ): Promise<false | DeferredAdvance | undefined> {
+    const action = context.mcpRequest.gate_action;
+    const refusal = isInterruptResolutionAction(action)
+      ? this.verdictProcessor.refuseInterruptAction(context, sessionId, action)
+      : undefined;
+    if (refusal !== undefined) {
+      context.setResponse(this.buildErrorResponse(`❌ ${refusal}`));
+      this.logExit({ interruptAction: 'refused' });
+      return false;
+    }
+
     const observationOutcome = await this.applyObservations(
       context,
       sessionId,
@@ -848,6 +845,7 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       this.logExit({ observations: 'rejected' });
       return false;
     }
+    if (observationOutcome.status === 'applied') keepFromCall(context, 'the unknowns you sent');
 
     const insertedThisCall =
       observationOutcome.status === 'applied'
@@ -856,22 +854,18 @@ export class StepResponseCaptureStage extends BasePipelineStage {
 
     const remainder = await this.applyRemainder(context, sessionId);
     if (remainder.kind === 'refused') {
-      context.setResponse(this.buildErrorResponse(`❌ ${remainder.message}`));
+      context.setResponse(this.buildErrorResponse(`❌ ${remainder.message}\n${NOTHING_RECORDED}.`));
       this.logExit({ remainder: 'refused' });
       return false;
     }
     if (remainder.kind === 'applied') {
+      keepFromCall(context, 'the remainder you sent');
       this.refreshTotals(context, sessionId, context.getScopeOptions());
       await this.reviewInsertedNodeAfterRemainder(context, sessionId, sessionContext);
       await this.collaborators.gateEnhancementService?.gateStepsAddedByRemainder(context);
     }
 
-    const resolution = await this.resolveInterrupt(context, sessionId, sessionContext, remainder);
-    if (resolution === false) {
-      this.logExit({ interruptAction: 'refused' });
-      return false;
-    }
-
+    const resolution = await this.resolveInterrupt(context, sessionId, sessionContext);
     await this.raiseInterrupt(context, sessionId, insertedThisCall);
     return resolution;
   }
@@ -1035,9 +1029,9 @@ export class StepResponseCaptureStage extends BasePipelineStage {
    * remaining node list, and apply its answer through the session store.
    *
    * Thin orchestration by construction: the decision is `decideMutation`'s (pure, in
-   * `decisions/mutation/`), the write is `ChainSessionStore`'s, and this method owns only the
-   * translation between them plus the log line. Both store operations report a refusal by
-   * returning a falsy value rather than throwing — a refusal is a logged no-op here, never an
+   * `decisions/mutation/`), the insertion is `ChainSessionStore`'s, and a skip, with what the reply
+   * and the records say of it, is `PassedOverSteps`'. The insertion goes first, so the step numbers
+   * a skip names are the ones the reply shows. A refused insertion is a logged no-op, never an
    * error surfaced to the client, because the mutation is advisory (D6): a run that could not
    * insert its investigation step is still a valid run.
    */
@@ -1056,19 +1050,19 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     }
 
     const nodes = session.state.nodes;
-    const insertedNodes = nodes.filter((node) => node.origin === 'inserted');
     const decision = decideMutation({
       delta: outcome.delta,
       ledger: outcome.ledger,
       nodes,
       currentNodeId: session.state.currentNodeId,
-      // Both cap inputs are derived from the persisted node rows, never from in-memory
+      // Both cap inputs are derived from the persisted node list, never from in-memory
       // bookkeeping: `origin`/`origin_unknown_id` reconstruct on a cold load, so a resumed run
       // enforces the same caps as one that never dropped out of memory.
-      insertedCount: insertedNodes.length,
+      insertedCount: countInsertedSteps(nodes),
       // Per declaration (R127): a re-opened unknown's step from before it was resolved is not
       // counted, so it can get a new one.
       insertedUnknownIds: [...investigatedUnknownIds(outcome.ledger, nodes, 'inserted')],
+      skippedNodeIds: this.passedOverSteps.skippedNodeIds(session),
       // Read off the run's stored blueprint, not off `mcpRequest`: a Workflow IR is submitted on
       // the run's FIRST call and every later step is its own MCP call carrying only a chain_id.
       // The blueprint is the one run-scoped record of the submission that survives that gap, and
@@ -1078,30 +1072,35 @@ export class StepResponseCaptureStage extends BasePipelineStage {
       ),
     });
 
-    const applied = await this.performMutation(sessionId, decision);
-
-    context.diagnostics.info(this.name, 'Adaptive mutation decision', {
+    const inserted = await this.insertInvestigation(sessionId, decision.insertion);
+    const skipped = await this.passedOverSteps.skipIrrelevant(
+      context,
       sessionId,
-      kind: decision.kind,
-      ...(decision.kind === 'none' ? { reason: decision.reason } : {}),
-      applied,
-    });
-    this.logger.debug(
-      `[ChainMutation] session ${sessionId}: ${describeMutation(decision)} (applied=${applied})`
+      decision.skips,
+      outcome.ledger
     );
 
-    if (applied) {
+    const described = describeMutation(decision);
+    context.diagnostics.info(this.name, 'Adaptive mutation decision', {
+      sessionId,
+      decision: described,
+      inserted,
+      skipped,
+    });
+    this.logger.debug(
+      `[ChainMutation] session ${sessionId}: ${described} (inserted=${inserted}, skipped=${skipped})`
+    );
+
+    if (inserted) keepFromCall(context, 'the step they added');
+    if (skipped) keepFromCall(context, 'what they skipped');
+    if (inserted || skipped) {
       this.refreshTotals(context, sessionId, scopeOptions);
-    }
-    if (applied && decision.kind === 'skip_node') {
-      const typed = context.parsedCommand?.namedInlineGates;
-      addStepNotices(context, skippedCheckNotices(typed, session.replacedSteps, decision.nodeId));
     }
 
     // Only an INSERTION is reported back, not any applied mutation: the caller uses this to
     // decide whether to raise the hard pause (D-2), and the pause point is the inserted
     // investigation node (OQ-1). A skip changes the plan without stopping it.
-    return applied && decision.kind === 'insert_investigation';
+    return inserted;
   }
 
   /**
@@ -1135,42 +1134,27 @@ export class StepResponseCaptureStage extends BasePipelineStage {
     }
     const application = await processor.apply(sessionId, session, submission);
     if (application.kind === 'applied') {
-      const gates = this.collaborators.temporaryGates;
-      addStepNotices(context, remainderNotices(application, session, context, gates));
+      addStepNotices(context, renamedStepNotices(application));
+      this.passedOverSteps.recordReplaced(context, session, application);
     }
     return application;
   }
 
-  /**
-   * Route an interrupt-resolution verb to the verdict processor and turn a refusal into the
-   * tool-result error the submitter reads (row 2.2).
-   *
-   * @returns `false` when the pipeline must stop because a refusal response was set.
-   */
+  /** Apply an interrupt-resolution verb `runUnknownsPhase` admitted (row 2.2). */
   private async resolveInterrupt(
     context: PromptRequestContext,
     sessionId: string,
-    sessionContext: SessionContext,
-    remainder: RemainderApplication
-  ): Promise<false | DeferredAdvance | undefined> {
+    sessionContext: SessionContext
+  ): Promise<DeferredAdvance | undefined> {
     const action = context.mcpRequest.gate_action;
-    if (!isInterruptResolutionAction(action)) {
-      return undefined;
-    }
-
-    const resolution = await this.verdictProcessor.resolveUnknownInterrupt(
+    if (!isInterruptResolutionAction(action)) return undefined;
+    keepFromCall(context, `the gate_action "${action}"`);
+    return this.verdictProcessor.resolveUnknownInterrupt(
       context,
       sessionId,
       action,
-      sessionContext,
-      remainder.kind === 'applied'
+      sessionContext
     );
-
-    if (resolution.kind === 'refused') {
-      context.setResponse(this.buildErrorResponse(`❌ ${resolution.message}`));
-      return false;
-    }
-    return resolution.deferredAdvance;
   }
 
   /**
@@ -1289,31 +1273,23 @@ export class StepResponseCaptureStage extends BasePipelineStage {
   }
 
   /**
-   * Execute one decided mutation. Returns whether the run's node list actually changed —
-   * `false` covers both `kind:'none'` and a store refusal, which the caller logs rather than
-   * raises.
+   * Insert the investigation step a decision asks for. Returns whether the run's node list actually
+   * changed: `false` covers both `kind:'none'` and a store refusal, which the caller logs rather
+   * than raises.
    */
-  private async performMutation(sessionId: string, decision: ChainMutation): Promise<boolean> {
-    if (decision.kind === 'insert_investigation') {
-      // The node id is minted inside the store (`mintInsertionId` with base `inv-<unknownId>`),
-      // not here: id minting is part of the never-renumber contract the node list owns.
-      const inserted = await this.chainSessionStore.insertNodeAfter(
-        sessionId,
-        decision.afterNodeId,
-        investigationNode(decision)
-      );
-      return inserted !== null;
-    }
-
-    if (decision.kind === 'skip_node') {
-      return await this.chainSessionStore.markNodeSkipped(
-        sessionId,
-        decision.nodeId,
-        decision.unknownId
-      );
-    }
-
-    return false;
+  private async insertInvestigation(
+    sessionId: string,
+    decision: InsertionDecision
+  ): Promise<boolean> {
+    if (decision.kind === 'none') return false;
+    // The node id is minted inside the store (`mintInsertionId` with base `inv-<unknownId>`),
+    // not here: id minting is part of the never-renumber contract the node list owns.
+    const inserted = await this.chainSessionStore.insertNodeAfter(
+      sessionId,
+      decision.afterNodeId,
+      investigationNode(decision)
+    );
+    return inserted !== null;
   }
 
   /**

@@ -85,6 +85,8 @@ export interface PipelineInternalState {
    * State related to Session Lifecycle and Continuity.
    */
   session: {
+    /** What the run took from this call before it could be refused (`capture/refused-call.ts`). */
+    keptFromCall?: readonly string[];
     /** ID of the session being resumed */
     resumeSessionId?: string;
     /** ID of the chain being resumed */
@@ -304,6 +306,11 @@ export interface PipelineInternalState {
         string,
         ReadonlyArray<{ readonly nodeId?: string; readonly stepNumber: number }>
       >;
+      /**
+       * Those of the bound gates the chain prompt supplied. They follow the run's last live step, so
+       * a step passed over does not take them with it (`passed-over-steps.ts`).
+       */
+      readonly chainPromptGateIds?: readonly string[];
     };
     /**
      * Gate IDs each DETACHED (`await: run`) step is reviewed against, keyed by its parse-time
@@ -345,6 +352,7 @@ export interface PipelineInternalState {
       readonly action: 'skip';
       readonly source: 'gate_action';
       readonly nodeId: string;
+      readonly stepNumber: number;
       readonly at: number;
       readonly review: GateReview;
     };
@@ -400,7 +408,7 @@ export interface PipelineInternalState {
       timeoutMs?: number;
       preset?: 'fast' | 'full' | 'extended';
     };
-    /** Lines on steps this call renamed, replaced or named after they were gone; every reply prints them. */
+    /** Lines on steps this call skipped, renamed, replaced or named after they were gone; every reply prints them. */
     stepNotices?: string[];
     /**
      * Results from shell verification command executions.
@@ -417,6 +425,7 @@ export interface PipelineInternalState {
      */
     shellVerificationSkip?: {
       readonly step?: number;
+      readonly command: string;
       readonly heldForReview: boolean;
       readonly nodeId?: string;
       readonly bypass?: GateVerdictSummary;

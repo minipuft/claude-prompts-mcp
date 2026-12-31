@@ -1,6 +1,7 @@
 // @lifecycle canonical - Manages chain session lifecycle actions in the pipeline.
 import { randomUUID } from 'crypto';
 
+import { keepSentGates } from '../../capture/refused-call.js';
 import { addStepNotices, replacedTargetNotices } from '../../capture/replaced-step-notices.js';
 import { exhaustedShellCorrectionRefusal } from '../../capture/step-correction.js';
 import { resolveShownReview } from '../decisions/gates/review-target.js';
@@ -301,6 +302,8 @@ export class SessionManagementStage extends BasePipelineStage {
       gateIds,
       check?.structuralRetry
     );
+    // Stage 16 can still refuse the rest of this call, and the review stays open.
+    if (created !== null) keepSentGates(context, gateIds);
 
     context.diagnostics.info(this.name, 'Created PendingGateReview for step gates', {
       gateIds,

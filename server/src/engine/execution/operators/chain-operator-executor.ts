@@ -1,5 +1,5 @@
 // @lifecycle canonical - Executes chain operator steps within the pipeline.
-import { resolveStepInputs } from './step-inputs.js';
+import { previousStepIndex, resolveStepInputs } from './step-inputs.js';
 import {
   declaresFrameworkSections,
   renderRequiredSections,
@@ -893,9 +893,10 @@ export class ChainOperatorExecutor {
     render: TemplateRender | undefined;
   }): BriefHistoryEntry[] {
     const entries: BriefHistoryEntry[] = [];
+    const previousIndex = previousStepIndex(stepPrompts, currentStepIndex, chainContext);
     for (let i = 0; i < currentStepIndex; i++) {
       const prior = stepPrompts[i];
-      const isPrevious = i === currentStepIndex - 1;
+      const isPrevious = i === previousIndex;
       const item = isPrevious ? 'previous_step_output' : 'chain_history';
       // What an unanswered step holds is the server's own line, not a step's answer.
       if (

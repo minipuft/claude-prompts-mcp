@@ -2,7 +2,11 @@
 import type { VisibilityItem } from '#shared/types/chain-execution.js';
 import type { ChainStepPrompt } from './types.js';
 
-import { NAMED_OUTPUT_NAMESPACE, UNANSWERED_STEPS } from '#shared/utils/constants.js';
+import {
+  NAMED_OUTPUT_NAMESPACE,
+  SKIPPED_STEPS,
+  UNANSWERED_STEPS,
+} from '#shared/utils/constants.js';
 import { parseStepInputSource } from '#shared/utils/step-input-sources.js';
 
 export interface StepInputs {
@@ -148,13 +152,28 @@ function valueAt(context: Readonly<Record<string, unknown>>, path: string): unkn
     : undefined;
 }
 
+/**
+ * The nearest step before `stepIndex` that the run did not skip: the one whose answer the step
+ * works from. A skipped step stays in the plan and never answers.
+ */
+export function previousStepIndex(
+  stepPrompts: readonly Pick<ChainStepPrompt, 'stepNumber'>[],
+  stepIndex: number,
+  run: Readonly<Record<string, unknown>>
+): number {
+  const skipped = (Reflect.get(run, SKIPPED_STEPS) ?? []) as readonly number[];
+  let index = stepIndex - 1;
+  while (index > 0 && skipped.includes(stepPrompts[index]?.stepNumber ?? 0)) index -= 1;
+  return index;
+}
+
 function previousAnswer(
   stepPrompts: readonly ChainStepPrompt[],
   stepIndex: number,
   context: Readonly<Record<string, unknown>>,
   withheld: ReadonlySet<VisibilityItem>
 ): string {
-  const previous = stepPrompts[stepIndex - 1];
+  const previous = stepPrompts[previousStepIndex(stepPrompts, stepIndex, context)];
   if (stepIndex === 0 || previous === undefined) {
     return '**[CONTEXT INSTRUCTION]**: This is the first step. Begin the workflow here.';
   }
@@ -162,12 +181,12 @@ function previousAnswer(
   // A prior step withheld its output from this one. The stored result is never read, so it never
   // enters the template context — this is the withhold, not a formatting choice.
   if (withheld.has('previous_step_output')) {
-    return `**[CONTEXT WITHHELD]**: Step ${stepIndex} (${name})'s output was withheld by its visibility declaration. Proceed without it.`;
+    return `**[CONTEXT WITHHELD]**: Step ${previous.stepNumber} (${name})'s output was withheld by its visibility declaration. Proceed without it.`;
   }
   const stored = storedAnswer(context, previous.stepNumber);
   return (
     stored ??
-    `**[CONTEXT INSTRUCTION]**: Use the response you produced for Step ${stepIndex} (${name}) wherever {{previous_step_output}} is referenced.`
+    `**[CONTEXT INSTRUCTION]**: Use the response you produced for Step ${previous.stepNumber} (${name}) wherever {{previous_step_output}} is referenced.`
   );
 }
 

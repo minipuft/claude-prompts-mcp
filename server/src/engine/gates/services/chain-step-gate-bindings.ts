@@ -50,7 +50,7 @@ export type StepGateBindings = ReadonlyMap<string, readonly StepAddress[]>;
 /**
  * The gates a chain walk leaves run-wide whichever step also supplies them: what the call held
  * before the walk (request and framework gates), and the framework's own gates, unless a step
- * wrote one inline.
+ * wrote one inline. Built by {@link runWideGatesOf}.
  */
 export interface RunWideGates {
   readonly seedGateIds: ReadonlySet<string>;
