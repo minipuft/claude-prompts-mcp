@@ -255,7 +255,7 @@ The script — not the caller — is what needs editing.
    engine
 
 > [!NOTE]
-> For chain concepts and session management, see [Chains Lifecycle](../concepts/chains-lifecycle.md). For chain step configuration, see [Chain Schema Reference](../reference/chain-schema.md).
+> For how a run is kept and continued, see [Chain Runs](../reference/chain-runs.md#continuing-a-run). For chain step configuration, see [Chain Schema Reference](../reference/chain-schema.md).
 
 ### Chain Stuck / Won't Advance
 
