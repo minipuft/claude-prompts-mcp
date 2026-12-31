@@ -37,7 +37,7 @@ A chain is a list of steps defined in `chainSteps`.
 | `framework`          | `string`  | No       | Framework this step runs under, overriding the run-wide selection. An id the server cannot use falls back to the run-wide framework, and the reply names the step and the reason.                                                                                                             |
 | `inlineGateCriteria` | `array`   | No       | RAW `::` gate tokens for this step — ids and free text mixed, resolved per step at review time. A sibling of `inlineGateIds`, not a spelling of it: `inlineGateIds` is already-resolved ids.                                                                                                  |
 | `delegated`          | `boolean` | No       | Declared context isolation: this step runs in a sub-agent. What the `==>` operator sets on a symbolic chain, and the only way to ask for isolation in YAML without also naming a model tier.                                                                                                  |
-| `await`              | `string`  | No       | `node` (the default: the run waits for this step) or `run` (the step is **detached**: its worker runs in a sub-agent while the run moves on, and its result reports later). `run` implies `delegated`. See [Detached steps](../concepts/chains-lifecycle.md#detached-steps-await-run).        |
+| `await`              | `string`  | No       | `node` (the default: the run waits for this step) or `run` (the step is **detached**: its worker runs in a sub-agent while the run moves on, and its result reports later). `run` implies `delegated`. See [Detached steps](delegated-steps.md#detached-steps-await-run).                     |
 | `inlineGateIds`      | `array`   | No       | Gate ids applied to this step. See [Inline gate ids](#inline-gate-ids).                                                                                                                                                                                                                       |
 | `visibility`         | `object`  | No       | Per-step policy (`withhold`/`expose`) for which chain-run context items this step's render sees. See [Visibility](#visibility).                                                                                                                                                               |
 | `delegation`         | `boolean` | No       | Marks this step for skills-sync export as a delegated skill. Read ONLY by the skills-sync exporter, never by the execution pipeline — so it is not part of the step vocabulary above. It is accepted in YAML and stripped before validation; it does not exist on an IR node or a `-->` step. |
@@ -136,7 +136,11 @@ affects dispatch:
 | `standard` | sonnet                     | Advisory tier; inherit host model | Client decides |
 | `fast`     | haiku                      | Advisory tier; inherit host model | Client decides |
 
-**Hint priority**: step-level `subagentModel` > prompt-level `subagentModel` > strategy default.
+**Hint priority**: the `chainSteps` entry's `subagentModel` > the step prompt's > the chain
+prompt's > strategy default. The chain prompt's picks the model for steps that are handed off
+some other way and delegates none of its own steps by itself. A chain run as a step of another
+chain counts there as the step's prompt, so its model does delegate that step.
+
 Claude Code mappings above describe emitted tool arguments; other clients use their own model
 selection behavior.
 
@@ -149,7 +153,7 @@ Codex handoffs inherit the host's current model by default. Declaring `heavy`, `
 
 The server has no static catalog of the host's callable models. If the client chooses an
 override, it must use a model ID supported by its dispatch tool. The tier hint alone does not
-select that ID. The [worker response format](../concepts/chains-lifecycle.md#worker-response-format)
+select that ID. The [worker response format](delegated-steps.md#worker-response-format)
 is independent of model selection.
 
 **Declaring `subagentModel` marks the step delegated on ANY chain invocation**, not only after an
@@ -164,7 +168,8 @@ an otherwise-plain step delegated.
 `subagentModel` requests a capability tier; `agentType` picks _which_ agent it is. Set it
 when a step needs a specific specialist rather than the host's general executor.
 
-**Resolution priority**: step-level `agentType` > prompt-level `agentType` > the host's default.
+**Resolution priority**: the `chainSteps` entry's `agentType` > the step prompt's > the chain
+prompt's > the host's default.
 With neither declared, a Claude Code handoff names `general-purpose` (the `Task` tool requires a
 `subagent_type`); Codex, Gemini, OpenCode and Cursor handoffs carry no `agent_type` parameter, so
 the client's own default agent runs the brief.

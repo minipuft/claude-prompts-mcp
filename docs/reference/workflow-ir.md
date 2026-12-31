@@ -398,4 +398,4 @@ authority — the same split every MCP tool uses.
 - [Chain Schema Reference](chain-schema.md) — the YAML form of the same step vocabulary
 - [MCP Tools](mcp-tools.md) — the tool surface a workflow is submitted through
 - [Gates](../guides/gates.md) — gate resolution ranks and enforcement modes
-- [Chains Lifecycle](../concepts/chains-lifecycle.md) — how a run advances
+- [Chain Runs](chain-runs.md) — how a run advances

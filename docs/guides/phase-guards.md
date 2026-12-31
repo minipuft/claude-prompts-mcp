@@ -195,7 +195,7 @@ never derived by subtracting one from the current position: advancement does not
 call (the final step, or an advance a pending review blocked), so that arithmetic is wrong exactly
 when it matters.
 
-One consequence for chains with a [delegated](../concepts/chains-lifecycle.md) step: when the
+One consequence for chains with a [delegated](../reference/delegated-steps.md) step: when the
 review is about step N and the run now stands on step N+1, the response carries **both** — the
 review of step N, then the render of N+1 that the client still has to act on (for a delegated N+1,
 that render is its execution brief, and its handoff token is only available there).

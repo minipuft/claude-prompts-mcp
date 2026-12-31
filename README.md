@@ -238,7 +238,7 @@ Read top-to-bottom:
 
 A new server refuses every `verify:` command until [`MCP_SHELL_VERIFY_ALLOWLIST`](docs/guides/gates.md#allowlist-entry-format) lists it.
 
-Validation runs between steps, not only at the end. For the full operator grammar and examples, see [MCP Tools Reference](docs/reference/mcp-tools.md).
+For the full operator grammar and examples, see [MCP Tools Reference](docs/reference/mcp-tools.md).
 
 Two patterns extend the basic syntax. Chains also support context threading between steps and agent handoffs. See [Chains Lifecycle](docs/concepts/chains-lifecycle.md) and [MCP Tools Reference](docs/reference/mcp-tools.md).
 

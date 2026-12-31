@@ -31,6 +31,35 @@ export interface ChainPromptProjection {
 }
 
 /**
+ * The chain prompt's `subagentModel`, for a step that is handed off without it. A model on a step
+ * also marks the step delegated, so the chain's own reaches only steps delegated already.
+ */
+export function chainModelFor(
+  chainPrompt: Pick<ConvertedPrompt, 'subagentModel'>,
+  step: { readonly delegated?: boolean; readonly await?: 'node' | 'run' }
+): ConvertedPrompt['subagentModel'] {
+  return step.delegated === true || step.await === 'run' ? chainPrompt.subagentModel : undefined;
+}
+
+/**
+ * A step's `subagentModel` and `agentType`: its `chainSteps` entry, else its own prompt, else the
+ * chain prompt. My choice: the step's prompt is nearer the step than the chain's, so it wins.
+ */
+function delegationHints(
+  chainPrompt: ConvertedPrompt,
+  step: NonNullable<ConvertedPrompt['chainSteps']>[number],
+  stepConverted: ConvertedPrompt
+): Pick<ChainStepPrompt, 'subagentModel' | 'agentType'> {
+  const subagentModel =
+    step.subagentModel ?? stepConverted.subagentModel ?? chainModelFor(chainPrompt, step);
+  const agentType = step.agentType ?? stepConverted.agentType ?? chainPrompt.agentType;
+  return {
+    ...(subagentModel != null ? { subagentModel } : {}),
+    ...(agentType != null ? { agentType } : {}),
+  };
+}
+
+/**
  * Project `chainPrompt.chainSteps` into parsed chain steps, or `undefined` when the prompt declares
  * none (a single prompt). Throws `PromptError` when a step names a prompt the lookup cannot resolve.
  */
@@ -69,13 +98,8 @@ export function projectChainPromptSteps(
       inputMapping: step.inputMapping,
       outputMapping: step.outputMapping,
       retries: step.retries,
-      ...(step.subagentModel != null || stepConverted.subagentModel != null
-        ? { subagentModel: step.subagentModel ?? stepConverted.subagentModel }
-        : {}),
-      ...(step.agentType != null || stepConverted.agentType != null
-        ? { agentType: step.agentType ?? stepConverted.agentType }
-        : {}),
-      // Step-declared framework only. Unlike agentType/subagentModel above there is no
+      ...delegationHints(chainPrompt, step, stepConverted),
+      // Step-declared framework only. Unlike `delegationHints` above there is no
       // `stepConverted` fallback: the referenced prompt's own framework preference is already
       // read by `generateExecutionContext(step.convertedPrompt, …)`, so reading it here too
       // would promote a prompt-level preference into an explicit per-step OVERRIDE and let it
