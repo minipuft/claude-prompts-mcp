@@ -587,8 +587,8 @@ When a run ends, the server writes these to its last row in `execution_records`:
 - `interrupts_raised` and `remainders_accepted`
 
 A run that fails part-way records the same facts as one that completes. The rows for single steps
-leave them empty. The run's own tables are deleted when its server exits, so this row is the only
-place these numbers last.
+leave them empty. The run's own rows are removed at the first start after its server stopped, so
+this row is the only place these numbers last.
 
 Nothing in the server acts on them, and no score is worked out from them. How they are shown, and
 what each one counts, is in [MCP Tools](mcp-tools.md#run-telemetry-line).
