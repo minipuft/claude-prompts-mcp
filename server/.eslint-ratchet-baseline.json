@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-30T19:12:25.270Z",
+  "generatedAt": "2026-12-31T01:07:54.034Z",
   "eslintTarget": "src,scripts,eslint-rules",
   "totals": {
-    "errors": 2213,
+    "errors": 2212,
     "warnings": 671
   },
   "byRule": {
@@ -20,7 +20,7 @@
       "warnings": 67
     },
     "@typescript-eslint/no-unnecessary-condition": {
-      "errors": 279,
+      "errors": 278,
       "warnings": 0
     },
     "max-params": {

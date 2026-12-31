@@ -228,7 +228,6 @@ describe('emitGateFiles index.json manifest', () => {
     'description: Ensures generated code follows best practices',
     'pass_criteria:',
     '  - type: inline_guidance',
-    '    min_length: 100',
   ].join('\n');
 
   it('emits a manifest with ids and criteria matching the gate artifacts', () => {

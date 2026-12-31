@@ -24,7 +24,6 @@ describe('PhaseGuardSchema', () => {
   it('accepts full phase guard config', () => {
     const result = PhaseGuardSchema.safeParse({
       required: true,
-      min_length: 50,
       max_length: 5000,
       contains_any: ['context', 'background'],
       contains_all: ['analysis', 'evidence'],
@@ -34,32 +33,32 @@ describe('PhaseGuardSchema', () => {
     expect(result.success).toBe(true);
     if (result.success) {
       expect(result.data.required).toBe(true);
-      expect(result.data.min_length).toBe(50);
+      expect(result.data.max_length).toBe(5000);
       expect(result.data.contains_any).toEqual(['context', 'background']);
       expect(result.data.forbidden_terms).toEqual(['TODO', 'FIXME']);
     }
   });
 
   it('leaves required undefined when omitted (optional field)', () => {
-    const result = PhaseGuardSchema.safeParse({ min_length: 10 });
+    const result = PhaseGuardSchema.safeParse({ max_length: 10 });
     expect(result.success).toBe(true);
     if (result.success) {
       expect(result.data.required).toBeUndefined();
     }
   });
 
-  it('rejects negative min_length', () => {
-    const result = PhaseGuardSchema.safeParse({ min_length: -1 });
+  it('rejects negative max_length', () => {
+    const result = PhaseGuardSchema.safeParse({ max_length: -1 });
     expect(result.success).toBe(false);
   });
 
-  it('rejects zero min_length', () => {
-    const result = PhaseGuardSchema.safeParse({ min_length: 0 });
+  it('rejects zero max_length', () => {
+    const result = PhaseGuardSchema.safeParse({ max_length: 0 });
     expect(result.success).toBe(false);
   });
 
-  it('rejects non-integer min_length', () => {
-    const result = PhaseGuardSchema.safeParse({ min_length: 10.5 });
+  it('rejects non-integer max_length', () => {
+    const result = PhaseGuardSchema.safeParse({ max_length: 10.5 });
     expect(result.success).toBe(false);
   });
 
@@ -71,7 +70,7 @@ describe('PhaseGuardSchema', () => {
   it('accepts partial phase guard configs', () => {
     const cases = [
       { required: true },
-      { min_length: 50 },
+      { max_length: 50 },
       { contains_any: ['test'] },
       { forbidden_terms: ['bad'] },
       { matches_pattern: '\\d+' },
@@ -96,14 +95,14 @@ describe('ProcessingStepDefinition with guards', () => {
       section_header: '## Context',
       guards: {
         required: true,
-        min_length: 50,
+        max_length: 50,
         contains_any: ['context', 'situation'],
       },
     };
 
     expect(step.section_header).toBe('## Context');
     expect(step.guards?.required).toBe(true);
-    expect(step.guards?.min_length).toBe(50);
+    expect(step.guards?.max_length).toBe(50);
   });
 
   it('accepts step without section_header or guards (backward compatible)', () => {
@@ -125,7 +124,6 @@ describe('PhaseGuard type', () => {
   it('matches PhaseGuardSchema output shape', () => {
     const guard: PhaseGuard = {
       required: true,
-      min_length: 100,
       max_length: 5000,
       contains_any: ['analysis'],
       contains_all: ['evidence', 'conclusion'],
@@ -135,7 +133,6 @@ describe('PhaseGuard type', () => {
 
     // Verify all fields are accessible
     expect(guard.required).toBe(true);
-    expect(guard.min_length).toBe(100);
     expect(guard.max_length).toBe(5000);
     expect(guard.contains_any).toHaveLength(1);
     expect(guard.contains_all).toHaveLength(2);
@@ -174,7 +171,7 @@ describe('validatePhasesSchema', () => {
       processingSteps: [
         makeStep({
           section_header: '## Context',
-          guards: { required: true, min_length: 80, forbidden_terms: ['TODO'] },
+          guards: { required: true, forbidden_terms: ['TODO'] },
         }),
       ],
       executionSteps: [makeExecStep()],
@@ -207,7 +204,7 @@ describe('validatePhasesSchema', () => {
 
   it('errors when guards exist without section_header', () => {
     const result = validatePhasesSchema({
-      processingSteps: [makeStep({ guards: { required: true, min_length: 50 } })],
+      processingSteps: [makeStep({ guards: { required: true } })],
     });
 
     expect(result.valid).toBe(false);
@@ -216,19 +213,21 @@ describe('validatePhasesSchema', () => {
     );
   });
 
-  it('errors when min_length exceeds max_length', () => {
+  it('refuses the retired min_length, naming the phase it sits on and the repair', () => {
     const result = validatePhasesSchema({
       processingSteps: [
         makeStep({
           section_header: '## Test',
-          guards: { min_length: 500, max_length: 100 },
+          guards: { required: true, min_length: 50 },
         }),
       ],
     });
 
     expect(result.valid).toBe(false);
     expect(result.errors).toContainEqual(
-      expect.stringContaining('min_length (500) exceeds max_length (100)')
+      expect.stringMatching(
+        /^processingSteps\.test_step\.guards\.min_length: .*no minimum: delete the line/
+      )
     );
   });
 

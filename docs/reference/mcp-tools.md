@@ -428,7 +428,7 @@ Notes:
   the run stays on the step it moved to.
 - While the run stands on a step awaiting review, send `PASS` alone to accept its saved answer.
   A `PASS` does not accept an answer whose [required sections](../guides/phase-guards.md#phase-guard--gate-composition)
-  are missing or too short: the step stays, and the `PASS` spends an attempt unless it is refused
+  are missing or break a section rule: the step stays, and the `PASS` spends an attempt unless it is refused
   (a gate's shell or script check fails too, or a gate needs a written judgment it did not bring).
   For a reminder or missing-sections review, send the whole corrected `user_response` on its
   own to save it for the next verdict. Where the review accepts a combined call, sending

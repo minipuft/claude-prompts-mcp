@@ -370,6 +370,40 @@ function clientMessages(tool: string, input: unknown): string[] {
   return result.success ? [] : result.error.issues.map((issue) => issue.message);
 }
 
+describe('a retired section rule at the tool boundary', () => {
+  const guardMessages = (guards: Record<string, unknown>): string => {
+    const step = {
+      id: 'context',
+      name: 'Context',
+      description: 'd',
+      frameworkBasis: 'b',
+      order: 1,
+      required: true,
+      section_header: '## Context',
+      guards,
+    };
+    const input = { resource_type: 'framework', processing_steps: [step] };
+    return clientMessages('resource_manager', input).join('\n');
+  };
+
+  it('answers min_length with its repair, never with a nearby key', () => {
+    const refusal = guardMessages({ required: true, min_length: 50 });
+    expect(refusal).toContain("'processing_steps[0].guards.min_length'");
+    expect(refusal).toContain('no minimum: delete the line');
+    expect(refusal).not.toContain('max_length');
+  });
+
+  it('still names a misspelled key sent beside it', () => {
+    const refusal = guardMessages({ min_length: 50, max_lenght: 90 });
+    expect(refusal).toContain('no minimum: delete the line');
+    expect(refusal).toContain("did you mean 'max_length'?");
+  });
+
+  it('positive control: the same step without it is accepted', () => {
+    expect(guardMessages({ required: true, max_length: 90 })).toBe('');
+  });
+});
+
 describe('semantic observation value union client diagnostics', () => {
   function submission(value: unknown): Record<string, unknown> {
     return {

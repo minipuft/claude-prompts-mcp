@@ -63,6 +63,14 @@ export const gateCriteriaPatternFields: RetirementNotice = {
   refusedIn: '5.0.0',
 };
 
+/** framework-guard-min-length */
+export const frameworkGuardMinLength: RetirementNotice = {
+  retired: "the `min_length` rule under a framework phase's `guards`",
+  replacement:
+    'no minimum: delete the line. `required: true` still holds a missing section, and a gate can judge what a section says',
+  refusedIn: '6.0.0',
+};
+
 /** prompt-engine-gate-verdict-string */
 export const promptEngineGateVerdictString: RetirementNotice = {
   retired: 'a string gate_verdict',

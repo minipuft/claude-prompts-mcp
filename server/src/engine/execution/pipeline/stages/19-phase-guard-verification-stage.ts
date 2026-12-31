@@ -3,7 +3,7 @@
  * Pipeline Stage 19: Phase Guard Verification
  *
  * Deterministic structural validation of LLM output against framework phase guards.
- * Evaluates phase markers and content rules (min_length, contains_any, etc.) without LLM cost.
+ * Evaluates phase markers and content rules (contains_any, forbidden_terms, etc.) without LLM cost.
  *
  * Position: After StepExecutionStage, before GateReviewStage
  *

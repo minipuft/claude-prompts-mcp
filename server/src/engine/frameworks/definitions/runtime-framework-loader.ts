@@ -616,8 +616,8 @@ export class RuntimeFrameworkLoader {
    * Validate the inlined phases.yaml content using the shared Zod schema.
    *
    * Runs the phase-guard coherence checks (guards without section_header,
-   * duplicate order, min_length > max_length) that ship in
-   * `validatePhasesSchema` but were never wired to a caller (F1).
+   * duplicate order) that ship in `validatePhasesSchema` but were never
+   * wired to a caller (F1).
    */
   private validatePhases(phases: unknown): FrameworkSchemaValidationResult<PhasesFileYaml> {
     return validatePhasesSchema(phases);

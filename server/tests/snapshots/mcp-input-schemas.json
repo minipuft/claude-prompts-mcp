@@ -2534,11 +2534,6 @@
                   "maximum": 9007199254740991,
                   "type": "integer"
                 },
-                "min_length": {
-                  "exclusiveMinimum": 0,
-                  "maximum": 9007199254740991,
-                  "type": "integer"
-                },
                 "required": {
                   "type": "boolean"
                 }

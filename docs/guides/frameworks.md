@@ -276,7 +276,6 @@ processingSteps:
 | Rule              | Type     | Description                        |
 | ----------------- | -------- | ---------------------------------- |
 | `required`        | boolean  | Section must exist in the response |
-| `min_length`      | number   | Minimum character count            |
 | `max_length`      | number   | Maximum character count            |
 | `contains_any`    | string[] | Must include at least one term     |
 | `contains_all`    | string[] | Must include all terms             |
