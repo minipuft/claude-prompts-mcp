@@ -159,6 +159,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A prompt `update` that sends `tools` now says it replaces the list, and names each tool it unbound.** A tool left out of the list is unbound but its `tools/{id}/` folder stays on disk; the `tools` description said nothing about this and the reply gave no word of it. The description now states the replacement, the reply names each unbound tool, says its folder was kept and how to delete it (`tool_operation: "remove"`), and reports a resent tool that already existed as `Updated` instead of `Created`.
 - **A release now reaches every repository that consumes it; 5.1.0 and 5.1.1 reached none.** The post-release sync that opens each downstream repository's version pull request gave up after about 100 seconds, while npm took 2 to 6 minutes to serve the new version, and it sent the plugin marketplace through a lockfile step that repository can never pass. The sync now waits up to 15 minutes for npm to list the release, fails loudly if it never does, and runs the lockfile step only for repositories whose `package.json` declares `claude-prompts`.
 
+### Documentation
+
+- **The chains page follows one release note from the first prompt into the second, and its rules moved to four new pages.** `docs/concepts/chains-lifecycle.md` now runs one two-step chain start to end. Delegating a step to a sub-agent and pausing or moving a run are how-to guides (`docs/guides/delegation.md`, `docs/guides/pause-or-move-a-run.md`), and the exact rules are in `docs/reference/chain-runs.md` and `docs/reference/delegated-steps.md`. A link to a section of the old page, such as `#gate-reviews` or `#visibility-policy`, now belongs on one of the two reference pages.
+
 ## [5.1.1](https://github.com/minipuft/claude-prompts-mcp/compare/v5.1.0...v5.1.1) (2026-10-06)
 
 ### Added

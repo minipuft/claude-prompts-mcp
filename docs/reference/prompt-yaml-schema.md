@@ -54,8 +54,8 @@ Top-level properties for `prompt.yaml`.
 | `tools`                   | `string[]` | No       | Script tools to attach (auto-trigger).                            |
 | `gateConfiguration`       | `object`   | No       | Quality gate settings.                                            |
 | `injection`               | `object`   | No       | Per-prompt injection control. See [Injection](#injection).        |
-| `subagentModel`           | `enum`     | No       | Model tier hint for delegation: `heavy`, `standard`, `fast`.      |
-| `agentType`               | `string`   | No       | Default agent for delegated steps. A step may override it.        |
+| `subagentModel`           | `enum`     | No       | As a chain step: delegate it, to `heavy`, `standard` or `fast`.   |
+| `agentType`               | `string`   | No       | As a delegated step: which agent. The step may override it.       |
 | `chainSteps`              | `object[]` | No       | Multi-step chain definition. See [Chain Schema](chain-schema.md). |
 
 ### Example
@@ -67,8 +67,8 @@ description: Analyzes CSV data using Python
 userMessageTemplateFile: user-message.md
 registerWithMcp: true
 tools: [csv_validator]
-subagentModel: fast # delegated steps use a lightweight model
-agentType: Explore # ...and spawn this agent unless a step says otherwise
+subagentModel: fast # as a chain step, runs in a sub-agent on a lightweight model
+agentType: Explore # ...and in this agent, unless the step says otherwise
 ```
 
 ---
