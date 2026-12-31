@@ -148,8 +148,10 @@ jobs:
             server/package-lock.json
             package-lock.json
 
+      # The hooks route needs these too: `hooks/tests/test_ts_parity.py` runs the server's own
+      # parser through `node --import tsx` to check the hooks' copy against it.
       - name: Install dependencies
-        if: needs.classify.outputs.scope == 'full'
+        if: needs.classify.outputs.scope == 'full' || needs.classify.outputs.scope == 'hooks'
         run: npm ci --prefer-offline --no-audit
 
       # `typecheck:cli` (a member of validate:all) runs `npm -w cli run typecheck` from the repo
@@ -207,8 +209,8 @@ jobs:
       # both lightweight routes skip `validate:all` entirely. Registering this check only in the
       # suite would leave it dead on the one kind of pull request it exists to police. It runs on
       # every lightweight route, not `docs` alone: a CONTRIBUTING edit riding with a `hooks/**`
-      # change classifies as `hooks`. It runs with no node_modules here, which is why the script
-      # imports nothing but node: builtins.
+      # change classifies as `hooks`. The `docs` route installs no node_modules, which is why the
+      # script imports nothing but node: builtins.
       - name: Validate CONTRIBUTING commands (lightweight routes)
         if: needs.classify.outputs.scope != 'full'
         working-directory: .
