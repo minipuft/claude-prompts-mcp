@@ -89,6 +89,79 @@ describe('validate-readme docs page links', () => {
   });
 });
 
+// The shape docs/reference/mcp-tools.md carried from 2026-02-02 to 2026-12-30: a fence opened with
+// four backticks and "closed" with three, so the page rendered as code up to the next
+// four-backtick line.
+const SWALLOWING_FENCE = [
+  '````bash',
+  'first()',
+  '```',
+  '',
+  'Prose the page meant to show as prose.',
+  '',
+  '```bash',
+  'second()',
+  '```',
+  '',
+  '- a note',
+  '',
+  '````',
+  '',
+].join('\n');
+const FIXTURE_BODY_START = BASE_README.split('\n').length + 1;
+
+describe('validate-readme code fences', () => {
+  const fenceFindings = (body: string): string[] =>
+    validateFixture(`${BASE_README}\n${body}`)
+      .split('\n')
+      .filter((line) => line.includes(': fence:'));
+
+  test('rejects a fence closed with fewer marks than opened it, naming where it really closes', () => {
+    const findings = fenceFindings(SWALLOWING_FENCE);
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toContain(`README.md:${FIXTURE_BODY_START}: fence:`);
+    expect(findings[0]).toContain(`closes at line ${FIXTURE_BODY_START + 12}`);
+    expect(findings[0]).toContain('holds 3 other fence line(s)');
+  });
+
+  test('accepts a longer fence that shows a whole shorter block', () => {
+    expect(fenceFindings('````markdown\n```bash\nrun()\n```\n````\n')).toEqual([]);
+  });
+
+  test('accepts a tilde fence that shows backtick fence lines', () => {
+    expect(fenceFindings('~~~markdown\n```bash\nrun()\n~~~\n')).toEqual([]);
+  });
+
+  test('rejects a fence that never closes', () => {
+    const findings = fenceFindings('```bash\nrun()\n');
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toContain('never closes');
+  });
+
+  test('reports a swallowing fence on a docs page under that page', () => {
+    const docs = mkdtempSync(path.join(tmpdir(), 'validate-readme-docs-'));
+    mkdirSync(path.join(docs, 'reference'));
+    writeFileSync(path.join(docs, 'reference', 'page.md'), SWALLOWING_FENCE);
+
+    try {
+      const result = spawnSync(
+        process.execPath,
+        [VALIDATOR, '--mode=block', `--docs-dir=${docs}`],
+        { encoding: 'utf8' }
+      );
+
+      if (result.error) throw result.error;
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('page.md:1: fence:');
+      expect(result.stderr).toContain('1 charter violation(s)');
+    } finally {
+      rmSync(docs, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('validate-readme prompt operands', () => {
   // Resolution runs against the repo's real shipped prompt set, so the ids below are ones that
   // shipped before the operand check existed; `ghost_*` ids ship nowhere.
@@ -143,6 +216,20 @@ describe('validate-readme prompt operands', () => {
     const body =
       '## One\n\n<!-- illustrative-prompts: ghost_step -->\n\n```bash\n# Try it\n>>ghost_step\n```\n';
     expect(operandFindings(body)).toEqual([]);
+  });
+
+  test('reads a prompt name inside a block that a longer fence shows', () => {
+    const findings = operandFindings('````markdown\n```bash\n>>ghost_prompt\n```\n````\n');
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toContain('ghost_prompt');
+  });
+
+  test('goes on reading code as code after a fence closed with fewer marks than opened it', () => {
+    const findings = operandFindings(`${SWALLOWING_FENCE}\n\`\`\`bash\n>>ghost_prompt\n\`\`\`\n`);
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toContain('ghost_prompt');
   });
 
   test('reports a declaration its section no longer names', () => {
