@@ -13,9 +13,10 @@ const verificationService = new ResourceVerificationService();
 
 /**
  * The CLI reports an inline gate the loader would drop as an error (R117): `cpm validate` and
- * `cpm init` fail on one, and `runValidatedMutation` refuses only one its mutation introduced.
+ * `cpm init` fail on one, and `runValidatedMutation` refuses only one its mutation introduced. An
+ * error in a framework's phases file, which stops the server loading it, is reported the same way.
  */
-const CLI_CHECKS = { unloadableInlineGates: true } as const;
+const CLI_CHECKS = { unloadableInlineGates: true, frameworkPhases: true } as const;
 
 export function validateResourceDocument(
   resourceType: ResourceValidationType,

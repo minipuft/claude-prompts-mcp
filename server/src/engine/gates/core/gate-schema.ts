@@ -225,7 +225,7 @@ export const GatePassCriteriaSchema = z
      *   intentionally skipped by GateValidator — see gate-validator.ts).
      * - `framework_compliance`: declarative only. GateValidator has no branch
      *   for it, so it falls through to the auto-pass default. PhaseGuardVerificationStage does
-     *   check section presence + min_length + forbidden_terms, but it triggers
+     *   check section presence + forbidden_terms, but it triggers
      *   on the active framework's `phases.yaml` guards — not on this value.
      * - `shell_verify`: runs `shell_command`, exit 0 = pass. Hard enforcement.
      *   Supports `shell_stdin_source: 'agent_response'` for response-content
@@ -525,7 +525,6 @@ const GateJudgeEvaluationSchema = z.object({
  *
  * pass_criteria:
  *   - type: inline_guidance
- *     min_length: 100
  *
  * activation:
  *   prompt_categories: [code, development]

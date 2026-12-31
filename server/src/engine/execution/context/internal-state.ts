@@ -394,7 +394,10 @@ export interface PipelineInternalState {
       timeoutMs?: number;
       preset?: 'fast' | 'full' | 'extended';
     };
-    /** Lines on steps this call skipped, renamed, replaced or named after they were gone; every reply prints them. */
+    /**
+     * Lines on steps this call skipped, renamed, replaced or named after they were gone, and on a
+     * framework another one stands in for; every reply prints them.
+     */
     stepNotices?: string[];
     /**
      * Results from shell verification command executions.

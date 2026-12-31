@@ -11,7 +11,6 @@ processingSteps:
     section_header: '## Substitute'
     guards:
       required: true
-      min_length: 60
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
 
   - id: combination_analysis
@@ -23,7 +22,6 @@ processingSteps:
     section_header: '## Combine'
     guards:
       required: true
-      min_length: 60
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
 
   - id: adaptation_research
@@ -35,7 +33,6 @@ processingSteps:
     section_header: '## Adapt'
     guards:
       required: true
-      min_length: 60
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
 
   - id: modification_planning
@@ -47,7 +44,6 @@ processingSteps:
     section_header: '## Modify'
     guards:
       required: true
-      min_length: 60
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
 
   - id: alternative_use_exploration
@@ -59,7 +55,6 @@ processingSteps:
     section_header: '## Put to Other Uses'
     guards:
       required: true
-      min_length: 60
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
 
   - id: elimination_simplification
@@ -71,7 +66,6 @@ processingSteps:
     section_header: '## Eliminate'
     guards:
       required: true
-      min_length: 60
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
 
   - id: reversal_rearrangement
@@ -83,7 +77,6 @@ processingSteps:
     section_header: '## Reverse'
     guards:
       required: true
-      min_length: 60
       forbidden_terms: ['TODO', 'TBD', 'placeholder', 'to be determined', 'will be added']
 
 executionSteps:

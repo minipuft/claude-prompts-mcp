@@ -213,7 +213,12 @@ export class PromptExecutor {
     this.parsingSystem = createParsingSystem(
       logger,
       (normalizedId) =>
-        this.frameworkManager === undefined || this.frameworkManager.has(normalizedId)
+        this.frameworkManager === undefined || this.frameworkManager.has(normalizedId),
+      (id) =>
+        this.frameworkManager?.explainUnavailable(id) ?? {
+          refused: false,
+          message: `Framework '${id}' cannot be used: frameworks are not loaded.`,
+        }
     );
     this.inlineGateParser = createSymbolicCommandParser(logger);
     this.mcpToolsManager = mcpToolsManager;

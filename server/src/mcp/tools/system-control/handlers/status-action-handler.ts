@@ -128,6 +128,8 @@ export class StatusActionHandler extends ActionHandler {
     response += formatResourceLocations(locationReport);
     response += formatRefusedFiles(locationReport);
 
+    if (health.selectionNotice !== undefined) response += `${health.selectionNotice}\n\n`;
+
     if (!isFrameworkEnabled && health.activeFramework) {
       response += `⚠️ **Notice**: ${health.activeFramework} is selected but framework injection is disabled.\n`;
       response += `Prompts will execute without framework guidance.\n`;
@@ -173,6 +175,7 @@ export class StatusActionHandler extends ActionHandler {
 
     response += `- Framework System: ${frameworkStatusText}\n`;
     response += `- Framework Injection: ${injectionStatus}\n`;
+    if (health.selectionNotice !== undefined) response += `- ${health.selectionNotice}\n`;
     response += `- Available Frameworks: ${health.availableFrameworks.join(', ')}\n`;
     response += `- Total Framework Switches: ${health.switchingMetrics.totalSwitches}\n`;
 
@@ -187,6 +190,7 @@ export class StatusActionHandler extends ActionHandler {
         const health = this.frameworkStateStore.getSystemHealth(this.requestScope);
         response += `Framework State: ${health.status}\n`;
         response += `Active Framework: ${health.activeFramework}\n`;
+        if (health.selectionNotice !== undefined) response += `${health.selectionNotice}\n`;
       }
 
       response += `Server Uptime: ${Date.now() - this.startTime}ms\n`;
@@ -213,6 +217,7 @@ export class StatusActionHandler extends ActionHandler {
       : 'Inactive - Framework guidance disabled';
 
     response += `**Selected Framework**: ${health.activeFramework}\n`;
+    if (health.selectionNotice !== undefined) response += `${health.selectionNotice}\n`;
     response += `**Injection Status**: ${injectionStatusIcon} ${injectionStatusText}\n`;
     response += `**System State**: ${health.frameworkSystemEnabled ? 'Enabled' : 'Disabled'}\n`;
     response += `**Health Status**: ${health.status}\n`;

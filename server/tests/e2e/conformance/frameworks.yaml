@@ -82,4 +82,4 @@ scenarios:
   - id: framework-caret-unknown-rejects
     claim_source: 'Adding a sigil must not relax VALIDATION — unknown ids still reject under "^"'
     requests: [{ tool: prompt_engine, args: { command: '^NotAFramework>>minimal_prompt' } }]
-    expect: { error_contains: 'Parse error: "^NotAFramework>>minimal_prompt"' }
+    expect: { error_contains: "Framework 'NotAFramework' not found" }

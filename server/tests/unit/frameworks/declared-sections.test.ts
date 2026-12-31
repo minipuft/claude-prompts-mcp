@@ -4,11 +4,10 @@
  * `PhaseGuardVerificationStage.getPhasesWithGuards` (Tier 1 of
  * plans/phase-guard-declaration-contract-2026-08-15.md).
  *
- * The fixture has CAGEERF's six headers. Its minimum lengths are the fixture's own: the shipped
- * framework sets none (pinned at the end of this file).
+ * The fixture has CAGEERF's six headers. Its length limits are the fixture's own.
  */
 
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { describe, expect, jest, test } from '@jest/globals';
@@ -41,32 +40,32 @@ function createProvider(guide?: FrameworkGuide): FrameworkGuideProvider {
   });
 }
 
-/** CAGEERF's four required and two optional headers, with minimum lengths added for the test. */
+/** CAGEERF's four required and two optional headers, with length limits added for the test. */
 const cageerfSteps = [
   {
     id: 'context_establishment',
     section_header: '## Context',
-    guards: { required: true, min_length: 50 },
+    guards: { required: true, max_length: 50 },
   },
   {
     id: 'analysis_execution',
     section_header: '## Analysis',
-    guards: { required: true, min_length: 50 },
+    guards: { required: true, max_length: 50 },
   },
   {
     id: 'goals_definition',
     section_header: '## Goals',
-    guards: { required: true, min_length: 20 },
+    guards: { required: true, max_length: 20 },
   },
   {
     id: 'execution_planning',
     section_header: '## Execution',
-    guards: { required: true, min_length: 100 },
+    guards: { required: true, max_length: 100 },
   },
   {
     id: 'evaluation_criteria',
     section_header: '## Evaluation',
-    guards: { required: false, min_length: 20 },
+    guards: { required: false, max_length: 20 },
   },
   {
     id: 'refinement_notes',
@@ -128,7 +127,7 @@ describe('resolveDeclaredSections', () => {
   test('excludes a phase with guards but no section_header', () => {
     const provider = createProvider(
       createMockGuide([
-        { id: 'guarded_no_header', guards: { required: true, min_length: 10 } },
+        { id: 'guarded_no_header', guards: { required: true, max_length: 10 } },
         { id: 'context', section_header: '## Context', guards: { required: true } },
       ])
     );
@@ -177,7 +176,7 @@ describe('resolveGuardedProcessingSteps', () => {
 
     expect(steps).toHaveLength(6);
     const execution = steps.find((s) => s.id === 'execution_planning');
-    expect(execution?.guards?.min_length).toBe(100);
+    expect(execution?.guards?.max_length).toBe(100);
   });
 
   test('filters out steps missing section_header or guards', () => {
@@ -204,8 +203,8 @@ describe('renderRequiredSections', () => {
       renderRequiredSections(resolveDeclaredSections(provider, 'cageerf')).split('\n')
     ).toEqual([
       '**Required Sections** — emit these headers verbatim; they are graded structurally:',
-      '- `## Execution` (required; at least 100 characters)',
-      '- `## Evaluation` (optional; if included, at least 20 characters)',
+      '- `## Execution` (required; at most 100 characters)',
+      '- `## Evaluation` (optional; if included, at most 20 characters)',
       '- `## Refinement` (optional)',
     ]);
   });
@@ -215,14 +214,18 @@ describe('renderRequiredSections', () => {
   });
 });
 
-describe('shipped CAGEERF', () => {
-  test("sets no minimum section length, by the owner's ruling of 2026-12-30", () => {
-    const phases = (id: string): string =>
-      readFileSync(path.join(process.cwd(), 'resources', 'frameworks', id, 'phases.yaml'), 'utf8');
+describe('shipped frameworks', () => {
+  const root = path.join(process.cwd(), 'resources', 'frameworks');
+  const minimumLines = (text: string): string[] =>
+    text.split('\n').filter((line) => /\bmin_length\b/.test(line));
 
-    expect(phases('cageerf')).toMatch(/section_header: ['"]?## Context/);
-    expect(phases('cageerf')).not.toContain('min_length');
-    // The same read finds the minimums of a framework that keeps them.
-    expect(phases('react')).toContain('min_length');
+  // The owner's ruling of 2026-12-30. Read as text: `verify` keeps its rules under a key the loader
+  // drops, so its minimums were never refused and never read.
+  test.each(readdirSync(root))('%s sets no minimum section length', (id) => {
+    expect(minimumLines(readFileSync(path.join(root, id, 'phases.yaml'), 'utf8'))).toEqual([]);
+  });
+
+  test('positive control: the search sees a minimum where there is one', () => {
+    expect(minimumLines('guards:\n  min_length: 100\n')).toEqual(['  min_length: 100']);
   });
 });

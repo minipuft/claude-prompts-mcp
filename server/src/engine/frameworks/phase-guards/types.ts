@@ -10,7 +10,7 @@
  * Result of a single guard check within a phase
  */
 export interface PhaseGuardCheckResult {
-  /** Guard type (e.g., 'required', 'min_length', 'contains_any') */
+  /** Guard type (e.g., 'required', 'max_length', 'contains_any') */
   type: string;
   /** Whether this check passed */
   passed: boolean;

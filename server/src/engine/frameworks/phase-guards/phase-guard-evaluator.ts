@@ -147,7 +147,7 @@ export function buildPhaseGuardPassSummary(result: PhaseGuardEvaluationResult): 
  *
  * Derived from what failed, never from the bare fact that a phase failed. The single line this
  * replaces — "Ensure your response includes the required <header> section" — was emitted for
- * every failed phase, so a section that was present and merely too short was told to add a
+ * every failed phase, so a section that was present and only broke a content rule was told to add a
  * header it had already written, while the retry feedback three lines above it named the
  * measured length. A model reading both cannot tell which one to act on.
  *

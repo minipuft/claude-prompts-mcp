@@ -66,6 +66,8 @@ describe('FrameworkResolutionStage', () => {
   beforeEach(() => {
     manager = {
       generateExecutionContext: jest.fn(),
+      getSelectionNotice: jest.fn(),
+      getPassedOverCopyNotice: jest.fn(),
     } as unknown as jest.Mocked<FrameworkManager>;
     frameworkEnabled = jest.fn().mockReturnValue(true);
     mockGateLoader = createMockGateLoader();

@@ -113,6 +113,12 @@ The configured default is also where the selection goes when the active framewor
   selection;
 - at startup, a saved selection whose framework no longer exists is replaced by `defaultFramework`.
 
+A selected framework whose file is on disk but refused is kept, not replaced. `defaultFramework`
+stands in for it (or `CAGEERF`, when `defaultFramework` is the refused one), and each new run and
+`system_control(action:"status")` say so and name the repair. Once the file loads, your selection is
+active again without switching back. A refused copy of a shipped framework leaves the shipped one in
+use, and each new run under it says so.
+
 Because the selection has nowhere else to go, the last copy of the framework named by
 `defaultFramework` cannot be deleted: `resource_manager` refuses the delete, and its preview, and
 removes nothing until the setting names another framework. A copy can be deleted while another
@@ -142,9 +148,12 @@ prompt_engine(command: "^REACT >>my_prompt")
 ```
 
 `^` recognizes the frameworks that exist when the command runs. A framework created with
-`resource_manager` applies through `^<id>` straight away, without a restart, and once it is deleted
-`^<id>` is left as literal text. A word that names no framework is also left as literal text, which
-is what keeps a caret in ordinary command text, such as `^2`, from being read as an operator.
+`resource_manager` applies through `^<id>` straight away, without a restart. A `^<id>` in front of a
+prompt, whether it opens the command or a later step, is refused when it names no framework, and the
+reply lists the ones available. One whose framework's file was refused is refused wherever it stands,
+with the reason. After a prompt's name, a word that names no framework is ordinary text, which is
+what keeps a caret such as `^2` from being read as an operator, so `>>my_prompt ^REACTT` runs under
+the active framework.
 
 The override needs no system toggle: with the framework system disabled
 (`system_control(action:"framework", operation:"disable")`), `^REACT` still applies to every step
@@ -276,7 +285,6 @@ processingSteps:
 | Rule              | Type     | Description                        |
 | ----------------- | -------- | ---------------------------------- |
 | `required`        | boolean  | Section must exist in the response |
-| `min_length`      | number   | Minimum character count            |
 | `max_length`      | number   | Maximum character count            |
 | `contains_any`    | string[] | Must include at least one term     |
 | `contains_all`    | string[] | Must include all terms             |
