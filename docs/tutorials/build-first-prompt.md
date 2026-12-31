@@ -1,37 +1,25 @@
 # Tutorial: Build Your First Prompt
 
-Claude Code already follows whatever instructions you type. Claude Prompts adds
-prompts you define once, run by name, and change with a preview and a version
-history. In this tutorial you ask Claude Code to write a prompt, run it, change
-it, and then read the files the server saved.
+<!-- illustrative-prompts: release_note -->
 
-Every step is a message you type into Claude Code. Claude calls the Claude
-Prompts tools and the server answers Claude, so you never call a tool yourself.
+By the end of this page, one line turns any code change into a release-note
+bullet:
 
-## Before you start
-
-You need:
-
-- Claude Code in the terminal, where the `/plugin` command is available
-- Node.js 22.13.0 or later, which the plugin uses to start its server
-- Python 3.10 or later, which runs the plugin's hooks, including the one that
-  reads your `>>` lines
-
-Check both versions in a terminal:
-
-```bash
-node --version
-python3 --version
+```text
+%clean >>release_note change:'Retry a failed card payment once before showing an error'
 ```
 
-If Node.js prints a version lower than `v22.13.0`, or Python one lower than
-`3.10`, upgrade it before you go on. The hooks look for `python3`, then
-`python` (on Windows, `py -3` first), so if `python3` is not found, check
-`python --version` instead.
+> - **Payments:** A failed card payment is now tried once more before you see an error.
+
+`release_note` is a prompt you are about to make. Claude Prompts keeps its
+instructions, so you write them once, run them by name, and change them with a
+preview and a version history. Every step is a message you send in Claude Code,
+and Claude calls the Claude Prompts tools for you. The replies below are from
+one recorded session; Claude will word yours differently.
 
 ## 1. Install the plugin
 
-In Claude Code, send these two commands, one at a time:
+Send these two commands, one at a time:
 
 ```text
 /plugin marketplace add minipuft/minipuft-plugins
@@ -43,269 +31,151 @@ In Claude Code, send these two commands, one at a time:
 
 If the install summary tells you to run `/reload-plugins`, run it.
 
-The plugin adds the Claude Prompts server and a hook. The hook reads each
-message you send, and when the message holds a `>>` command, it tells Claude
-which tool call to make.
+The plugin adds the Claude Prompts server and a set of hooks. One of them
+watches for a line with `>>` before a prompt's id and tells Claude to pass that
+line to the server.
 
-## 2. Ask Claude to write a prompt
+The plugin runs on Node.js 22.13.0 or later and Python 3.10 or later. If
+nothing in step 2 comes back from the server,
+[check both](../guides/troubleshooting.md#check-nodejs-and-python-first).
 
-Send this message:
+## 2. Make the prompt
+
+Before each Claude Prompts tool call, Claude Code asks you first. The call that
+saves your prompt shows the whole draft, so that is where you read it and say
+yes or no. Send:
 
 ```text
 >>create_prompt purpose:'A prompt named release_note that turns a code change, given as an argument named change, into one release-note bullet'
 ```
 
-`create_prompt` comes with the server. The hook turns your line into a
-`prompt_engine` call, and the server answers with an authoring workflow that
-Claude follows:
-
-1. Claude drafts the prompt: an id, a description, a template, and its
-   arguments.
-2. Claude calls the `resource_manager` tool with `action:"validate"`. The
-   server checks the draft and writes nothing.
-3. Claude shows you the draft and asks you to confirm it.
-4. Once you confirm, Claude sends the same draft with `action:"create"`, and
-   the server writes the prompt.
-
-If Claude proposes an id other than `release_note`, or an argument name other
-than `change`, ask it to use those names so the rest of this tutorial matches
-what you see.
-
-You can also ask in plain words, such as "Write me a prompt called release_note
-that turns a code change into one release-note bullet." The `resource_manager`
-tool describes the same validate-then-create steps to Claude.
-
-### Where your prompt is saved
-
-The server answers `create` with a write receipt. It names the directory the
-server writes prompts to and every file it wrote. Shortened, it reads:
+`create_prompt` comes with the server. Claude drafts your prompt and has the
+server check it, and Claude Code asks before each of those calls. The check
+just before the save shows the same draft; the save is the question that reads
+`action: "create"`, which may be scrolled above the choices. Shortened, with
+`...` at each cut:
 
 ```text
-Write Receipt
-- Resource root: <plugin data>/resources/prompts
-- Refresh: loaded
-- Current version: 1
-- Affected files:
-- <plugin data>/resources/prompts/general/release_note
-- <plugin data>/resources/prompts/general/release_note/prompt.yaml
-- <plugin data>/resources/prompts/general/release_note/user-message.md
+...
+ claude-prompts — Resource Manager Tool: (MCP)
+...
+ resource_type: "prompt"
+ action: "create"
+ id: "release_note"
+ name: "Release Note"
+ category: "documentation"
+ description: "Turns a code change into one release-note bullet."
+ user_message_template:
+   │ Write one release-note bullet for this code change:
+   │
+   │ {{change}}
+ ...
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for this tool in this project
+   3. No
+...
 ```
 
-`<plugin data>` stands for the folder Claude Code keeps for the plugin's data.
-For the plugin you installed in step 1, that folder is
-`~/.claude/plugins/data/claude-prompts-minipuft`.
+Choose `1. Yes` to save it, or `3. No` and tell Claude what to change. If the
+draft uses an id other than `release_note` or an argument other than `change`,
+ask for those names so the rest of this page matches. `2.` stops the questions
+for that tool, and the same tool checks and saves, so choosing it early means
+the draft is not shown before it is saved. The recorded session answered `1.`
+each time, ten times in all.
 
-The server files each prompt under a folder for its category, then a folder for
-its id. You did not name a category, so the server used `general` and created
-that folder on this first write.
+Claude then reports:
 
-Your prompt survives a plugin update. Each update replaces the folder Claude
-Code installed the plugin into, but not its data folder, which holds your
-prompts and their version history. The prompts that come with the server, such
-as `create_prompt`, still load from the install folder, alongside yours.
+> I created `release_note`. It takes one required argument, `change`, and a
+> test render put the sample text into the template correctly. …
 
-To ask the server where a prompt lives, send:
+The files are in `<plugin data>/resources/prompts`, in a folder for the category
+Claude chose (here `documentation`). `<plugin data>` is
+`~/.claude/plugins/data/claude-prompts-minipuft`, a folder plugin updates leave
+in place.
 
-```text
-Inspect the release_note prompt and tell me its resource_root, source_root and write_forecast.
-```
-
-Claude calls `resource_manager` with `action:"inspect"`. The reply carries these
-fields:
-
-| Field            | What it tells you                                                                 |
-| ---------------- | --------------------------------------------------------------------------------- |
-| `resource_root`  | The directory the server writes new and changed prompts to                        |
-| `source_root`    | The directory this prompt was loaded from                                         |
-| `write_forecast` | Whether a change would edit this prompt in place or copy it; `summary` says which |
-| `locations`      | Each folder prompts load from, and whether it holds this one                      |
-
-For `release_note`, `resource_root` and `source_root` are both
-`<plugin data>/resources/prompts`, so `write_forecast` says the prompt would be
-edited in place. The reply also carries `server_root`, the server's directory
-inside the install folder, which changes when the plugin updates.
-
-A prompt that ships with the server is different. An update that names no
-`location` is refused, because it would copy the prompt. To keep your own copy
-beside your other prompts, ask Claude to use `location:"profile"`.
-
-## 3. Run your prompt
+## 3. Run it
 
 <!-- illustrative-prompts: release_note -->
 
 Send:
 
 ```text
->>release_note change:'Search results now load in pages of 50'
+%clean >>release_note change:'Paginate /search results, 50 per page'
 ```
 
-The hook turns the line into an instruction to call `prompt_engine` with that
-command. Claude makes the call, and the server renders your template with
-`change` filled in. The wording comes from the draft you confirmed, and the
-rendered section looks like this:
+The server fills `change` into the template you made and hands it to Claude.
+`%clean` asks for that template alone, without the guidance the server
+otherwise adds (step 5). Claude answers:
 
-```text
-## Task Context
+> - Search results now come in pages of 50.
 
-Write one release-note bullet for this change, in words a user of the software would recognize:
+No bold yet. Step 4 adds it.
 
-Search results now load in pages of 50
-```
-
-The server wraps that section in guidance from its active reasoning framework
-and a set of review criteria called gates. Trimmed, the whole reply reads:
-
-```text
-You are operating under the C.A.G.E.E.R.F Framework for Release Note.
-...
-## Task Context
-...
-## Inline Gates
-...
-Required Sections (emit these headers verbatim; they are graded structurally):
-- ## Context
-- ## Analysis
-- ## Goals
-- ## Execution
-...
-Continue: chain_id="chain-release_note#1", user_response="<your output>"
-```
-
-You do not type the `Continue` line: it is the server's instruction to Claude.
-Claude answers under the required headers, with the bullet under `## Execution`,
-reviews it against the gates, and sends the answer and its verdict back with the
-`Continue` line's `chain_id`. The server replies `Execution complete`, so a bullet
-wrapped in `## Context`, `## Analysis`, `## Goals` and `## Execution` headers is
-the expected answer, not a mistake.
-
-If you mistype the id, the hook replies with the closest matching prompt ids
-and does not ask Claude to call a tool.
-
-## 4. Change your prompt
-
-<!-- illustrative-prompts: release_note -->
-
-Send:
-
-```text
-Update release_note so the bullet is at most 20 words. Show me a preview first.
-```
-
-Claude calls `resource_manager` with `action:"preview"` and
-`preview_action:"update"`. The server returns the diff the update would make,
-writes nothing, and records no version. Claude shows you the change. Once you
-approve it, Claude sends the same change with `action:"update"`. The server
-writes it, saves a new version in the prompt's history, and reloads the prompt
-before it replies. Claude may send the `expected_version` it read from `inspect`
-(here `1`) with the preview and the update, and the server refuses an update
-whose version no longer matches the prompt's current one, before it writes
-anything.
-
-Run the prompt again:
-
-```text
->>release_note change:'Search results now load in pages of 50'
-```
-
-The Task Context now carries the change you approved. You restarted nothing:
-the server reloads prompts while it runs.
-
-## 5. Read what the server wrote
-
-Steps 2 to 4 maintained the prompt through Claude and `resource_manager`, and
-that is how you keep changing it: each change can be previewed first and is
-saved as a version. This section is for reading. It shows the files those steps
-produced, the other file layout the server loads, and the call Claude made for
+If you mistype the id, the hook gives Claude the closest prompt ids to offer
 you.
 
-### One folder per prompt
+## 4. Change it
 
-`create` wrote a folder with two files:
+<!-- illustrative-prompts: release_note -->
+
+A reader scans release notes for the part of the product they use. Send:
 
 ```text
-<plugin data>/resources/prompts/general/release_note/
-├── prompt.yaml
-└── user-message.md
+Update release_note so each bullet starts with the part of the product it changes, in bold. Show me a preview first.
 ```
 
-`prompt.yaml` holds the prompt's settings and names the template file:
+Claude asks the server for a preview, which writes nothing, and answers:
 
-```yaml
-id: release_note
-name: Release Note
-description: Turns a code change into one release-note bullet
-category: general
-userMessageTemplateFile: user-message.md
-arguments:
-  - name: change
-    type: string
-    description: The change to describe
-    required: true
+> Here's the preview. Nothing has been written yet, and `release_note` is still
+> at version 1.
+>
+> ```diff
+>  Rules:
+> -- Output exactly one bullet, starting with "- ", with no heading or commentary.
+> +- Output exactly one bullet, with no heading or commentary.
+> +- Start it with "- ", then the part of the product it changes in bold, like "- **Search:** ".
+>  - Say what is now true for the person using the software, not what was edited.
+>  - Use everyday words and one sentence.
+>  - Claim only what the change shows.
+> ```
+>
+> With this change, your last example should come out something like:
+>
+> - **Search:** Results now come in pages of 50.
+>
+> Should I apply it?
+
+Send `Yes, apply it.` Claude saves version 2 and keeps version 1 in the
+prompt's history. Nothing was restarted. Now give it a change of your own, such
+as the line from the top of this page:
+
+```text
+%clean >>release_note change:'Retry a failed card payment once before showing an error'
 ```
 
-`user-message.md` holds the template. `{{change}}` marks where the argument's
-value goes:
+> - **Payments:** A failed card payment is now tried once more before you see an error.
 
-```markdown
-Write one release-note bullet of at most 20 words for this change, in words a user of the software would recognize:
+## 5. Without `%clean`
 
-{{change}}
+<!-- illustrative-prompts: release_note -->
+
+```text
+>>release_note change:'Retry a failed card payment once before showing an error'
 ```
 
-### One file per prompt
+Without `%clean`, the server wraps your template in a reasoning framework, a
+set of steps it asks Claude to think in. Depending on the folder the prompt is
+saved in, it can also add gates, criteria for the answer, and sometimes a
+list of headings to answer under and a `Continue` line Claude uses to send its
+answer back. For a one-line answer like this bullet, keep `%clean`. Leave it off for
+work you want Claude to reason through in steps.
 
-The server also loads a prompt kept in a single file named after its id, with
-the template inline. Here is the same prompt as one file,
-`<plugin data>/resources/prompts/general/release_note.yaml`:
+## Next
 
-```yaml
-id: release_note
-name: Release Note
-description: Turns a code change into one release-note bullet
-userMessageTemplate: |
-  Write one release-note bullet of at most 20 words for this change, in words a user of the software would recognize:
-
-  {{change}}
-arguments:
-  - name: change
-    type: string
-    required: true
-```
-
-Prompts in either layout load from `<plugin data>/resources/prompts`.
-Edits to these files also reload while the server runs, typically within a few
-seconds, but they skip the preview, so keep making changes through Claude.
-
-### The call Claude made
-
-These are the arguments Claude sent with `action:"create"` in step 2, shown so
-you can match them to the files above. You do not type them:
-
-```json
-{
-  "resource_type": "prompt",
-  "action": "create",
-  "id": "release_note",
-  "name": "Release Note",
-  "description": "Turns a code change into one release-note bullet",
-  "user_message_template": "Write one release-note bullet for this change, in words a user of the software would recognize:\n\n{{change}}",
-  "arguments": [
-    {
-      "name": "change",
-      "type": "string",
-      "required": true,
-      "description": "The change to describe"
-    }
-  ]
-}
-```
-
-The server wrote `user_message_template` to `user-message.md` and the other
-prompt fields to `prompt.yaml`. This call created version 1 with the original
-template; the files above show version 2, the 20-word template step 4 saved.
-
-## Next: write a gate
-
-The review criteria in step 3's reply were gates. To add criteria of your own to
-a run, or check a result with a shell command, read the
-[Gates Guide](../guides/gates.md).
+- **Two steps in a row.** [Chains](../concepts/chains-lifecycle.md) starts
+  from `release_note` and hands its bullet to a second prompt.
+- **The files behind it.** [Where Your Prompt Lives](../guides/prompt-files.md)
+  shows what the server wrote and how to ask where any prompt is kept.
+- **Criteria of your own.** The [Gates Guide](../guides/gates.md) shows how to
+  add gates of your own.

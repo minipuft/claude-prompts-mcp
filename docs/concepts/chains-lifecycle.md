@@ -38,9 +38,12 @@ Send the chain line. The server gives Claude the first prompt and nothing of the
 its reply reads:
 
 ```text
-Write one release-note bullet of at most 20 words for this change, in words a user of the software would recognize:
+...
+Write one release-note bullet for this code change:
 
 Search results now load in pages of 50
+
+Rules:
 ...
 Chain: chain-release_note#1
 → Progress 1/2
@@ -50,7 +53,7 @@ Chain: chain-release_note#1
 answer is:
 
 ```text
-- Search results now load 50 at a time, so long lists open faster.
+- **Search:** Results now load 50 at a time, so long lists open faster.
 ```
 
 The server replies with the second prompt:
@@ -58,7 +61,7 @@ The server replies with the second prompt:
 ```text
 Turn this release note into a two-sentence post for the people who use the software:
 
-- Search results now load 50 at a time, so long lists open faster.
+- **Search:** Results now load 50 at a time, so long lists open faster.
 ...
 Chain: chain-release_note#1
 → Progress 2/2
@@ -69,7 +72,7 @@ all of this without stopping, then shows you both answers:
 
 ```text
 Release note
-- Search results now load 50 at a time, so long lists open faster.
+- **Search:** Results now load 50 at a time, so long lists open faster.
 
 Announcement
 Search results now load 50 at a time. That means your long lists open faster.
@@ -112,8 +115,8 @@ One pass through a chain is a **run**. Sending the line again starts another, wi
 ## What the next step gets
 
 - **Everything Claude sends for a step,** not only the part you wanted. If it adds a summary under
-  the bullet, the next prompt gets the summary too. Without `%clean`, it also gets the tutorial's
-  four headings (Context, Analysis, Goals and Execution).
+  the bullet, the next prompt gets the summary too. Without `%clean`, it also gets any
+  headings the server asked Claude to answer under.
 - **Only what its prompt asks for.** If `announcement` had no `{{previous_step_output}}`, the server
   would leave the bullet out and would not warn you, because a prompt is allowed to ignore the last
   answer. Claude might still use the bullet, because it wrote it earlier in your conversation.
