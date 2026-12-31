@@ -166,6 +166,15 @@ class TestVerdictParameterGuidance:
         assert "GATE_REVIEW" not in message
 
     @pytest.mark.parametrize("mode", ["full", "inline"])
+    def test_reminder_counts_against_the_checks_own_limit(self, mode):
+        from session_state import format_chain_reminder
+
+        state = {"chain_id": "c#1", "current_step": 1, "total_steps": 2, "pending_shell_verify": "npm test"}
+        message = format_chain_reminder({**state, "shell_verify_attempts": 0, "shell_verify_max_attempts": 1}, mode)
+        assert "0/1" in message
+        assert "/5" not in message
+
+    @pytest.mark.parametrize("mode", ["full", "inline"])
     def test_pause_replaces_the_verdict_request_and_resume_restores_it(self, mode):
         from session_state import format_chain_reminder, format_pause_directive
 

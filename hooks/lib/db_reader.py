@@ -450,6 +450,30 @@ def _is_spent(shell_verify: dict) -> bool:
     return isinstance(attempts, int) and isinstance(limit, int) and attempts >= limit
 
 
+def _check_fields(check: object, review: object) -> dict:
+    """The shell check the run still waits on. A check kept only for a corrected answer is none."""
+    if not isinstance(check, dict) or _passed_on_held_answer(check, review):
+        return {}
+    fields = {
+        "pending_shell_verify": check.get("shellVerify", {}).get("command"),
+        "shell_verify_attempts": check.get("attemptCount", 0),
+    }
+    if isinstance(check.get("maxAttempts"), int):
+        fields["shell_verify_max_attempts"] = check["maxAttempts"]
+    if _is_spent(check):
+        fields["retries_exhausted"] = True
+    return fields
+
+
+def _passed_on_held_answer(check: dict, review: object) -> bool:
+    """A failed check names its step (`nodeId`). One that names none, while the step's review holds
+    an answer (`target`), was passed by that answer: the server saves it again for a correction."""
+    if check.get("nodeId") or not isinstance(review, dict) or review.get("kind") == "detached":
+        return False
+    context = review.get("semanticContext")
+    return isinstance(context, dict) and "target" in context
+
+
 def read_run_projection(identity: RunIdentity) -> dict | None:
     """Refresh only a bound live run. No conversation cache or chain-name fallback."""
     conn = _connect_readonly()
@@ -488,13 +512,7 @@ def _view_row_to_hook_state(row: sqlite3.Row) -> dict | None:
     }
 
     result.update(_review_fields(current_step_review))
-
-    if isinstance(pending_shell_verification, dict):
-        cmd_info = pending_shell_verification.get("shellVerify", {})
-        result["pending_shell_verify"] = cmd_info.get("command")
-        result["shell_verify_attempts"] = pending_shell_verification.get("attemptCount", 0)
-        if _is_spent(pending_shell_verification):
-            result["retries_exhausted"] = True
+    result.update(_check_fields(pending_shell_verification, current_step_review))
 
     return result
 
@@ -594,13 +612,7 @@ def _session_to_hook_state(session: dict) -> dict | None:
 
     result.update(_review_fields(session.get("currentStepReview")))
 
-    shell_verify = session.get("pendingShellVerification")
-    if shell_verify and isinstance(shell_verify, dict):
-        cmd_info = shell_verify.get("shellVerify", {})
-        result["pending_shell_verify"] = cmd_info.get("command")
-        result["shell_verify_attempts"] = shell_verify.get("attemptCount", 0)
-        if _is_spent(shell_verify):
-            result["retries_exhausted"] = True
+    result.update(_check_fields(session.get("pendingShellVerification"), session.get("currentStepReview")))
 
     return result
 

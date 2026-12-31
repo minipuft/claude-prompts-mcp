@@ -95,6 +95,7 @@ class ChainState(TypedDict, total=False):
     # Shell verification (Ralph mode)
     pending_shell_verify: str | None
     shell_verify_attempts: int
+    shell_verify_max_attempts: int | None  # The check's own limit (`:fast` is 1, not 5).
     # Blocking-unknown interrupt (hard pause). The verbs are the ones the SERVER printed for
     # this hold, so a hook repeating them cannot offer an exit the run refuses.
     interrupt_verbs: list[str]
@@ -483,6 +484,7 @@ def format_chain_reminder(state: ChainState, mode: str = "full") -> str:
     # A spent check does not run again until a retry, so no reminder says it will validate.
     verify_cmd = None if state.get("retries_exhausted") else state.get("pending_shell_verify")
     verify_attempts = state.get("shell_verify_attempts", 1)
+    verify_max = state.get("shell_verify_max_attempts") or 5
 
     if mode == "inline":
         # Two-line hybrid: Line 1 = status, Line 2 = action
@@ -493,7 +495,7 @@ def format_chain_reminder(state: ChainState, mode: str = "full") -> str:
         if gate:
             parts.append(f"Gate: {gate}")
         if verify_cmd:
-            parts.append(f"Verify: {verify_attempts}/5")
+            parts.append(f"Verify: {verify_attempts}/{verify_max}")
         line1 = " | ".join(parts) if parts else ""
 
         # Line 2: Clear continuation instruction
@@ -532,7 +534,7 @@ def format_chain_reminder(state: ChainState, mode: str = "full") -> str:
         lines.append(f"[Gate] {gate} - Submit: {GATE_VERDICT_GUIDANCE}")
 
     if verify_cmd:
-        lines.append(f"[Verify] `{verify_cmd}` - Attempt {verify_attempts}/5")
+        lines.append(f"[Verify] `{verify_cmd}` - Attempt {verify_attempts}/{verify_max}")
         lines.append("Run implementation, then prompt_engine validates with shell command")
 
     return "\n".join(lines)

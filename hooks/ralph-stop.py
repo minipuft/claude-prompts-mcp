@@ -472,7 +472,8 @@ def chain_block_reason(chain_state: ChainState) -> str:
         return (
             f"Chain {chain_id} is waiting on a shell verification "
             f"(`{chain_state['pending_shell_verify']}`).\n\n"
-            f'Submit the fix as user_response, or gate_action="retry|skip|abort", with '
+            f"Send your answer, or the fix for a failed one, as user_response, or "
+            f'gate_action="retry|skip|abort", with '
             f'chain_id="{chain_id}".'
         )
     if step <= total:
