@@ -57,7 +57,6 @@ source a duplicate ID is attributed to, and which definition body wins under (b)
 | 80   | `temporary-request` | caller-supplied gate spec via the MCP `gates` parameter                               |
 | 60   | `prompt-config`     | prompt/folder configuration — **including `inline_gate_definitions`**                 |
 | 50   | `chain-level`       | a chain's `finalValidation`                                                           |
-| 40   | `framework`         | active framework's framework gates                                                    |
 | 20   | `registry-auto`     | `GateManager.selectGates()` — the registry's activation-rule query. See below         |
 
 This is the existing `GATE_SOURCE_PRIORITY` table, adopted unchanged as the canonical ranking.
@@ -129,7 +128,7 @@ category gates (the F3 conflation is not carried forward), and it must be read f
 - When an inline definition declares an ID that already resolves to a registered gate, the ID stays
   a **single entry** in the set and the body is resolved field by field: **a field the
   higher-ranked source declares replaces it wholesale; a field it omits is inherited unchanged.**
-  At rank 60 a prompt's inline definition overrides a `registry-auto` or `framework` body, and is
+  At rank 60 a prompt's inline definition overrides a `registry-auto` body, and is
   itself overridden by a caller-supplied `temporary-request` spec.
 
 | Field kind                                                                          | Strategy                                                  | Why                                                                                                                                                 |
@@ -260,6 +259,14 @@ criterion): both state fields and their 12 reads, `GateResolutionInput.clientSel
 **Carried forward as a follow-up**: the audit that found this was field-by-field. A mechanical
 check for declared-and-read-but-never-written state fields would have caught F2 and rank 90 at once.
 Logged in `plans/reference/technical-debt/pipeline-followup-2026-08-02.md`.
+
+## Amendment 2026-12-30 — rank 40 `framework` removed
+
+**A registered gate the caller names in `gates` enters at rank 80, as Stage 1 says.** The gate
+enhancement stage had filed it at rank 40, so a prompt's `exclude` or `framework_gates: false`
+removed it, while the same gate written out in `gates` stayed. Those ids were rank 40's only
+producer: the active framework's gates enter through `registry-auto`, at 20. The rank is deleted
+with its input.
 
 ## Prior art
 

@@ -376,7 +376,15 @@ pass.
 | The saved chain itself: its `include` and its category, less its `exclude`             | The final step, once |
 
 - **`exclude` on a step** removes a gate for that step alone, wherever the gate came from, except a
-  gate written out in the request's `gates` list. A registered gate named there by id is removed.
+  gate the request's `gates` list names or writes out, and one typed on that step with `::`.
+- **A registered gate first named on a later call** reviews the step that call answers and no other,
+  also when it names a later one. A `target_step_id` or `target_step_number` for the step being
+  answered, or for one already passed, is refused. To have a registered gate review later steps, name
+  it on the call that starts the run. Naming it again later with another target changes nothing.
+- **A position past the end of the run**, in `target_step_number` or `apply_to_steps`, reviews
+  nothing, and the reply does not say so: with `apply_to_steps: [2, 9]` in a run of four, only step 2
+  is reviewed. A `target_step_id` that names no step of the run is refused. An empty `apply_to_steps`
+  counts as naming no step.
 - **A saved chain's own gates** judge the finished output, in one review with the final step's
   gates. That step's prompt names them, and so does its review. The bundled
   `implementation_plan` includes `plan-quality`, which is reviewed on its fifth step and not on the
@@ -386,9 +394,12 @@ pass.
   investigation step inserted before the final one does not. A chain used as a step inside a saved
   chain counts as one step, and that step holds the inner chain's gates.
 - **An [investigation step](#steps-added-or-skipped-during-a-run)** added during the run gets the
-  gates of the step its unknown names in `target_step_id`, and any registered gate in the `gates` list
-  that names no step. It is not checked for framework sections. If the call that answers it also
-  replaces the rest of the run, its gates are worked out again from the new steps.
+  gates of the step its unknown names in `target_step_id`, and every registered gate the `gates` list
+  names for every step. A gate with `apply_to_steps` reviews it when it stands at one of those
+  positions. The reply that shows the step shows its gates and asks for the answer with its verdict.
+  The server does not check its answer for framework sections, but the framework's review asks for
+  them if the run's other steps have that review or the `gates` list names it. If the call that
+  answers it also replaces the rest of the run, its gates are worked out again from the new steps.
 - **When a step is replaced,** the gates and `:: verify:` commands set on it move to the new steps.
   A gate in the `gates` list that was aimed at the old step does not. The line that says the step was
   skipped names it. A later call that aims a gate at a replaced step gets a `Gate dropped:` line. See [Gates on a Replaced Step](../guides/gates.md#gates-on-a-replaced-step).

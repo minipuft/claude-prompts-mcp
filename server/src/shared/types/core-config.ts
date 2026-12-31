@@ -677,4 +677,17 @@ export interface ExecutionPlan {
    * a `remainder` adds takes them too. Absent when it named none.
    */
   requestedGates?: string[];
+  /**
+   * The registered gates the call that started the run named by id with a target, and the steps each
+   * was aimed at. Such a gate is not in `requestedGates`: it reviews the steps it names. Writer: the
+   * session stage, into the blueprint's copy. Reader: `callerNamedGates`.
+   */
+  aimedGates?: Record<string, GateStepTarget[]>;
+}
+
+/** The steps a gate names, under the names the `gates` parameter gives them. */
+export interface GateStepTarget {
+  readonly target_step_id?: string;
+  readonly target_step_number?: number;
+  readonly apply_to_steps?: readonly number[];
 }

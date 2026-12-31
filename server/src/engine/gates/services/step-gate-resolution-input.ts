@@ -12,8 +12,10 @@ import { resolveDeclaredArtifacts } from '../utils/artifact-kinds.js';
 
 import type { GateSystemSettings } from '#shared/types/index.js';
 import type { GateResolutionInput } from './gate-set-resolver.js';
+import type { GateAims } from './gate-step-target.js';
+import type { RegisteredGateResult } from './temporary-gate-registrar.js';
 import type { ChainStepPrompt } from '../../execution/operators/types.js';
-import type { ConvertedPrompt } from '../../execution/types.js';
+import type { ConvertedPrompt, ExecutionPlan } from '../../execution/types.js';
 import type { GateContext } from '../core/gate-definitions.js';
 
 /** The walk's settings a step's resolution reads: fixed for the whole walk, read per step. */
@@ -24,6 +26,36 @@ export interface StepWalkResolutionSettings {
   readonly coveredGateIds: readonly string[];
   readonly inlineDefinitionGateIds: readonly string[];
   readonly stepDefinitionIds: ReadonlyMap<string, string>;
+}
+
+/** Every gate the caller put in `gates`, and the steps the aimed registered ones name. */
+export interface CallerNamedGates {
+  readonly ids: string[];
+  readonly aims: GateAims;
+}
+
+/**
+ * Every gate the caller put in `gates`, registered or written out, which all enter at rank 80 (ADR
+ * 0001). The call that starts the run is the one that names its gates, so a later call reads them
+ * from the run's plan (`requestedGates`, `aimedGates`). A gate the plan holds an aim for keeps it
+ * when a later call sends the gate again. PURE.
+ */
+export function callerNamedGates(
+  { temporaryGateIds, canonicalGateIds, aims }: RegisteredGateResult,
+  plan: ExecutionPlan | undefined
+): CallerNamedGates {
+  const planned = Object.entries(plan?.aimedGates ?? {});
+  return {
+    ids: [
+      ...new Set([
+        ...temporaryGateIds,
+        ...canonicalGateIds,
+        ...(plan?.requestedGates ?? []),
+        ...planned.map(([gateId]) => gateId),
+      ]),
+    ],
+    aims: new Map([...(aims ?? []), ...planned]),
+  };
 }
 
 /**

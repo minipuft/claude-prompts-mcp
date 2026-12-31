@@ -440,8 +440,12 @@ export class SessionManagementStage extends BasePipelineStage {
         context.state.gates.requestedOverrides?.gates,
         context.state.gates.canonicalGateIdsFromTemporary
       ),
-    ];
+    ].filter((gateId) => context.state.gates.aimedCanonicalGates?.has(gateId) !== true);
     if (requestedGates.length > 0) planClone.requestedGates = [...new Set(requestedGates)];
+    const aimed = [...(context.state.gates.aimedCanonicalGates ?? [])];
+    if (aimed.length > 0) {
+      planClone.aimedGates = Object.fromEntries(aimed.map(([id, targets]) => [id, [...targets]]));
+    }
     // The run's framework is decided once, here at its first call (R176): every resume decides
     // from this record, so switching the active framework later moves none of the run's steps.
     const runFrameworkId = context.frameworkAuthority.getCachedFrameworkId();
@@ -505,8 +509,8 @@ function temporaryRequestGates(
 
 /**
  * The registered gates a call named as `{ id }`. The planner reads the plain-string spelling only;
- * stage 11 resolves this one to the same gate, and it applies to every step as that one does. A
- * target sent beside the id is read by neither.
+ * stage 11 resolves this one to the same gate, and it applies to every step as that one does,
+ * unless a target sent beside the id aims it (`aimedCanonicalGates`).
  */
 function registeredGatesSentAsObjects(
   gates: readonly unknown[] | undefined,

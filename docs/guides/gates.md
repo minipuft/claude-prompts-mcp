@@ -705,14 +705,14 @@ few new steps the first one takes the rest. A gate the replaced step's own promp
 with that prompt.
 
 A registered gate in the `gates` list, sent as `"my-gate"` or `{"id": "my-gate"}`, reaches every
-step you add, in either mode. A gate written out in that list with its own criteria or guidance and
-aimed at a replaced step, by `target_step_id`, `target_step_number` or `apply_to_steps`, does not
-move. The reply names it on the line that says the step was skipped, and a gate aimed at that step on
-a later call gets a `Gate dropped:` line. `apply_to_steps` counts positions in the run, so it still grades a new step that stands at one
+step you add, in either mode. A gate in that list aimed at a replaced step, by `target_step_id`,
+`target_step_number` or `apply_to_steps`, does not move. The reply names it on the line that says the
+step was skipped, and a gate aimed at that step on a later call gets a `Gate dropped:` line.
+`apply_to_steps` counts positions in the run, so it still grades a new step that stands at one
 of them.
 
-To aim a gate at a step you added, name its id in `target_step_id` on a later call, or list the gate
-in the step's `inlineGateIds` when you add it.
+To aim a gate at a step you added, list it in the step's `inlineGateIds` when you add the step. A
+gate with its own criteria or guidance can also name the step in `target_step_id` on a later call.
 
 ## Assertion + Gate Composition
 

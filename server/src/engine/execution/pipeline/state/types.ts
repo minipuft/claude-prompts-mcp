@@ -6,7 +6,6 @@
  */
 export type GateSource =
   | 'inline-operator' // From :: operator in command, including judge-phase selections
-  | 'framework-guide' // From framework guide
   | 'prompt-config' // From prompt/folder configuration
   | 'temporary-request' // User-provided temporary gate
   | 'chain-level' // From chain's finalValidation
@@ -22,19 +21,20 @@ export type GateSource =
  * 2. temporary-request (80) - User-provided gate spec via MCP
  * 3. prompt-config (60) - Prompt author's configured gates
  * 4. chain-level (50) - Chain's finalValidation configuration
- * 5. framework (40) - Framework gates
- * 6. registry-auto (20) - GateManager.selectGates() activation rules - lowest
+ * 5. registry-auto (20) - GateManager.selectGates() activation rules, the active
+ *    framework's gates among them - lowest
  *
  * Rank 90 (`client-selection`) was removed 2026-08-02: it had no producer in any
  * revision, and the judge menu directs re-entry through `::`, so a judge-phase
- * choice arrives at rank 100. See ADR 0001 § Amendment.
+ * choice arrives at rank 100. Rank 40 (`framework-guide`) was removed 2026-12-30: its
+ * one producer was the caller's registered gates, which belong at 80. See ADR 0001
+ * § Amendment.
  */
 export const GATE_SOURCE_PRIORITY: Record<GateSource, number> = {
   'inline-operator': 100, // Explicit user intent - highest
   'temporary-request': 80, // User-provided gate spec
   'prompt-config': 60, // Prompt author's intent
   'chain-level': 50, // Chain configuration
-  'framework-guide': 40, // Framework-derived
   'registry-auto': 20, // GateManager.selectGates() activation rules - lowest
 } as const;
 

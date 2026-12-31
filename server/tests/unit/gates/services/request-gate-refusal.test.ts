@@ -157,6 +157,7 @@ describe('a request gate that cannot register is refused, by entry (R11.8)', () 
     await expect(registrar.registerTemporaryGates(callOf(['code-quality']))).resolves.toEqual({
       temporaryGateIds: [],
       canonicalGateIds: ['code-quality'],
+      aims: new Map(),
     });
   });
 });

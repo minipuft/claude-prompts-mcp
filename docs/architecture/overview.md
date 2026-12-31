@@ -513,12 +513,12 @@ Prevents duplicate gates by tracking source priority:
 ```typescript
 // Priority order (higher wins):
 // inline-operator (100) > temporary-request (80) > prompt-config (60) >
-// chain-level (50) > framework (40) > registry-auto (20)
+// chain-level (50) > registry-auto (20)
 // A gate chosen during a judge phase enters at 100 — the menu directs re-entry
 // through the `::` operator.
 
 context.gates.add("research-quality", "registry-auto");
-context.gates.addAll(frameworkGates, "framework-guide");
+context.gates.addAll(callerGates, "temporary-request");
 const finalGates = context.gates.getAll(); // Deduplicated
 ```
 

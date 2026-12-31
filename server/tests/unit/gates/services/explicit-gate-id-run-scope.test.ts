@@ -188,6 +188,42 @@ describe('a request gate with an id (P6.107)', () => {
   });
 });
 
+describe('a registered gate named with a step target', () => {
+  const aimsOf = async (gates: unknown[], sessionId?: string) => {
+    const resolver = {
+      resolve: async (id: string) => ({ referenceType: 'registered', gateId: id }),
+    };
+    const run = { sessionId, nodeIds: ['n1', 'n2', 'n3'], skippedNodeIds: [] };
+    const registrar = new TemporaryGateRegistrar(
+      undefined,
+      resolver as never,
+      logger(),
+      sessionId === undefined ? undefined : () => run as never
+    );
+    const context = callOf(undefined, gates);
+    if (sessionId !== undefined) context.state.session.resumeChainId = 'chain-demo#1';
+    return [...((await registrar.registerTemporaryGates(context)).aims ?? [])];
+  };
+
+  test('keeps each target it was named with', async () => {
+    const named = [
+      { id: 'kind', apply_to_steps: [1] },
+      { id: 'kind', target_step_id: 'n3' },
+    ];
+    expect(await aimsOf(named)).toEqual([
+      ['kind', [{ apply_to_steps: [1] }, { target_step_id: 'n3' }]],
+    ]);
+  });
+
+  test('is for every step when it is also named without one', async () => {
+    expect(await aimsOf([{ id: 'kind', apply_to_steps: [1] }, 'kind'])).toEqual([]);
+  });
+
+  test('has no target on a later call, which no call after it would read', async () => {
+    expect(await aimsOf([{ id: 'kind', target_step_id: 'n3' }], 'run-1')).toEqual([]);
+  });
+});
+
 /**
  * P6.114 (ruling): an untargeted request gate on a chain is the run's gate for the step the client
  * sent it on. MEASURED 2026-09-26 on `83355182`: registration binds `apply_to_steps: [currentStep]`

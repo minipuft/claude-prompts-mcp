@@ -704,7 +704,7 @@ When modifying pipeline stages (`server/src/engine/execution/pipeline/stages/`),
 ```typescript
 // Correct: accumulator with source tracking
 context.gates.add("research-quality", "registry-auto");
-context.gates.addAll(frameworkGates, "framework-guide");
+context.gates.addAll(requestGateIds, "temporary-request");
 const finalGates = context.gates.getAll();
 ```
 
