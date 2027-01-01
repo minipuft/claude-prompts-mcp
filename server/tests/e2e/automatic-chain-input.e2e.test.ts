@@ -219,6 +219,23 @@ describe.each<Transport>(['stdio', 'streamable-http'])(
       expect(reply).toContain('OWN[A|B] INPUT[ANSWER]');
     }, 60000);
 
+    test('an omitted validated input preserves sibling arguments and an invalid override fails', async () => {
+      await author('ai_validated', 'RESULT[{{input}}|{{tone}}]', {
+        arguments: [{ ...optional('input'), validation: { minLength: 4 } }, optional('tone')],
+      });
+      const command = '>>ai_first --> >>ai_validated tone:"POLITE"';
+      const [, automatic] = await run(command, 'ANSWER');
+      expect(automatic).toContain('RESULT[ANSWER|POLITE]');
+      const [, override] = await run(`${command} input:"LONG"`, 'UNUSED');
+      expect(override).toContain('RESULT[LONG|POLITE]');
+      for (const value of ['', 'abc']) {
+        const response = await rawCall('prompt_engine', { command: `${command} input:"${value}"` });
+        expect(response.content?.map((part) => part.text).join('\n')).toContain(
+          'Value must contain at least 4 characters'
+        );
+      }
+    }, 60000);
+
     test('a prompt with no {{input}} is still given the answer, once', async () => {
       const [, two] = await run('>>ai_first --> >>ai_plain', 'ANSWER-PLAIN');
 

@@ -37,7 +37,7 @@ const UNBOUNDED_CAPS: NonNullable<Parameters<WorkflowIrPort['validate']>[1]['cap
 };
 
 type ParsedArgumentsResult = {
-  inputSupplied?: boolean | undefined;
+  supplied?: readonly string[] | undefined;
   processedArgs: Record<string, any>;
   resolvedPlaceholders: Record<string, any>;
 };
@@ -390,9 +390,10 @@ export class SymbolicCommandBuilder {
     }
 
     const argumentInput = this.getStepArgumentInput(parseResult.executionPlan, 0);
+    const context = this.createArgumentContext(requestArguments);
     const fallbackArgs =
       baseStep.args && baseStep.args.trim().length > 0
-        ? await this.parseArgumentsSafely(baseStep.args, convertedPrompt, requestArguments)
+        ? await this.parseArgumentsSafely(baseStep.args, convertedPrompt, context)
         : undefined;
 
     const resolvedArgs = await this.resolveArgumentPayload(
@@ -400,7 +401,7 @@ export class SymbolicCommandBuilder {
       argumentInput,
       baseStep.inlineGateCriteria,
       fallbackArgs?.processedArgs,
-      requestArguments
+      context
     );
     const promptArgs = this.applyRequestArguments(
       convertedPrompt,
@@ -594,11 +595,12 @@ export class SymbolicCommandBuilder {
     }
 
     const segmentText = segmentArgumentText(stepArgumentInput, step.args);
-    const namedInput = getExplicitArgumentKeys(segmentText).includes('input');
+    const supplied = new Set(getExplicitArgumentKeys(segmentText));
+    const context = this.createArgumentContext(requestArguments, precedingNodes > 0);
     // A later step can override its built-in input without declaring a prompt argument.
     const argumentPrompt =
       precedingNodes > 0 &&
-      namedInput &&
+      supplied.has('input') &&
       !convertedPrompt.arguments.some((arg) => arg.name === 'input')
         ? {
             ...convertedPrompt,
@@ -610,7 +612,7 @@ export class SymbolicCommandBuilder {
         : convertedPrompt;
     const fallbackArgs =
       step.args && step.args.trim().length > 0
-        ? await this.parseArgumentsSafely(step.args, argumentPrompt, requestArguments)
+        ? await this.parseArgumentsSafely(step.args, argumentPrompt, context)
         : undefined;
 
     const stepGateCriteria = step.inlineGateCriteria ?? [];
@@ -620,7 +622,7 @@ export class SymbolicCommandBuilder {
       stepArgumentInput,
       stepGateCriteria,
       fallbackArgs?.processedArgs,
-      requestArguments
+      context
     );
     const stepArgs = fillFromRunArguments(
       this.applyRequestArguments(
@@ -636,13 +638,11 @@ export class SymbolicCommandBuilder {
 
     // Preserve omission through compilation and resume. A default or parser-filled blank
     // is not a local assignment, but positional text and an explicitly empty value are.
-    if (
-      precedingNodes > 0 &&
-      !namedInput &&
-      resolvedArgs.inputSupplied !== true &&
-      fallbackArgs?.inputSupplied !== true
-    ) {
-      delete stepArgs['input'];
+    if (precedingNodes > 0) {
+      for (const key of resolvedArgs.supplied ?? fallbackArgs?.supplied ?? []) supplied.add(key);
+      if (!supplied.has('input')) delete stepArgs['input'];
+      if (supplied.size > 0)
+        this.argumentParser.validateResolvedArguments(argumentPrompt, stepArgs, supplied);
     }
 
     // Frozen at mint by `symbolic-operator-parser.generateExecutionPlan`, never re-minted here:
@@ -681,7 +681,7 @@ export class SymbolicCommandBuilder {
     sanitizedArgs?: string,
     inlineCriteriaSeed: string[] = [],
     fallbackArgs?: Record<string, any>,
-    requestArguments?: RequestArgumentLayers
+    context: ArgumentContext = {}
   ): Promise<ParsedArgumentsResult & { inlineCriteria: string[] }> {
     // Blank entries are kept: a step's `:: "   "` reaches stage 05's `gate-criteria-invalid`
     // refusal instead of being dropped here with the step run ungated.
@@ -704,7 +704,7 @@ export class SymbolicCommandBuilder {
       // dropped `text` and failed its script tool's input validation. The empty-args case is
       // the ONLY one a gate-token-only command produces, which is why attaching a gate to any
       // prompt whose arguments are all optional-or-defaulted was a latent failure.
-      const resolved = await this.parseArgumentsSafely('', prompt, requestArguments);
+      const resolved = await this.parseArgumentsSafely('', prompt, context);
       return {
         processedArgs: { ...resolved.processedArgs, ...defaults, ...(fallbackArgs ?? {}) },
         resolvedPlaceholders: resolved.resolvedPlaceholders,
@@ -712,7 +712,7 @@ export class SymbolicCommandBuilder {
       };
     }
 
-    const parsed = await this.parseArgumentsSafely(sanitizedArgs, prompt, requestArguments);
+    const parsed = await this.parseArgumentsSafely(sanitizedArgs, prompt, context);
 
     const processedArgs =
       parsed.processedArgs && Object.keys(parsed.processedArgs).length > 0
@@ -723,7 +723,7 @@ export class SymbolicCommandBuilder {
 
     return {
       processedArgs,
-      inputSupplied: parsed.inputSupplied,
+      supplied: parsed.supplied,
       resolvedPlaceholders: parsed.resolvedPlaceholders,
       inlineCriteria: normalizedSeed,
     };
@@ -732,20 +732,18 @@ export class SymbolicCommandBuilder {
   private async parseArgumentsSafely(
     argsString: string,
     prompt: ConvertedPrompt,
-    requestArguments?: RequestArgumentLayers
+    context: ArgumentContext
   ): Promise<ParsedArgumentsResult> {
     // No empty-string short-circuit. An empty argument string is a REAL case the parser
     // answers (its fallback strategy resolves every declared argument), and returning `{}`
     // here would silently defeat the empty-args path above — the guard stood exactly where
     // the defect was.
     try {
-      const argResult = await this.argumentParser.parseArguments(
-        argsString,
-        prompt,
-        this.createArgumentContext(requestArguments)
-      );
+      const argResult = await this.argumentParser.parseArguments(argsString, prompt, context);
       return {
-        inputSupplied: argResult.metadata.contextSources['input'] === 'user_provided',
+        supplied: Object.entries(argResult.metadata.contextSources)
+          .filter(([, source]) => source === 'user_provided')
+          .map(([name]) => name),
         processedArgs: argResult.processedArgs ?? {},
         resolvedPlaceholders: argResult.resolvedPlaceholders ?? {},
       };
@@ -783,11 +781,14 @@ export class SymbolicCommandBuilder {
    * a pattern the request's own value satisfies, and `parseArgumentsSafely` turned the refusal
    * into an empty map.
    */
-  private createArgumentContext(requestArguments?: RequestArgumentLayers): ArgumentContext {
+  private createArgumentContext(
+    requestArguments?: RequestArgumentLayers,
+    laterStep = false
+  ): ArgumentContext {
     return {
       environmentVars: process.env as Record<string, string>,
       promptDefaults: {},
-      deferSchemaValidation: hasRequestArguments(requestArguments),
+      deferSchemaValidation: laterStep || hasRequestArguments(requestArguments),
     };
   }
 
