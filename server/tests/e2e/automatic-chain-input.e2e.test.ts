@@ -125,6 +125,49 @@ describe.each<Transport>(['stdio', 'streamable-http'])(
       return replies;
     }
 
+    test('previous_message places the resolved input once, even in a worker brief', async () => {
+      await author('ai_legacy', 'LEGACY[{{previous_message}}]', { arguments: [optional('input')] });
+      const [single] = await run('>>ai_legacy input:"STANDALONE"');
+      expect(single).toContain('LEGACY[STANDALONE]');
+      for (const arrow of ['-->', '==>']) {
+        const [, next] = await run(`>>ai_first ${arrow} >>ai_legacy`, 'OLD-NAME');
+        expect(next).toContain('LEGACY[OLD-NAME]');
+        expect(times(next!, 'OLD-NAME')).toBe(1);
+      }
+      const [, override] = await run('>>ai_first --> >>ai_legacy input:"OTHER"', 'NOT-SENT');
+      expect(override).toContain('LEGACY[OTHER]');
+      expect(override).not.toContain('NOT-SENT');
+      expect(times(override!, 'OTHER')).toBe(1);
+      await author('ai_legacy_route', 'chain', {
+        chain_steps: [
+          { promptId: 'ai_first', stepName: 'Original' },
+          { promptId: 'ai_plain', stepName: 'Review' },
+          {
+            promptId: 'ai_legacy',
+            stepName: 'Use',
+            inputMapping: { input: 'steps.Original.result' },
+          },
+        ],
+      });
+      const [, , routed] = await run('>>ai_legacy_route', 'EARLIER', 'LATER');
+      expect(routed).toContain('LEGACY[EARLIER]');
+      expect(times(routed!, 'EARLIER')).toBe(1);
+      expect(routed).not.toContain('LATER');
+      await author('ai_private', 'chain', {
+        chain_steps: [
+          {
+            promptId: 'ai_first',
+            stepName: 'One',
+            visibility: { withhold: ['previous_step_output'] },
+          },
+          { promptId: 'ai_legacy', stepName: 'Two' },
+        ],
+      });
+      const [, withheld] = await run('>>ai_private', 'PRIVATE-ANSWER');
+      expect(withheld).toContain('LEGACY[**[CONTEXT WITHHELD]');
+      expect(withheld).not.toContain('PRIVATE-ANSWER');
+    }, 60000);
+
     test('a prompt with no {{input}} is still given the answer, once', async () => {
       const [, two] = await run('>>ai_first --> >>ai_plain', 'ANSWER-PLAIN');
 

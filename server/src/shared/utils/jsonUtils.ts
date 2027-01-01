@@ -6,6 +6,8 @@ import { fileURLToPath } from 'url'; // For ES module __dirname equivalent
 
 import nunjucks from 'nunjucks';
 
+import { PREVIOUS_MESSAGE } from './constants.js';
+
 import type { PromptArgument } from '../types/index.js';
 
 type PromptDefinition = { arguments: PromptArgument[] };
@@ -238,7 +240,12 @@ export function processTemplate(
     }
   }
 
-  const context = { ...specialContext, ...escapedArgs };
+  // Use the resolved, escaped input so template placement, visibility and overrides stay identical.
+  // A prompt's own argument wins. Native prompt expansion retains its fallback without an input.
+  const context: Record<string, unknown> = { ...specialContext, ...escapedArgs };
+  if (Object.hasOwn(escapedArgs, 'input') && !Object.hasOwn(escapedArgs, PREVIOUS_MESSAGE)) {
+    context[PREVIOUS_MESSAGE] = escapedArgs['input'];
+  }
 
   try {
     // Use Nunjucks to render the template with the combined context

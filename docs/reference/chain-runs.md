@@ -64,6 +64,10 @@ where the note goes. Without it, the server still adds the answer to the step.
 The run's own `input`, typed on the first step or passed to the chain, is kept apart. Read it as
 `{{original_args.input}}`, or map it back in a saved chain with `input: chain_args.input`.
 
+Older templates can still place this input with [`{{previous_message}}`](template-syntax.md#input-in-a-chain).
+Use `{{input}}` for new work. To quote the previous step even when a different input was supplied,
+use `{{previous_step_output}}`.
+
 When the template places the whole answer, the server leaves off the separate Input section.
 If you shorten or reformat the answer, the full text can still follow. The server also keeps
 the full text for templates with `{{ref:…}}` or `{{script:…}}` because it cannot safely run them

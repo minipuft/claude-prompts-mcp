@@ -25,6 +25,19 @@ import { describe, expect, it } from '@jest/globals';
 import { processTemplate } from '../../../src/shared/utils/jsonUtils.js';
 
 describe('substituted values are data, not template source', () => {
+  it('keeps the legacy message literal and preserves explicit arguments and native fallback', () => {
+    const template = '{{previous_message}}';
+    const fallback = { previous_message: 'native context' };
+    expect(processTemplate(template, { input: '{{topic}}', topic: 'tea' }, fallback)).toBe(
+      '{{topic}}'
+    );
+    expect(processTemplate(template, { input: '' }, fallback)).toBe('');
+    expect(processTemplate(template, { input: 'new', previous_message: 'own' }, fallback)).toBe(
+      'own'
+    );
+    expect(processTemplate(template, {}, fallback)).toBe('native context');
+  });
+
   it('does not evaluate arithmetic supplied in an argument value', () => {
     const out = processTemplate('START {{payload}} END', { payload: '{{ 7*7 }}' });
 

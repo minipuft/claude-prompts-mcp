@@ -18,6 +18,7 @@ import type { PromptData } from './types.js';
 
 import { DEFAULT_PROMPTS_CONFIG } from '#shared/types/core-config.js';
 import { isChainPrompt } from '#shared/utils/chainUtils.js';
+import { PREVIOUS_MESSAGE } from '#shared/utils/constants.js';
 
 /**
  * Resolve the registerWithMcp value using the priority chain:
@@ -388,7 +389,7 @@ export class PromptConverter {
    */
   private isSpecialPlaceholder(placeholder: string): boolean {
     const specialPlaceholders = [
-      'previous_message', // Last non-template user message (ConversationStore)
+      PREVIOUS_MESSAGE,
       // Chain step variables (ChainSessionStore.getChainContext)
       'chain_id',
       'input', // The step renderer supplies the previous answer after step one

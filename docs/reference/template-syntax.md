@@ -176,6 +176,11 @@ What `{{input}}` holds depends on where the prompt runs:
 
 Read other arguments by their own names. For example, use `{{topic}}` for the topic.
 
+**Moving to `{{input}}`.** Replace `{{previous_message}}` with `{{input}}` to keep the answer
+in the same place, or remove it for automatic delivery. Both read the step’s resolved input,
+including a replacement or a withheld-answer notice. An argument explicitly named
+`previous_message` keeps its own value. Neither name reads your client’s chat history.
+
 A chain step can also read earlier answers by number or name. Those names, and what a step reads
 when an answer is withheld or has not arrived, are in
 [What a step can read](chain-runs.md#what-a-step-can-read). They are empty in a prompt run on its

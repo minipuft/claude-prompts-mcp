@@ -10,6 +10,9 @@
  */
 export const DEFAULT_FRAMEWORK_ID = 'CAGEERF';
 
+/** @deprecated Use `{{input}}` in new templates. Kept for prompts using `{{previous_message}}`. */
+export const PREVIOUS_MESSAGE = 'previous_message';
+
 /**
  * Reserved rendering-context key under which a chain step's `outputMapping` names are published.
  *
