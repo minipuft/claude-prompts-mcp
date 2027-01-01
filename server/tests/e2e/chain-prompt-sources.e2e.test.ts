@@ -2276,10 +2276,12 @@ describe('Streamable HTTP: every command source naming a chain prompt runs its s
 
     test('(a) mid-run the current step args are listed; (b) once complete they are not', async () => {
       const run = await start({ command: `>>sv_a topic:"T1"${ARROW}>>sv_b topic:"T2"` });
-      await run.call({ user_response: 'A out' });
+      const second = await run.call({ user_response: 'A out' });
+      expect(templates(second)).toEqual(['BODY-sv_b topic=T2']);
+      expect(second).toContain('### Input\n\nA out');
       const running = await inspectContext(run.chainId);
       expect(running).toContain('- `currentStepArgs`: {"topic":"T2"}');
-      expect(running).toContain('- `input`: {"topic":"T2"}');
+      expect(running).not.toContain('`input`');
 
       const done = await run.call({ user_response: 'B out' });
       expect(done).toContain('Chain execution complete');
