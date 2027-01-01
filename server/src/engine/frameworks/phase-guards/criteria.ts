@@ -70,6 +70,32 @@ const quoted = (values: readonly string[]): string => values.map((v) => `"${v}"`
  */
 export const GUARD_CRITERIA: readonly GuardCriterion[] = [
   {
+    key: 'min_length',
+    polarity: 'positive',
+    applies: (guards: PhaseGuards): boolean => guards.min_length !== undefined,
+    evaluate: (
+      guards: PhaseGuards,
+      content: string,
+      sectionHeader: string
+    ): PhaseGuardCheckResult => {
+      const min = guards.min_length ?? 0;
+      const len = content.length;
+      return {
+        type: 'min_length',
+        passed: len >= min,
+        expected: min,
+        actual: len,
+        feedback:
+          len >= min
+            ? ''
+            : `Section "${sectionHeader}" is too short (${len} chars). Expand to at least ${min} characters.`,
+      };
+    },
+    // Declared: a minimum the prompt never states is a rule an answer first meets in its refusal.
+    declare: (guards: PhaseGuards): string | null =>
+      guards.min_length === undefined ? null : `at least ${guards.min_length} characters`,
+  },
+  {
     key: 'max_length',
     polarity: 'positive',
     applies: (guards: PhaseGuards): boolean => guards.max_length !== undefined,

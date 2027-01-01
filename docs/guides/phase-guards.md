@@ -49,11 +49,62 @@ processingSteps:
 | Rule              | Type     | Description                                                         |
 | ----------------- | -------- | ------------------------------------------------------------------- |
 | `required`        | boolean  | Section must exist in the output                                    |
+| `min_length`      | number   | Optional minimum character count for the section                    |
 | `max_length`      | number   | Maximum character count for the section                             |
 | `contains_any`    | string[] | Section must include at least one of these terms (case-insensitive) |
 | `contains_all`    | string[] | Section must include ALL of these terms (case-insensitive)          |
 | `matches_pattern` | string   | Section must match this regex pattern                               |
 | `forbidden_terms` | string[] | Section must NOT contain any of these terms (word-boundary match)   |
+
+### Choose what to count
+
+**One section.** Bundled frameworks set no minimum. In your own framework, put the following
+under the processing step for the section you want to check.
+
+```yaml
+section_header: "## Evidence"
+guards:
+  required: true
+  min_length: 60
+```
+
+The prompt shows “at least 60 characters” beside the heading. The check counts the text below
+that heading up to the next recognized section, after trimming outer whitespace. It uses
+JavaScript string length, so some emoji count as two. Limits are positive integers. If you set
+both, the minimum must be no higher than the maximum. [Enforcement mode](#enforcement-modes)
+determines whether a short answer holds the step.
+
+**A custom check.** To check the entire answer only for `general` prompts under ReACT, save
+this as a separate `gate.yaml` in a gate folder named `note-length`.
+
+```yaml
+id: note-length
+name: Note length
+type: validation
+gate_type: framework
+description: Write at least 60 characters across the whole answer.
+activation:
+  framework_context: [ReACT]
+  prompt_categories: [general]
+enforcement_mode: blocking
+pass_criteria:
+  - type: shell_verify
+    shell_command: ["node", "check.mjs"]
+    shell_stdin_source: agent_response
+```
+
+Save `check.mjs` beside it. This example uses the same length units and includes headings in the count.
+
+```js
+import { readFileSync } from "node:fs";
+
+const answer = readFileSync(0, "utf8").trim();
+process.exitCode = answer.length >= 60 ? 0 : 1;
+```
+
+Review the script and [allow its exact command](gates.md#allowlist-entry-format) with the
+resolved script path. The gate checks the answer sent on stdin and holds the step on a nonzero
+exit. No shell permission is needed for the built-in section guard.
 
 ### Coherence Requirements
 
@@ -100,6 +151,7 @@ evaluation and declarability per criterion:
 | ----------------- | ---------------------- | --------------------------------------------------------------------------- |
 | `contains_any`    | yes                    | An unguessable keyword list — discovering it by trial costs a retry         |
 | `contains_all`    | yes                    | Same                                                                        |
+| `min_length`      | yes                    | The author’s minimum is visible before the first answer                     |
 | `max_length`      | yes                    | An unstated ceiling is invisible until breached and cannot be fixed in-turn |
 | `forbidden_terms` | **never**              | Declaring what is rejected hands over the evasion target                    |
 | `matches_pattern` | **never**              | Same                                                                        |
@@ -107,8 +159,8 @@ evaluation and declarability per criterion:
 An optional section's line reads `(optional; if included, mentions one of "risk", "cost")`: its rules
 apply only when the answer contains the section.
 
-There is no rule for how long a section must be. A header with nothing under it satisfies `required`;
-whether a section says enough is a question for a [gate](./gates.md).
+A heading alone satisfies `required`. Add `min_length` to check its body or use a
+[gate](./gates.md) to judge what the section says.
 
 `required` is not in this table: it addresses _which_ header must be present, not what its content
 must satisfy, so it is not a criterion. The two negative criteria carry `declare?: never` in their

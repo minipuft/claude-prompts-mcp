@@ -285,6 +285,7 @@ processingSteps:
 | Rule              | Type     | Description                        |
 | ----------------- | -------- | ---------------------------------- |
 | `required`        | boolean  | Section must exist in the response |
+| `min_length`      | number   | Optional minimum character count   |
 | `max_length`      | number   | Maximum character count            |
 | `contains_any`    | string[] | Must include at least one term     |
 | `contains_all`    | string[] | Must include all terms             |
@@ -292,7 +293,8 @@ processingSteps:
 | `forbidden_terms` | string[] | Terms that must NOT appear         |
 
 > [!NOTE]
-> Phase guards are separate from gates. Guards check **structure** (did the LLM produce a `## Context` section?). Gates check **quality** (is the context analysis thorough?). See [Phase Guards Guide](./phase-guards.md) for details.
+> Bundled frameworks set no minimum. Set a minimum for one section in your own framework, or
+> [attach a gate with a custom check](./phase-guards.md#choose-what-to-count) for selected prompts.
 
 ---
 

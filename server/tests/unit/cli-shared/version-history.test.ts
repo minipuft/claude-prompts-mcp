@@ -3,6 +3,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
+import { recordCheckpointedWrite } from '../../../src/cli-shared/checkpointed-write.js';
+import { appendVersion } from '../../../src/cli-shared/version-history-rows.js';
 
 import {
   loadHistory,
@@ -125,6 +127,34 @@ describe('version-history', () => {
 
   afterEach(() => {
     rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('adopts a framework watcher row recorded while a CLI restore was writing files', async () => {
+    const db = new DatabaseSync(join(tempDir, 'runtime-state', 'state.db'));
+    const request = { resource_type: 'framework' as const, resource_id: 'mine' };
+    try {
+      const result = await recordCheckpointedWrite(db, 'test', request, {
+        priorSnapshot: { name: 'Before' },
+        description: 'Rollback to v1',
+        targets: [],
+        loadTree: async () => null,
+        filesChanged: true,
+        write: async () => {
+          const after = { name: 'After' };
+          appendVersion(db, 'test', request, after, {
+            description: 'Update via filesystem',
+            diffSummary: '',
+          });
+          return after;
+        },
+      });
+      expect(result).toMatchObject({ success: true, outcome: { version: 2, recorded: true } });
+      expect(
+        db.prepare('SELECT description FROM version_history WHERE version = 2').get()
+      ).toMatchObject({ description: 'Rollback to v1' });
+    } finally {
+      db.close();
+    }
   });
 
   describe('loadHistory', () => {

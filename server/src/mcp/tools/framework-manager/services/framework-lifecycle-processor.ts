@@ -272,6 +272,8 @@ export class FrameworkLifecycleProcessor {
                 {
                   description: versionRowDescription('update', location),
                   diff_summary: `+${diffResult.stats.additions}/-${diffResult.stats.deletions}`,
+                  // A guard lives in the phases file, outside the entry-file snapshot.
+                  filesChanged: diffResult.hasChanges,
                 }
               );
               versionOutcome = versionResult;

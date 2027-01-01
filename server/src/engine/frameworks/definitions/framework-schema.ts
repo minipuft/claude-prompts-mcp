@@ -12,9 +12,6 @@
 
 import { z } from 'zod/v4';
 
-import * as retirementNotices from '#shared/utils/_generated/retirement-notices.js';
-import { retiredSpellingRefusal } from '#shared/utils/retirement-notice.js';
-
 // ============================================
 // Gate Schema
 // ============================================
@@ -48,8 +45,9 @@ export type TemplateSuggestion = z.infer<typeof TemplateSuggestionSchema>;
 // ============================================
 // Phase Guard Schema
 // ============================================
-export const PhaseGuardSchema = z.object({
+const phaseGuardFields = z.object({
   required: z.boolean().optional(),
+  min_length: z.number().int().positive().optional(),
   max_length: z.number().int().positive().optional(),
   contains_any: z.array(z.string().min(1)).optional(),
   contains_all: z.array(z.string().min(1)).optional(),
@@ -57,7 +55,15 @@ export const PhaseGuardSchema = z.object({
   forbidden_terms: z.array(z.string().min(1)).optional(),
 });
 
-export type PhaseGuard = z.infer<typeof PhaseGuardSchema>;
+export type PhaseGuard = z.infer<typeof phaseGuardFields>;
+
+export const phaseGuardLengthRule = [
+  ({ min_length, max_length }: PhaseGuard) =>
+    min_length === undefined || max_length === undefined || min_length <= max_length,
+  'Set min_length no higher than max_length, or omit one of the limits.',
+] as const;
+
+export const PhaseGuardSchema = phaseGuardFields.refine(...phaseGuardLengthRule);
 
 // ============================================
 // Processing Step Schema (phases.yaml)
@@ -222,22 +228,6 @@ export function validateFrameworkSchema(
 }
 
 /**
- * One refusal per phase whose `guards` still carry the retired `min_length`. Read from the document
- * as written: the schema drops a guard it does not declare, and declaring this one would publish it
- * in `phases.schema.json`.
- */
-function retiredGuardErrors(document: unknown, steps: readonly ProcessingStepYaml[]): string[] {
-  const raw = document as { processingSteps?: ReadonlyArray<{ guards?: object }> };
-  return steps
-    .filter((_, index) => 'min_length' in (raw.processingSteps?.[index]?.guards ?? {}))
-    .map(
-      (step) =>
-        `processingSteps.${step.id}.guards.min_length: ` +
-        retiredSpellingRefusal(retirementNotices.frameworkGuardMinLength)
-    );
-}
-
-/**
  * Validate a phases.yaml file against the schema.
  *
  * Checks structural validity and provides warnings for phase guard best practices
@@ -264,7 +254,6 @@ export function validatePhasesSchema(
 
   // Validate processing steps
   if (phases.processingSteps) {
-    errors.push(...retiredGuardErrors(data, phases.processingSteps));
     const orders = new Set<number>();
     for (const step of phases.processingSteps) {
       // Duplicate order check

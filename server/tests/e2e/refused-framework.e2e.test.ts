@@ -1,8 +1,6 @@
 // @lifecycle test - A framework file the server refuses: what is said, what stands in, what returns.
 /**
- * A framework that loaded yesterday can be refused today: a spelling is retired, or a hand edit
- * breaks the file. Each case starts a built server on a folder holding such a framework and reads
- * the replies a person gets. The refused line is the retired `min_length`.
+ * A malformed guard must still report the affected framework and allow recovery.
  *
  * Before 2026-12-30 the saved selection was overwritten by the default at the first start, a chain
  * naming the framework ran under another one without a word, a rollback wrote the refused file back
@@ -25,8 +23,8 @@ import {
 } from './helpers/http-mcp-client.js';
 import { stdioClient, type ToolReply } from './helpers/stdio-mcp-client.js';
 
-const RETIRED_LINE = '      min_length: 50\n';
-const REPAIR = 'delete the line';
+const INVALID_LINE = '      max_length: -1\n';
+const REPAIR = 'guards.max_length';
 const GUIDANCE = 'GUIDANCE-OF-MINE';
 const CPM = path.resolve(process.cwd(), 'dist/cpm.js');
 
@@ -39,7 +37,7 @@ const workspace = (): string => path.join(root, 'workspace');
 const phasesPath = (id = 'mine'): string =>
   path.join(workspace(), 'resources/frameworks', id, 'phases.yaml');
 
-function writeMine(retired: boolean, id = 'mine'): void {
+function writeMine(invalid: boolean, id = 'mine'): void {
   const dir = path.dirname(phasesPath(id));
   mkdirSync(dir, { recursive: true });
   writeFileSync(
@@ -51,7 +49,7 @@ function writeMine(retired: boolean, id = 'mine'): void {
     phasesPath(id),
     'processingSteps:\n  - id: context\n    name: Context\n    description: d\n' +
       "    frameworkBasis: b\n    order: 1\n    required: true\n    section_header: '## Mine'\n" +
-      `    guards:\n      required: true\n${retired ? RETIRED_LINE : ''}`
+      `    guards:\n      required: true\n${invalid ? INVALID_LINE : ''}`
   );
 }
 
@@ -107,6 +105,131 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 }, 20000);
 
+describe.each(['stdio', 'http'] as const)('custom section checks over %s', (transport) => {
+  it('saves, declares and enforces an author-selected minimum, then accepts a correction', async () => {
+    const call = await start(transport);
+    const saved = await call('resource_manager', {
+      resource_type: 'framework',
+      action: 'create',
+      id: 'mine',
+      name: 'Mine',
+      description: 'Checks the note',
+      system_prompt_guidance: GUIDANCE,
+      phases: [{ id: 'context', name: 'Context', description: 'The note' }],
+      framework_gates: [
+        {
+          id: 'mine-gate',
+          name: 'Evidence',
+          description: 'Check the note',
+          frameworkArea: 'context',
+          priority: 'high',
+          validationCriteria: ['The note gives evidence.'],
+        },
+      ],
+      processing_steps: [
+        {
+          id: 'context',
+          name: 'Context',
+          order: 1,
+          description: 'The note',
+          frameworkBasis: 'Evidence',
+          required: true,
+          section_header: '## Mine',
+          guards: { required: true, min_length: 5 },
+        },
+      ],
+    });
+    expect(saved).toContain("Framework 'mine' created");
+    expect(readFileSync(phasesPath(), 'utf8')).toContain('min_length: 5');
+    const first = await run(call, '^mine >>first --> >>second');
+    expect(first).toContain('at least 5 characters');
+    const chain_id = /chain_id="(chain-[A-Za-z0-9_#-]+)"/.exec(first)?.[1];
+    expect(chain_id).toBeDefined();
+    const short = await call('prompt_engine', { chain_id, user_response: '## Mine\nABCD' });
+    expect(short).toContain('too short (4 chars)');
+    expect(short).not.toContain('second-body');
+    const next = await call('prompt_engine', {
+      chain_id,
+      user_response: '## Mine\nABCDE',
+      gate_verdict: { overall: 'PASS', rationale: 'Five characters in the note.' },
+    });
+    expect(next).toContain('second-body');
+  }, 60000);
+
+  it('records a guard-only change and its restore, but not a repeated save', async () => {
+    writeMine(false);
+    const call = await start(transport);
+    const update = (minimum: number) =>
+      call('resource_manager', {
+        resource_type: 'framework',
+        action: 'update',
+        id: 'mine',
+        processing_steps: [
+          {
+            id: 'context',
+            name: 'Context',
+            description: 'd',
+            frameworkBasis: 'b',
+            order: 1,
+            required: true,
+            section_header: '## Mine',
+            guards: { required: true, min_length: minimum },
+          },
+        ],
+      });
+    const newest = async () => {
+      const history = await call('resource_manager', {
+        resource_type: 'framework',
+        action: 'history',
+        id: 'mine',
+      });
+      return Math.max(...Array.from(history.matchAll(/^\| (\d+)/gm), (m) => Number(m[1])));
+    };
+    await update(5);
+    const five = await newest();
+    expect(five).toBeGreaterThan(0);
+    await update(12);
+    const twelve = await newest();
+    expect(twelve).toBe(five + 1);
+    expect(readFileSync(phasesPath(), 'utf8')).toContain('min_length: 12');
+    await update(12);
+    expect(await newest()).toBe(twelve);
+    const restore = () =>
+      call('resource_manager', {
+        resource_type: 'framework',
+        action: 'rollback',
+        id: 'mine',
+        version: five,
+        confirm: true,
+      });
+    expect(await restore()).toContain('Restored state recorded');
+    expect(readFileSync(phasesPath(), 'utf8')).toContain('min_length: 5');
+    expect(await newest()).toBe(twelve + 1);
+    await restore();
+    expect(await newest()).toBe(twelve + 1);
+    await stop?.();
+    stop = undefined;
+    const fromCli = () =>
+      spawnSync(
+        process.execPath,
+        [CPM, 'rollback', 'framework', 'mine', String(twelve), '-w', workspace()],
+        {
+          encoding: 'utf8',
+          env: {
+            PATH: process.env['PATH'],
+            HOME: path.join(root, 'home'),
+            MCP_RUNTIME_ROOT: path.join(root, 'runtime'),
+          },
+        }
+      );
+    const changed = fromCli();
+    expect(changed.status).toBe(0);
+    expect(changed.stdout).toContain(`saved v${twelve + 2}, restored v${twelve}`);
+    expect(readFileSync(phasesPath(), 'utf8')).toContain('min_length: 12');
+    expect(fromCli().stdout).toContain('nothing recorded');
+  }, 60000);
+});
+
 describe.each(['stdio', 'http'] as const)('a refused framework over %s', (transport) => {
   it('stays selected: the default stands in and says so, and the repair brings it back', async () => {
     writeMine(false);
@@ -143,7 +266,7 @@ describe.each(['stdio', 'http'] as const)('a refused framework over %s', (transp
     ]) {
       const reply = await run(call, command);
       expect(reply).toContain('Refused `^mine`, so nothing ran.');
-      expect(reply).toContain('phases.yaml: processingSteps.context.guards.min_length');
+      expect(reply).toContain('phases.yaml: processingSteps.0.guards.max_length');
       expect(reply).toContain(REPAIR);
     }
     // Control: the same chain under a framework that loads runs.
@@ -306,7 +429,7 @@ describe('a refused framework on a running server', () => {
 
   it('a rollback to a version the server would refuse writes nothing, in a preview and for real', async () => {
     // An update records the framework's whole folder, so one made while the line is on disk leaves a
-    // version that holds it, as every version written before the retirement does.
+    // version that holds the invalid guard.
     writeMine(false);
     const call = await start('stdio');
     const update = (description: string): Promise<string> =>
@@ -344,11 +467,11 @@ describe('a refused framework on a running server', () => {
         replies.push(reply);
         if (reply.includes('Rollback refused')) {
           expect(reply).toContain(REPAIR);
-          expect(readFileSync(phasesPath(), 'utf8')).not.toContain('min_length');
+          expect(readFileSync(phasesPath(), 'utf8')).not.toContain('max_length: -1');
         }
       }
     }
-    expect(before).not.toContain('min_length');
+    expect(before).not.toContain('max_length: -1');
     // `cpm` answers the same way over the same versions, in a preview and for real.
     const cpm = (version: number, ...extra: string[]) =>
       spawnSync(
@@ -373,7 +496,7 @@ describe('a refused framework on a running server', () => {
         expect(result.stderr).toContain(REPAIR);
         expect(result.stderr).toContain('Nothing was written.');
         expect(result.status).toBe(1);
-        expect(readFileSync(phasesPath(), 'utf8')).not.toContain('min_length');
+        expect(readFileSync(phasesPath(), 'utf8')).not.toContain('max_length: -1');
       }
     }
     const good = versions.find((version) => !refusedVersions.includes(version)) ?? 0;
@@ -381,6 +504,6 @@ describe('a refused framework on a running server', () => {
     // Both kinds must occur, or one of the two behaviours was never exercised.
     expect(replies.filter((reply) => reply.includes('Rollback refused')).length).toBeGreaterThan(1);
     expect(replies.some((reply) => reply.includes('rolled back to version'))).toBe(true);
-    expect(readFileSync(phasesPath(), 'utf8')).not.toContain('min_length');
+    expect(readFileSync(phasesPath(), 'utf8')).not.toContain('max_length: -1');
   }, 90000);
 });

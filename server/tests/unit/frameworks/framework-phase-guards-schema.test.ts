@@ -52,6 +52,11 @@ describe('PhaseGuardSchema', () => {
     expect(result.success).toBe(false);
   });
 
+  it('permits an exact length and refuses an impossible range', () => {
+    expect(PhaseGuardSchema.safeParse({ min_length: 5, max_length: 5 }).success).toBe(true);
+    expect(PhaseGuardSchema.safeParse({ min_length: 6, max_length: 5 }).success).toBe(false);
+  });
+
   it('rejects zero max_length', () => {
     const result = PhaseGuardSchema.safeParse({ max_length: 0 });
     expect(result.success).toBe(false);
@@ -213,7 +218,7 @@ describe('validatePhasesSchema', () => {
     );
   });
 
-  it('refuses the retired min_length, naming the phase it sits on and the repair', () => {
+  it('keeps an explicit section minimum when loading a framework', () => {
     const result = validatePhasesSchema({
       processingSteps: [
         makeStep({
@@ -223,12 +228,12 @@ describe('validatePhasesSchema', () => {
       ],
     });
 
-    expect(result.valid).toBe(false);
-    expect(result.errors).toContainEqual(
-      expect.stringMatching(
-        /^processingSteps\.test_step\.guards\.min_length: .*and delete the line/
-      )
-    );
+    expect(result.valid).toBe(true);
+    expect(result.data?.processingSteps?.[0]?.guards?.min_length).toBe(50);
+  });
+
+  it.each([-1, 0, 1.5, '50'])('rejects invalid min_length %p', (value) => {
+    expect(PhaseGuardSchema.safeParse({ min_length: value }).success).toBe(false);
   });
 
   it('errors on duplicate processing step order', () => {

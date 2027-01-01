@@ -174,6 +174,7 @@ export interface ProcessingStep {
   /** Deterministic phase guards evaluated against the section under this header */
   guards?: {
     required?: boolean;
+    min_length?: number;
     max_length?: number;
     contains_any?: string[];
     contains_all?: string[];

@@ -26,6 +26,7 @@ const PLACEHOLDERS = ['TODO', 'TBD', 'placeholder'];
 describe('GUARD_CRITERIA registry', () => {
   it('registers every content criterion the guards schema allows, and not `required`', () => {
     expect(GUARD_CRITERIA.map((c) => c.key)).toEqual([
+      'min_length',
       'max_length',
       'contains_any',
       'contains_all',
@@ -45,6 +46,20 @@ describe('GUARD_CRITERIA registry', () => {
 });
 
 describe('criterion evaluation', () => {
+  it('checks the lower bound only when supplied and declares it before grading', () => {
+    const minimum = criterion('min_length');
+    expect(minimum.applies({})).toBe(false);
+    const guards = { min_length: 5, max_length: 10 };
+    expect(declareCriteria(guards)).toEqual(['at least 5 characters', 'at most 10 characters']);
+    expect(minimum.evaluate(guards, 'abcd', '## Context')).toMatchObject({
+      type: 'min_length',
+      passed: false,
+      expected: 5,
+      actual: 4,
+    });
+    expect(minimum.evaluate(guards, 'abcde', '## Context').passed).toBe(true);
+  });
+
   it('max_length fails long content and names the threshold', () => {
     const result = criterion('max_length').evaluate({ max_length: 5 }, 'too long!', '## Context');
     expect(result).toMatchObject({ type: 'max_length', passed: false, expected: 5, actual: 9 });

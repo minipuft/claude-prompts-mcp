@@ -1582,7 +1582,7 @@ about a partial write.
 | `framework_elements`          | `framework.yaml` | Section structure expected of a prompt                                              |
 | `argument_suggestions`        | `framework.yaml` | Arguments the framework suggests a prompt declare                                   |
 | `judge_prompt`                | own file         | Judge-prompt body, written where `judgePromptFile` points                           |
-| `processing_steps`            | `phases.yaml`    | Ordered template-processing steps, with optional guards                             |
+| `processing_steps`            | `phases.yaml`    | Ordered steps with optional guards, including `min_length` and `max_length`         |
 | `execution_steps`             | `phases.yaml`    | Execution steps with dependencies and expected output                               |
 | `execution_type_enhancements` | `phases.yaml`    | Per-execution-type step overlays (chain vs single)                                  |
 | `template_enhancements`       | `phases.yaml`    | System/user prompt additions and contextual hints                                   |

@@ -370,7 +370,7 @@ function clientMessages(tool: string, input: unknown): string[] {
   return result.success ? [] : result.error.issues.map((issue) => issue.message);
 }
 
-describe('a retired section rule at the tool boundary', () => {
+describe('author-selected section lengths at the tool boundary', () => {
   const guardMessages = (guards: Record<string, unknown>): string => {
     const step = {
       id: 'context',
@@ -386,16 +386,15 @@ describe('a retired section rule at the tool boundary', () => {
     return clientMessages('resource_manager', input).join('\n');
   };
 
-  it('answers min_length with its repair, never with a nearby key', () => {
-    const refusal = guardMessages({ required: true, min_length: 50 });
-    expect(refusal).toContain("'processing_steps[0].guards.min_length'");
-    expect(refusal).toContain('and delete the line');
-    expect(refusal).not.toContain('max_length');
+  it('accepts an explicit minimum and rejects invalid limits', () => {
+    expect(guardMessages({ required: true, min_length: 50 })).toBe('');
+    expect(guardMessages({ min_length: -1 })).not.toBe('');
+    expect(guardMessages({ min_length: 10, max_length: 5 })).toContain('no higher than max_length');
   });
 
   it('still names a misspelled key sent beside it', () => {
     const refusal = guardMessages({ min_length: 50, max_lenght: 90 });
-    expect(refusal).toContain('and delete the line');
+    expect(refusal).not.toContain('guards.min_length');
     expect(refusal).toContain("did you mean 'max_length'?");
   });
 

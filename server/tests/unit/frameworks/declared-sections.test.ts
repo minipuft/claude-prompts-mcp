@@ -7,7 +7,7 @@
  * The fixture has CAGEERF's six headers. Its length limits are the fixture's own.
  */
 
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { describe, expect, jest, test } from '@jest/globals';
@@ -17,6 +17,7 @@ import {
   resolveDeclaredSections,
   resolveGuardedProcessingSteps,
 } from '../../../src/engine/frameworks/declared-sections.js';
+import { SHIPPED_FRAMEWORK_IDS } from '../../../src/engine/frameworks/definitions/shipped-frameworks.js';
 
 import type { FrameworkGuideProvider } from '../../../src/engine/frameworks/declared-sections.js';
 import type { FrameworkGuide } from '../../../src/engine/frameworks/types/framework-types.js';
@@ -219,9 +220,8 @@ describe('shipped frameworks', () => {
   const minimumLines = (text: string): string[] =>
     text.split('\n').filter((line) => /\bmin_length\b/.test(line));
 
-  // The owner's ruling of 2026-12-30. Read as text: `verify` keeps its rules under a key the loader
-  // drops, so its minimums were never refused and never read.
-  test.each(readdirSync(root))('%s sets no minimum section length', (id) => {
+  // The distribution has no length floor. Additional frameworks are the author's choice.
+  test.each(SHIPPED_FRAMEWORK_IDS)('%s sets no minimum section length', (id) => {
     expect(minimumLines(readFileSync(path.join(root, id, 'phases.yaml'), 'utf8'))).toEqual([]);
   });
 

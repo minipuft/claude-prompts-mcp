@@ -31,6 +31,10 @@ import { PREVIEWABLE_ACTIONS } from '../shared/preview-action.js';
 
 import type { JudgeEvaluationConfig } from '#engine/gates/judge/types.js';
 
+import {
+  PhaseGuardSchema,
+  phaseGuardLengthRule,
+} from '#engine/frameworks/definitions/framework-schema.js';
 import { SemanticCriterionSchema } from '#engine/gates/core/gate-schema.js';
 import { ARTIFACT_KINDS } from '#engine/gates/utils/artifact-kinds.js';
 import {
@@ -41,13 +45,7 @@ import {
   PromptInjectionConfigSchema,
 } from '#modules/prompts/prompt-schema.js';
 import { SUPPORTED_RUNTIMES } from '#shared/types/automation.js';
-import * as retirementNotices from '#shared/utils/_generated/retirement-notices.js';
-import {
-  formatKeyPath,
-  refuseUndeclaredKey,
-  refuseUnionMismatch,
-} from '#shared/utils/nested-key-refusal.js';
-import { retiredSpellingRefusal } from '#shared/utils/retirement-notice.js';
+import { refuseUndeclaredKey, refuseUnionMismatch } from '#shared/utils/nested-key-refusal.js';
 
 /**
  * Contract description per parameter. `includeInDescription: false` governs a different surface,
@@ -134,39 +132,10 @@ const templateSuggestionSchema = z.strictObject(
   { error: refuseUndeclaredKey }
 );
 
-/**
- * `refuseUndeclaredKey`, except that the retired `min_length` is answered with its repair. The
- * plain adapter would suggest `max_length`, two letters away and the opposite rule.
- */
-function refuseUndeclaredGuardKey(
-  issue: Parameters<typeof refuseUndeclaredKey>[0]
-): string | undefined {
-  const keys = issue.keys ?? [];
-  if (issue.code !== 'unrecognized_keys' || !keys.includes('min_length')) {
-    return refuseUndeclaredKey(issue);
-  }
-  const path = (issue.path ?? []).filter((segment) => typeof segment !== 'symbol');
-  const retired =
-    `'${formatKeyPath([...path, 'min_length'])}': ` +
-    retiredSpellingRefusal(retirementNotices.frameworkGuardMinLength);
-  const others = keys.filter((key) => key !== 'min_length');
-  return others.length === 0
-    ? retired
-    : `${retired}\n${refuseUndeclaredKey({ ...issue, keys: others })}`;
-}
-
-/** Mirrors `PhaseGuardSchema` (framework-schema.ts) — deterministic per-section checks. */
-const phaseGuardSchema = z.strictObject(
-  {
-    required: z.boolean().optional(),
-    max_length: z.number().int().positive().optional(),
-    contains_any: z.array(z.string().min(1)).optional(),
-    contains_all: z.array(z.string().min(1)).optional(),
-    matches_pattern: z.string().optional(),
-    forbidden_terms: z.array(z.string().min(1)).optional(),
-  },
-  { error: refuseUndeclaredGuardKey }
-);
+// Use the same guard vocabulary on disk and over MCP, with the tool's strict key diagnostics.
+const phaseGuardSchema = z
+  .strictObject(PhaseGuardSchema.shape, { error: refuseUndeclaredKey })
+  .refine(...phaseGuardLengthRule);
 
 /** Mirrors `ProcessingStepSchema` (framework-schema.ts:63), a `phases.yaml` member. */
 const processingStepSchema = z.strictObject(
