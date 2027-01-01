@@ -370,7 +370,7 @@ function clientMessages(tool: string, input: unknown): string[] {
   return result.success ? [] : result.error.issues.map((issue) => issue.message);
 }
 
-describe('author-selected section lengths at the tool boundary', () => {
+describe('phase guards at the tool boundary', () => {
   const guardMessages = (guards: Record<string, unknown>): string => {
     const step = {
       id: 'context',
@@ -386,19 +386,13 @@ describe('author-selected section lengths at the tool boundary', () => {
     return clientMessages('resource_manager', input).join('\n');
   };
 
-  it('accepts an explicit minimum and rejects invalid limits', () => {
-    expect(guardMessages({ required: true, min_length: 50 })).toBe('');
-    expect(guardMessages({ min_length: -1 })).not.toBe('');
-    expect(guardMessages({ min_length: 10, max_length: 5 })).toContain('no higher than max_length');
+  it('names a misspelled guard', () => {
+    expect(guardMessages({ required: true, max_lenght: 90 })).toContain(
+      "did you mean 'max_length'?"
+    );
   });
 
-  it('still names a misspelled key sent beside it', () => {
-    const refusal = guardMessages({ min_length: 50, max_lenght: 90 });
-    expect(refusal).not.toContain('guards.min_length');
-    expect(refusal).toContain("did you mean 'max_length'?");
-  });
-
-  it('positive control: the same step without it is accepted', () => {
+  it('accepts the supported guards', () => {
     expect(guardMessages({ required: true, max_length: 90 })).toBe('');
   });
 });

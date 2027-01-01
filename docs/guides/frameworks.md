@@ -285,7 +285,6 @@ processingSteps:
 | Rule              | Type     | Description                        |
 | ----------------- | -------- | ---------------------------------- |
 | `required`        | boolean  | Section must exist in the response |
-| `min_length`      | number   | Optional minimum character count   |
 | `max_length`      | number   | Maximum character count            |
 | `contains_any`    | string[] | Must include at least one term     |
 | `contains_all`    | string[] | Must include all terms             |
@@ -293,8 +292,8 @@ processingSteps:
 | `forbidden_terms` | string[] | Terms that must NOT appear         |
 
 > [!NOTE]
-> Bundled frameworks set no minimum. Set a minimum for one section in your own framework, or
-> [attach a gate with a custom check](./phase-guards.md#choose-what-to-count) for selected prompts.
+> [Phase guards](./phase-guards.md) can require a heading. If selected prompts need a minimum length,
+> [run a separate gate](./gates.md#check-answer-length-for-one-framework) without editing the framework.
 
 ---
 

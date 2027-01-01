@@ -105,130 +105,27 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 }, 20000);
 
-describe.each(['stdio', 'http'] as const)('custom section checks over %s', (transport) => {
-  it('saves, declares and enforces an author-selected minimum, then accepts a correction', async () => {
-    const call = await start(transport);
-    const saved = await call('resource_manager', {
-      resource_type: 'framework',
-      action: 'create',
-      id: 'mine',
-      name: 'Mine',
-      description: 'Checks the note',
-      system_prompt_guidance: GUIDANCE,
-      phases: [{ id: 'context', name: 'Context', description: 'The note' }],
-      framework_gates: [
-        {
-          id: 'mine-gate',
-          name: 'Evidence',
-          description: 'Check the note',
-          frameworkArea: 'context',
-          priority: 'high',
-          validationCriteria: ['The note gives evidence.'],
-        },
-      ],
-      processing_steps: [
-        {
-          id: 'context',
-          name: 'Context',
-          order: 1,
-          description: 'The note',
-          frameworkBasis: 'Evidence',
-          required: true,
-          section_header: '## Mine',
-          guards: { required: true, min_length: 5 },
-        },
-      ],
-    });
-    expect(saved).toContain("Framework 'mine' created");
-    expect(readFileSync(phasesPath(), 'utf8')).toContain('min_length: 5');
-    const first = await run(call, '^mine >>first --> >>second');
-    expect(first).toContain('at least 5 characters');
-    const chain_id = /chain_id="(chain-[A-Za-z0-9_#-]+)"/.exec(first)?.[1];
-    expect(chain_id).toBeDefined();
-    const short = await call('prompt_engine', { chain_id, user_response: '## Mine\nABCD' });
-    expect(short).toContain('too short (4 chars)');
-    expect(short).not.toContain('second-body');
-    const next = await call('prompt_engine', {
-      chain_id,
-      user_response: '## Mine\nABCDE',
-      gate_verdict: { overall: 'PASS', rationale: 'Five characters in the note.' },
-    });
-    expect(next).toContain('second-body');
-  }, 60000);
-
-  it('records a guard-only change and its restore, but not a repeated save', async () => {
-    writeMine(false);
-    const call = await start(transport);
-    const update = (minimum: number) =>
-      call('resource_manager', {
-        resource_type: 'framework',
-        action: 'update',
-        id: 'mine',
-        processing_steps: [
-          {
-            id: 'context',
-            name: 'Context',
-            description: 'd',
-            frameworkBasis: 'b',
-            order: 1,
-            required: true,
-            section_header: '## Mine',
-            guards: { required: true, min_length: minimum },
-          },
-        ],
+describe.each(['stdio', 'http'] as const)(
+  'a framework without a length gate over %s',
+  (transport) => {
+    it('loads an older file and accepts a concise section', async () => {
+      writeMine(false);
+      writeFileSync(phasesPath(), readFileSync(phasesPath(), 'utf8') + '      min_length: 50\n');
+      const call = await start(transport);
+      const first = await run(call, '^mine >>first --> >>second');
+      expect(first).toContain(GUIDANCE);
+      expect(first).not.toContain('at least 50 characters');
+      const chain_id = /chain_id="(chain-[A-Za-z0-9_#-]+)"/.exec(first)?.[1];
+      expect(chain_id).toBeDefined();
+      const next = await call('prompt_engine', {
+        chain_id,
+        user_response: '## Mine\nOK',
+        gate_verdict: { overall: 'PASS', rationale: 'The note is complete.' },
       });
-    const newest = async () => {
-      const history = await call('resource_manager', {
-        resource_type: 'framework',
-        action: 'history',
-        id: 'mine',
-      });
-      return Math.max(...Array.from(history.matchAll(/^\| (\d+)/gm), (m) => Number(m[1])));
-    };
-    await update(5);
-    const five = await newest();
-    expect(five).toBeGreaterThan(0);
-    await update(12);
-    const twelve = await newest();
-    expect(twelve).toBe(five + 1);
-    expect(readFileSync(phasesPath(), 'utf8')).toContain('min_length: 12');
-    await update(12);
-    expect(await newest()).toBe(twelve);
-    const restore = () =>
-      call('resource_manager', {
-        resource_type: 'framework',
-        action: 'rollback',
-        id: 'mine',
-        version: five,
-        confirm: true,
-      });
-    expect(await restore()).toContain('Restored state recorded');
-    expect(readFileSync(phasesPath(), 'utf8')).toContain('min_length: 5');
-    expect(await newest()).toBe(twelve + 1);
-    await restore();
-    expect(await newest()).toBe(twelve + 1);
-    await stop?.();
-    stop = undefined;
-    const fromCli = () =>
-      spawnSync(
-        process.execPath,
-        [CPM, 'rollback', 'framework', 'mine', String(twelve), '-w', workspace()],
-        {
-          encoding: 'utf8',
-          env: {
-            PATH: process.env['PATH'],
-            HOME: path.join(root, 'home'),
-            MCP_RUNTIME_ROOT: path.join(root, 'runtime'),
-          },
-        }
-      );
-    const changed = fromCli();
-    expect(changed.status).toBe(0);
-    expect(changed.stdout).toContain(`saved v${twelve + 2}, restored v${twelve}`);
-    expect(readFileSync(phasesPath(), 'utf8')).toContain('min_length: 12');
-    expect(fromCli().stdout).toContain('nothing recorded');
-  }, 60000);
-});
+      expect(next).toContain('second-body');
+    }, 60000);
+  }
+);
 
 describe.each(['stdio', 'http'] as const)('a refused framework over %s', (transport) => {
   it('stays selected: the default stands in and says so, and the repair brings it back', async () => {

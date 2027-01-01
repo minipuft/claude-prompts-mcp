@@ -79,7 +79,6 @@ import {
   restoreTargets,
   writeRestoredFiles,
 } from '#modules/versioning/byte-restore.js';
-import { restoreWritesNothing } from '#modules/versioning/restore-plan.js';
 import { STATE_DB_WRITER_PRAGMAS } from '#shared/utils/runtime-state-location.js';
 
 /**
@@ -770,9 +769,6 @@ export async function rollbackVersion(
       // must go back byte-identical if the version record fails. The caller's `targets` (the entry
       // file alone) would leave a restored companion file behind after a rolled-back write.
       targets: available.status === 'ready' ? restoreTargets(available.plan) : restore.targets,
-      // A framework's phase guards are stored outside its entry-file projection.
-      filesChanged:
-        ref.resourceType === 'framework' && plan !== undefined && !restoreWritesNothing(plan),
       priorSnapshot: currentSnapshot,
       write: async () => {
         if (available.status !== 'ready') {

@@ -45,9 +45,8 @@ export type TemplateSuggestion = z.infer<typeof TemplateSuggestionSchema>;
 // ============================================
 // Phase Guard Schema
 // ============================================
-const phaseGuardFields = z.object({
+export const PhaseGuardSchema = z.object({
   required: z.boolean().optional(),
-  min_length: z.number().int().positive().optional(),
   max_length: z.number().int().positive().optional(),
   contains_any: z.array(z.string().min(1)).optional(),
   contains_all: z.array(z.string().min(1)).optional(),
@@ -55,15 +54,7 @@ const phaseGuardFields = z.object({
   forbidden_terms: z.array(z.string().min(1)).optional(),
 });
 
-export type PhaseGuard = z.infer<typeof phaseGuardFields>;
-
-export const phaseGuardLengthRule = [
-  ({ min_length, max_length }: PhaseGuard) =>
-    min_length === undefined || max_length === undefined || min_length <= max_length,
-  'Set min_length no higher than max_length, or omit one of the limits.',
-] as const;
-
-export const PhaseGuardSchema = phaseGuardFields.refine(...phaseGuardLengthRule);
+export type PhaseGuard = z.infer<typeof PhaseGuardSchema>;
 
 // ============================================
 // Processing Step Schema (phases.yaml)

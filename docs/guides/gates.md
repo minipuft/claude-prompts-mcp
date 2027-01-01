@@ -284,6 +284,41 @@ pass_criteria:
 | `shell_stdin_source: agent_response` | Pipes the agent response to the script's stdin. Truncated to `SHELL_VERIFY_MAX_RESPONSE_BYTES` (default 256 KB) with head/tail markers. |
 | `shell_response_env_var`             | Optional env var that mirrors stdin. Useful for scripts that re-read the response without buffering stdin.                              |
 
+#### Check answer length for one framework
+
+Frameworks set no minimum length. If your team needs one, a separate gate can run a script
+on the submitted answer. This example applies only to `general` prompts under ReACT.
+Save it as `gate.yaml` in a gate folder named `note-length`.
+
+```yaml
+id: note-length
+name: Note length
+type: validation
+gate_type: framework
+description: Write at least 60 characters across the whole answer.
+activation:
+  framework_context: [ReACT]
+  prompt_categories: [general]
+enforcement_mode: blocking
+pass_criteria:
+  - type: shell_verify
+    shell_command: ["node", "check.mjs"]
+    shell_stdin_source: agent_response
+```
+
+Save `check.mjs` beside it. The script trims the answer and counts UTF-16 code units, including headings.
+
+```js
+import { readFileSync } from "node:fs";
+
+const answer = readFileSync(0, "utf8").trim();
+process.exitCode = answer.length >= 60 ? 0 : 1;
+```
+
+Review the script and [allow its exact command](#allowlist-entry-format) with the
+resolved script path. The gate checks the answer sent on stdin and holds the step on a nonzero
+exit. Remove the gate to stop checking length.
+
 #### Worked Example: `path-verification`
 
 The shipped `path-verification` gate (`resources/gates/path-verification/`) is the canonical consumer of response injection. It catches plan-author drift — fabricated file paths, wrong line counts, missing symbols — by inspecting a structured block emitted by the agent.

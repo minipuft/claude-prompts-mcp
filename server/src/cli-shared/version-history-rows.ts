@@ -186,8 +186,6 @@ export function appendVersion(
 export interface AppendRowFacts {
   description: string;
   diffSummary: string;
-  /** A file changed relative to this version. A newer watcher row can already hold the edit. */
-  filesChangedSince?: number | undefined;
   /** Non-null only when the bytes on disk RIGHT NOW are this row's state. */
   tree?: LoadedTree | null;
 }
@@ -205,11 +203,7 @@ function appendVersionRow(
   // Serialised once: the text the equality test measures is the text the INSERT binds.
   const payload = JSON.stringify(snapshot);
   const latest = latestRow(db, tenantId, request);
-  if (
-    latest !== undefined &&
-    row.filesChangedSince !== latest.version &&
-    snapshotIdentity(latest.snapshot) === snapshotIdentity(payload)
-  ) {
+  if (latest !== undefined && snapshotIdentity(latest.snapshot) === snapshotIdentity(payload)) {
     if (!isWatcherRowOfThisWrite(latest, description)) {
       return { version: Number(latest.version), recorded: false };
     }

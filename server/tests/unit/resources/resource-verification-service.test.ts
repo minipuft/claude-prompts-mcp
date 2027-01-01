@@ -51,17 +51,17 @@ describe('ResourceVerificationService', () => {
     expect(check()).toMatchObject({ valid: true, errors: [] });
     phases('      min_length: 50\n');
     expect(check()).toMatchObject({ valid: true, errors: [] });
-    phases('      min_length: -1\n');
+    phases('      max_length: -1\n');
     expect(check().valid).toBe(false);
     expect(check().errors).toHaveLength(1);
     expect(check().errors[0]).toMatchObject({ path: 'steps.yaml' });
-    expect(check().errors[0]?.message).toContain('guards.min_length');
+    expect(check().errors[0]?.message).toContain('guards.max_length');
     expect(service.validateFile('frameworks', 'probe', entry).valid).toBe(true);
     // The server loads a framework whose phases file does not parse, so this is said, not failed.
     writeFileSync(join(tempDir, 'steps.yaml'), 'processingSteps:\n  - id: a\n   name: [\n');
     expect(check()).toMatchObject({ valid: true, errors: [] });
     expect(check().warnings.map((issue) => issue.path)).toContain('steps.yaml');
-    phases('      min_length: -1\n');
+    phases('      max_length: -1\n');
     // A write that found the error already there is told, not stopped.
     expect(exemptPreExistingUnloadableGates(check(), check())).toMatchObject({ valid: true });
   });

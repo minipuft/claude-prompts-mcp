@@ -49,6 +49,6 @@ repository root: it writes the next number with the template's front matter and 
 | 0004 | [A plan ruling a consumer can observe becomes an ADR in the pull request that ships it](0004-a-plan-ruling-a-consumer-can-observe-becomes-an-adr-in-the.md) | accepted | 2026-09-28 |            |               | delivery-contract     |
 | 0005 | [Runtime state lives in one SQLite file](0005-runtime-state-lives-in-one-sqlite-file.md)                                                                    | accepted | 2026-10-28 |            |               | state-db-migrations   |
 | 0006 | [Chain steps receive the preceding answer as input](0006-chain-steps-receive-the-preceding-answer-as-input.md)                                              | accepted | 2027-01-01 |            |               | automatic-chain-input |
-| 0007 | [Framework authors choose section minimums](0007-framework-authors-choose-section-minimums.md)                                                              | accepted | 2027-01-01 |            |               | automatic-chain-input |
+| 0007 | [Length requirements belong in separate gates](0007-length-requirements-belong-in-separate-gates.md)                                                        | accepted | 2027-01-01 |            |               | automatic-chain-input |
 
 <!-- adr-index:end -->

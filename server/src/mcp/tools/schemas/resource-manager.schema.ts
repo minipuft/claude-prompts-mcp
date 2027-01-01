@@ -31,10 +31,7 @@ import { PREVIEWABLE_ACTIONS } from '../shared/preview-action.js';
 
 import type { JudgeEvaluationConfig } from '#engine/gates/judge/types.js';
 
-import {
-  PhaseGuardSchema,
-  phaseGuardLengthRule,
-} from '#engine/frameworks/definitions/framework-schema.js';
+import { PhaseGuardSchema } from '#engine/frameworks/definitions/framework-schema.js';
 import { SemanticCriterionSchema } from '#engine/gates/core/gate-schema.js';
 import { ARTIFACT_KINDS } from '#engine/gates/utils/artifact-kinds.js';
 import {
@@ -133,9 +130,7 @@ const templateSuggestionSchema = z.strictObject(
 );
 
 // Use the same guard vocabulary on disk and over MCP, with the tool's strict key diagnostics.
-const phaseGuardSchema = z
-  .strictObject(PhaseGuardSchema.shape, { error: refuseUndeclaredKey })
-  .refine(...phaseGuardLengthRule);
+const phaseGuardSchema = z.strictObject(PhaseGuardSchema.shape, { error: refuseUndeclaredKey });
 
 /** Mirrors `ProcessingStepSchema` (framework-schema.ts:63), a `phases.yaml` member. */
 const processingStepSchema = z.strictObject(

@@ -90,8 +90,6 @@ export interface CheckpointedWriteInput {
   write: () => Promise<Record<string, unknown>>;
   description: string;
   diffSummary?: string;
-  /** The restore writes files outside the fields covered by the snapshot. */
-  filesChanged?: boolean;
 }
 
 interface CheckpointedWriteOutcome extends AppendOutcome {
@@ -151,7 +149,7 @@ export async function recordCheckpointedWrite(
   // state, so there is nothing true to say about one.
   const bridge =
     input.priorSnapshot === undefined
-      ? { recorded: false, version: undefined }
+      ? { recorded: false }
       : appendVersion(db, tenantId, request, input.priorSnapshot, {
           description: BRIDGE_DESCRIPTION,
           diffSummary: '',
@@ -172,7 +170,6 @@ export async function recordCheckpointedWrite(
       appendVersion(db, tenantId, request, produced, {
         description: input.description,
         diffSummary: input.diffSummary ?? '',
-        filesChangedSince: input.filesChanged === true ? bridge.version : undefined,
         tree: await loadTreeQuietly(input.loadTree),
       }),
   });

@@ -612,7 +612,7 @@ export const resource_managerParameters: ToolParameter[] = [
     name: 'processing_steps',
     type: 'array<object>',
     description:
-      '[Framework] Ordered steps in phases.yaml. Each needs id, name, description, frameworkBasis, order (positive int), required (boolean). Optional section_header and guards, including opt-in min_length and max_length.',
+      '[Framework] Ordered template-processing steps, written to phases.yaml. Each entry: id, name, description, frameworkBasis, order (positive int), required (boolean); optional section_header and guards.',
     status: 'working',
     includeInDescription: false,
   },

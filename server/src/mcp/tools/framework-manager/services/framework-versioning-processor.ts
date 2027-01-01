@@ -22,7 +22,6 @@ import {
   describeRollbackRecord,
   readAsRestored,
   rebuildRoot,
-  restoreWritesNothing,
 } from '#modules/versioning/index.js';
 
 function readIfPresent(path: string): string | undefined {
@@ -330,11 +329,7 @@ export class FrameworkVersioningProcessor {
           id,
           states.currentState,
           states.snapshot,
-          {
-            description: `Rollback to v${version}`,
-            diff_summary: '',
-            filesChanged: !restoreWritesNothing(plan),
-          }
+          { description: `Rollback to v${version}`, diff_summary: '' }
         );
       },
     });

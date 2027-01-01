@@ -21,7 +21,7 @@ The server and documentation changes are implemented. The first-use observation 
 
 - D1 · 2027-01-01 · Connect prompts with `-->`. Make `{{input}}` optional for placement. → [ADR-0006](../docs/adr/0006-chain-steps-receive-the-preceding-answer-as-input.md)
 - D2 · 2027-01-01 · An explicit local input wins, including blank. Keep mapping and visibility controls. Both previous-answer template names follow the resolved value. → ADR-0006
-- D3 · 2027-01-01 · Leave bundled frameworks free of minimums and let authors choose their own section checks. → [ADR-0007](../docs/adr/0007-framework-authors-choose-section-minimums.md)
+- D3 · 2027-01-01 · Keep minimum length checks in separate gates. → [ADR-0007](../docs/adr/0007-length-requirements-belong-in-separate-gates.md)
 
 ## Open Questions
 
@@ -83,10 +83,10 @@ Tier 2 gate in server/ — `npm run build && npm run test:match -- "automatic-ch
 
 Tier 3 gate in server/ — `npm run validate:readme && npm run verify:mcp`
 
-| #   | St                                                | File                                                  | Change                                                         | Verify                                                                                        |
-| --- | ------------------------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| 3.4 | ✓ (verified 2027-01-01 · both transports)         | server/src/shared/utils/jsonUtils.ts                  | Resolve both previous-answer names through input               | Check local overrides, withheld answers, references and worker briefs                         |
-| 3.5 | ✓ (verified 2027-01-01 · both transports and CLI) | server/src/engine/frameworks/phase-guards/criteria.ts | Restore optional section limits and retain guard-only versions | Hold four characters at a five-character minimum, accept five, then restore the earlier limit |
+| #   | St                                        | File                                                         | Change                                           | Verify                                                                        |
+| --- | ----------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------ | ----------------------------------------------------------------------------- |
+| 3.4 | ✓ (verified 2027-01-01 · both transports) | server/src/shared/utils/jsonUtils.ts                         | Resolve both previous-answer names through input | Check local overrides, withheld answers, references and worker briefs         |
+| 3.5 | ✓ (verified 2027-01-01 · both transports) | server/tests/e2e/gate-shipped-script-source-root.e2e.test.ts | Scope a custom length check to a framework       | Check 59 and 60 characters under ReACT and verify that FOCUS skips the script |
 
 ### Tier 4 · First-use observation
 

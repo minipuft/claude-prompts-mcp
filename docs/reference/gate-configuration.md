@@ -224,11 +224,10 @@ retry_config:
 
 ### Reminders and checks
 
-Put a self-assessment prompt in `guidance` or `guidanceFile`. For a minimum on one section,
-use `guards.min_length` in the framework. For a custom check, use `shell_verify` with
-`shell_stdin_source: agent_response` or a registered `script_tool`. See
-[both examples](../guides/phase-guards.md#choose-what-to-count). A bare `min_length` field
-inside `pass_criteria` has no evaluator and is refused.
+Put a self-assessment prompt in `guidance` or `guidanceFile`. For an automated check, use
+`shell_verify` with `shell_stdin_source: agent_response` or a registered `script_tool`.
+The loader refuses fields outside a criterion's contract.
+See [how to check answer length for one framework](../guides/gates.md#check-answer-length-for-one-framework).
 
 ---
 
