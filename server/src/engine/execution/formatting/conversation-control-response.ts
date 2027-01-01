@@ -29,6 +29,7 @@ import type { ToolResponse } from '#shared/types/index.js';
 
 import { unreportedDetachedNodeIds } from '#shared/types/chain-execution.js';
 import { currentOrdinal, ordinalOf, totalOf } from '#shared/utils/node-order.js';
+import { projectHookScope } from '#shared/utils/request-identity-scope.js';
 
 /** The run as a control reply reads it: the durable inspection's view, credential stripped. */
 export type ControlRunSnapshot = ConversationControlInspection['session'];
@@ -131,11 +132,7 @@ function projectRun(session: ControlRunSnapshot, scope: ExactControlScope): Conv
   return {
     runId: session.sessionId,
     chainId: session.chainId,
-    scope: {
-      organizationId: scope.organizationId,
-      workspaceId: scope.workspaceId,
-      continuityScopeId: scope.continuityScopeId,
-    },
+    scope: projectHookScope(scope),
     currentNodeId,
     step: stepOf(session),
     pause: session.conversationPause ?? null,

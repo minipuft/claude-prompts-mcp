@@ -250,7 +250,11 @@ describe('ShellVerificationStage', () => {
       armed.state.gates.pendingShellVerification = loopCheck;
       await stage.execute(armed);
       expect(stateManager.writeWorkflowState).toHaveBeenCalledWith(
-        { runSessionId: 'uuid-a', chainId: 'chain-x#1', scope: { continuityScopeId: 'scope-a' } },
+        {
+          runSessionId: 'uuid-a',
+          chainId: 'chain-x#1',
+          scope: { continuityScopeId: 'scope-a', workspaceId: 'scope-a' },
+        },
         loopCheck
       );
       const orphan = new PromptRequestContext({ chain_id: 'chain-x#1' });
@@ -1111,11 +1115,7 @@ describe('ShellVerificationStage', () => {
     });
   });
 
-  // R-V3: one run has one scope. The request's organization falls back to its workspace, while the
-  // run is stored with the organization the store was given (none), and the Stop hook compares the
-  // loop row's scope to the run's exactly. Real store, real schema: the row must carry the scope
-  // the registry wrote to `chain_runs` and projected to `chain_sessions`, not the request's.
-  describe("the loop row records the run's stored scope, not the request's (R-V3)", () => {
+  describe("the loop row matches the run's hook projection (R-V3)", () => {
     let tmpDir: string;
     let engine: SqliteEngine;
     let store: ChainSessionStore;
@@ -1140,8 +1140,12 @@ describe('ShellVerificationStage', () => {
       await fs.rm(tmpDir, { recursive: true, force: true });
     });
 
-    test('a request scoped with an organization arms the row under the stored run scope', async () => {
-      const requestScope = { continuityScopeId: 'cwd', workspaceId: 'cwd', organizationId: 'cwd' };
+    test('a request in another workspace uses the projected workspace for Stop', async () => {
+      const requestScope = {
+        continuityScopeId: 'ws-b',
+        workspaceId: 'ws-b',
+        organizationId: 'org',
+      };
       const run = await store.createSession(
         'uuid-live',
         'chain-live#1',
@@ -1166,8 +1170,8 @@ describe('ShellVerificationStage', () => {
       );
       const context = new PromptRequestContext({ chain_id: run.chainId });
       context.state.session.resumeSessionId = 'uuid-live';
-      context.state.identity.continuityScopeId = 'cwd';
-      context.state.identity.context = { organizationId: 'cwd', workspaceId: 'cwd' } as never;
+      context.state.identity.continuityScopeId = requestScope.continuityScopeId;
+      context.state.identity.context = requestScope as never;
       context.state.gates.pendingShellVerification = {
         gateId: 'shell-verify-inline',
         shellVerify: { command: 'false', loop: true },
@@ -1192,7 +1196,7 @@ describe('ShellVerificationStage', () => {
         [run.chainId]
       );
       expect(stored).toEqual({ workspace_id: 'cwd' });
-      expect(projected).toEqual(stored);
+      expect(projected).toEqual({ workspace_id: 'ws-b' });
       expect(identity.runSessionId).toBe('uuid-live');
       expect(identity.scope).toEqual({
         continuityScopeId: projected?.workspace_id,

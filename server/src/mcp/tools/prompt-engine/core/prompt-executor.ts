@@ -14,7 +14,7 @@
  */
 
 import { ChainSessionRouter } from './chain-session-router.js';
-import { identityResolverOptions, PipelineBuilder } from './pipeline-builder.js';
+import { PipelineBuilder } from './pipeline-builder.js';
 import { CONTROL_EXCLUSIVE_PARAMETERS } from '../../schemas/prompt-engine.schema.js';
 import { ToolDescriptionLoader } from '../../tool-description-loader.js';
 import { ResponseFormatter } from '../processors/response-formatter.js';
@@ -106,7 +106,10 @@ import {
   ChainSessionService,
 } from '#shared/types/index.js';
 import { isChainId } from '#shared/utils/chain-id-codec.js';
-import { resolveRequestIdentityContext } from '#shared/utils/request-identity-resolver.js';
+import {
+  identityResolverOptions,
+  resolveRequestStateScope,
+} from '#shared/utils/request-identity-resolver.js';
 import {
   buildIdentityScope,
   resolveContinuityScopeId,
@@ -992,15 +995,7 @@ export class PromptExecutor {
     if (sdkExtra === null || typeof sdkExtra !== 'object') {
       return undefined;
     }
-    const context = resolveRequestIdentityContext(
-      sdkExtra,
-      identityResolverOptions(this.configManager)
-    );
-    return buildIdentityScope({
-      continuityScopeId: context.continuityScopeId,
-      workspaceId: context.workspaceId,
-      organizationId: context.organizationId,
-    });
+    return resolveRequestStateScope(sdkExtra, identityResolverOptions(this.configManager));
   }
 
   /**

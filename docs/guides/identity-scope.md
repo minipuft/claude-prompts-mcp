@@ -253,8 +253,12 @@ config write records the current file as a fresh version 1 before changing it.
 
 ### History Recorded Before Schema v38
 
-Start the upgraded server once before using `cpm` to edit resources in an existing workspace.
-The CLI leaves an older history database alone and asks you to start the server to upgrade it.
+**Upgrade every writer that shares this database together.** Finish active chains, stop the
+servers and update all server and `cpm` installations that use the same runtime root. An old
+CLI can treat several workspaces as one and remove their history when you delete a resource.
+
+Start one updated server to upgrade the database before using `cpm` to edit resources.
+The updated CLI leaves an older history database alone and asks you to start the server.
 
 The v38 upgrade keeps every version-history row written under a directory-name scope, under
 `workspace_id = 'legacy:<name>'` with `tenant_id = 'local'`. Nothing adopts these rows, because the
@@ -271,7 +275,7 @@ action. The read looks the prompt up in the current catalog first, so the histor
 was renamed or deleted stays in `state.db` and is not reachable through the tool. The upgrade also
 leaves `state.db.v<previous-version>.bak` beside the database.
 
-Finish active chains before upgrading. The upgrade recreates temporary state, including runs and
+The upgrade recreates temporary state, including runs and
 execution records. Framework selection and gate enablement start from configuration.
 
 ### Client Profile Resolution Priority (Handoff Routing)

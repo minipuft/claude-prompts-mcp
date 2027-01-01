@@ -1,8 +1,12 @@
 // @lifecycle canonical - Resolves request identity from MCP request handler extra.
-import { resolveContinuityScopeId } from '../../shared/utils/request-identity-scope.js';
+import {
+  buildIdentityScope,
+  resolveContinuityScopeId,
+} from '../../shared/utils/request-identity-scope.js';
 
 import type {
   ClientFamily,
+  ConfigManager,
   DelegationProfile,
   IdentityLaunchDefaults,
   IdentityPolicyMode,
@@ -126,6 +130,29 @@ export interface RequestIdentityResolverOptions {
   allowPerRequestOverride: boolean;
   launchDefaults?: IdentityLaunchDefaults;
   transportMode?: TransportMode;
+}
+
+/** Every tool and the discovery surface use the launch policy and the actual transport. */
+export function identityResolverOptions(
+  configManager: ConfigManager
+): RequestIdentityResolverOptions {
+  const { mode, allowPerRequestOverride, launchDefaults } = configManager.getConfig().identity;
+  return {
+    mode,
+    allowPerRequestOverride,
+    launchDefaults,
+    transportMode: configManager.getTransportMode(),
+  };
+}
+
+/** Standalone handlers without a configured server have only the request's own claims. */
+export function resolveRequestStateScope(
+  extra: McpRequestExtra | undefined,
+  policy?: RequestIdentityResolverOptions
+): ReturnType<typeof buildIdentityScope> {
+  if (policy !== undefined) return buildIdentityScope(resolveRequestIdentityContext(extra, policy));
+  const identity = resolveRequestIdentity(extra);
+  return buildIdentityScope({ ...identity, continuityScopeId: resolveContinuityScopeId(identity) });
 }
 
 interface IdentityClaimMatch {

@@ -769,6 +769,7 @@ export class McpToolRouter {
 
       // Initialize unified resource manager router (routes to prompt/gate/framework managers)
       this.resourceManagerRouter = createResourceManagerRouter({
+        configManager: this.configManager,
         logger: this.logger,
         promptResourceHandler: this.promptResourceHandler,
         gateManager: this.gateManagerTool,

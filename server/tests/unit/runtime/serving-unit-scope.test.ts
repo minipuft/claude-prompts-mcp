@@ -55,14 +55,37 @@ describe('resolveServingUnitScope', () => {
   test('an organization claim alone leaves the launch workspace in force', () => {
     const scope = resolveServingUnitScope(
       { authInfo: { extra: { organizationId: 'org-beta' } } },
-      'launch-ws'
+      {
+        mode: 'permissive',
+        allowPerRequestOverride: true,
+        transportMode: 'streamable-http',
+        launchDefaults: { workspaceId: 'launch-ws' },
+      }
     );
 
     expect(scope).toEqual({
       workspaceId: 'launch-ws',
+      continuityScopeId: 'launch-ws',
       organizationId: 'org-beta',
     });
   });
+
+  test.each(['locked', 'override-disabled'])(
+    'honors %s policy when advertising tools',
+    (policy) => {
+      expect(
+        resolveServingUnitScope(
+          { requestInfo: { headers: { 'x-workspace-id': 'other' } } },
+          {
+            mode: policy === 'locked' ? 'locked' : 'permissive',
+            allowPerRequestOverride: policy === 'locked',
+            transportMode: 'streamable-http',
+            launchDefaults: { workspaceId: 'launch-ws' },
+          }
+        )
+      ).toEqual({ workspaceId: 'launch-ws', continuityScopeId: 'launch-ws' });
+    }
+  );
 
   test('prefers the workspace claim over the organization claim', () => {
     const scope = resolveServingUnitScope({

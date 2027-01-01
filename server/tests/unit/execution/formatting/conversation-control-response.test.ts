@@ -8,6 +8,7 @@ import type { ChainSession } from '../../../../src/shared/types/chain-session.js
 
 const assembler = new ResponseAssembler();
 const SCOPE = { organizationId: null, workspaceId: 'ws-a', continuityScopeId: 'cont-a' };
+const HOOK_SCOPE = { organizationId: null, workspaceId: 'cont-a', continuityScopeId: 'cont-a' };
 const TOKEN = 'hnd_SECRET_CREDENTIAL';
 const BASE_REVIEW = { nodeId: 'n2', kind: 'gate', phase: 'awaiting-verdict', gateIds: ['g'] };
 /** Step 2 holds a saved answer, as it does whenever anything but the answer itself is owed. */
@@ -94,7 +95,7 @@ describe('conversation-control packet and text agree with one run snapshot', () 
     expect(packet.run).toMatchObject({
       runId: '7c1f0e9a-run-uuid',
       chainId: 'chain-demo#1',
-      scope: SCOPE,
+      scope: HOOK_SCOPE,
       currentNodeId: current,
       step: { current: current === null ? 3 : 2, total: 3 },
       pause: session.conversationPause,
@@ -124,6 +125,7 @@ describe('conversation-control packet and text agree with one run snapshot', () 
     const refusal = assembler.formatPausedRefusal(run(), SCOPE, false);
     for (const response of [paused, custody, refusal, resumed(run())]) {
       expect(JSON.stringify(response.structuredContent)).not.toContain(TOKEN);
+      expect(packetOf(response).run.scope).toEqual(HOOK_SCOPE);
     }
     expect(paused.content[0]!.text).toContain(TOKEN);
     expect(custody.content[0]!.text).toContain(TOKEN);
@@ -131,7 +133,7 @@ describe('conversation-control packet and text agree with one run snapshot', () 
     expect(packetOf(refusal)).toMatchObject({
       outcome: 'refused',
       refusal: { reason: 'conversation-paused', retryable: false },
-      run: { runId: '7c1f0e9a-run-uuid', scope: SCOPE },
+      run: { runId: '7c1f0e9a-run-uuid', scope: HOOK_SCOPE },
     });
     expect(packetOf(custody).outcome).toBe('claimed');
   });

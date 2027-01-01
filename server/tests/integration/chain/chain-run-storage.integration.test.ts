@@ -41,7 +41,7 @@ import { DirectChainRunRegistry } from '../../../src/modules/chains/run-registry
 import type { Logger } from '../../../src/infra/logging/index.js';
 import type { ChainNode } from '../../../src/shared/types/chain-execution.js';
 import { resolveReviewTarget } from '../../../src/engine/execution/pipeline/decisions/gates/review-target.js';
-import type { ChainSession } from '../../../src/shared/types/chain-session.js';
+import type { ChainSession, ExactControlScope } from '../../../src/shared/types/chain-session.js';
 import type { RemainderSubmission } from '../../../src/modules/workflow-ir/types.js';
 import type { DatabasePort } from '../../../src/shared/types/persistence.js';
 
@@ -1000,7 +1000,7 @@ describe('chain run storage (chain_runs + chain_run_nodes)', () => {
     test.each([
       { defaultScope: { workspaceId: 'ws-packet' }, organization: null },
       {
-        defaultScope: { workspaceId: 'ws-packet', organizationId: 'org-packet' },
+        defaultScope: { workspaceId: 'ws-launch', organizationId: 'org-packet' },
         organization: 'org-packet',
       },
     ])(
@@ -1027,7 +1027,7 @@ describe('chain run storage (chain_runs + chain_run_nodes)', () => {
 
         const packet = new ResponseAssembler().formatConversationControl(held.chainId, paused)
           .structuredContent?.['conversation_control'] as {
-          run: { scope: Record<string, unknown> };
+          run: { scope: ExactControlScope };
         };
         const stored = engine.queryOne<{ workspace_id: string }>(
           'SELECT workspace_id FROM chain_runs WHERE session_id = ?',
@@ -1038,13 +1038,22 @@ describe('chain run storage (chain_runs + chain_run_nodes)', () => {
           [held.chainId]
         );
 
-        expect(stored).toEqual({ workspace_id: 'ws-packet' });
+        expect(stored).toEqual({ workspace_id: defaultScope.workspaceId });
         expect(projected).toEqual({ workspace_id: 'ws-packet' });
         expect(packet.run.scope).toEqual({
           organizationId: organization,
-          workspaceId: stored?.workspace_id,
-          continuityScopeId: stored?.workspace_id,
+          workspaceId: projected?.workspace_id,
+          continuityScopeId: projected?.workspace_id,
         });
+        if (defaultScope.workspaceId !== 'ws-packet') {
+          expect(
+            store.inspectConversationControl(held.sessionId, packet.run.scope)
+          ).toBeUndefined();
+          const wrong = store.getConversationControlScope(defaultScope.workspaceId);
+          expect(store.inspectConversationControl(held.sessionId, wrong)).toBeUndefined();
+        }
+        const rebound = store.getConversationControlScope(packet.run.scope.continuityScopeId);
+        expect((await store.resumeConversation(held.sessionId, rebound)).outcome).toBe('resumed');
         await store.cleanup();
       }
     );

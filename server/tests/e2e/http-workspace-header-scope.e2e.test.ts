@@ -301,3 +301,75 @@ describe.each([
     expect(runs()).toBe(before + 1);
   });
 });
+
+it('locked HTTP requests keep both resource history and framework state under the launch identity', async () => {
+  const workspace = mkdtempSync(path.join(tmpdir(), 'locked-header-workspace-'));
+  const port = await getAvailablePort();
+  const url = `http://localhost:${port}`;
+  const launchDefaults = { workspaceId: 'ws-launch', organizationId: 'org-launch' };
+  writeFileSync(
+    path.join(workspace, 'config.jsonc'),
+    JSON.stringify({
+      version: 5,
+      identity: { mode: 'locked', launchDefaults },
+    })
+  );
+  const proc = startServerWithHttp(port, {
+    env: {
+      MCP_RUNTIME_ROOT: workspace,
+      MCP_WORKSPACE: workspace,
+      MCP_CONFIG_PATH: path.join(workspace, 'config.jsonc'),
+    },
+  });
+  try {
+    await waitForHealth(url, { timeout: 20000, interval: 200 });
+    const client = new ModernMcpClient(url);
+    const headers = { 'x-organization-id': 'org-request', 'x-workspace-id': 'ws-request' };
+    const switched = (await client.callTool(
+      'system_control',
+      {
+        action: 'framework',
+        operation: 'switch',
+        framework: 'react',
+      },
+      1,
+      { headers }
+    )) as ToolResult;
+    expect(textOf(switched)).toContain('Framework Switch Successful');
+    const created = (await client.callTool(
+      'resource_manager',
+      {
+        resource_type: 'prompt',
+        action: 'create',
+        id: 'locked_probe',
+        name: 'Locked',
+        description: 'Check workspace',
+        category: 'general',
+        user_message_template: 'Write a note.',
+      },
+      2,
+      { headers }
+    )) as ToolResult;
+    expect(created.isError).not.toBe(true);
+    const db = new DatabaseSync(path.join(workspace, 'runtime-state', 'state.db'), {
+      readOnly: true,
+    });
+    try {
+      const expected = [{ workspace_id: 'ws-launch', tenant_id: 'org-launch' }];
+      const history = db
+        .prepare(
+          "SELECT workspace_id, tenant_id FROM version_history WHERE resource_id = 'locked_probe'"
+        )
+        .all();
+      const switches = db
+        .prepare("SELECT workspace_id, tenant_id FROM kv_state WHERE key = 'framework'")
+        .all();
+      expect({ history, switches }).toEqual({ history: expected, switches: expected });
+    } finally {
+      db.close();
+    }
+  } finally {
+    await killServer(proc);
+    rmSync(workspace, { recursive: true, force: true });
+  }
+}, 60000);

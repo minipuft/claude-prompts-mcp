@@ -52,6 +52,7 @@ import { ConversationStore, createConversationStore } from '#modules/text-refs/c
 import { TextReferenceStore } from '#modules/text-refs/index.js';
 import { ResolvedFrameworkConfig, TransportMode } from '#shared/types/index.js';
 import { PathSettingError } from '#shared/utils/path-setting.js';
+import { identityResolverOptions } from '#shared/utils/request-identity-resolver.js';
 import { ServiceOrchestrator } from '#shared/utils/service-orchestrator.js';
 
 /**
@@ -441,8 +442,7 @@ export class Application {
       // workspace-scoped. `ctx` is the only scope signal available here: the
       // schema is built now, before any call has been dispatched, so the
       // per-call `extra` the rest of the server reads does not exist yet.
-      const launchDefaults = this.configManager.getConfig().identity.launchDefaults;
-      const scope = resolveServingUnitScope(ctx, launchDefaults.workspaceId);
+      const scope = resolveServingUnitScope(ctx, identityResolverOptions(this.configManager));
       // `stage` is what the failure names, so a request that cannot be served
       // says which step failed instead of carrying a bare message from
       // somewhere inside it. The error is rethrown, never swallowed: the SDK

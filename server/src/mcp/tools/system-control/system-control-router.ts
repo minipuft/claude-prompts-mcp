@@ -50,8 +50,10 @@ import {
   SYSTEM_CONTROL_ACTION_IDS,
   type SystemControlActionId,
 } from '#shared/types/system-control.js';
-import { resolveRequestIdentity } from '#shared/utils/request-identity-resolver.js';
-import { buildIdentityScope } from '#shared/utils/request-identity-scope.js';
+import {
+  identityResolverOptions,
+  resolveRequestStateScope,
+} from '#shared/utils/request-identity-resolver.js';
 
 function isSystemControlActionId(value: string): value is SystemControlActionId {
   return (SYSTEM_CONTROL_ACTION_IDS as readonly string[]).includes(value);
@@ -320,18 +322,11 @@ export class ConsolidatedSystemControl implements SystemControlContext {
     }
   }
 
-  /** Request claims override their own dimension. An owner alone leaves the workspace intact. */
   private extractScope(extra: unknown): StateStoreOptions | undefined {
-    const launch = this.configManager?.getConfig().identity.launchDefaults;
-    const request =
-      extra !== null && typeof extra === 'object'
-        ? buildIdentityScope(resolveRequestIdentity(extra))
-        : undefined;
-    return buildIdentityScope({
-      workspaceId: request?.workspaceId ?? launch?.workspaceId,
-      organizationId: request?.organizationId ?? launch?.organizationId,
-      continuityScopeId: request?.workspaceId,
-    });
+    return resolveRequestStateScope(
+      extra !== null && typeof extra === 'object' ? extra : undefined,
+      this.configManager === undefined ? undefined : identityResolverOptions(this.configManager)
+    );
   }
 
   private getActionHandler(action: SystemControlActionId): ActionHandler {

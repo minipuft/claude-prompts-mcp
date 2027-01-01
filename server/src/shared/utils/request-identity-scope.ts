@@ -1,4 +1,6 @@
 // @lifecycle canonical - Shared identity scope resolver for continuity semantics.
+import type { ExactControlScope } from '../types/chain-session.js';
+
 const DEFAULT_IDENTITY_SCOPE_ID = 'default';
 
 /** Persisted v38 namespace for histories that require an explicit source_workspace read. */
@@ -62,6 +64,18 @@ export function resolveContinuityScopeId(
 }
 
 export { DEFAULT_IDENTITY_SCOPE_ID };
+
+/**
+ * Match the workspace in `chain_sessions`. The server checks the launch namespace internally,
+ * but a single server can project runs for several request workspaces.
+ */
+export function projectHookScope(scope: ExactControlScope): ExactControlScope {
+  return {
+    organizationId: scope.organizationId,
+    workspaceId: scope.continuityScopeId,
+    continuityScopeId: scope.continuityScopeId,
+  };
+}
 
 /**
  * Build the scope object a state store should be handed, from a resolved identity.

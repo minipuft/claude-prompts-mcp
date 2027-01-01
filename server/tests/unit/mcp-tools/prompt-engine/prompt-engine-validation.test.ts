@@ -758,6 +758,11 @@ describe('PromptEngine Validation', () => {
     const CHAIN = 'chain-demo#1';
     const store = (): ChainSessionStore => engine.getChainSessionStore() as ChainSessionStore;
     const controlScope = () => store().getConversationControlScope('default');
+    const hookScope = {
+      organizationId: null,
+      workspaceId: 'default',
+      continuityScopeId: 'default',
+    };
     /** The run as storage holds it, plus the live copy: both must stay put across a refusal. */
     const snapshot = () => ({
       durable: store().inspectConversationControl(RUN, controlScope()),
@@ -817,7 +822,7 @@ describe('PromptEngine Validation', () => {
       expect(JSON.stringify(result)).not.toContain(store().getSession(RUN)!.handoffToken!);
       expect(result.structuredContent?.['conversation_control']).toMatchObject({
         refusal: { reason: 'conversation-paused' },
-        run: { runId: RUN, chainId: CHAIN, scope: controlScope(), currentNodeId: 'n1' },
+        run: { runId: RUN, chainId: CHAIN, scope: hookScope, currentNodeId: 'n1' },
       });
       if ('force_restart' in args) expect(result.content[0]!.text).toContain('force_restart');
       expect(execute).not.toHaveBeenCalled();
@@ -936,7 +941,7 @@ describe('PromptEngine Validation', () => {
       expect(JSON.stringify(result)).not.toContain(store().getSession(RUN)!.handoffToken!);
       expect(result.structuredContent?.['conversation_control']).toMatchObject({
         outcome: 'resumed',
-        run: { runId: RUN, scope: controlScope(), step: { current: 1, total: 2 }, pause: null },
+        run: { runId: RUN, scope: hookScope, step: { current: 1, total: 2 }, pause: null },
       });
       expect(execute).not.toHaveBeenCalled();
       expect(store().inspectConversationControl(RUN, controlScope())?.session).toEqual(before);
