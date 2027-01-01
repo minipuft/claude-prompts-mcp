@@ -269,12 +269,6 @@ export class StepExecutionStage extends BasePipelineStage {
         clientProfile: context.state.identity.context?.clientProfile,
         promptArgs: normalizedStepArgs,
         currentStepArgs: normalizedStepArgs,
-        // `getChainContext` derives `input` by indexing the BLUEPRINT's step array with the run
-        // ordinal — the same positional read this stage just stopped making. Overriding it with
-        // the resolved node's own args keeps `{{input}}` on the node-driven answer. Only when
-        // there are args to publish: an empty override would introduce an `input` key on runs
-        // that never had one.
-        ...(Object.keys(normalizedStepArgs).length > 0 ? { input: normalizedStepArgs } : {}),
         suppressFrameworkInjection, // Pass injection decision to chain executor
         injectionState: context.state.injection, // Also pass full injection state
         // The run's selected style text; the render appends it where the rendered step's style

@@ -2631,8 +2631,6 @@ export class ChainSessionStore implements ChainSessionService {
     const currentStepArgs = this.getCurrentStepArgs(session);
     if (currentStepArgs && Object.keys(currentStepArgs).length > 0) {
       contextData['currentStepArgs'] = currentStepArgs;
-      // Expose step arguments as {{input}} for template access
-      contextData['input'] = currentStepArgs;
     }
 
     const chainMetadata = this.buildChainMetadata(session);

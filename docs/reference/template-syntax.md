@@ -29,6 +29,9 @@ Format: {{ format | default("markdown") }}
 {{ user.profile.email }}
 ```
 
+These names are the prompt's [arguments](prompt-yaml-schema.md#arguments-schema). In a chain,
+`{{input}}` can also hold [the last answer](#input-in-a-chain).
+
 ### Conditionals
 
 ```django
@@ -148,16 +151,35 @@ does a declarative one — pass `tool:<id>`:
 
 ---
 
-## Special Variables
+## `{{input}}` in a chain
 
-Available in all templates automatically.
+Each step after the first is given the last answer without any placeholder. Write `{{input}}` to
+choose where it goes. Here it is in `announcement`, the prompt you make in
+[Chains](../concepts/chains-lifecycle.md):
 
-| Variable               | Description                                    |
-| ---------------------- | ---------------------------------------------- |
-| `{{input}}`            | The raw arguments object passed to the prompt. |
-| `{{chain_id}}`         | Current chain session ID (if in a chain).      |
-| `{{step_results}}`     | Map of all previous chain step outputs.        |
-| `{{previous_message}}` | The last user message (for context awareness). |
+```django
+Turn this release note into a two-sentence post for the people who use the software.
+
+Release note:
+{{input}}
+
+Keep every number as it is written.
+```
+
+What `{{input}}` holds depends on where the prompt runs:
+
+| Where the prompt runs | `{{input}}` is                                                                                                        |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| On its own            | The argument named `input`. Empty if the prompt does not [declare one](prompt-yaml-schema.md#an-argument-named-input) |
+| First step of a chain | The argument named `input`. If the step has other arguments and no `input`, all of them, as JSON                      |
+| Any later step        | The last answer, unless [the step sets its own `input`](chain-runs.md#the-automatic-input)                            |
+
+Read other arguments by their own names. For example, use `{{topic}}` for the topic.
+
+A chain step can also read earlier answers by number or name. Those names, and what a step reads
+when an answer is withheld or has not arrived, are in
+[What a step can read](chain-runs.md#what-a-step-can-read). They are empty in a prompt run on its
+own. So is `{{chain_id}}`, the run's ID.
 
 ---
 

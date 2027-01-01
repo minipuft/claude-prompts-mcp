@@ -105,6 +105,28 @@ describe('ChainOperatorExecutor delegation rendering (R-1)', () => {
   for (const review of [false, true]) {
     const path = review ? 'gate-review brief' : 'normal brief';
 
+    test(`${path}: input carries the work without the previous worker's reporting block`, async () => {
+      const body = 'work done\n\n```\nHANDOFF RESULT\nnode: n1\n```';
+      const brief = await briefAfter('Use [{{input}}]', body, handedOff, review);
+      expect(brief).toContain('Use [work done]');
+      expect(copies(brief, 'work done')).toBe(1);
+      expect(brief.match(/^node: .*$/gm)).toEqual(['node: n2']);
+    });
+
+    test(`${path}: a mapped input and history deliver the chosen answer once`, async () => {
+      for (const source of ['steps.n1.result', 'previous_step_result']) {
+        const brief = await briefAfter(
+          'Use the note.',
+          'chosen note',
+          { nodeId: 'n1' },
+          review,
+          {},
+          { inputMapping: { input: source } }
+        );
+        expect(copies(brief, 'chosen note')).toBe(1);
+      }
+    });
+
     test(`${path}: a template that never quotes the previous answer still gets it`, async () => {
       const brief = await briefAfter('Write the plan.', 'the previous answer', {}, review);
       expect(copies(brief, 'the previous answer')).toBe(1);

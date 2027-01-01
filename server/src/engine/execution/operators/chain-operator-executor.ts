@@ -1,5 +1,5 @@
 // @lifecycle canonical - Executes chain operator steps within the pipeline.
-import { previousStepIndex, resolveStepInputs } from './step-inputs.js';
+import { inputSection, previousStepIndex, resolveStepInputs, storedAnswer } from './step-inputs.js';
 import {
   declaresFrameworkSections,
   renderRequiredSections,
@@ -7,7 +7,7 @@ import {
 import { hasFrameworkGuidance } from '../../frameworks/utils/framework-detection.js';
 import {
   buildDelegatedStepLines,
-  templatePlacedOutput,
+  deliveredInTask,
   withoutHandoffEnvelope,
 } from '../delegation/brief.js';
 import { handoffNodeToken } from '../delegation/handoff-contract.js';
@@ -165,6 +165,7 @@ export class ChainOperatorExecutor {
       stepPrompts,
       targetIndex,
       reviewWithheld,
+      workerOwed,
       isRetry,
       reviewExhausted: input.review.phase === 'exhausted',
     });
@@ -324,6 +325,7 @@ export class ChainOperatorExecutor {
     stepPrompts,
     targetIndex,
     reviewWithheld,
+    workerOwed,
     isRetry,
     reviewExhausted,
   }: {
@@ -333,6 +335,7 @@ export class ChainOperatorExecutor {
     stepPrompts: readonly ChainStepPrompt[];
     targetIndex: number;
     reviewWithheld: ReadonlySet<VisibilityItem>;
+    workerOwed: boolean;
     isRetry: boolean;
     reviewExhausted: boolean;
   }): Promise<{ content: string; render?: TemplateRender }> {
@@ -345,26 +348,16 @@ export class ChainOperatorExecutor {
     if (targetStep === undefined || convertedPrompt === undefined) {
       return { content: '' };
     }
-    const ownArgs =
-      (chainContext['currentStepArgs'] as Record<string, unknown> | undefined) ?? targetStep.args;
-    const stepArgs = this.normalizeStepArgs(ownArgs ?? {}, convertedPrompt);
-    const held: Record<string, unknown> = { ...chainContext, ...stepArgs };
-    this.stripWithheld(held, reviewWithheld);
-    const inputs = resolveStepInputs({
+    const { render, task, intent } = await this.renderStepTask({
       stepPrompts,
       stepIndex: targetIndex,
-      context: held,
+      step: targetStep,
+      convertedPrompt,
       run: chainContext,
+      ownArgs: targetStep.args,
       withheld: reviewWithheld,
+      workerOwed,
     });
-    const templateContext = inputs.context;
-    const renderedTemplate = await this.renderTemplateString(
-      convertedPrompt.userMessageTemplate,
-      templateContext,
-      targetStep.promptId,
-      convertedPrompt.promptDir
-    );
-    const intent = this.buildOriginalIntentSection(chainContext, ownArgs);
     const unknowns = reviewWithheld.has('unknowns_ledger')
       ? null
       : this.buildUnknownsSection(chainContext);
@@ -373,18 +366,11 @@ export class ChainOperatorExecutor {
       '',
       ...(intent === null ? [] : [intent, '']),
       ...(unknowns === null ? [] : [unknowns, '']),
-      ...(inputs.missingNotice === undefined ? [] : [inputs.missingNotice, '']),
-      renderedTemplate,
+      task,
       '',
       '---',
       '',
     ].join('\n');
-    const render = {
-      source: convertedPrompt.userMessageTemplate,
-      context: templateContext,
-      rendered: renderedTemplate,
-      inputMapping: inputs.mappedFrom,
-    };
     return { content, render };
   }
 
@@ -484,50 +470,33 @@ export class ChainOperatorExecutor {
     // Prioritize currentStepArgs from chainContext (pipeline integration)
     // Fall back to step-level args captured during parsing
     const ownArgs =
-      (chainContext['currentStepArgs'] as Record<string, unknown> | undefined) ?? step?.args;
-    const stepArgs = this.normalizeStepArgs(ownArgs ?? {}, convertedPrompt);
-
-    const templateContext: Record<string, unknown> = {
-      ...chainContext,
-      ...stepArgs,
-    };
-
-    // P5 visibility (Tier 3.1/3.3). Resolved once and applied to every context surface this
-    // render produces: the template context below, the unknowns section, and the delegation
-    // envelope for the next step. Empty when no step in the chain declares `visibility`.
+      (chainContext['currentStepArgs'] as Record<string, unknown> | undefined) ?? step.args;
     const visibility = this.resolveStepVisibility(stepPrompts, currentStepIndex);
     const withheld = new Set<VisibilityItem>(visibility.withheld);
-
-    // Stripped BEFORE inputMapping: a mapping like `{ research: 'step1_result' }` — or
-    // `{ research: 'outputs' }` — would otherwise re-publish a withheld history entry under a
-    // name the filter never sees. inputMapping stays FLAT and is not namespaced: it renames
-    // into this step's own context, which is the step's own business, whereas `outputMapping`
-    // publishes chain-wide and is what the namespace exists to fence.
-    this.stripWithheld(templateContext, withheld);
-
-    const totalSteps = stepPrompts.length;
-    const inputs = resolveStepInputs({
+    const standing = this.resolveStanding(step, chainContext, input);
+    const handoff = resolveHandoff(step, standing, undefined);
+    const isCurrentDelegated = handoff.workerOwed;
+    const {
+      render,
+      task,
+      intent: intentSection,
+    } = await this.renderStepTask({
       stepPrompts,
       stepIndex: currentStepIndex,
-      context: templateContext,
+      step,
+      convertedPrompt,
       run: chainContext,
+      ownArgs,
       withheld,
+      workerOwed: isCurrentDelegated,
     });
-    Object.assign(templateContext, inputs.context);
 
-    const renderedTemplate = await this.renderTemplateString(
-      convertedPrompt.userMessageTemplate,
-      templateContext,
-      step.promptId,
-      convertedPrompt.promptDir
-    );
-
+    const totalSteps = stepPrompts.length;
     const lines: string[] = [];
     const stepNumber = currentStepIndex + 1;
     const isFinalStep = currentStepIndex === totalSteps - 1;
 
     // Original Request Intent — provides delivery context for every chain step
-    const intentSection = this.buildOriginalIntentSection(chainContext, ownArgs);
     if (intentSection) {
       lines.push(intentSection);
     }
@@ -558,11 +527,7 @@ export class ChainOperatorExecutor {
       lines.push(`> ${systemMessage}`);
     }
 
-    if (inputs.missingNotice !== undefined) {
-      lines.push(inputs.missingNotice);
-    }
-
-    lines.push(renderedTemplate.trim());
+    lines.push(task);
 
     // A gated step's render names the gates it grades and asks for its verdict, every time
     // (R171): gate enhancement wrote those gates' instructions on the step, and the gate-guidance
@@ -575,11 +540,6 @@ export class ChainOperatorExecutor {
         ? step.metadata['gateInstructions']
         : '';
     const asksVerdict = stepGateInstructions.trim() !== '';
-    // A delegated step whose result is saved renders again while something still holds it: the
-    // reply says what is owed on that result, never asks for a second worker on the same step.
-    const standing = this.resolveStanding(step, chainContext, input);
-    const handoff = resolveHandoff(step, standing, undefined);
-    const isCurrentDelegated = handoff.workerOwed;
     lines.unshift(handoff.notice);
     if (asksVerdict && !isCurrentDelegated) {
       lines.push(stepGateInstructions);
@@ -605,12 +565,7 @@ export class ChainOperatorExecutor {
           currentStepIndex,
           chainContext,
           withheld,
-          render: {
-            source: convertedPrompt.userMessageTemplate,
-            context: templateContext,
-            rendered: renderedTemplate,
-            inputMapping: inputs.mappedFrom,
-          },
+          render,
         }),
         manifest: visibility.manifest,
         workerLines: lines.splice(0, lines.length).filter((line) => line !== ''),
@@ -906,14 +861,11 @@ export class ChainOperatorExecutor {
       ) {
         continue;
       }
-      const output = this.getStoredStepResult(chainContext, prior.stepNumber);
+      const output = storedAnswer(chainContext, prior.stepNumber);
       if (output === undefined || output.length === 0) continue;
-      if (isPrevious && render !== undefined && templatePlacedOutput(render, output, prior)) {
-        continue;
-      }
       const work =
         prior.delegated === true ? withoutHandoffEnvelope(output, handoffNodeToken(prior)) : output;
-      if (work.length === 0) continue;
+      if (work.length === 0 || deliveredInTask(render, prior, isPrevious, output, work)) continue;
       entries.push({
         stepNumber: prior.stepNumber,
         stepName: this.getPromptDisplayName(prior),
@@ -1039,7 +991,8 @@ export class ChainOperatorExecutor {
    */
   private buildOriginalIntentSection(
     chainContext: Record<string, unknown>,
-    nodeArgs: Record<string, unknown> | undefined
+    nodeArgs: Record<string, unknown> | undefined,
+    stepIndex: number
   ): string | null {
     const ownRequest = nodeArgs !== undefined && Object.keys(nodeArgs).length > 0;
     const requestArgs = ownRequest
@@ -1049,6 +1002,10 @@ export class ChainOperatorExecutor {
       return null;
     }
 
+    const entries = Object.entries(requestArgs).filter(
+      ([key]) => stepIndex === 0 || key !== 'input'
+    );
+    if (entries.length === 0) return null;
     const lines: string[] = [
       '### Original Request Intent',
       '',
@@ -1058,7 +1015,7 @@ export class ChainOperatorExecutor {
       '',
     ];
 
-    for (const [key, value] of Object.entries(requestArgs)) {
+    for (const [key, value] of entries) {
       const truncated =
         String(value).length > 200 ? String(value).substring(0, 200) + '...' : String(value);
       lines.push(`- **${key}**: ${truncated}`);
@@ -1188,62 +1145,66 @@ export class ChainOperatorExecutor {
     return gateId.startsWith('temp_') || gateId.startsWith('inline_gate_');
   }
 
-  private getStoredStepResult(
-    chainContext: Record<string, unknown>,
-    stepNumber: number
-  ): string | undefined {
-    if (!chainContext) {
-      return undefined;
-    }
-
-    const stepResults = chainContext['step_results'] as Record<string, string> | undefined;
-    if (stepResults) {
-      const key = String(stepNumber);
-      if (typeof stepResults[key] === 'string' && stepResults[key].trim().length > 0) {
-        return stepResults[key];
-      }
-    }
-
-    const previous = chainContext['previous_step_output'];
-    if (typeof previous === 'string' && previous.trim().length > 0) {
-      return previous;
-    }
-
-    const stepResultKey = `step${stepNumber}_result`;
-    const alternate = chainContext[stepResultKey];
-    if (typeof alternate === 'string' && alternate.trim().length > 0) {
-      return alternate;
-    }
-
-    return undefined;
+  /** Normal prompts and the original task quoted in a review receive the same input. */
+  private async renderStepTask({
+    stepPrompts,
+    stepIndex,
+    step,
+    convertedPrompt,
+    run,
+    ownArgs,
+    withheld,
+    workerOwed,
+  }: {
+    stepPrompts: readonly ChainStepPrompt[];
+    stepIndex: number;
+    step: ChainStepPrompt;
+    convertedPrompt: ConvertedPrompt;
+    run: Record<string, unknown>;
+    ownArgs: Record<string, unknown>;
+    withheld: ReadonlySet<VisibilityItem>;
+    workerOwed: boolean;
+  }): Promise<{ render: TemplateRender; task: string; intent: string | null }> {
+    const context = { ...run, ...this.normalizeStepArgs(ownArgs, convertedPrompt, stepIndex) };
+    // Remove withheld history before a mapping can publish it under a new name.
+    this.stripWithheld(context, withheld);
+    const inputs = resolveStepInputs({ stepPrompts, stepIndex, context, run, ownArgs, withheld });
+    const source = convertedPrompt.userMessageTemplate;
+    const rendered = await this.renderTemplateString(
+      source,
+      inputs.context,
+      step.promptId,
+      convertedPrompt.promptDir
+    );
+    const render = { source, rendered, context: inputs.context, inputMapping: inputs.mappedFrom };
+    const task = [
+      inputs.missingNotice,
+      rendered.trim(),
+      inputSection(render, inputs.prior, workerOwed),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    const intent = this.buildOriginalIntentSection(run, ownArgs, stepIndex);
+    return { render, task, intent };
   }
 
   private normalizeStepArgs(
-    argsInput?: Record<string, unknown>,
-    prompt?: ConvertedPrompt
+    argsInput: Record<string, unknown>,
+    prompt: ConvertedPrompt,
+    stepIndex: number
   ): Record<string, unknown> {
-    const defaults: Record<string, unknown> = {};
-    if (prompt?.arguments) {
-      for (const arg of prompt.arguments) {
-        if (arg.defaultValue !== undefined) {
-          defaults[arg.name] = arg.defaultValue;
-        }
+    const result = { ...argsInput };
+    for (const arg of prompt.arguments ?? []) {
+      if (stepIndex > 0 && arg.name === 'input') continue;
+      if (!Object.hasOwn(result, arg.name) && arg.defaultValue !== undefined) {
+        result[arg.name] = arg.defaultValue;
+      }
+      if (arg.required && (result[arg.name] === undefined || result[arg.name] === '')) {
+        this.logger.warn(
+          `[SymbolicChain] Required argument "${arg.name}" missing for prompt "${prompt.id}"`
+        );
       }
     }
-
-    const result =
-      !argsInput || typeof argsInput !== 'object' ? defaults : { ...defaults, ...argsInput };
-
-    if (prompt?.arguments) {
-      for (const arg of prompt.arguments) {
-        if (arg.required && (result[arg.name] === undefined || result[arg.name] === '')) {
-          this.logger.warn(
-            `[SymbolicChain] Required argument "${arg.name}" missing for prompt "${prompt.id}"`
-          );
-        }
-      }
-    }
-
     return result;
   }
 

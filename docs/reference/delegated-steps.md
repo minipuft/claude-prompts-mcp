@@ -100,9 +100,14 @@ and say which tool to call and what to pass. The parts of the brief, in order:
 
 ### Which answers the brief lists
 
-- **The previous answer** is listed, unless the prompt already places it whole with
-  `{{previous_step_output}}` or another name for it. A prompt that changes it on the way in, or that
-  uses [`{{ref:…}}` or `{{script:…}}`](template-syntax.md), still gets the whole answer here.
+- **The previous answer** reaches the worker by default. A prompt
+  that places it whole, with `{{input}}`, `{{previous_step_output}}` or another name for it, has it
+  there. Any other prompt gets it in this list. A prompt that changes it on the way in, or that uses
+  [`{{ref:…}}` or `{{script:…}}`](template-syntax.md), still gets the whole answer here.
+- **An `input` the step sets for itself,** with a value, a blank or an `inputMapping`, changes what
+  `{{input}}` holds. An answer already delivered as mapped input is omitted from the list.
+  To keep the previous answer from the
+  worker, [withhold it](chain-runs.md#visibility-policy).
 - **A step that has not been answered,** such as a detached step that has not reported, is not
   listed.
 - **A worker's result block** is taken off its listed answer when it has the requested shape and
@@ -244,11 +249,15 @@ YAML or on a [`workflow` node](workflow-ir.md), and has no symbol.
 The worker can finish before the parent has sent call 2, the one with no answer. Its reply is sent
 in the same way. Call 2 then moves the run past the detached step, and the result is kept.
 
-A step that asks for a detached step's answer before the worker has reported gets this in its place:
+A step placed right after a detached one is given that step's answer as its `input`. Before the worker has
+reported, it gets this in its place:
 
 ```text
 **[CONTEXT PENDING]**: Step 2 has not reported an answer yet. Proceed without it.
 ```
+
+To give the step an earlier answer instead, map one to `input`, as `release_checked` does with
+`input: step1_result`. See [Input Mapping](chain-schema.md#input-mapping).
 
 ### What the server refuses
 

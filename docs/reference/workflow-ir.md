@@ -44,23 +44,23 @@ schemas differ only in the optionality of `id` and `stepName`, and
 therefore a **stored** IR: it may also declare chain-level `edges` and `budget` using the shapes
 below, which is what lets an IR-declared knob apply to a template chain.
 
-| Field                | Type      | Required | Description                                                                                 |
-| -------------------- | --------- | -------- | ------------------------------------------------------------------------------------------- |
-| `id`                 | `string`  | **Yes**  | Stable kebab-case identity, unique in the workflow. Edges and gates address it.             |
-| `promptId`           | `string`  | **Yes**  | Prompt this node executes. Must be registered.                                              |
-| `stepName`           | `string`  | No       | Display name. Defaults to `promptId`.                                                       |
-| `args`               | `object`  | No       | Arguments for the prompt. Every argument the prompt declares required must appear.          |
-| `inputMapping`       | `object`  | No       | Maps upstream outputs into this node's arguments.                                           |
-| `outputMapping`      | `object`  | No       | Publishes this node's output as `{{outputs.<key>}}`.                                        |
-| `visibility`         | `object`  | No       | `withhold` / `expose` over `previous_step_output`, `chain_history`, `unknowns_ledger`.      |
-| `subagentModel`      | `enum`    | No       | `heavy`, `standard`, `fast`.                                                                |
-| `agentType`          | `string`  | No       | Which agent to spawn for this node.                                                         |
-| `framework`          | `string`  | No       | Framework for this node, overriding the run-wide selection.                                 |
-| `retries`            | `number`  | No       | Retry attempts on failure.                                                                  |
-| `inlineGateIds`      | `array`   | No       | Gate ids applied to this node, at the `inline-operator` rank.                               |
-| `inlineGateCriteria` | `array`   | No       | RAW `::` gate tokens for this node, ids and free text mixed, resolved per step at stage 11. |
-| `delegated`          | `boolean` | No       | Declared context isolation — this node runs in a sub-agent. The `==>` operator's field.     |
-| `await`              | `string`  | No       | `node` (default, the run waits) or `run` (detached — the run moves on; implies delegated).  |
+| Field                | Type      | Required | Description                                                                                                                                       |
+| -------------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                 | `string`  | **Yes**  | Stable kebab-case identity, unique in the workflow. Edges and gates address it.                                                                   |
+| `promptId`           | `string`  | **Yes**  | Prompt this node executes. Must be registered.                                                                                                    |
+| `stepName`           | `string`  | No       | Display name. Defaults to `promptId`.                                                                                                             |
+| `args`               | `object`  | No       | Supply required arguments. After the first node in execution order, [input](chain-runs.md#the-automatic-input) can come from the previous answer. |
+| `inputMapping`       | `object`  | No       | Maps upstream outputs into this node's arguments.                                                                                                 |
+| `outputMapping`      | `object`  | No       | Publishes this node's output as `{{outputs.<key>}}`.                                                                                              |
+| `visibility`         | `object`  | No       | `withhold` / `expose` over `previous_step_output`, `chain_history`, `unknowns_ledger`.                                                            |
+| `subagentModel`      | `enum`    | No       | `heavy`, `standard`, `fast`.                                                                                                                      |
+| `agentType`          | `string`  | No       | Which agent to spawn for this node.                                                                                                               |
+| `framework`          | `string`  | No       | Framework for this node, overriding the run-wide selection.                                                                                       |
+| `retries`            | `number`  | No       | Retry attempts on failure.                                                                                                                        |
+| `inlineGateIds`      | `array`   | No       | Gate ids applied to this node, at the `inline-operator` rank.                                                                                     |
+| `inlineGateCriteria` | `array`   | No       | RAW `::` gate tokens for this node, ids and free text mixed, resolved per step at stage 11.                                                       |
+| `delegated`          | `boolean` | No       | Declared context isolation — this node runs in a sub-agent. The `==>` operator's field.                                                           |
+| `await`              | `string`  | No       | `node` (default, the run waits) or `run` (detached — the run moves on; implies delegated).                                                        |
 
 `inlineGateCriteria` and `inlineGateIds` are **siblings, not spellings of one another**.
 `inlineGateIds` carries already-resolved gate ids; `inlineGateCriteria` carries the unresolved

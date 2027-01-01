@@ -4,7 +4,8 @@
 
 Delegate a [chain](../concepts/chains-lifecycle.md) step when it needs a fresh pair of eyes, such as
 a review, or when it is long enough to fill up your main conversation. The agent gets the step's
-prompt and the answers before it, and not your conversation.
+prompt and the earlier answers, and not your conversation. As in any chain, the prompt does not have
+to ask for the answer before it.
 
 ## Before you start
 
@@ -30,7 +31,11 @@ prompt and the answers before it, and not your conversation.
    ```text
    EXECUTION BRIEF (sub-agent prompt — pass everything between these delimiters)
    ...
-   Turn this release note into a two-sentence post for the people who use the software:
+   Turn this release note into a two-sentence post for the people who use the software.
+
+   ### Chain History (prior step outputs)
+
+   #### Step 1: release_note
 
    - Search results now load 50 at a time, so long lists open faster.
 
@@ -50,7 +55,8 @@ prompt and the answers before it, and not your conversation.
    because the server cannot see whether your client started one. Look for the agent in the client:
    Claude Code shows an agent call between the two steps.
 
-The bullet reaches the agent even if the prompt never asks for it. See
+To choose where the bullet goes, write `{{input}}` in the prompt. It then stands there, and the brief
+does not list it a second time. See
 [Which answers the brief lists](../reference/delegated-steps.md#which-answers-the-brief-lists).
 
 ## Delegate a step of a saved chain
@@ -84,22 +90,18 @@ A chain waits for a delegated step. With `await: run` it goes on while the agent
 background. The server calls this a **detached** step. Here an agent checks the bullet while Claude
 writes the post, and you read the check before you publish either one.
 
-1. **Make the prompt for the agent.** This one is called `check_note` and takes `change`:
+1. **Make the prompt for the agent.** This one is called `check_note` and takes `change`. It has two
+   texts to compare, so `{{input}}` marks which one is the note:
 
    ```text
    List every claim in the note that the change does not make.
 
    The change: {{change}}
-   The note: {{previous_step_output}}
+   The note: {{input}}
    ```
 
-2. **Make sure the next step does not need the agent's answer.** `announcement` asks for the answer
-   just before it, which would now be the check. Make a copy called `announce_note`, and write
-   `{{step1_result}}` where it says `{{previous_step_output}}`. That gives it the
-   [first step's answer](../reference/chain-runs.md#what-a-step-can-read).
-
-3. **Save a new chain called `release_checked`.** It takes `change`, as `release_post` does, and the
-   check has `await: run`:
+2. **Save a new chain called `release_checked`.** It takes `change`, as `release_post` does. The check
+   has `await: run`, and the post is given the note:
 
    ```yaml
    chainSteps:
@@ -108,11 +110,16 @@ writes the post, and you read the check before you publish either one.
      - promptId: check_note
        stepName: Check
        await: run # the run does not wait for this one
-     - promptId: announce_note
+     - promptId: announcement
        stepName: Post
+       inputMapping:
+         input: step1_result # the note, not the check
    ```
 
-4. **Run it by its name:**
+   Without the last two lines, the post would be given the answer just before it. That is the check,
+   which may not be back yet.
+
+3. **Run it by its name:**
 
    ```text
    %clean >>release_checked change:'Search results now load in pages of 50'
@@ -121,7 +128,7 @@ writes the post, and you read the check before you publish either one.
    Claude starts the agent and writes the post. If the post is done first, the server answers
    `Every step has run, but the run stays open`.
 
-5. **Read what the agent found.** For the bullet "so long lists open faster", one agent wrote:
+4. **Read what the agent found.** For the bullet "so long lists open faster", one agent wrote:
 
    ```text
    The note makes one claim that the change does not make:
@@ -139,7 +146,7 @@ writes the post, and you read the check before you publish either one.
    ✅ Chain complete — every step, including the detached ones, has reported.
    ```
 
-6. **Say what to do about it.** The report changes nothing by itself, and the note and the post can
+5. **Say what to do about it.** The report changes nothing by itself, and the note and the post can
    both still hold the claim. Tell Claude:
 
    ```text
@@ -149,23 +156,26 @@ writes the post, and you read the check before you publish either one.
 ### When the post should wait for the check
 
 If the check has to decide what the post says, let the chain wait. Write `delegated: true` in place
-of `await: run`, and let `announce_note` ask for both answers:
+of `await: run`. The post now needs both answers, so make it a prompt of its own, `announce_checked`:
 
 ```text
 Turn this release note into a two-sentence post for the people who use the software. Leave out every claim the check lists.
 
 The note: {{step1_result}}
-The check: {{previous_step_output}}
+The check: {{input}}
 ```
+
+Use it for the last step, and leave out `inputMapping`. `{{input}}` is then the check, the answer just
+before it.
 
 ## Troubleshooting
 
-| You see                                                | What it means                                                              | What to do                                                                                     |
-| ------------------------------------------------------ | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `the resume carries no trailer`                        | The agent's reply came back without its last two lines                     | Add the `HANDOFF RESULT` block shown in the refusal and send the reply again. Nothing was lost |
-| `the run stays open until its detached node(s) report` | Every step has run, and a background agent still owes its result           | Send its result when it finishes, or say "Stop the chain" to end the run without it            |
-| `[CONTEXT PENDING]` where an answer should be          | The prompt asks for the answer of a background agent that has not reported | Ask for an earlier answer by number, as in step 2 above, or let the chain wait for the check   |
-| Claude wrote the step itself                           | The client did not start an agent                                          | Ask Claude to use a sub-agent for that step, or use a client that has them                     |
+| You see                                                | What it means                                                             | What to do                                                                                     |
+| ------------------------------------------------------ | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `the resume carries no trailer`                        | The agent's reply came back without its last two lines                    | Add the `HANDOFF RESULT` block shown in the refusal and send the reply again. Nothing was lost |
+| `the run stays open until its detached node(s) report` | Every step has run, and a background agent still owes its result          | Send its result when it finishes, or say "Stop the chain" to end the run without it            |
+| `[CONTEXT PENDING]` where an answer should be          | The step was given the answer of a background agent that has not reported | Give it an earlier answer with `inputMapping`, as in step 2 above, or let the chain wait       |
+| Claude wrote the step itself                           | The client did not start an agent                                         | Ask Claude to use a sub-agent for that step, or use a client that has them                     |
 
 If you have to close the client while an agent still owes its result,
 [pause the run first](pause-or-move-a-run.md#close-the-client-or-move-to-another-one) and keep its

@@ -391,7 +391,7 @@ export class PromptConverter {
       'previous_message', // Last non-template user message (ConversationStore)
       // Chain step variables (ChainSessionStore.getChainContext)
       'chain_id',
-      'input', // Current step's arguments object
+      'input', // The step renderer supplies the previous answer after step one
       'previous_step_result',
       'step_results',
     ];

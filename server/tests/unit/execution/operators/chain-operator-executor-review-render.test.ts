@@ -1,15 +1,4 @@
-/**
- * Primitive rework row 3.5 — the gate-review render reads the review by node
- * (`describeReviewForRender`), and for a CURRENT-STEP review that must change nothing a client
- * reads. Each snapshot below was written by the executor as it stood before the row
- * (`fd8b825a`, which read `pendingGateReview`), then re-run unchanged against this one: the
- * graded step, the gate order handed to the guidance renderer, the explicit (inline) gate ids,
- * the retry hints, the last review line and the retry-limit block are all pinned byte for byte.
- * Two deliberate changes since: row P6.41 (2026-09-25) renders the reviewed node's own args under
- * "### Original Request Intent" in the first-attempt snapshot, where none rendered before; and
- * row P6.45 drops the gate guidance from the exhausted snapshot, since it asks for a verdict an
- * exhausted review refuses.
- */
+/** A review shows its own input once, followed by only the gates and actions still available. */
 import { describe, test, expect, jest } from '@jest/globals';
 
 import { ChainOperatorExecutor } from '../../../../src/engine/execution/operators/chain-operator-executor.js';
@@ -99,7 +88,26 @@ const render = async (
   return result.content;
 };
 
-describe('gate-review render of a current-step review is byte-identical (row 3.5)', () => {
+describe('gate-review render of the current step', () => {
+  test('the reviewed task reads the previous answer once, ignoring stale positional args', async () => {
+    const result = await new ChainOperatorExecutor(
+      logger,
+      prompts,
+      gateGuidanceRenderer
+    ).renderStep({
+      executionType: 'gate_review',
+      stepPrompts: steps.map((step) => ({ ...step, args: {} })),
+      chainContext: {
+        current_step: 2,
+        currentStepArgs: { input: 'STALE' },
+        step_results: { '1': 'FIRST-ANSWER' },
+      },
+      review: currentStepReview() as never,
+    });
+    expect(result.content).toContain('Context: FIRST-ANSWER');
+    expect(result.content.split('FIRST-ANSWER')).toHaveLength(2);
+    expect(result.content).not.toContain('STALE');
+  });
   test('Gate Coverage lists one line per gate the review grades', async () => {
     const one = await render({ gateIds: ['code-quality'] });
     expect(one).toContain('- [1] PASS|FAIL: rationale');
@@ -154,12 +162,6 @@ describe('gate-review render of a current-step review is byte-identical (row 3.5
   test('first attempt', async () => {
     expect(await render()).toMatchInlineSnapshot(`
       "## Original Task Instructions
-
-      ### Original Request Intent
-
-      This step was given the following request. Your work must satisfy this intent:
-
-      - **input**: beta
 
       Summarize the analysis. Context: beta
 

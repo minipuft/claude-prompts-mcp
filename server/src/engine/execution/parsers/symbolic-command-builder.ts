@@ -37,6 +37,7 @@ const UNBOUNDED_CAPS: NonNullable<Parameters<WorkflowIrPort['validate']>[1]['cap
 };
 
 type ParsedArgumentsResult = {
+  inputSupplied?: boolean | undefined;
   processedArgs: Record<string, any>;
   resolvedPlaceholders: Record<string, any>;
 };
@@ -122,7 +123,7 @@ function fillFromRunArguments(
   ]);
   const filled = { ...stepArgs };
   for (const name of names) {
-    if (named.has(name)) continue;
+    if (name === 'input' || named.has(name)) continue;
     const value = stepArgs[name];
     const blank = value === '' || value === undefined;
     const offered = name in run.typed ? run.typed[name] : blank ? run.all[name] : undefined;
@@ -532,10 +533,7 @@ export class SymbolicCommandBuilder {
 
     // P6.105: the same validator, expanding as the workflow source does, so a chain-prompt
     // segment counts its steps against the node cap and a request gate naming the segment's node
-    // is retargeted to its last step. The node's args are the command string's, resolved above
-    // through `ArgumentParser`, which fills every declared argument (`""` when nothing supplies
-    // it), so the validator's `required` check is told the full lookup and never fires here
-    // (P6.123: a lookup withholding `required` answered the same question a second time).
+    // is retargeted to its last step. A later node's missing input arrives at render time.
     // P6.117: the request's gates ride on the IR the validator checks, so a `target_step_id` no
     // segment declares is refused `gate-target-missing` as on the workflow source. Validation
     // only: they stay request gates, registered from `requestedOverrides` at stage 11.
@@ -595,21 +593,35 @@ export class SymbolicCommandBuilder {
       throw new PromptError(`Converted prompt data not found for chain step: ${step.promptId}`);
     }
 
+    const segmentText = segmentArgumentText(stepArgumentInput, step.args);
+    const namedInput = getExplicitArgumentKeys(segmentText).includes('input');
+    // A later step can override its built-in input without declaring a prompt argument.
+    const argumentPrompt =
+      precedingNodes > 0 &&
+      namedInput &&
+      !convertedPrompt.arguments.some((arg) => arg.name === 'input')
+        ? {
+            ...convertedPrompt,
+            arguments: [
+              ...convertedPrompt.arguments,
+              { name: 'input', required: false, description: 'Step input' },
+            ],
+          }
+        : convertedPrompt;
     const fallbackArgs =
       step.args && step.args.trim().length > 0
-        ? await this.parseArgumentsSafely(step.args, convertedPrompt, requestArguments)
+        ? await this.parseArgumentsSafely(step.args, argumentPrompt, requestArguments)
         : undefined;
 
     const stepGateCriteria = step.inlineGateCriteria ?? [];
 
     const resolvedArgs = await this.resolveArgumentPayload(
-      convertedPrompt,
+      argumentPrompt,
       stepArgumentInput,
       stepGateCriteria,
       fallbackArgs?.processedArgs,
       requestArguments
     );
-    const segmentText = segmentArgumentText(stepArgumentInput, step.args);
     const stepArgs = fillFromRunArguments(
       this.applyRequestArguments(
         convertedPrompt,
@@ -621,6 +633,17 @@ export class SymbolicCommandBuilder {
       run,
       convertedPrompt
     );
+
+    // Preserve omission through compilation and resume. A default or parser-filled blank
+    // is not a local assignment, but positional text and an explicitly empty value are.
+    if (
+      precedingNodes > 0 &&
+      !namedInput &&
+      resolvedArgs.inputSupplied !== true &&
+      fallbackArgs?.inputSupplied !== true
+    ) {
+      delete stepArgs['input'];
+    }
 
     // Frozen at mint by `symbolic-operator-parser.generateExecutionPlan`, never re-minted here:
     // a locally derived id would diverge from the `n1..nK` the rest of the run addresses. The
@@ -700,6 +723,7 @@ export class SymbolicCommandBuilder {
 
     return {
       processedArgs,
+      inputSupplied: parsed.inputSupplied,
       resolvedPlaceholders: parsed.resolvedPlaceholders,
       inlineCriteria: normalizedSeed,
     };
@@ -721,6 +745,7 @@ export class SymbolicCommandBuilder {
         this.createArgumentContext(requestArguments)
       );
       return {
+        inputSupplied: argResult.metadata.contextSources['input'] === 'user_provided',
         processedArgs: argResult.processedArgs ?? {},
         resolvedPlaceholders: argResult.resolvedPlaceholders ?? {},
       };

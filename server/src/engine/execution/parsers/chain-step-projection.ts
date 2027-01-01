@@ -9,10 +9,8 @@
  * chain prompt's own template and no step gate ever applied (P6.74). One command source reached the
  * steps and another did not, and nothing failed when they diverged. Both now call this function.
  *
- * Pure: it reads the prompt, the run's processed arguments and a lookup, and returns a value. The
- * run's arguments are passed by reference on purpose — a step that declares no `args` shares the
- * run's object, so a caller that merges request `inputs` into it afterwards reaches that
- * step too, exactly as the direct path always behaved.
+ * The first step receives run arguments. Later steps inherit all but input, which comes
+ * from the preceding answer unless explicitly supplied on the step.
  */
 
 import type { DeclaredRunBudget } from '#shared/types/chain-session.js';
@@ -77,7 +75,10 @@ export function projectChainPromptSteps(
   // Minted once per parse, in step order — explicit `id` wins, otherwise a slug of
   // `stepName` (P3 Tier 1, additive only: nothing downstream consumes this yet).
   const nodeIds = mintNodeIds(chainSteps);
+  const laterArgs = Object.hasOwn(runArgs, 'input') ? { ...runArgs } : runArgs;
+  if (laterArgs !== runArgs) delete laterArgs['input'];
   const steps = chainSteps.map((step, index) => {
+    const inherited = index === 0 ? runArgs : laterArgs;
     const stepConverted = findPrompt(step.promptId);
     if (stepConverted === undefined) {
       throw new PromptError(`Converted prompt data not found for chain step: ${step.promptId}`);
@@ -92,7 +93,7 @@ export function projectChainPromptSteps(
       // `ChainStepSchema` (now derived from the one node schema) and
       // `yaml-prompt-loader.normalizeChainSteps` — and a field carried at fewer than all
       // three is silently dead (P6-F7).
-      args: step.args != null ? { ...runArgs, ...step.args } : runArgs,
+      args: step.args != null ? { ...inherited, ...step.args } : inherited,
       variableName: step.stepName ?? `step_${index + 1}`,
       convertedPrompt: stepConverted,
       inputMapping: step.inputMapping,

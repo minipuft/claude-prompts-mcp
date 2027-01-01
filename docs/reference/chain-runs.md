@@ -8,6 +8,7 @@ see [Delegated steps](delegated-steps.md).
 | Your question                                          | Section                                                               |
 | ------------------------------------------------------ | --------------------------------------------------------------------- |
 | Why is an answer missing, or marked `CONTEXT PENDING`? | [What a step can read](#what-a-step-can-read)                         |
+| What is `{{input}}` in a later step?                   | [The automatic input](#the-automatic-input)                           |
 | Why did the next step get the old answer?              | [After a correction](#after-a-correction)                             |
 | Why was my chain refused, or a step not found?         | [Step references](#step-references-must-resolve)                      |
 | Which step ID stays the same when steps are added?     | [Step identity](#step-identity)                                       |
@@ -21,14 +22,15 @@ see [Delegated steps](delegated-steps.md).
 Steps run one at a time, in the order written, unless [edges](chain-schema.md#edges) reorder them.
 A prompt's template can use:
 
-| Write                      | You get                                                                                                                                                         |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{{previous_step_output}}` | The answer just before this step                                                                                                                                |
-| `{{step1_result}}`         | The first step's answer. `{{step2_result}}` is the second's, and so on                                                                                          |
-| `{{step_results}}`         | Every answer so far, as a set. Take one with `{{step_results["1"]}}`                                                                                            |
-| `{{outputs.bullet}}`       | The answer of the step that declares `outputMapping: { bullet: output }`                                                                                        |
-| `{{change}}`               | The run's value for that argument, in every step: one the chain takes, or one typed on the first step of a `-->` line. A value typed on a later step wins there |
-| `{{original_args}}`        | All of the run's arguments, as JSON                                                                                                                             |
+| Write                      | You get                                                                                                                                                                                   |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{{input}}`                | After the first step, [the answer just before](#the-automatic-input), unless the step sets `input` itself                                                                                 |
+| `{{previous_step_output}}` | The answer just before this step                                                                                                                                                          |
+| `{{step1_result}}`         | The first step's answer. `{{step2_result}}` is the second's, and so on                                                                                                                    |
+| `{{step_results}}`         | Every answer so far, as a set. Take one with `{{step_results["1"]}}`                                                                                                                      |
+| `{{outputs.bullet}}`       | The answer of the step that declares `outputMapping: { bullet: output }`                                                                                                                  |
+| `{{change}}`               | The run's value for that argument, in every step: one the chain takes, or one typed on the first step of a `-->` line. A value typed on a later step wins there. `input` is the exception |
+| `{{original_args}}`        | All of the run's arguments, as JSON                                                                                                                                                       |
 
 A [detached step](delegated-steps.md#detached-steps-await-run) that has not reported reads as:
 
@@ -36,7 +38,47 @@ A [detached step](delegated-steps.md#detached-steps-await-run) that has not repo
 **[CONTEXT PENDING]**: Step 2 has not reported an answer yet. Proceed without it.
 ```
 
-`inputMapping` on a step gives an earlier answer to an ordinary argument:
+### The automatic input
+
+Every step after the first is given the last available step's answer as its `input`. Nothing has to
+be declared or mapped:
+
+```text
+%clean >>release_note change:'Search results now load in pages of 50' --> >>announcement
+```
+
+Here `release_note` and `announcement` are prompts you make, as in
+[Chains](../concepts/chains-lifecycle.md). Put `{{input}}` in the `announcement` template to choose
+where the note goes. Without it, the server still adds the answer to the step.
+
+| The step                                         | Its `input`                                                                                       |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| Is first, or is a prompt run alone               | What you give it. No answer is filled in                                                          |
+| Sets nothing                                     | The previous answer, ahead of a prompt default. The server removes a matching worker result block |
+| Sets `input` itself, on its segment or in `args` | That value. A blank (`input:""`) counts: no answer is filled in                                   |
+| Maps to `input` with `inputMapping`              | What the mapping delivers, which wins over `args`                                                 |
+| Follows a skipped step                           | The answer of the nearest step that was not skipped                                               |
+| Follows a step that has not reported             | The `[CONTEXT PENDING]` line. The server does not reach further back for an older answer          |
+| Has `previous_step_output` withheld              | The `[CONTEXT WITHHELD]` line, never the answer                                                   |
+
+The run's own `input`, typed on the first step or passed to the chain, is kept apart. Read it as
+`{{original_args.input}}`, or map it back in a saved chain with `input: chain_args.input`.
+
+When the template places the whole answer, the server leaves off the separate Input section.
+If you shorten or reformat the answer, the full text can still follow. The server also keeps
+the full text for templates with `{{ref:…}}` or `{{script:…}}` because it cannot safely run them
+twice to check placement. A [delegated step](delegated-steps.md#which-answers-the-brief-lists)
+receives prior answers in its brief. Replacing `input` does not hide history.
+
+If a mapping to `input` cannot deliver a value, the server keeps any input supplied on the step
+itself. Otherwise that slot is empty. This prevents another answer from filling in for the one
+you chose.
+
+The server can pass on only the answer you send as `user_response`. You choose what goes in it. When
+a step advances with no answer on file, `input` reads as an instruction to use the response already
+in the conversation.
+
+`inputMapping` gives an earlier answer to an argument with another name, or an answer further back:
 
 ```yaml
 chainSteps:
@@ -56,7 +98,8 @@ Mapping](chain-schema.md#input-mapping).
 - **A source the step can never read** is refused when the chain is saved, and the reply names what
   to write. In a chain already on disk, the step reads a `**[CONTEXT MISSING]**` line that names the
   argument and the source.
-- **An argument nobody supplies** is left empty, with no warning.
+- **An argument nobody supplies** is left empty, with no warning. `input` after the first step is
+  [filled from the previous answer](#the-automatic-input).
 
 ### After a correction
 
@@ -67,6 +110,8 @@ A correction is not always saved. The reply says which answer the next step gets
 | `Saved the corrected answer for step 1.`                             | The correction                       |
 | `Step 1 kept its saved answer.` or `The step kept its saved answer.` | The answer it was meant to replace   |
 | `Nothing was recorded.`                                              | The same: the whole call was refused |
+
+The automatic `input` is read from the saved answer, so it follows the same table.
 
 For a step held by its gate review, this saves it: the whole corrected answer and a PASS, in one
 call.
@@ -104,11 +149,11 @@ Where the bullet would be, the second step reads:
 **[CONTEXT WITHHELD]**: Step 1 (Release Note)'s output was withheld by its visibility declaration. Proceed without it.
 ```
 
-| Item                   | What is withheld                                                                                                                                                                    |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `previous_step_output` | `{{previous_step_output}}` and `{{previous_step_result}}`. The step reads a `**[CONTEXT WITHHELD]**` line in their place, and a delegated step's brief has no entry for that answer |
-| `chain_history`        | `step_results`, `previous_step_results`, `step{N}_result` and `outputs.*`. They are removed before `inputMapping` runs, so a mapping cannot bring one back under another name       |
-| `unknowns_ledger`      | The [Unknowns Ledger](#unknowns-ledger) section, in ordinary steps and in gate reviews, and `{{unknowns_ledger}}`. Both are left out whole, not summarized                          |
+| Item                   | What is withheld                                                                                                                                                                                                                   |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `previous_step_output` | `{{previous_step_output}}`, `{{previous_step_result}}` and the [automatic `input`](#the-automatic-input). The step reads a `**[CONTEXT WITHHELD]**` line in their place, and a delegated step's brief has no entry for that answer |
+| `chain_history`        | `step_results`, `previous_step_results`, `step{N}_result` and `outputs.*`. They are removed before `inputMapping` runs, so a mapping cannot bring one back under another name                                                      |
+| `unknowns_ledger`      | The [Unknowns Ledger](#unknowns-ledger) section, in ordinary steps and in gate reviews, and `{{unknowns_ledger}}`. Both are left out whole, not summarized                                                                         |
 
 - `withhold` applies to every **later** step. It does not affect the step that declares it.
 - `expose` on a later step lifts the withholding for that step alone.

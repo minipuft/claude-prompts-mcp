@@ -1,6 +1,10 @@
 // @lifecycle canonical - The one owner of what a chain step is given from the steps before it.
+import { templatePlacedOutput, withoutHandoffEnvelope } from '../delegation/brief.js';
+import { handoffNodeToken } from '../delegation/handoff-contract.js';
+
 import type { VisibilityItem } from '#shared/types/chain-execution.js';
 import type { ChainStepPrompt } from './types.js';
+import type { TemplateRender } from '../delegation/brief.js';
 
 import {
   NAMED_OUTPUT_NAMESPACE,
@@ -10,6 +14,7 @@ import {
 import { parseStepInputSource } from '#shared/utils/step-input-sources.js';
 
 export interface StepInputs {
+  readonly prior: ChainStepPrompt | undefined;
   /** The context the step's template renders against. */
   readonly context: Record<string, unknown>;
   /** Each mapped name, with the context path its value was read from. */
@@ -27,26 +32,44 @@ export function resolveStepInputs({
   stepPrompts,
   stepIndex,
   context: given,
+  ownArgs,
   run,
   withheld,
 }: {
   stepPrompts: readonly ChainStepPrompt[];
   stepIndex: number;
   context: Readonly<Record<string, unknown>>;
+  ownArgs: Readonly<Record<string, unknown>>;
   /** The run's context as stored: withholding history does not withhold the previous answer. */
   run: Readonly<Record<string, unknown>>;
   withheld: ReadonlySet<VisibilityItem>;
 }): StepInputs {
   const context: Record<string, unknown> = { ...given };
-  const previous = previousAnswer(stepPrompts, stepIndex, run, withheld);
+  const prior = stepPrompts[previousStepIndex(stepPrompts, stepIndex, run)];
+  const previous = previousAnswer(prior, run, withheld);
   context['previous_step_output'] = previous;
   context['previous_step_result'] = previous;
+
+  const automatic = supplyInput(
+    context,
+    ownArgs,
+    prior,
+    previous,
+    stepPrompts[stepIndex]?.inputMapping?.['input']
+  );
 
   if (!withheld.has('chain_history')) publishPendingOutputs(context, stepPrompts, stepIndex, run);
 
   const { mappedFrom, unfilled } = fillMappedNames(context, stepPrompts, stepIndex, withheld);
 
+  if (automatic) {
+    mappedFrom['input'] = 'previous_step_output';
+    for (const [name, source] of Object.entries(mappedFrom)) {
+      if (source === 'input') mappedFrom[name] = 'previous_step_output';
+    }
+  }
   return {
+    prior,
     context,
     mappedFrom,
     ...(unfilled.length > 0
@@ -55,6 +78,54 @@ export function resolveStepInputs({
         }
       : {}),
   };
+}
+
+/** Returns true only when the input came from the preceding answer. */
+function supplyInput(
+  context: Record<string, unknown>,
+  ownArgs: Readonly<Record<string, unknown>>,
+  prior: ChainStepPrompt | undefined,
+  previous: string,
+  source: string | undefined
+): boolean {
+  if (prior === undefined) {
+    if (!Object.hasOwn(context, 'input') && Object.keys(ownArgs).length > 0)
+      context['input'] = ownArgs;
+    return false;
+  }
+  if (Object.hasOwn(ownArgs, 'input')) return false;
+  if (source !== undefined && source !== 'input') {
+    // A missing mapping must not silently substitute a different answer.
+    delete context['input'];
+    return false;
+  }
+  context['input'] =
+    prior.delegated === true ? withoutHandoffEnvelope(previous, handoffNodeToken(prior)) : previous;
+  return true;
+}
+
+/** Ordinary steps need the answer in the task. A worker already gets it in history. */
+export function inputSection(
+  render: TemplateRender,
+  prior: ChainStepPrompt | undefined,
+  workerOwed: boolean
+): string | undefined {
+  if (prior === undefined) return undefined;
+  const input = render.context['input'];
+  if (input == null || input === '') return undefined;
+  const automatic = render.inputMapping?.['input'] === 'previous_step_output';
+  if (workerOwed && automatic) return undefined;
+  const value = typeof input === 'string' ? input : JSON.stringify(input);
+  const raw = render.context['previous_step_output'];
+  if (
+    automatic &&
+    raw !== value &&
+    typeof raw === 'string' &&
+    templatePlacedOutput(render, raw, prior)
+  )
+    return undefined;
+  if (templatePlacedOutput(render, value, automatic ? prior : undefined)) return undefined;
+  return `### Input\n\n${value}`;
 }
 
 /** Publish each `inputMapping` name into `context`; say where each was read and which got nothing. */
@@ -168,13 +239,11 @@ export function previousStepIndex(
 }
 
 function previousAnswer(
-  stepPrompts: readonly ChainStepPrompt[],
-  stepIndex: number,
+  previous: ChainStepPrompt | undefined,
   context: Readonly<Record<string, unknown>>,
   withheld: ReadonlySet<VisibilityItem>
 ): string {
-  const previous = stepPrompts[previousStepIndex(stepPrompts, stepIndex, context)];
-  if (stepIndex === 0 || previous === undefined) {
+  if (previous === undefined) {
     return '**[CONTEXT INSTRUCTION]**: This is the first step. Begin the workflow here.';
   }
   const name = previous.convertedPrompt?.name ?? previous.promptId;
@@ -191,7 +260,7 @@ function previousAnswer(
 }
 
 /** The answer on file for a step, the server's "not reported" line included. */
-function storedAnswer(
+export function storedAnswer(
   context: Readonly<Record<string, unknown>>,
   stepNumber: number
 ): string | undefined {
