@@ -39,6 +39,7 @@ import {
   applyDurableMigrations,
   declaredDroppedColumns,
   planDurableMigrations,
+  snapshotColumns,
   undeclaredColumnLoss,
   type DurableMigration,
   type DurableRow,
@@ -72,6 +73,15 @@ import {
  * Bump this when changing the embedded schema. An older database is upgraded by snapshot, drop,
  * recreate and restore; a durable column the new DDL renames or removes needs a step in
  * `durable-migrations.ts` (`DURABLE_MIGRATIONS`), or the restore refuses the upgrade.
+ *
+ * v38: `workspace_id` isolates rows and `tenant_id` records the owner. Scoped durable rows
+ * get owner `local` and keep their old config key or move under `legacy:<old tenant_id>`.
+ * The object key and entry foreign key now include the workspace. Rebuilding ephemeral
+ * `kv_state` also removes the retired argument history from earlier releases.
+ *
+ * v37: `skills_sync_manifests` lost `version` and `version_date`. Export and sync read version
+ * history to fill them and nothing read them back. The table is `durable`, so the drop is declared
+ * by the v37 step in `durable-migrations.ts`.
  *
  * v36: adds `version_recorded` and `reason` to `resource_changes`. A file edited on disk now records
  * a version before the change is logged, and a file its loader refuses is logged as `refused`; the
@@ -446,12 +456,8 @@ import {
  * `renderedAt` / `respondedAt` substate timestamps. `StepSubstate.responseAt` was also renamed to
  * `respondedAt`, which changes the `substate_json` shape in `execution_records`. Rows written by
  * v15 would decode to a lifecycle value outside `StepLifecycle`, so they must not survive.
- *
- * v37: `skills_sync_manifests` lost `version` and `version_date`. Export and sync read version
- * history to fill them and nothing read them back. The table is `durable`, so the drop is declared
- * by the v37 step in `durable-migrations.ts`.
  */
-const SCHEMA_VERSION = 37;
+const SCHEMA_VERSION = 38;
 
 /**
  * Tables whose rows exist nowhere else and therefore survive a SCHEMA_VERSION bump.
@@ -520,21 +526,6 @@ function nameTheFile(dbPath: string, error: unknown): Error {
   return new Error(`state.db at ${dbPath}: ${message}${remedy}`, { cause: error });
 }
 
-/**
- * Every column any snapshot row carries, in first-seen order. The union rather than the first
- * row's keys: a migration step may give some rows a key others lack, and a column only the later
- * rows carry would otherwise be dropped without being counted as a loss.
- */
-function snapshotColumns(rows: readonly DurableRow[]): string[] {
-  const columns = new Set<string>();
-  for (const row of rows) {
-    for (const column of Object.keys(row)) {
-      columns.add(column);
-    }
-  }
-  return [...columns];
-}
-
 /** Whether `name` is a `<base>.v<digits>.bak` upgrade backup of the database file `base`. */
 function isUpgradeBackupOf(base: string, name: string): boolean {
   const prefix = `${base}.v`;
@@ -559,8 +550,8 @@ export interface DatabaseConfig {
   /**
    * The schema version an upgrade aims at: written into `schema_version` by a create or upgrade,
    * compared against on every start, and the ceiling above which a database is refused as newer.
-   * Defaults to `SCHEMA_VERSION`. A test seam, so a test can upgrade a v35 file to a v36 target
-   * with a registered step against today's DDL; production callers pass nothing.
+   * Defaults to `SCHEMA_VERSION`. A test seam, so a test can upgrade a file one version past the
+   * current one with an injected step against today's DDL; production callers pass nothing.
    */
   schemaVersion?: number;
   /**
@@ -696,7 +687,6 @@ export class SqliteEngine implements DatabasePort {
       // engine. Startup is the right moment: it is the one point where every table is reachable
       // and nothing is mid-write.
       enforceRetention(this, this.logger);
-      this.removeRetiredState();
       this.logger.info('SQLite database initialized successfully');
     } catch (error) {
       this.initialized = false;
@@ -714,16 +704,6 @@ export class SqliteEngine implements DatabasePort {
       if (reported.stack) this.logger.error(`Stack: ${reported.stack}`);
       throw reported;
     }
-  }
-
-  /**
-   * Delete `kv_state` rows nothing reads any more. `arg_history` held each run's arguments and
-   * answers, and `session clear` can no longer reach it. Every boot, not once: an older server
-   * sharing the file writes it again (as of 2026-12-30 · flips when a schema bump rebuilds
-   * `kv_state`).
-   */
-  private removeRetiredState(): void {
-    this.run(`DELETE FROM kv_state WHERE key = 'arg_history'`);
   }
 
   /**
@@ -771,7 +751,6 @@ export class SqliteEngine implements DatabasePort {
       fs.rmSync(staging, { force: true });
       this.getDb().prepare('VACUUM INTO ?').run(staging);
       fs.renameSync(staging, backupPath);
-      this.removeOtherUpgradeBackups(backupPath);
     } catch (error) {
       throw new Error(
         `Cannot back up state.db at ${this.dbPath} to ${backupPath} before upgrading it from ` +
@@ -793,7 +772,14 @@ export class SqliteEngine implements DatabasePort {
   private removeOtherUpgradeBackups(kept: string): void {
     const directory = path.dirname(this.dbPath);
     const base = path.basename(this.dbPath);
-    for (const name of fs.readdirSync(directory)) {
+    let names: string[];
+    try {
+      names = fs.readdirSync(directory);
+    } catch (error) {
+      this.logger.warn(`Could not list older upgrade backups in ${directory}: ${messageOf(error)}`);
+      return;
+    }
+    for (const name of names) {
       const candidate = path.join(directory, name);
       if (candidate === kept || !isUpgradeBackupOf(base, name)) continue;
       try {
@@ -941,6 +927,8 @@ export class SqliteEngine implements DatabasePort {
     // Logged only once the transaction has committed: before that, nothing here was true yet.
     if (backupPath !== null) {
       this.logger.info(`Backed up state.db to ${backupPath} before the schema upgrade`);
+      // A refused migration may need the backup that predates the incompatible file.
+      if (outcome.kind === 'recreated') this.removeOtherUpgradeBackups(backupPath);
     }
     if (outcome.kind === 'current') {
       this.logger.info(`Database schema is up to date (version ${this.targetVersion})`);
@@ -1052,11 +1040,11 @@ export class SqliteEngine implements DatabasePort {
     const placeholders = plan.rowIds.map(() => '?').join(', ');
     this.beginTransaction('immediate');
     try {
-      // The tenants whose manifest rows are about to go, read BEFORE the delete — afterwards
+      // The workspaces whose manifest rows are about to go, read BEFORE the delete — afterwards
       // there is nothing left to read them from, and an object is only reachable through a
-      // manifest row of its own tenant.
-      const affected = this.query<{ tenant_id: string }>(
-        `SELECT DISTINCT tenant_id FROM version_entries WHERE version_row_id IN (${placeholders})`,
+      // manifest row of its own workspace. One sweep per workspace covers every owner in it.
+      const affected = this.query<{ workspace_id: string }>(
+        `SELECT DISTINCT workspace_id FROM version_entries WHERE version_row_id IN (${placeholders})`,
         [...plan.rowIds]
       );
       this.run(`DELETE FROM version_entries WHERE version_row_id IN (${placeholders})`, [
@@ -1069,8 +1057,8 @@ export class SqliteEngine implements DatabasePort {
       // objects they were the last reference to, in the same transaction. This repair is the one
       // member of that class that removes no `version_history` row, which is exactly why a search
       // for `DELETE FROM version_history` would have missed it.
-      for (const { tenant_id: tenantId } of affected) {
-        sweepUnreferencedObjects(this, tenantId);
+      for (const { workspace_id: workspaceId } of affected) {
+        sweepUnreferencedObjects(this, workspaceId);
       }
       this.commit();
     } catch (error) {
@@ -1209,19 +1197,19 @@ export class SqliteEngine implements DatabasePort {
       -- by Python hooks. Writers MUST go through ChainSessionStore.projectToHookView,
       -- not direct INSERT/UPDATE — primary writes land on chain_runs/chain_run_nodes and
       -- this table is rebuilt atomically inside the same transaction.
+      -- v38: workspace_id is the run's own workspace and part of the row key (NOT NULL, no DDL
+      -- DEFAULT, so a writer that omits it fails); continuity_scope_id and organization_id are gone.
       CREATE TABLE IF NOT EXISTS chain_sessions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         run_owner_pid TEXT NOT NULL,
-        organization_id TEXT,
-        workspace_id TEXT,
-        continuity_scope_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
         chain_id TEXT NOT NULL,
         state TEXT NOT NULL,
         run_status TEXT NOT NULL DEFAULT 'working',
         run_completed_at INTEGER,
         created_at TEXT DEFAULT (datetime('now')),
         updated_at TEXT DEFAULT (datetime('now')),
-        UNIQUE (run_owner_pid, chain_id, continuity_scope_id)
+        UNIQUE (run_owner_pid, chain_id, workspace_id)
       );
 
       -- Shared key-value blob store for scoped state with a discriminator.
@@ -1230,14 +1218,14 @@ export class SqliteEngine implements DatabasePort {
       -- per-table workspace/organization indexes. Consumers pass key to
       -- SqliteStateStoreConfig to claim a slot. Chain run state is intentionally
       -- excluded -- it lives in the per-row chain_runs/chain_run_nodes tables.
+      -- v38: one slot per workspace and key. tenant_id identifies its latest writer.
       CREATE TABLE IF NOT EXISTS kv_state (
-        tenant_id TEXT NOT NULL DEFAULT 'default',
-        organization_id TEXT,
-        workspace_id TEXT,
+        tenant_id TEXT NOT NULL DEFAULT 'local',
+        workspace_id TEXT NOT NULL,
         key TEXT NOT NULL,
         state TEXT NOT NULL DEFAULT '{}',
         updated_at TEXT DEFAULT (datetime('now')),
-        PRIMARY KEY (tenant_id, key)
+        PRIMARY KEY (workspace_id, key)
       );
 
       CREATE TABLE IF NOT EXISTS resource_index (
@@ -1271,9 +1259,12 @@ export class SqliteEngine implements DatabasePort {
 
       CREATE TABLE IF NOT EXISTS version_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        tenant_id TEXT NOT NULL DEFAULT 'default',
-        organization_id TEXT,
-        workspace_id TEXT,
+        -- v38: the owner ('local' until auth exists). It does not isolate; workspace_id does.
+        tenant_id TEXT NOT NULL DEFAULT 'local',
+        -- v38: the location a history belongs to -- a workspace id, a config file's
+        -- config:<digest>, or legacy:<old tenant_id> for a row the v38 step carried. NOT NULL with
+        -- no DDL DEFAULT: a writer that omits it fails rather than filing a row nowhere.
+        workspace_id TEXT NOT NULL,
         resource_type TEXT NOT NULL,
         resource_id TEXT NOT NULL,
         version INTEGER NOT NULL,
@@ -1309,14 +1300,16 @@ export class SqliteEngine implements DatabasePort {
 
       -- v29: content-addressed file bytes, keyed PER WORKSPACE.
       --
-      -- The key is (tenant_id, hash), not hash alone: one state.db serves every project on the
-      -- machine, and a global key would make one workspace's blob the storage for another's
-      -- identical file. Cross-workspace dedup is the thing given up, deliberately; in exchange
-      -- there is no surface, even in principle, on which one workspace can observe that another
-      -- holds a given byte sequence. tenant_id is the value the OWNING version_history row
-      -- carries, resolved once and passed down -- never re-derived here.
+      -- The key is (tenant_id, workspace_id, hash), not hash alone: one state.db serves every
+      -- project on the machine, and a global key would make one workspace's blob the storage for
+      -- another's identical file. Cross-workspace dedup is the thing given up, deliberately; in
+      -- exchange there is no surface, even in principle, on which one workspace can observe that
+      -- another holds a given byte sequence. tenant_id and workspace_id are the values the OWNING
+      -- version_history row carries, resolved once and passed down -- never re-derived here.
+      -- v38 added workspace_id to the key; it isolates, and tenant_id names the owner.
       CREATE TABLE IF NOT EXISTS objects (
         tenant_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
         -- 'sha256:<hex>'. Content-addressed, so an identical file written twice is one row.
         hash TEXT NOT NULL,
         bytes BLOB NOT NULL,
@@ -1324,7 +1317,7 @@ export class SqliteEngine implements DatabasePort {
         -- costs no re-hash, so a truncated BLOB round-trip is visible without reading every byte.
         size INTEGER NOT NULL,
         created_at TEXT NOT NULL,
-        PRIMARY KEY (tenant_id, hash)
+        PRIMARY KEY (tenant_id, workspace_id, hash)
       );
 
       -- v29: the manifest. One row per (version row, path) -- this IS the tree, as a table rather
@@ -1343,22 +1336,23 @@ export class SqliteEngine implements DatabasePort {
       -- referential check is what finds the rows an opener without constraints left behind.
       CREATE TABLE IF NOT EXISTS version_entries (
         version_row_id INTEGER NOT NULL REFERENCES version_history(id) ON DELETE CASCADE,
-        -- Denormalised from the owning version_history row so the object reference can be a
-        -- single composite key. It is not a second scope channel: it is one half of the foreign
-        -- key below, and the only value it may ever hold is the parent row's own tenant_id.
+        -- Both denormalised from the owning version_history row so the object reference can be a
+        -- single composite key. They are not a second scope channel: they are two thirds of the
+        -- foreign key below, and the only values they may ever hold are the parent row's own.
         tenant_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
         -- POSIX, RELATIVE to the resource's root directory. Never absolute: a restore re-roots
         -- onto the primary resource root, and an absolute path would write outside it.
         path TEXT NOT NULL,
         object_hash TEXT NOT NULL,
         PRIMARY KEY (version_row_id, path),
-        FOREIGN KEY (tenant_id, object_hash) REFERENCES objects(tenant_id, hash) ON DELETE RESTRICT
+        FOREIGN KEY (tenant_id, workspace_id, object_hash)
+          REFERENCES objects(tenant_id, workspace_id, hash) ON DELETE RESTRICT
       );
 
       CREATE TABLE IF NOT EXISTS resource_changes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        tenant_id TEXT NOT NULL DEFAULT 'default',
-        organization_id TEXT,
+        tenant_id TEXT NOT NULL DEFAULT 'local',
         workspace_id TEXT,
         timestamp TEXT NOT NULL,
         source TEXT NOT NULL,
@@ -1385,7 +1379,6 @@ export class SqliteEngine implements DatabasePort {
         chain_id TEXT NOT NULL,
         base_chain_id TEXT NOT NULL,
         run_owner_pid TEXT NOT NULL,
-        organization_id TEXT,
         workspace_id TEXT,
         run_status TEXT NOT NULL,
         current_node_id TEXT,
@@ -1465,8 +1458,7 @@ export class SqliteEngine implements DatabasePort {
       -- No FK constraint by design — matches existing schema convention; lookup is by index.
       CREATE TABLE IF NOT EXISTS execution_records (
         execution_id TEXT PRIMARY KEY,
-        tenant_id TEXT NOT NULL DEFAULT 'default',
-        organization_id TEXT,
+        tenant_id TEXT NOT NULL DEFAULT 'local',
         workspace_id TEXT,
         session_id TEXT NOT NULL,
         chain_id TEXT,
@@ -1529,27 +1521,25 @@ export class SqliteEngine implements DatabasePort {
 
       CREATE INDEX IF NOT EXISTS idx_chain_sessions_run_owner ON chain_sessions(run_owner_pid);
       CREATE INDEX IF NOT EXISTS idx_chain_sessions_workspace ON chain_sessions(workspace_id);
-      CREATE INDEX IF NOT EXISTS idx_chain_sessions_organization ON chain_sessions(organization_id);
       CREATE INDEX IF NOT EXISTS idx_chain_sessions_chain ON chain_sessions(chain_id);
       CREATE INDEX IF NOT EXISTS idx_resource_index_type ON resource_index(type);
       CREATE INDEX IF NOT EXISTS idx_kv_state_workspace ON kv_state(workspace_id);
-      CREATE INDEX IF NOT EXISTS idx_kv_state_organization ON kv_state(organization_id);
       CREATE INDEX IF NOT EXISTS idx_resource_changes_tenant ON resource_changes(tenant_id, timestamp);
       CREATE INDEX IF NOT EXISTS idx_ssm_client_scope ON skills_sync_manifests(client, scope);
-      CREATE INDEX IF NOT EXISTS idx_version_history_resource ON version_history(tenant_id, resource_type, resource_id);
+      CREATE INDEX IF NOT EXISTS idx_version_history_resource ON version_history(tenant_id, workspace_id, resource_type, resource_id);
       -- A version number is an IDENTITY within a resource's history, not an attribute of a row:
       -- every reader selects by it (getVersion, compareVersions, rollback), so two rows sharing
       -- one makes those reads return whichever SQLite reached first. This index is also the gate
       -- that closes the class — it refuses a duplicate from ANY writer, including one nobody
-      -- enumerated, which a name-keyed source scan could not do.
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_version_history_key ON version_history(tenant_id, resource_type, resource_id, version);
+      -- enumerated, which a name-keyed source scan could not do. The owner is not part of the
+      -- key: versions are numbered per workspace (every writer takes MAX within one), so a
+      -- second owner's duplicate in the same workspace is a duplicate.
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_version_history_key ON version_history(workspace_id, resource_type, resource_id, version);
       -- The reachability index: the sweep and the startup check both ask "is this object
       -- referenced by any entry in this workspace", which is exactly this key.
-      CREATE INDEX IF NOT EXISTS idx_version_entries_object ON version_entries(tenant_id, object_hash);
+      CREATE INDEX IF NOT EXISTS idx_version_entries_object ON version_entries(tenant_id, workspace_id, object_hash);
       CREATE INDEX IF NOT EXISTS idx_version_history_workspace ON version_history(workspace_id);
-      CREATE INDEX IF NOT EXISTS idx_version_history_organization ON version_history(organization_id);
       CREATE INDEX IF NOT EXISTS idx_resource_changes_workspace ON resource_changes(workspace_id);
-      CREATE INDEX IF NOT EXISTS idx_resource_changes_organization ON resource_changes(organization_id);
       CREATE INDEX IF NOT EXISTS idx_chain_runs_run_owner ON chain_runs(run_owner_pid);
       CREATE INDEX IF NOT EXISTS idx_chain_runs_workspace ON chain_runs(workspace_id);
       CREATE INDEX IF NOT EXISTS idx_chain_runs_base_chain ON chain_runs(base_chain_id);
@@ -1598,7 +1588,6 @@ export class SqliteEngine implements DatabasePort {
         json_extract(cs.state, '$.currentStepReview') AS current_step_review,
         json_extract(cs.state, '$.pendingShellVerification') AS pending_shell_verification,
         cs.run_owner_pid,
-        cs.organization_id,
         cs.workspace_id,
         (SELECT MAX(started_at) FROM execution_records er
           WHERE er.session_id = json_extract(cs.state, '$.sessionId')) AS last_execution_at,
@@ -1632,7 +1621,6 @@ export class SqliteEngine implements DatabasePort {
         latest.started_at          AS last_started_at,
         latest.completed_at        AS last_completed_at,
         latest.tenant_id,
-        latest.organization_id,
         latest.workspace_id
       FROM (
         SELECT session_id,

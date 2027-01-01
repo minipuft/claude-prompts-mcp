@@ -896,7 +896,7 @@ For user-facing configuration and examples, see [MCP Tooling Guide → Injection
 
 ## Crosscutting Concepts
 
-This view answers which rules apply everywhere rather than to one component or one request: transport parity between STDIO and Streamable HTTP, workspace/tenant scope isolation across `state.db`, and the shell-verification controls that bound what a gate-authored command may run and where. Those decisions live in the root `CLAUDE.md` — Core Principle 3 (transport parity), the `state.db` scope-isolation notes, and the `MCP_SHELL_VERIFY_ALLOWLIST` / `MCP_SHELL_VERIFY_ALLOWED_DIRS` environment constraints — and the runtime-state and extension-point inventories they govern are generated into [`docs/reference/module-catalog.md`](../reference/module-catalog.md)'s `## Runtime state` and `## Extension points` sections. This view links to both rather than restating them.
+This view answers which rules apply everywhere rather than to one component or one request: transport parity between STDIO and Streamable HTTP, workspace scope isolation across `state.db`, and the shell-verification controls that bound what a gate-authored command may run and where. Those decisions live in the root `CLAUDE.md` — Core Principle 3 (transport parity), the `state.db` scope-isolation notes, and the `MCP_SHELL_VERIFY_ALLOWLIST` / `MCP_SHELL_VERIFY_ALLOWED_DIRS` environment constraints — and the runtime-state and extension-point inventories they govern are generated into [`docs/reference/module-catalog.md`](../reference/module-catalog.md)'s `## Runtime state` and `## Extension points` sections. This view links to both rather than restating them.
 
 ---
 

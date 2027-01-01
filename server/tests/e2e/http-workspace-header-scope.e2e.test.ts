@@ -19,6 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { cageerfAnswer } from './helpers/cageerf-answer.js';
 import {
@@ -109,6 +110,7 @@ describe.each([
       env: {
         CLAUDE_PROJECT_DIR: path.join(projectParent, 'launch-project'),
         MCP_WORKSPACE: workspace,
+        MCP_RUNTIME_ROOT: workspace,
         MCP_SHELL_VERIFY_ALLOWLIST: `sh ${verifyScript}`,
       },
     });
@@ -138,6 +140,31 @@ describe.each([
     // Isolation: neither another workspace nor the launch workspace sees it.
     expect(await frameworkUnder({ 'x-workspace-id': 'ws-b' })).toBe(initial);
     expect(await frameworkUnder()).toBe(initial);
+  });
+
+  it('records the organization as owner while another owner reads the same workspace', async () => {
+    const headers = { 'x-workspace-id': 'ws-shared', 'x-organization-id': 'org-first' };
+    const switched = await call(
+      { action: 'framework', operation: 'switch', framework: 'react' },
+      headers
+    );
+    expect(textOf(switched)).toContain('Framework Switch Successful');
+    expect(await frameworkUnder({ ...headers, 'x-organization-id': 'org-next' })).toBe('react');
+    expect(await frameworkUnder({ 'x-organization-id': 'ws-shared' })).not.toBe('react');
+
+    const db = new DatabaseSync(
+      path.join(projectParent, 'workspace', 'runtime-state', 'state.db'),
+      { readOnly: true }
+    );
+    try {
+      expect(
+        db
+          .prepare("SELECT tenant_id FROM kv_state WHERE workspace_id = ? AND key = 'framework'")
+          .all('ws-shared')
+      ).toEqual([{ tenant_id: 'org-first' }]);
+    } finally {
+      db.close();
+    }
   });
 
   it('reads the workspace from any header spelling the resolver declares', async () => {

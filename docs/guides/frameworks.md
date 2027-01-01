@@ -133,7 +133,7 @@ restart.
 Isolation depends on each project resolving a distinct scope id. Confirm it in the startup log:
 
 ```
-[INFO] Project scope id: spicetify-theme (source: CLAUDE_PROJECT_DIR)
+[INFO] Project scope id: spicetify-theme-3fa9c1d2 (source: CLAUDE_PROJECT_DIR, hashed from git-common-dir)
 ```
 
 If two projects report the same id they share one row, and switching in either changes both.

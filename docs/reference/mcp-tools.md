@@ -475,6 +475,9 @@ A pause, a resume, a call refused because the run is paused, and a paused claim 
        obligations:[{kind, nodeId, step, review?:{kind, phase}}]}}
 ```
 
+`scope.organizationId` is the explicit owner organization, or `null` when none was given; it is never
+a workspace.
+
 | `outcome`        | Meaning                                                                             |
 | ---------------- | ----------------------------------------------------------------------------------- |
 | `paused`         | The pause was recorded.                                                             |

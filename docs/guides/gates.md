@@ -811,7 +811,7 @@ turning gate review back on.
 `Effective Review/Guidance`, which requires both runtime and configuration enablement. Health metrics label
 the runtime switch. Configuration disablement does not itself specify schema withdrawal.
 
-**A toggle persists across restarts.** It is saved in `state.db` (`kv_state`, key `gates`) under the workspace the call resolves to: the request's own identity, or, when the request carries none, the launch workspace (`--workspace-id`, then `identity.launchDefaults.workspaceId` in your config file, then the basename of `CLAUDE_PROJECT_DIR`, else of the working directory). A server started later with the same runtime root and workspace reads the saved switch at startup. The narrower gate-parameter surface saves listing tokens while core run control stays available.
+**A toggle persists across restarts.** It is saved in `state.db` (`kv_state`, key `gates`) under the workspace the call resolves to: the request's own identity, or, when the request carries none, the launch workspace (`--workspace-id`, then `identity.launchDefaults.workspaceId` in your config file, then the id derived from `CLAUDE_PROJECT_DIR`, else from the working directory: `<label>-<8 hex>`, one per repository). A server started later with the same runtime root and workspace reads the saved switch at startup. The narrower gate-parameter surface saves listing tokens while core run control stays available.
 
 What that does not cover:
 

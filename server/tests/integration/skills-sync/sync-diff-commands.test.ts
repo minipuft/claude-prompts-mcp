@@ -254,12 +254,12 @@ describe('sync and diff commands end to end (F11)', () => {
         dbPath: path.join(serverRoot, 'runtime-state', 'state.db'),
       });
       await dbManager.initialize();
-      for (const tenant of ['alpha', 'beta']) {
+      for (const workspace of ['alpha', 'beta']) {
         dbManager.run(
           `INSERT INTO version_history
-             (tenant_id, resource_type, resource_id, version, snapshot, created_at)
+             (workspace_id, resource_type, resource_id, version, snapshot, created_at)
            VALUES (?, 'prompt', 'scoped_prompt', 1, '{}', '2026-01-01T00:00:00.000Z')`,
-          [tenant]
+          [workspace]
         );
       }
       // Control: this fixture does reach the refusal a command that asks for history gets.

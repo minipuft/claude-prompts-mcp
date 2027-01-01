@@ -26,12 +26,15 @@ import type { Logger } from '#shared/types/index.js';
 import type { DatabasePort, StateStoreOptions } from '#shared/types/persistence.js';
 
 import { mintedAt, nextExecutionId } from '#shared/utils/execution-record-id.js';
-import { resolveContinuityScopeId } from '#shared/utils/request-identity-scope.js';
+import {
+  DEFAULT_TENANT_ID,
+  resolveContinuityScopeId,
+  resolveTenantId,
+} from '#shared/utils/request-identity-scope.js';
 
 interface ExecutionRecordRow {
   execution_id: string;
   tenant_id: string;
-  organization_id: string | null;
   workspace_id: string | null;
   session_id: string;
   chain_id: string | null;
@@ -142,19 +145,19 @@ export class ExecutionRecordStore {
    */
   append(input: ExecutionRecordAppendInput, reservedId?: string): string {
     const executionId = reservedId ?? nextExecutionId();
-    const params = buildAppendParams(executionId, input, resolveContinuityScopeId(input.scope));
+    const params = buildAppendParams(executionId, input);
 
     try {
       this.db.run(
         `INSERT INTO execution_records (
-          execution_id, tenant_id, organization_id, workspace_id,
+          execution_id, tenant_id, workspace_id,
           session_id, chain_id, step_number, node_id, prompt_id, status,
           substate_json, input_required_json, evidence_json, gate_verdicts_json,
           error_message, started_at, completed_at,
           steps_planned, gates_fired, gate_retries, unknowns_opened, unknowns_closed,
           nodes_inserted, nodes_skipped, interrupts_raised, remainders_accepted,
           handoff_evidence
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         params
       );
     } catch (error) {
@@ -205,15 +208,15 @@ export class ExecutionRecordStore {
 
   /**
    * Return all records for a session ordered by creation (ULID order).
-   * Scope filter is applied when provided so cross-tenant rows are excluded.
+   * Scope filter is applied when provided so rows of other workspaces are excluded.
    */
   queryBySession(sessionId: string, scope?: StateStoreOptions): ExecutionRecord[] {
-    const tenantId = resolveContinuityScopeId(scope);
+    const workspaceId = resolveContinuityScopeId(scope);
     const rows = this.db.query<ExecutionRecordRow>(
       `SELECT * FROM execution_records
-       WHERE session_id = ? AND tenant_id = ?
+       WHERE session_id = ? AND workspace_id = ?
        ORDER BY execution_id ASC`,
-      [sessionId, tenantId]
+      [sessionId, workspaceId]
     );
     return rows.map((row) => this.fromRow(row));
   }
@@ -225,7 +228,7 @@ export class ExecutionRecordStore {
   shownAt(sessionId: string, nodeId: string, scope?: StateStoreOptions): number | undefined {
     const rows = this.db.query<{ started_at: number }>(
       `SELECT started_at FROM execution_records
-       WHERE session_id = ? AND node_id = ? AND tenant_id = ?
+       WHERE session_id = ? AND node_id = ? AND workspace_id = ?
        ORDER BY execution_id ASC
        LIMIT 1`,
       [sessionId, nodeId, resolveContinuityScopeId(scope)]
@@ -245,13 +248,13 @@ export class ExecutionRecordStore {
    * `execution_records` contract) would let one call read the whole ledger.
    */
   queryRecent(limit: number = DEFAULT_RECENT_LIMIT, scope?: StateStoreOptions): ExecutionRecord[] {
-    const tenantId = resolveContinuityScopeId(scope);
+    const workspaceId = resolveContinuityScopeId(scope);
     const rows = this.db.query<ExecutionRecordRow>(
       `SELECT * FROM execution_records
-       WHERE tenant_id = ?
+       WHERE workspace_id = ?
        ORDER BY execution_id DESC
        LIMIT ?`,
-      [tenantId, clampRecentLimit(limit)]
+      [workspaceId, clampRecentLimit(limit)]
     );
     return rows.map((row) => this.fromRow(row));
   }
@@ -269,18 +272,18 @@ export class ExecutionRecordStore {
    * `runId` matches either the session id or the run's chain id, the two names a client holds.
    */
   queryLatestPerStep(runId: string, scope?: StateStoreOptions): ExecutionRecord[] {
-    const tenantId = resolveContinuityScopeId(scope);
+    const workspaceId = resolveContinuityScopeId(scope);
     const rows = this.db.query<ExecutionRecordRow>(
       `SELECT r.* FROM execution_records r
        JOIN (
          SELECT MAX(execution_id) AS latest_execution_id
          FROM execution_records
-         WHERE tenant_id = ? AND (session_id = ? OR chain_id = ?)
+         WHERE workspace_id = ? AND (session_id = ? OR chain_id = ?)
            AND (node_id IS NOT NULL OR step_number IS NOT NULL)
          GROUP BY session_id, COALESCE(node_id, 'ordinal:' || step_number)
        ) latest ON r.execution_id = latest.latest_execution_id
        ORDER BY r.step_number ASC, r.execution_id ASC`,
-      [tenantId, runId, runId]
+      [workspaceId, runId, runId]
     );
     return rows.map((row) => this.fromRow(row));
   }
@@ -289,12 +292,12 @@ export class ExecutionRecordStore {
    * Return all records for a chain ordered by creation (ULID order).
    */
   queryByChain(chainId: string, scope?: StateStoreOptions): ExecutionRecord[] {
-    const tenantId = resolveContinuityScopeId(scope);
+    const workspaceId = resolveContinuityScopeId(scope);
     const rows = this.db.query<ExecutionRecordRow>(
       `SELECT * FROM execution_records
-       WHERE chain_id = ? AND tenant_id = ?
+       WHERE chain_id = ? AND workspace_id = ?
        ORDER BY execution_id ASC`,
-      [chainId, tenantId]
+      [chainId, workspaceId]
     );
     return rows.map((row) => this.fromRow(row));
   }
@@ -316,7 +319,7 @@ export class ExecutionRecordStore {
       recordedAt: mintedAt(row.execution_id),
       startedAt: row.started_at,
       completedAt: row.completed_at ?? undefined,
-      organizationId: row.organization_id ?? undefined,
+      organizationId: row.tenant_id === DEFAULT_TENANT_ID ? undefined : row.tenant_id,
       workspaceId: row.workspace_id ?? undefined,
       stepsPlanned: row.steps_planned ?? undefined,
       gatesFired: row.gates_fired ?? undefined,
@@ -334,18 +337,17 @@ export class ExecutionRecordStore {
   }
 }
 
-function buildAppendParams(
-  executionId: string,
-  input: ExecutionRecordAppendInput,
-  tenantId: string
-): unknown[] {
+/**
+ * `tenant_id` names the owner and `workspace_id` the isolating location, so a record is stored
+ * under both and every read filters on the location alone.
+ */
+function buildAppendParams(executionId: string, input: ExecutionRecordAppendInput): unknown[] {
   const startedAt = input.startedAt ?? Date.now();
   const gateVerdicts = input.gateVerdicts ?? [];
   return [
     executionId,
-    tenantId,
-    input.scope?.organizationId ?? null,
-    input.scope?.workspaceId ?? null,
+    resolveTenantId(input.scope),
+    resolveContinuityScopeId(input.scope),
     input.sessionId,
     input.chainId ?? null,
     input.stepNumber ?? null,

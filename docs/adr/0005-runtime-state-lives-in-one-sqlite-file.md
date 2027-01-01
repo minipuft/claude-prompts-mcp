@@ -73,10 +73,9 @@ each durable table's schema makes CI fail a durable schema change that ships wit
 - There are no down migrations. The backup is the way back.
 - `cpm` opens the same engine code, so both writers must ship the same steps.
 - A database below the v35 floor must be moved aside by hand.
-- Known open limitation: the scope id today is the basename of the project directory. A project
-  started from a subdirectory or a worktree gets a separate scope, and two projects with the same
-  directory name share one. A follow-up change replaces it with an id derived from the repository's
-  location.
+- The scope id is derived from the repository's git common directory, so a project started from a
+  subdirectory or a worktree shares one history. Rows written under a directory-name scope before
+  schema v38 stay under `legacy:<name>`; nothing adopts them, and they are read by naming them.
 
 ## Validation
 

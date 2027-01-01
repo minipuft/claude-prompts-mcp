@@ -803,8 +803,7 @@ function workflowRunKey(context: PromptRequestContext): Omit<WorkflowVerifyIdent
  * The loop row records the run's own stored scope, the one `chain_runs` and the `chain_sessions`
  * projection hold: the store's storage namespace plus the run's continuity. A run is visible to
  * this call only when its continuity is the caller's (`getSession`), so the caller's resolved
- * continuity is the run's. The request scope is not used: its organization falls back to the
- * workspace while the run's is stored as given, and the Stop hook compares scopes exactly.
+ * continuity is the run's. An explicit organization names the owner and does not change that scope.
  */
 function workflowIdentity(
   context: PromptRequestContext,

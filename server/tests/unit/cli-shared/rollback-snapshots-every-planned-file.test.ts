@@ -42,7 +42,7 @@ const SOURCE = path.resolve(
  */
 async function targetsAssignment(): Promise<string> {
   const source = await readFile(SOURCE, 'utf8');
-  const marker = 'recordCheckpointedWrite(db, tenantId, request, {';
+  const marker = 'recordCheckpointedWrite(db, cliHistoryScope(workspaceId), request, {';
   const start = source.indexOf(marker);
   expect(start).toBeGreaterThan(-1);
   const body = source.slice(start);

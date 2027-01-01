@@ -17,7 +17,7 @@ export interface StateStoreOptions {
   continuityScopeId?: string;
   /** Canonical workspace scope for continuity isolation */
   workspaceId?: string;
-  /** Canonical organization fallback when workspaceId is unavailable */
+  /** Owner recorded as `tenant_id`; never part of the isolation key */
   organizationId?: string;
 }
 

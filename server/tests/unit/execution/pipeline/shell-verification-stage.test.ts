@@ -1175,7 +1175,7 @@ describe('ShellVerificationStage', () => {
         maxAttempts: 5,
         previousResults: [],
       };
-      // Precondition: the request scope carries the organization the run is stored without.
+      // Precondition: the request scope carries an organization; the stored run has no such column.
       expect(context.getScopeOptions()).toEqual(requestScope);
 
       await stage.execute(context);
@@ -1183,25 +1183,19 @@ describe('ShellVerificationStage', () => {
       const [identity] = (stateManager.writeWorkflowState as jest.Mock).mock.calls[0] as [
         { runSessionId: string; scope: Record<string, unknown> },
       ];
-      const [stored] = engine.query<{
-        organization_id: string | null;
-        workspace_id: string | null;
-      }>('SELECT organization_id, workspace_id FROM chain_runs WHERE session_id = ?', [
-        'uuid-live',
-      ]);
-      const [projected] = engine.query<{
-        organization_id: string | null;
-        workspace_id: string | null;
-        continuity_scope_id: string;
-      }>(
-        'SELECT organization_id, workspace_id, continuity_scope_id FROM chain_sessions WHERE chain_id = ?',
+      const [stored] = engine.query<{ workspace_id: string | null }>(
+        'SELECT workspace_id FROM chain_runs WHERE session_id = ?',
+        ['uuid-live']
+      );
+      const [projected] = engine.query<{ workspace_id: string }>(
+        'SELECT workspace_id FROM chain_sessions WHERE chain_id = ?',
         [run.chainId]
       );
-      expect(stored).toEqual({ organization_id: null, workspace_id: 'cwd' });
-      expect(projected).toEqual({ ...stored, continuity_scope_id: 'cwd' });
+      expect(stored).toEqual({ workspace_id: 'cwd' });
+      expect(projected).toEqual(stored);
       expect(identity.runSessionId).toBe('uuid-live');
       expect(identity.scope).toEqual({
-        continuityScopeId: projected?.continuity_scope_id,
+        continuityScopeId: projected?.workspace_id,
         workspaceId: projected?.workspace_id,
       });
     });

@@ -30,6 +30,7 @@ import type { PathResolver } from './paths.js';
 import { GenericFrameworkGuide } from '#engine/frameworks/definitions/generic-framework-guide.js';
 import { SqliteEngine } from '#infra/database/sqlite-engine.js';
 import { VersionHistoryService } from '#modules/versioning/index.js';
+import { buildIdentityScope } from '#shared/utils/request-identity-scope.js';
 
 export interface HotReloadAuxiliaryContext {
   logger: Logger;
@@ -60,7 +61,7 @@ async function createDiskEditVersioning(
 ): Promise<DiskEditVersionRecorder> {
   const { logger, configManager, pathResolver, gateManager, mcpToolsManager, livePrompts } =
     context;
-  const workspaceId = configManager.getConfig().identity.launchDefaults.workspaceId;
+  const launchScope = buildIdentityScope(configManager.getConfig().identity.launchDefaults);
   const versionHistory = new VersionHistoryService({
     logger,
     configManager,
@@ -69,7 +70,7 @@ async function createDiskEditVersioning(
   const db = await SqliteEngine.getInstance(logger, {
     dbPath: pathResolver.getStateDatabasePath(),
   });
-  versionHistory.setDatabasePort(db, workspaceId != null ? { workspaceId } : undefined);
+  versionHistory.setDatabasePort(db, launchScope);
   return new DiskEditVersionRecorder(versionHistory, {
     prompt: (id) => livePrompts().find((prompt) => prompt.id === id),
     gate: (id) => gateManager?.getGateRegistry().getGuide(id),

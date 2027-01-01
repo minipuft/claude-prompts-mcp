@@ -10,6 +10,10 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { RunEndRecorder } from '../../../src/engine/execution/capture/run-end-records.js';
 import { ExecutionRecordStore } from '../../../src/modules/chains/execution-record-store.js';
+import { parseServerCliArgs } from '../../../src/runtime/cli.js';
+import { resolveRuntimeLaunchOptions } from '../../../src/runtime/options.js';
+import { buildIdentityScope } from '../../../src/shared/utils/request-identity-scope.js';
+import { resolveRequestIdentityContext } from '../../../src/shared/utils/request-identity-resolver.js';
 import { createMockLogger } from '../../helpers/test-database.js';
 
 import type { RunTerminalFact } from '../../../src/shared/types/chain-session.js';
@@ -25,8 +29,7 @@ const createInMemoryDb = (): { db: DatabaseSync; port: DatabasePort } => {
   db.exec(`
     CREATE TABLE execution_records (
       execution_id TEXT PRIMARY KEY,
-      tenant_id TEXT NOT NULL DEFAULT 'default',
-      organization_id TEXT,
+      tenant_id TEXT NOT NULL DEFAULT 'local',
       workspace_id TEXT,
       session_id TEXT NOT NULL,
       chain_id TEXT,
@@ -278,37 +281,116 @@ describe('ExecutionRecordStore (integration)', () => {
     expect(byChain.map((r) => r.executionId)).toEqual(bySession.map((r) => r.executionId));
   });
 
-  test('scope (organization_id/workspace_id) round-trips through append + query', () => {
+  test('shownAt uses the first record for this step in this workspace', () => {
+    const step = { sessionId: 'shared', nodeId: 'n1', status: 'working' } as const;
+    const scope = { workspaceId: 'ws-a', organizationId: 'owner' };
+    const other = { workspaceId: 'ws-b', organizationId: 'ws-a' };
+    store.append({ ...step, scope: other, startedAt: 100 });
+    store.append({ ...step, scope, startedAt: 200 });
+    store.append({ ...step, scope, startedAt: 300 });
+
+    expect(store.shownAt('shared', 'n1', scope)).toBe(200);
+    expect(store.shownAt('shared', 'n1', other)).toBe(100);
+    expect(store.shownAt('shared', 'n1', { workspaceId: 'elsewhere' })).toBeUndefined();
+  });
+
+  test('workspace_id isolates a record and tenant_id names its owner', () => {
     store.append({
       sessionId: 'sess-scoped',
       chainId: 'chain-scoped#1',
       stepNumber: 1,
       status: 'working',
       startedAt: Date.now(),
-      scope: {
-        continuityScopeId: 'tenant-acme',
-        organizationId: 'org-acme',
-        workspaceId: 'workspace-prod',
-      },
+      scope: { organizationId: 'org-acme', workspaceId: 'workspace-prod' },
     });
 
-    const records = store.queryBySession('sess-scoped', {
-      continuityScopeId: 'tenant-acme',
-    });
+    const records = store.queryBySession('sess-scoped', { workspaceId: 'workspace-prod' });
 
     expect(records).toHaveLength(1);
-    expect(records[0].organizationId).toBe('org-acme');
     expect(records[0].workspaceId).toBe('workspace-prod');
+    expect(db.prepare('SELECT * FROM execution_records').all()).toEqual([
+      expect.objectContaining({ tenant_id: 'org-acme', workspace_id: 'workspace-prod' }),
+    ]);
+    // The owner does not isolate: another organization in the same workspace reads the record,
+    // and the same organization in another workspace does not.
+    expect(
+      store.queryBySession('sess-scoped', {
+        organizationId: 'org-other',
+        workspaceId: 'workspace-prod',
+      })
+    ).toHaveLength(1);
+    expect(
+      store.queryBySession('sess-scoped', {
+        organizationId: 'org-acme',
+        workspaceId: 'workspace-dev',
+      })
+    ).toHaveLength(0);
   });
 
-  test('queries are tenant-isolated — other tenants do not see this scope’s records', () => {
+  test('a record written with no organization is owned by the local tenant, never the workspace', () => {
+    store.append({
+      sessionId: 'sess-local',
+      status: 'working',
+      startedAt: Date.now(),
+      scope: { workspaceId: 'workspace-prod' },
+    });
+    store.append({ sessionId: 'sess-unscoped', status: 'working', startedAt: Date.now() });
+
+    expect(
+      db
+        .prepare(
+          'SELECT session_id, tenant_id, workspace_id FROM execution_records ORDER BY session_id'
+        )
+        .all()
+    ).toEqual([
+      { session_id: 'sess-local', tenant_id: 'local', workspace_id: 'workspace-prod' },
+      { session_id: 'sess-unscoped', tenant_id: 'local', workspace_id: 'default' },
+    ]);
+  });
+
+  test.each([
+    { flags: ['--organization-id', 'org-cli'], tenant: 'org-cli', workspace: 'default' },
+    { flags: ['--workspace-id', 'ws-cli'], tenant: 'local', workspace: 'ws-cli' },
+    {
+      flags: ['--organization-id', 'org-cli', '--workspace-id', 'ws-cli'],
+      tenant: 'org-cli',
+      workspace: 'ws-cli',
+    },
+  ])('launch flags $flags reach tenant_id $tenant and workspace_id $workspace', (testCase) => {
+    const options = resolveRuntimeLaunchOptions(parseServerCliArgs(testCase.flags), [
+      'node',
+      'index.js',
+    ]);
+    const context = resolveRequestIdentityContext(undefined, {
+      mode: 'permissive',
+      allowPerRequestOverride: true,
+      launchDefaults: options.identityDefaults,
+      transportMode: 'stdio',
+    });
+    store.append({
+      sessionId: 'sess-flags',
+      status: 'working',
+      startedAt: Date.now(),
+      scope: buildIdentityScope({
+        continuityScopeId: context.continuityScopeId,
+        workspaceId: context.workspaceId,
+        organizationId: context.organizationId,
+      }),
+    });
+
+    expect(db.prepare('SELECT tenant_id, workspace_id FROM execution_records').all()).toEqual([
+      { tenant_id: testCase.tenant, workspace_id: testCase.workspace },
+    ]);
+  });
+
+  test('queries isolate sessions by workspace even with the same session and chain ids', () => {
     store.append({
       sessionId: 'sess-shared-id',
       chainId: 'chain-shared#1',
       stepNumber: 1,
       status: 'working',
       startedAt: Date.now(),
-      scope: { continuityScopeId: 'tenant-a' },
+      scope: { continuityScopeId: 'workspace-a' },
     });
     store.append({
       sessionId: 'sess-shared-id',
@@ -316,15 +398,15 @@ describe('ExecutionRecordStore (integration)', () => {
       stepNumber: 1,
       status: 'working',
       startedAt: Date.now() + 1,
-      scope: { continuityScopeId: 'tenant-b' },
+      scope: { continuityScopeId: 'workspace-b' },
     });
 
-    const tenantA = store.queryBySession('sess-shared-id', { continuityScopeId: 'tenant-a' });
-    const tenantB = store.queryBySession('sess-shared-id', { continuityScopeId: 'tenant-b' });
+    const workspaceA = store.queryBySession('sess-shared-id', { continuityScopeId: 'workspace-a' });
+    const workspaceB = store.queryBySession('sess-shared-id', { continuityScopeId: 'workspace-b' });
 
-    expect(tenantA).toHaveLength(1);
-    expect(tenantB).toHaveLength(1);
-    expect(tenantA[0].executionId).not.toBe(tenantB[0].executionId);
+    expect(workspaceA).toHaveLength(1);
+    expect(workspaceB).toHaveLength(1);
+    expect(workspaceA[0].executionId).not.toBe(workspaceB[0].executionId);
   });
 
   test('append is best-effort — SQL failures log warn but do not throw', () => {

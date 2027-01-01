@@ -46,7 +46,7 @@ import { appendVersion, BRIDGE_DESCRIPTION } from './version-history-rows.js';
 
 import type { ResourceMutationTarget } from '#modules/resources/services/resource-mutation-transaction.js';
 import type { ResourceFileSet } from '#shared/utils/resource-file-set.js';
-import type { LoadedTree } from './object-store.js';
+import type { HistoryScope, LoadedTree } from './object-store.js';
 import type { AppendOutcome } from './version-history-rows.js';
 import type { HistoryRowRequest } from './version-history-types.js';
 import type { DatabaseSync } from 'node:sqlite';
@@ -134,14 +134,14 @@ async function loadTreeQuietly(
 /**
  * Bridge the prior state, write the files, then record what the write produced.
  *
- * Takes the open connection and the already-resolved tenant rather than resolving either: which
- * tenant a `cpm` operation writes under is decided by `version-history-scope.ts` and differs by
+ * Takes the open connection and the already-resolved scope rather than resolving either: which
+ * workspace a `cpm` operation writes under is decided by `version-history-scope.ts` and differs by
  * action (a rollback corrects its guess, a first-ever save must not), so a helper that resolved
  * one would be a third answer to a question that already has two deliberate ones.
  */
 export async function recordCheckpointedWrite(
   db: DatabaseSync,
-  tenantId: string,
+  scope: HistoryScope,
   request: HistoryRowRequest,
   input: CheckpointedWriteInput
 ): Promise<CheckpointedWriteResult> {
@@ -150,7 +150,7 @@ export async function recordCheckpointedWrite(
   const bridge =
     input.priorSnapshot === undefined
       ? { recorded: false }
-      : appendVersion(db, tenantId, request, input.priorSnapshot, {
+      : appendVersion(db, scope, request, input.priorSnapshot, {
           description: BRIDGE_DESCRIPTION,
           diffSummary: '',
           tree: await loadTreeQuietly(input.loadTree),
@@ -167,7 +167,7 @@ export async function recordCheckpointedWrite(
     // are on disk when this runs, so the row it writes may carry their tree — and a throw here
     // lands in the transaction's catch, which puts every target back byte-identical.
     commit: async () =>
-      appendVersion(db, tenantId, request, produced, {
+      appendVersion(db, scope, request, produced, {
         description: input.description,
         diffSummary: input.diffSummary ?? '',
         tree: await loadTreeQuietly(input.loadTree),

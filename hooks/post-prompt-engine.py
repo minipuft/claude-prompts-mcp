@@ -40,6 +40,7 @@ from session_state import (
     parse_prompt_engine_response,
     pause_fields,
     read_tool_response,
+    same_run_identity,
     save_session_state,
 )
 
@@ -79,7 +80,8 @@ def _apply_control_packet(session_id: str, request_id: str, packet: dict) -> Non
         return
     tracked = load_session_state(session_id) or {}
     same_run = tracked.get("chain_id") == identity["chain_id"]
-    if same_run and exact_run_identity(tracked.get("run_identity")) not in (None, identity):
+    previous = exact_run_identity(tracked.get("run_identity"))
+    if same_run and previous is not None and not same_run_identity(previous, identity):
         return  # same chain id, another run or scope
     # The same run keeps every hold detail (unknown verbs, delegation, shell verification).
     state: ChainState = {**tracked} if same_run else {"pending_gate": None}

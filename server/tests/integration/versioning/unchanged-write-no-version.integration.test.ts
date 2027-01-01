@@ -11,7 +11,7 @@
  * claims "version comparison now ignores JSON key order" for the system; it held on one writer.
  *
  * Every test here runs against a REAL `state.db` written by the real `SqliteEngine`, with both
- * writers pointed at that one file under one tenant — which is the whole point: the agreement is
+ * writers pointed at that one file in one workspace — which is the whole point: the agreement is
  * only meaningful when the row one writer left is the row the other one reads.
  *
  * Absences are asserted with positive controls throughout: each "no row was written" case is
@@ -34,18 +34,20 @@ import { createTestDatabaseManager } from '../../helpers/test-database.js';
 import { isolateResourceLocations } from '../../helpers/resource-locations.js';
 
 import type { TestDatabaseContext } from '../../helpers/test-database.js';
+import { deriveWorkspaceId } from '../../../src/shared/utils/project-scope.js';
+
 import type { VersioningConfigProvider } from '../../../src/modules/versioning/version-history-service.js';
 
 /**
- * One tenant for both writers.
+ * One workspace for both writers.
  *
- * The CLI derives its tenant from `CLAUDE_PROJECT_DIR`'s basename; the server resolves it from the
- * scope it was constructed with. Naming the same value on both sides is what puts their rows in
- * the same bucket — without it each would read an empty history and every assertion below would
- * pass for the wrong reason.
+ * The CLI derives its workspace from `CLAUDE_PROJECT_DIR` (`deriveWorkspaceId`); the server
+ * resolves it from the scope it was constructed with. Naming the same value on both sides is what
+ * puts their rows in the same bucket — without it each would read an empty history and every
+ * assertion below would pass for the wrong reason.
  */
-const TENANT_DIR = '/srv/identity-agreement';
-const TENANT = 'identity-agreement';
+const WORKSPACE_DIR = '/srv/identity-agreement';
+const WORKSPACE = deriveWorkspaceId(WORKSPACE_DIR).id;
 
 class FixedVersioningConfig implements VersioningConfigProvider {
   constructor(private readonly root: string) {}
@@ -97,7 +99,7 @@ describe('an unchanged write creates no version row', () => {
       .length ?? 0;
 
   beforeEach(async () => {
-    locations.set({ projectDir: TENANT_DIR });
+    locations.set({ projectDir: WORKSPACE_DIR });
 
     dbCtx = await createTestDatabaseManager('unchanged-write');
     resourceDir = path.join(dbCtx.testDir, 'resources', 'gates');
@@ -107,7 +109,7 @@ describe('an unchanged write creates no version row', () => {
       logger: dbCtx.logger,
       configManager: new FixedVersioningConfig(dbCtx.testDir),
       dbManager: dbCtx.dbManager,
-      scope: { workspaceId: TENANT },
+      scope: { workspaceId: WORKSPACE },
     });
   });
 
@@ -253,7 +255,7 @@ describe('an unchanged write creates no version row', () => {
      *
      * This is a stronger claim than "both call the same function", because it is made against the
      * PERSISTED row rather than against two in-memory objects: it fails if the writers disagree
-     * about the tenant, about what the column stores, or about the comparison itself.
+     * about the workspace, about what the column stores, or about the comparison itself.
      */
     it('cpm adds no row for a permuted state the server recorded', async () => {
       const server = await service.saveVersion('gate', 'shared-gate', SNAPSHOT);

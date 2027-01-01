@@ -77,6 +77,7 @@ import { GateStateStore, createGateStateStore } from '#engine/gates/gate-state-s
 import { PromptAssetManager } from '#modules/prompts/index.js';
 // Gate evaluator removed - now using Framework validation
 import { TextReferenceStore } from '#modules/text-refs/index.js';
+import { buildIdentityScope } from '#shared/utils/request-identity-scope.js';
 import { withRequestNotifications } from '#shared/utils/request-notification-scope.js';
 // Schemas now hand-written in ./schemas/ (replaced generated mcp-schemas.ts)
 
@@ -245,10 +246,10 @@ export class McpToolRouter {
     // Initialize gate system manager for runtime gate control
     // The launch workspace is the key a toggle with no identity is written under, so it is the
     // scope a pre-isolation `default` row is adopted into (see `GateStateStore`).
-    const launchWorkspaceId = this.configManager.getConfig().identity.launchDefaults.workspaceId;
+    const defaultScope = buildIdentityScope(this.configManager.getConfig().identity.launchDefaults);
     const stateDbPath = this.configManager.getStateDatabasePath();
     this.gateStateStore = createGateStateStore(this.logger, stateDbPath, {
-      ...(launchWorkspaceId != null ? { defaultScope: { workspaceId: launchWorkspaceId } } : {}),
+      ...(defaultScope !== undefined ? { defaultScope } : {}),
     });
     await this.gateStateStore.initialize();
 

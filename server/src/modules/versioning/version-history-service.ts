@@ -3,7 +3,7 @@
 import { resolveByteRestore } from './byte-restore.js';
 import { RESOURCE_SUBTREE_MATCH } from './history-key.js';
 
-import type { LoadedTree } from '#cli-shared/object-store.js';
+import type { HistoryScope, LoadedTree } from '#cli-shared/object-store.js';
 import type { VersioningConfig, Logger } from '#shared/types/index.js';
 import type { DatabasePort, StateStoreOptions } from '#shared/types/persistence.js';
 import type {
@@ -29,7 +29,11 @@ import {
 } from '#cli-shared/object-store.js';
 import { pruneVersionHistory } from '#cli-shared/version-history-rows.js';
 import { hashCanonical } from '#shared/utils/hash.js';
-import { resolveContinuityScopeId } from '#shared/utils/request-identity-scope.js';
+import {
+  buildIdentityScope,
+  resolveContinuityScopeId,
+  resolveTenantId,
+} from '#shared/utils/request-identity-scope.js';
 import { currentRequestStateScope } from '#shared/utils/request-state-scope.js';
 import { resourceFileSet } from '#shared/utils/resource-file-set.js';
 
@@ -84,10 +88,11 @@ export class VersionHistoryService {
   /**
    * Workspace scope for every read, write, and prune in this service.
    *
-   * Until Tier 4, all nine query sites filtered a hardcoded `tenant_id = ?` literal, so
-   * every project sharing one state.db read and pruned the same rollback history. Scoping the
-   * writes alone would break version numbering, because `MAX(version)` would read a different
-   * set than the INSERT writes into — so the scope is applied uniformly or not at all.
+   * Every query filters on `workspace_id`, resolved from this scope by `resolveContinuityScopeId`;
+   * every insert also binds `tenant_id`, the owner `resolveTenantId` resolves from it, which no
+   * query filters on. Scoping the writes alone would break version numbering, because
+   * `MAX(version)` would read a different set than the INSERT writes into — so the workspace is
+   * applied uniformly or not at all.
    */
   private scope?: StateStoreOptions;
 
@@ -145,21 +150,22 @@ export class VersionHistoryService {
     }
   }
 
-  /**
-   * The scope this call's rows belong to: the `resource_manager` request's own workspace when it
-   * named one (`request-state-scope.ts`), otherwise the launch workspace this service was built with.
-   * Every read, write and prune resolves through here, so one call never mixes the two.
-   */
-  private effectiveScope(): StateStoreOptions | undefined {
-    return currentRequestStateScope() ?? this.scope;
+  /** A request may replace the launch owner or workspace independently. */
+  private effectiveScope(): HistoryScope {
+    const request = buildIdentityScope(currentRequestStateScope());
+    return {
+      workspaceId: resolveContinuityScopeId(request, resolveContinuityScopeId(this.scope)),
+      tenantId: resolveTenantId(request?.organizationId === undefined ? this.scope : request),
+    };
   }
 
   /**
-   * Tenant key for a READ that may deliberately target another workspace.
+   * Workspace key for a READ that may deliberately target another workspace.
    *
-   * `state.db` is one file shared by every project, isolated only by `tenant_id`, so another
+   * `state.db` is one file shared by every project, isolated only by `workspace_id`, so another
    * workspace's rollback history is already physically present — it is simply filtered out. Reading
-   * it is legitimate debugging ("what did this prompt look like in the other checkout?").
+   * it is legitimate debugging ("what did this prompt look like in the other checkout?"), and it is
+   * the only way to read a `legacy:<name>` history the v38 upgrade carried (owner ruling Q5).
    *
    * Reads ONLY. There is deliberately no write-side equivalent: `saveVersion` computes the next
    * number from `MAX(version)` within a scope, so a cross-scope write would interleave two
@@ -168,8 +174,8 @@ export class VersionHistoryService {
    * parameter back to local would be worse than refusing, because the caller would believe they had
    * restored the other workspace's version.
    */
-  private resolveReadTenantId(readScopeOverride?: string): string {
-    return readScopeOverride ?? resolveContinuityScopeId(this.effectiveScope());
+  private resolveReadWorkspaceId(readScopeOverride?: string): string {
+    return readScopeOverride ?? this.effectiveScope().workspaceId;
   }
 
   /**
@@ -202,7 +208,7 @@ export class VersionHistoryService {
    * Where `snapshot` stands against the newest recorded row: no row yet, the same state, or not.
    *
    * The identity `appendVersion` skips on (`snapshotIdentity`, from the persisted text), asked
-   * without writing, under the tenant a write would use. For a caller that must decide whether a
+   * without writing, in the workspace a write would use. For a caller that must decide whether a
    * state is ALREADY recorded before it writes anything at all: the disk-edit recorder, whose
    * bridge row would otherwise record its stale catalog entry over a row `cpm` already wrote for
    * the same bytes (`runtime/disk-edit-versioning.ts`). Read when the caller is about to write,
@@ -217,12 +223,12 @@ export class VersionHistoryService {
     snapshot: Record<string, unknown>
   ): Promise<'none' | 'same' | 'different'> {
     if (!this.getConfig().enabled) return 'none';
-    const tenantId = resolveContinuityScopeId(this.effectiveScope());
+    const workspaceId = this.resolveReadWorkspaceId();
     const row = this.getDb().queryOne<{ snapshot: string }>(
       `SELECT snapshot FROM version_history
-       WHERE tenant_id = ? AND resource_type = ? AND resource_id = ?
+       WHERE workspace_id = ? AND resource_type = ? AND resource_id = ?
        ORDER BY version DESC LIMIT 1`,
-      [tenantId, resourceType, resourceId]
+      [workspaceId, resourceType, resourceId]
     );
     if (row === null) return 'none';
     return snapshotIdentity(row.snapshot) === snapshotIdentity(JSON.stringify(snapshot))
@@ -247,13 +253,13 @@ export class VersionHistoryService {
     snapshot: Record<string, unknown>
   ): Promise<boolean> {
     if (!this.getConfig().enabled) return false;
-    const tenantId = resolveContinuityScopeId(this.effectiveScope());
+    const workspaceId = this.resolveReadWorkspaceId();
     const identity = snapshotIdentity(JSON.stringify(snapshot));
     return this.getDb()
       .query<{ snapshot: string }>(
         `SELECT snapshot FROM version_history
-         WHERE tenant_id = ? AND resource_type = ? AND resource_id = ?`,
-        [tenantId, resourceType, resourceId]
+         WHERE workspace_id = ? AND resource_type = ? AND resource_id = ?`,
+        [workspaceId, resourceType, resourceId]
       )
       .some((row) => snapshotIdentity(row.snapshot) === identity);
   }
@@ -305,7 +311,7 @@ export class VersionHistoryService {
 
     try {
       const db = this.getDb();
-      const tenantId = resolveContinuityScopeId(this.effectiveScope());
+      const scope = this.effectiveScope();
 
       // `MAX(version)` and the INSERT that consumes it are ONE unit, under the write lock.
       //
@@ -346,9 +352,9 @@ export class VersionHistoryService {
         // accepted writers against one file, so that is a real configuration.
         const row = db.queryOne<{ version: number; snapshot: string }>(
           `SELECT version, snapshot FROM version_history
-         WHERE tenant_id = ? AND resource_type = ? AND resource_id = ?
+         WHERE workspace_id = ? AND resource_type = ? AND resource_id = ?
          ORDER BY version DESC LIMIT 1`,
-          [tenantId, resourceType, resourceId]
+          [scope.workspaceId, resourceType, resourceId]
         );
 
         if (
@@ -362,7 +368,7 @@ export class VersionHistoryService {
         const version = (row?.version ?? 0) + 1;
         this.insertAndPrune({
           db,
-          tenantId,
+          scope,
           resourceType,
           resourceId,
           version,
@@ -376,7 +382,7 @@ export class VersionHistoryService {
         if (prepared !== undefined && 'tree' in prepared) {
           treeReason = this.attachFileTree({
             db,
-            tenantId,
+            scope,
             resourceType,
             resourceId,
             version,
@@ -413,7 +419,7 @@ export class VersionHistoryService {
   /** The write half of `saveVersion`, run inside its transaction: the row, then the trim. */
   private insertAndPrune(input: {
     db: DatabasePort;
-    tenantId: string;
+    scope: HistoryScope;
     resourceType: ResourceType;
     resourceId: string;
     version: number;
@@ -421,18 +427,17 @@ export class VersionHistoryService {
     payload: string;
     options?: SaveVersionOptions;
   }): void {
-    const { db, tenantId, resourceType, resourceId, payload, options } = input;
+    const { db, scope, resourceType, resourceId, payload, options } = input;
     const newVersion = input.version;
     const config = this.getConfig();
 
     // Insert new version
     db.run(
-      `INSERT INTO version_history (tenant_id, organization_id, workspace_id, resource_type, resource_id, version, snapshot, diff_summary, description, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO version_history (tenant_id, workspace_id, resource_type, resource_id, version, snapshot, diff_summary, description, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        tenantId,
-        this.effectiveScope()?.organizationId ?? null,
-        this.effectiveScope()?.workspaceId ?? null,
+        scope.tenantId,
+        scope.workspaceId,
         resourceType,
         resourceId,
         newVersion,
@@ -447,7 +452,7 @@ export class VersionHistoryService {
     // It used to be restated here, with SQL and a bound that differed from the CLI's — which is
     // how a workspace configured to keep three versions kept fifty after a `cpm` write.
     const pruned = pruneVersionHistory(db, {
-      tenantId,
+      workspaceId: scope.workspaceId,
       resourceType,
       resourceId,
       maxVersions: config.maxVersions,
@@ -504,27 +509,27 @@ export class VersionHistoryService {
    */
   private attachFileTree(input: {
     db: DatabasePort;
-    tenantId: string;
+    scope: HistoryScope;
     resourceType: ResourceType;
     resourceId: string;
     version: number;
     tree: LoadedTree;
   }): string | undefined {
-    const { db, tenantId, resourceType, resourceId, version, tree } = input;
+    const { db, scope, resourceType, resourceId, version, tree } = input;
 
     // The row id is read back rather than taken from a driver's last-insert value: `DatabasePort`
-    // exposes none, and (tenant, type, id, version) is UNIQUE since schema v28, so this SELECT
-    // inside the same transaction identifies exactly the row just written.
+    // exposes none, and this transaction's `MAX(version)` read makes (workspace, type, id,
+    // version) name exactly the row just written.
     const row = db.queryOne<{ id: number }>(
       `SELECT id FROM version_history
-       WHERE tenant_id = ? AND resource_type = ? AND resource_id = ? AND version = ?`,
-      [tenantId, resourceType, resourceId, version]
+       WHERE workspace_id = ? AND resource_type = ? AND resource_id = ? AND version = ?`,
+      [scope.workspaceId, resourceType, resourceId, version]
     );
     if (row === null) {
       return 'the row could not be read back inside its own transaction';
     }
 
-    const outcome = recordTree(db, { tenantId, versionRowId: row.id, tree });
+    const outcome = recordTree(db, { scope, versionRowId: row.id, tree });
     return outcome.recorded ? undefined : outcome.reason;
   }
 
@@ -538,14 +543,14 @@ export class VersionHistoryService {
   ): Promise<HistoryFile | null> {
     try {
       const db = this.getDb();
-      const tenantId = this.resolveReadTenantId(readScopeOverride);
+      const workspaceId = this.resolveReadWorkspaceId(readScopeOverride);
 
       const rows = db.query<VersionRow>(
         `SELECT version, snapshot, diff_summary, description, created_at
          FROM version_history
-         WHERE tenant_id = ? AND resource_type = ? AND resource_id = ?
+         WHERE workspace_id = ? AND resource_type = ? AND resource_id = ?
          ORDER BY version DESC`,
-        [tenantId, resourceType, resourceId]
+        [workspaceId, resourceType, resourceId]
       );
 
       if (rows.length === 0) {
@@ -585,13 +590,13 @@ export class VersionHistoryService {
   ): Promise<VersionEntry | null> {
     try {
       const db = this.getDb();
-      const tenantId = this.resolveReadTenantId(readScopeOverride);
+      const workspaceId = this.resolveReadWorkspaceId(readScopeOverride);
 
       const row = db.queryOne<VersionRow>(
         `SELECT version, snapshot, diff_summary, description, created_at
          FROM version_history
-         WHERE tenant_id = ? AND resource_type = ? AND resource_id = ? AND version = ?`,
-        [tenantId, resourceType, resourceId, version]
+         WHERE workspace_id = ? AND resource_type = ? AND resource_id = ? AND version = ?`,
+        [workspaceId, resourceType, resourceId, version]
       );
 
       if (!row) {
@@ -733,12 +738,12 @@ export class VersionHistoryService {
       return { status: 'projection-only', reason: 'versioning is disabled' };
     }
     const db = this.getDb();
-    const tenantId = resolveContinuityScopeId(this.effectiveScope());
+    const workspaceId = this.effectiveScope().workspaceId;
 
     const row = db.queryOne<{ id: number; tree_hash: string | null; tree_origin: string | null }>(
       `SELECT id, tree_hash, tree_origin FROM version_history
-       WHERE tenant_id = ? AND resource_type = ? AND resource_id = ? AND version = ?`,
-      [tenantId, resourceType, resourceId, version]
+       WHERE workspace_id = ? AND resource_type = ? AND resource_id = ? AND version = ?`,
+      [workspaceId, resourceType, resourceId, version]
     );
     if (row?.tree_hash == null) {
       return {
@@ -749,7 +754,7 @@ export class VersionHistoryService {
 
     return resolveByteRestore({
       db,
-      tenantId,
+      workspaceId,
       resourceType,
       resourceId,
       version,
@@ -778,9 +783,9 @@ export class VersionHistoryService {
     if (!this.isEnabled()) return undefined;
     const rows = this.getDb().query<{ version: number }>(
       `SELECT version FROM version_history
-       WHERE tenant_id = ? AND resource_type = ? AND resource_id = ? AND tree_hash IS NOT NULL
+       WHERE workspace_id = ? AND resource_type = ? AND resource_id = ? AND tree_hash IS NOT NULL
        ORDER BY version DESC`,
-      [resolveContinuityScopeId(this.effectiveScope()), resourceType, resourceId]
+      [this.resolveReadWorkspaceId(), resourceType, resourceId]
     );
     for (const { version } of rows) {
       const available = await this.planByteRestore(resourceType, resourceId, version);
@@ -878,8 +883,8 @@ export class VersionHistoryService {
 
     try {
       const db = this.getDb();
-      const tenantId = resolveContinuityScopeId(this.effectiveScope());
-      const params = [tenantId, resourceType, resourceId, resourceId];
+      const workspaceId = this.effectiveScope().workspaceId;
+      const params = [workspaceId, resourceType, resourceId, resourceId];
 
       // One transaction, IMMEDIATE: the count this reports, the delete it reports on, and the
       // sweep of the objects that delete orphaned are one unit. The count is inside too — read
@@ -887,17 +892,17 @@ export class VersionHistoryService {
       const removed = await db.transaction(async () => {
         const before = db.queryOne<{ cnt: number }>(
           `SELECT COUNT(*) as cnt FROM version_history
-           WHERE tenant_id = ? AND resource_type = ? AND ${RESOURCE_SUBTREE_MATCH}`,
+           WHERE workspace_id = ? AND resource_type = ? AND ${RESOURCE_SUBTREE_MATCH}`,
           params
         );
         db.run(
           `DELETE FROM version_history
-           WHERE tenant_id = ? AND resource_type = ? AND ${RESOURCE_SUBTREE_MATCH}`,
+           WHERE workspace_id = ? AND resource_type = ? AND ${RESOURCE_SUBTREE_MATCH}`,
           params
         );
         // The manifest rows went by cascade; the objects behind them are reachable from nothing
         // else, and nothing ever enumerates the table to find them later.
-        sweepUnreferencedObjects(db, tenantId);
+        sweepUnreferencedObjects(db, workspaceId);
         return before?.cnt ?? 0;
       }, 'immediate');
 

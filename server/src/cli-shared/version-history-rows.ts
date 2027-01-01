@@ -2,10 +2,12 @@
 /**
  * The SQL vocabulary of `version_history`, for the CLI.
  *
- * One responsibility: given an open connection and a tenant id, read a history, append to it, trim
- * it, and move it. Every function here takes the tenant id as a PARAMETER and resolves nothing —
- * the resolution lives in `version-history-scope.ts`, and keeping that seam explicit is what lets a
- * caller hand these functions a corrected tenant without touching them.
+ * One responsibility: given an open connection and a workspace id, read a history, append to it,
+ * trim it, and move it. Every read filters on `workspace_id` alone; an append also binds the owner
+ * (`HistoryScope.tenantId`), which no read filters on. Every function here takes the scope as a
+ * PARAMETER and resolves nothing — the resolution lives in `version-history-scope.ts`, and keeping
+ * that seam explicit is what lets a caller hand these functions a corrected workspace without
+ * touching them.
  *
  * Split out of `version-history.ts` when that file crossed the 1000-line gate; a pure move.
  */
@@ -14,7 +16,7 @@ import { recordTree, sweepUnreferencedObjects } from './object-store.js';
 import { DEFAULT_MAX_VERSIONS } from './version-history-types.js';
 
 import type { HistoryFile, VersionEntry } from '#modules/versioning/types.js';
-import type { LoadedTree, ObjectStoreDatabase } from './object-store.js';
+import type { HistoryScope, LoadedTree, ObjectStoreDatabase } from './object-store.js';
 import type { HistoryResponse, HistoryRow, HistoryRowRequest } from './version-history-types.js';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 
@@ -74,25 +76,26 @@ export function toEntry(row: HistoryRow): VersionEntry {
 
 export function selectVersion(
   db: DatabaseSync,
-  tenantId: string,
+  workspaceId: string,
   request: HistoryRowRequest,
   version: number
 ): HistoryRow | undefined {
   return db
     .prepare(
       `SELECT ${ENTRY_COLUMNS} FROM version_history
-       WHERE tenant_id = ? AND resource_type = ? AND resource_id = ? AND version = ?`
+       WHERE workspace_id = ? AND resource_type = ? AND resource_id = ? AND version = ?`
     )
-    .get(tenantId, request.resource_type, request.resource_id, version) as HistoryRow | undefined;
+    .get(workspaceId, request.resource_type, request.resource_id, version) as
+    HistoryRow | undefined;
 }
 
-function latestVersion(db: DatabaseSync, tenantId: string, request: HistoryRowRequest): number {
+function latestVersion(db: DatabaseSync, workspaceId: string, request: HistoryRowRequest): number {
   const row = db
     .prepare(
       `SELECT MAX(version) AS latest FROM version_history
-       WHERE tenant_id = ? AND resource_type = ? AND resource_id = ?`
+       WHERE workspace_id = ? AND resource_type = ? AND resource_id = ?`
     )
-    .get(tenantId, request.resource_type, request.resource_id) as
+    .get(workspaceId, request.resource_type, request.resource_id) as
     { latest: number | null } | undefined;
   return Number(row?.latest ?? 0);
 }
@@ -100,16 +103,16 @@ function latestVersion(db: DatabaseSync, tenantId: string, request: HistoryRowRe
 /** The newest row: its id, number, stored snapshot text and description, or `undefined`. */
 function latestRow(
   db: DatabaseSync,
-  tenantId: string,
+  workspaceId: string,
   request: HistoryRowRequest
 ): { id: number; version: number; snapshot: string; description: string | null } | undefined {
   return db
     .prepare(
       `SELECT id, version, snapshot, description FROM version_history
-       WHERE tenant_id = ? AND resource_type = ? AND resource_id = ?
+       WHERE workspace_id = ? AND resource_type = ? AND resource_id = ?
        ORDER BY version DESC LIMIT 1`
     )
-    .get(tenantId, request.resource_type, request.resource_id) as
+    .get(workspaceId, request.resource_type, request.resource_id) as
     { id: number; version: number; snapshot: string; description: string | null } | undefined;
 }
 
@@ -166,14 +169,14 @@ function isWatcherRowOfThisWrite(
  */
 export function appendVersion(
   db: DatabaseSync,
-  tenantId: string,
+  scope: HistoryScope,
   request: HistoryRowRequest,
   snapshot: Record<string, unknown>,
   row: AppendRowFacts
 ): AppendOutcome {
   db.exec('BEGIN IMMEDIATE');
   try {
-    const outcome = appendVersionRow(db, tenantId, request, snapshot, row);
+    const outcome = appendVersionRow(db, scope, request, snapshot, row);
     db.exec('COMMIT');
     return outcome;
   } catch (error) {
@@ -193,16 +196,17 @@ export interface AppendRowFacts {
 /** The body of `appendVersion`, which owns the transaction around it. */
 function appendVersionRow(
   db: DatabaseSync,
-  tenantId: string,
+  scope: HistoryScope,
   request: HistoryRowRequest,
   snapshot: Record<string, unknown>,
   row: AppendRowFacts
 ): AppendOutcome {
   const { description, diffSummary } = row;
+  const { workspaceId } = scope;
   const tree = row.tree ?? null;
   // Serialised once: the text the equality test measures is the text the INSERT binds.
   const payload = JSON.stringify(snapshot);
-  const latest = latestRow(db, tenantId, request);
+  const latest = latestRow(db, workspaceId, request);
   if (latest !== undefined && snapshotIdentity(latest.snapshot) === snapshotIdentity(payload)) {
     if (!isWatcherRowOfThisWrite(latest, description)) {
       return { version: Number(latest.version), recorded: false };
@@ -214,15 +218,15 @@ function appendVersionRow(
     return { version: Number(latest.version), recorded: true };
   }
 
-  const version = latestVersion(db, tenantId, request) + 1;
+  const version = latestVersion(db, workspaceId, request) + 1;
   db.prepare(
     `INSERT INTO version_history
-       (tenant_id, organization_id, workspace_id, resource_type, resource_id,
+       (tenant_id, workspace_id, resource_type, resource_id,
         version, snapshot, diff_summary, description, created_at)
-     VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
-    tenantId,
-    tenantId,
+    scope.tenantId,
+    workspaceId,
     request.resource_type,
     request.resource_id,
     version,
@@ -240,16 +244,16 @@ function appendVersionRow(
     const row = db
       .prepare(
         `SELECT id FROM version_history
-         WHERE tenant_id = ? AND resource_type = ? AND resource_id = ? AND version = ?`
+         WHERE workspace_id = ? AND resource_type = ? AND resource_id = ? AND version = ?`
       )
-      .get(tenantId, request.resource_type, request.resource_id, version) as
+      .get(workspaceId, request.resource_type, request.resource_id, version) as
       { id: number } | undefined;
     if (row !== undefined) {
-      recordTree(store, { tenantId, versionRowId: Number(row.id), tree });
+      recordTree(store, { scope, versionRowId: Number(row.id), tree });
     }
   }
   pruneVersionHistory(store, {
-    tenantId,
+    workspaceId,
     resourceType: request.resource_type,
     resourceId: request.resource_id,
     maxVersions: request.max_versions ?? DEFAULT_MAX_VERSIONS,
@@ -262,7 +266,7 @@ function appendVersionRow(
  *
  * One transaction, IMMEDIATE, because the two statements depend on each other: the rows go, their
  * manifest rows go with them by cascade, and the objects nothing references any more go in the
- * same unit. Split across two, a crash between them leaves this tenant's bytes behind with
+ * same unit. Split across two, a crash between them leaves this workspace's bytes behind with
  * nothing that ever looks at them again — there is no maintenance pass to find them later.
  *
  * Lives here rather than inline in the dispatcher for the same reason `renameSubtree` does: this
@@ -270,16 +274,16 @@ function appendVersionRow(
  */
 export function deleteSubtree(
   db: DatabaseSync,
-  tenantId: string,
+  workspaceId: string,
   request: HistoryRowRequest
 ): HistoryResponse {
   db.exec('BEGIN IMMEDIATE');
   try {
     db.prepare(
       `DELETE FROM version_history
-       WHERE tenant_id = ? AND resource_type = ? AND ${SUBTREE_MATCH}`
-    ).run(tenantId, request.resource_type, request.resource_id, request.resource_id);
-    sweepUnreferencedObjects(asObjectStoreDatabase(db), tenantId);
+       WHERE workspace_id = ? AND resource_type = ? AND ${SUBTREE_MATCH}`
+    ).run(workspaceId, request.resource_type, request.resource_id, request.resource_id);
+    sweepUnreferencedObjects(asObjectStoreDatabase(db), workspaceId);
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -288,9 +292,9 @@ export function deleteSubtree(
   return { success: true };
 }
 
-/** What one prune acts on: one resource's rows under one tenant, and the bound they must fit. */
+/** What one prune acts on: one resource's rows in one workspace, and the bound they must fit. */
 export interface PruneVersionHistoryInput {
-  tenantId: string;
+  workspaceId: string;
   resourceType: string;
   resourceId: string;
   /** The operator's `versioning.maxVersions`, already resolved. Never a default decided here. */
@@ -319,12 +323,12 @@ export function pruneVersionHistory(
   db: ObjectStoreDatabase,
   input: PruneVersionHistoryInput
 ): number {
-  const { tenantId, resourceType, resourceId, maxVersions } = input;
-  const key = [tenantId, resourceType, resourceId];
+  const { workspaceId, resourceType, resourceId, maxVersions } = input;
+  const key = [workspaceId, resourceType, resourceId];
 
   const counted = db.queryOne<{ cnt: number }>(
     `SELECT COUNT(*) AS cnt FROM version_history
-     WHERE tenant_id = ? AND resource_type = ? AND resource_id = ?`,
+     WHERE workspace_id = ? AND resource_type = ? AND resource_id = ?`,
     key
   );
   const total = Number(counted?.cnt ?? 0);
@@ -334,17 +338,17 @@ export function pruneVersionHistory(
 
   db.run(
     `DELETE FROM version_history
-     WHERE tenant_id = ? AND resource_type = ? AND resource_id = ?
+     WHERE workspace_id = ? AND resource_type = ? AND resource_id = ?
        AND id NOT IN (
          SELECT id FROM version_history
-         WHERE tenant_id = ? AND resource_type = ? AND resource_id = ?
+         WHERE workspace_id = ? AND resource_type = ? AND resource_id = ?
          ORDER BY version DESC LIMIT ?
        )`,
     [...key, ...key, maxVersions]
   );
   // Their manifest rows went with them by cascade; their OBJECTS did not, and nothing else ever
   // looks at an object again. Same transaction as the delete that orphaned them.
-  sweepUnreferencedObjects(db, tenantId);
+  sweepUnreferencedObjects(db, workspaceId);
   return total - maxVersions;
 }
 
@@ -368,16 +372,16 @@ export function asObjectStoreDatabase(db: DatabaseSync): ObjectStoreDatabase {
 
 export function loadRows(
   db: DatabaseSync,
-  tenantId: string,
+  workspaceId: string,
   request: HistoryRowRequest
 ): HistoryFile {
   const rows = db
     .prepare(
       `SELECT ${ENTRY_COLUMNS} FROM version_history
-       WHERE tenant_id = ? AND resource_type = ? AND resource_id = ?
+       WHERE workspace_id = ? AND resource_type = ? AND resource_id = ?
        ORDER BY version DESC`
     )
-    .all(tenantId, request.resource_type, request.resource_id) as unknown as HistoryRow[];
+    .all(workspaceId, request.resource_type, request.resource_id) as unknown as HistoryRow[];
   const versions = rows.map(toEntry);
   return {
     resource_type: request.resource_type as HistoryFile['resource_type'],
@@ -411,7 +415,7 @@ interface MovingRow {
  */
 export function renameSubtree(
   db: DatabaseSync,
-  tenantId: string,
+  workspaceId: string,
   request: HistoryRowRequest,
   newResourceId: string
 ): HistoryResponse {
@@ -430,12 +434,12 @@ export function renameSubtree(
 
   const movingRows = db.prepare(
     `SELECT id, resource_id, version FROM version_history
-     WHERE tenant_id = ? AND resource_type = ? AND ${SUBTREE_MATCH}
+     WHERE workspace_id = ? AND resource_type = ? AND ${SUBTREE_MATCH}
      ORDER BY resource_id, version, id`
   );
   const maxVersionAt = db.prepare(
     `SELECT MAX(version) AS latest FROM version_history
-     WHERE tenant_id = ? AND resource_type = ? AND resource_id = ?`
+     WHERE workspace_id = ? AND resource_type = ? AND resource_id = ?`
   );
   const rekey = db.prepare(`UPDATE version_history SET resource_id = ?, version = ? WHERE id = ?`);
 
@@ -446,7 +450,7 @@ export function renameSubtree(
   db.exec('BEGIN IMMEDIATE');
   try {
     const moving = movingRows.all(
-      tenantId,
+      workspaceId,
       request.resource_type,
       oldResourceId,
       oldResourceId
@@ -458,7 +462,7 @@ export function renameSubtree(
     for (const row of moving) {
       const targetId = newResourceId + row.resource_id.slice(oldResourceId.length);
       if (!continueAfter.has(targetId)) {
-        const existing = maxVersionAt.get(tenantId, request.resource_type, targetId) as
+        const existing = maxVersionAt.get(workspaceId, request.resource_type, targetId) as
           { latest: number | null } | undefined;
         const latest = Number(existing?.latest ?? 0);
         continueAfter.set(targetId, latest === 0 ? null : latest);

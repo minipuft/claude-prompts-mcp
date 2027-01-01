@@ -16,35 +16,36 @@ function normalizeScopeValue(value: unknown): string | undefined {
 }
 
 /**
- * Resolve the canonical continuity scope key for state/session isolation.
+ * Owner recorded on rows written while no authentication exists. The `tenant_id` column holds
+ * it; nothing filters on it.
+ */
+export const DEFAULT_TENANT_ID = 'local';
+
+/**
+ * Resolve the tenant: the owner of a row ("who"), never the isolation key ("where").
+ *
+ * The `--organization-id` flag and authentication claims feed `organizationId`; with neither,
+ * the tenant is `DEFAULT_TENANT_ID`. `'default'` is the "no scope" sentinel a raw
+ * `RequestIdentity.organizationId` carries when unset, so it counts as absent here as it does in
+ * `buildIdentityScope`: no identity can write tenant `'default'`. Rows are isolated by `resolveContinuityScopeId`, so two
+ * tenants in one workspace share that workspace's state.
+ */
+export function resolveTenantId(input?: IdentityScopeInput): string {
+  return meaningfulScopeValue(input?.organizationId) ?? DEFAULT_TENANT_ID;
+}
+
+/**
+ * Resolve the canonical continuity scope key for state/session isolation ("where").
  *
  * Precedence:
- * 1) continuityScopeId (an already-resolved key — trust it rather than re-deriving)
- * 2) workspaceId (shared continuity across clients in same workspace)
- * 3) organizationId (canonical organization fallback)
- * 4) "default" (legacy compatibility only)
+ * 1) continuityScopeId (an already-resolved key; trusted rather than re-derived)
+ * 2) workspaceId (shared continuity across clients in the same workspace)
+ * 3) `fallback` ("default" unless the caller names another)
  *
- * `continuityScopeId` was added to this chain 2026-08-27 and is the reason the chain is
- * worth reading twice. Three conventions for reading a scope key had grown up in parallel:
- * this function (which read `workspaceId`/`organizationId` and DROPPED `continuityScopeId`),
- * the union form in `run-registry`/`chains/manager`, and a bare `scope.continuityScopeId` in
- * `execution-record-store`. A producer emitting only `continuityScopeId` was therefore
- * correct under two of the three and silently resolved to the literal `'default'` bucket
- * under this one.
- *
- * That is not a hypothetical. `sqlite-layer-remediation-2026-08-03` Tier 4.1 diagnosed it as
- * "stop truncating" and fixed ONE producer; three siblings kept the same expression, and the
- * consequence was measured 2026-08-27: `system_control` could not disable the gate system,
- * `framework switch` never persisted at all (`framework-state-store.ts:356` skips persistence
- * on a `'default'` key), and the advertised `inputSchema` never narrowed. Fixing the producers
- * alone would leave the trap armed for the next one written; this chain disarms it.
- *
- * Isolation deliberately TIGHTENS as a result: state previously pooled under `'default'` is no
- * longer reachable from a workspace-scoped read. Accepted rather than migrated — these are
- * runtime preferences (gate enablement, active framework) that re-derive from
- * config on first read, so the cost is a re-toggle. A startup backfill was considered and
- * rejected: it would have had to run against producers that were still truncating, which hides
- * the defect instead of fixing it, and nothing stated what would ever retire it.
+ * `organizationId` takes no part: it names the owner and is read through `resolveTenantId`.
+ * Every reader of a scope key resolves it here, because a producer that emits only
+ * `continuityScopeId` would otherwise land in the literal `'default'` bucket under any reader
+ * that skips it. `validate:scope-producers` fails the build on a hand-rolled producer.
  */
 export function resolveContinuityScopeId(
   input?: IdentityScopeInput,
@@ -53,7 +54,6 @@ export function resolveContinuityScopeId(
   return (
     normalizeScopeValue(input?.continuityScopeId) ??
     normalizeScopeValue(input?.workspaceId) ??
-    normalizeScopeValue(input?.organizationId) ??
     fallback
   );
 }

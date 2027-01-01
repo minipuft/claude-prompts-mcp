@@ -60,6 +60,7 @@ import {
 } from '#mcp/tools/tool-description-loader.js';
 import { getDefaultStyleDefinitionLoader } from '#modules/formatting/core/style-definition-loader.js';
 import { isChainPrompt } from '#shared/utils/chainUtils.js';
+import { buildIdentityScope } from '#shared/utils/request-identity-scope.js';
 import { mergeQuarantineViews } from '#shared/utils/resource-quarantine.js';
 
 export interface ModuleInitCallbacks {
@@ -335,18 +336,16 @@ export async function initializeModules(params: ModuleInitParams): Promise<Modul
   const runtimeDbPath = pathResolver.getStateDatabasePath();
 
   await claimStateDatabase(runtimeDbPath, logger);
+  const launchScope = buildIdentityScope(configManager.getConfig().identity.launchDefaults);
 
   if (serverRoot !== undefined && serverRoot !== '') {
     if (isVerbose) logger.info('🔄 Initializing Resource Change Tracker...');
     try {
-      // Read here rather than at the FrameworkStateStore site below: the tracker is
-      // constructed first, and a value read after construction never reaches it.
-      const trackerWorkspaceId = configManager.getConfig().identity.launchDefaults.workspaceId;
       resourceChangeTracker = await initializeResourceChangeTracker(
         logger,
         runtimeDbPath,
         () => trackedResourceRoots(configManager, pathResolver),
-        trackerWorkspaceId != null ? { workspaceId: trackerWorkspaceId } : undefined
+        launchScope
       );
       // The baseline comparison used to run HERE, and had to move: it must not report a refused
       // file as an external addition, and it cannot know what was refused until the loaders that
@@ -394,7 +393,6 @@ export async function initializeModules(params: ModuleInitParams): Promise<Modul
   const currentFrameworkConfig = configManager.getFrameworksConfig();
   // Read before construction: the store seeds its in-memory default state from this value,
   // so supplying it afterwards would leave the seed on the built-in fallback.
-  const workspaceId = configManager.getConfig().identity.launchDefaults.workspaceId;
   const frameworkStateStore = await createFrameworkStateStore(logger, runtimeDbPath, {
     // Read through the config manager each time, not copied now: it reloads `config.json` when
     // the file changes, so the fallback follows an edited `frameworks.defaultFramework` exactly as
@@ -406,7 +404,7 @@ export async function initializeModules(params: ModuleInitParams): Promise<Modul
         configManager.getGatesConfig()
       ),
     // Every unscoped read and write in this process now resolves to this project.
-    ...(workspaceId != null ? { defaultScope: { workspaceId } } : {}),
+    ...(launchScope !== undefined ? { defaultScope: launchScope } : {}),
   });
   if (isVerbose) logger.info('✅ FrameworkStateStore initialized successfully');
 
@@ -573,10 +571,7 @@ export async function initializeModules(params: ModuleInitParams): Promise<Modul
   // Wire DatabasePort early so sub-handlers have it before first use
   if (toolsDatabase !== undefined) {
     try {
-      // Same launch workspace the chain store uses, so version_history rows land
-      // under the project that produced them instead of one shared 'default' tenant.
-      const versionHistoryScope = workspaceId != null ? { workspaceId } : undefined;
-      mcpToolsManager.setDatabasePort(toolsDatabase, versionHistoryScope);
+      mcpToolsManager.setDatabasePort(toolsDatabase, launchScope);
     } catch (error) {
       throw toolsDatabaseWiringError(serverRoot, error);
     }

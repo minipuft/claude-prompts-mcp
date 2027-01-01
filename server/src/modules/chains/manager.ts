@@ -219,12 +219,8 @@ export interface ChainSessionStoreOptions {
    */
   databasePort?: DatabasePort;
   /**
-   * Workspace scope stamped on the `chain_sessions` hook projection.
-   *
-   * Distinct from `pidScope`: `chain_sessions.run_owner_pid` is the server PID, which isolates one
-   * running server's rows from another's but says nothing about which project they belong to.
-   * The scope columns answer that, and until this was supplied they were written NULL and
-   * repaired by a startup backfill on the next boot.
+   * Launch workspace for `chain_runs`. Each `chain_sessions` hook projection uses the run's
+   * own resolved workspace because one HTTP server can serve several workspaces.
    */
   defaultScope?: StateStoreOptions;
 }
@@ -293,11 +289,8 @@ export class ChainSessionStore implements ChainSessionService {
   /**
    * Scope for `chain_runs` rows.
    *
-   * Merged, not chosen: the PID decides `run_owner_pid` (which server owns the run) while the
-   * workspace fills `workspace_id`/`organization_id` (which project it belongs to). They answer
-   * different questions, and the registry resolves `run_owner_pid` from `continuityScopeId` first,
-   * so adding the workspace keys cannot change run ownership. Passing `pidScope` alone — as this
-   * did — left the scope columns NULL for a startup backfill to repair on the next boot.
+   * The registry reads `run_owner_pid` from `continuityScopeId` and the storage namespace from
+   * `workspaceId`. The run's own continuity remains in its session state.
    *
    * A getter rather than a constructor-computed field because `pidScope` is a field initializer
    * and `workspaceScope` is assigned in the constructor body.
@@ -732,7 +725,6 @@ export class ChainSessionStore implements ChainSessionService {
   private heldInControlScope(held: ChainSession, scope: ExactControlScope): boolean {
     const authority = this.getConversationControlScope(scope.continuityScopeId);
     return (
-      scope.organizationId === authority.organizationId &&
       scope.workspaceId === authority.workspaceId &&
       resolveContinuityScopeId({ continuityScopeId: held.continuityScopeId }) ===
         scope.continuityScopeId
@@ -1028,9 +1020,9 @@ export class ChainSessionStore implements ChainSessionService {
    *
    * Filter rule: a session is "active for hooks" while its run is not complete
    * (see `isSessionActiveForHooks`).
-   * `run_owner_pid` is the server PID for cross-client isolation. `continuity_scope_id` is the
-   * run's own scope: run numbers are counted per scope, so the PID, the chain id and the scope key
-   * the row (R70).
+   * `run_owner_pid` is the server PID for cross-client isolation. `workspace_id` is the run's own
+   * scope (NOT NULL; the `'default'` bucket when the run names none): run numbers are counted per
+   * scope, so the PID, the chain id and the workspace key the row (R70).
    *
    * Owner rule (R61): the projection holds exactly the canonical owner's row for a run. A run this
    * process projects is one it owns in `chain_runs` (a claim rewrote the owner), so another PID's
@@ -1052,12 +1044,10 @@ export class ChainSessionStore implements ChainSessionService {
         [row.chainId, this.serverPid, row.sessionId]
       );
       db.run(
-        `INSERT INTO chain_sessions (run_owner_pid, organization_id, workspace_id, continuity_scope_id, chain_id, state, run_status, run_completed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO chain_sessions (run_owner_pid, workspace_id, chain_id, state, run_status, run_completed_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
         [
           this.serverPid,
-          this.workspaceScope?.organizationId ?? null,
-          this.workspaceScope?.workspaceId ?? null,
           row.continuityScopeId,
           row.chainId,
           row.state,
@@ -1365,6 +1355,8 @@ export class ChainSessionStore implements ChainSessionService {
   /** Bind storage namespace from this store, independently of resolved caller continuity. */
   getConversationControlScope(resolvedCallerContinuity: string): ExactControlScope {
     return {
+      // The explicit organization (`--organization-id`), else null; never the workspace. It
+      // names the owner only, and the control packet's hook readers still take the key.
       organizationId: this.workspaceScope?.organizationId ?? null,
       workspaceId: this.workspaceScope?.workspaceId ?? null,
       continuityScopeId: resolveContinuityScopeId({ continuityScopeId: resolvedCallerContinuity }),
@@ -3523,11 +3515,11 @@ export class ChainSessionStore implements ChainSessionService {
   /**
    * Resolve scope filter string from optional scope options.
    * Returns undefined when no scope filtering should be applied.
-   * Checks explicit continuityScopeId first, then resolves from workspaceId/organizationId.
+   * Checks explicit continuityScopeId first, then resolves from workspaceId.
    */
   private resolveScopeFilter(scope?: StateStoreOptions): string | undefined {
     if (!scope) return undefined;
-    // Direct continuityScopeId takes precedence over workspace/org resolution
+    // Direct continuityScopeId takes precedence over workspace resolution
     if (scope.continuityScopeId && scope.continuityScopeId !== 'default') {
       return scope.continuityScopeId;
     }

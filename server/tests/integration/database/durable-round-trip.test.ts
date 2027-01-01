@@ -92,9 +92,9 @@ const SEEDS: Readonly<Record<string, Seed>> = {
   },
   version_history: {
     sql: `INSERT INTO version_history
-            (id, tenant_id, organization_id, workspace_id, resource_type, resource_id,
+            (id, tenant_id, workspace_id, resource_type, resource_id,
              version, snapshot, diff_summary, description, created_at, tree_hash, tree_origin)
-          VALUES (?, 'ws', 'org', 'ws', 'prompt', 'seed', 1, ?, 'diff', 'seeded', ?, ?, 'bundled')`,
+          VALUES (?, 'ws', 'ws', 'prompt', 'seed', 1, ?, 'diff', 'seeded', ?, ?, 'bundled')`,
     params: [
       SEED_VERSION_ROW_ID,
       JSON.stringify({ step: 'one' }),
@@ -103,13 +103,13 @@ const SEEDS: Readonly<Record<string, Seed>> = {
     ],
   },
   objects: {
-    sql: `INSERT INTO objects (tenant_id, hash, bytes, size, created_at)
-          VALUES ('ws', ?, ?, ?, '2026-01-01T00:00:00.000Z')`,
+    sql: `INSERT INTO objects (tenant_id, workspace_id, hash, bytes, size, created_at)
+          VALUES ('ws', 'ws', ?, ?, ?, '2026-01-01T00:00:00.000Z')`,
     params: [SEED_HASH, SEED_BYTES, SEED_BYTES.length],
   },
   version_entries: {
-    sql: `INSERT INTO version_entries (version_row_id, tenant_id, path, object_hash)
-          VALUES (?, 'ws', 'prompt.yaml', ?)`,
+    sql: `INSERT INTO version_entries (version_row_id, tenant_id, workspace_id, path, object_hash)
+          VALUES (?, 'ws', 'ws', 'prompt.yaml', ?)`,
     params: [SEED_VERSION_ROW_ID, SEED_HASH],
   },
 };

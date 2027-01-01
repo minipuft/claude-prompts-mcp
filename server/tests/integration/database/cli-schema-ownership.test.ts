@@ -98,7 +98,7 @@ describe('CLI never owns state.db schema', () => {
       .query<{ name: string }>('PRAGMA table_info(version_history)')
       .map((row) => row.name);
     expect(columns).toContain('workspace_id');
-    expect(columns).toContain('organization_id');
+    expect(columns).toContain('tenant_id');
   });
 
   it('round-trips history once the engine has created the schema', async () => {

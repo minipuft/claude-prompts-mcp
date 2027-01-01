@@ -2,9 +2,9 @@
 /**
  * The workspace scope of the `resource_manager` request being handled.
  *
- * Under Streamable HTTP a workspace header makes the request its own tenant (owner ruling R94), and
- * version history is per tenant: `version_history.tenant_id` is what every read, write and prune in
- * `VersionHistoryService` filters on. That service is built once per resource type with the launch
+ * Under Streamable HTTP a workspace header makes the request its own scope (owner ruling R94), and
+ * version history is per workspace: `version_history.workspace_id` is what every read, write and
+ * prune in `VersionHistoryService` filters on. That service is built once per resource type with the launch
  * workspace's scope, and 36 call sites across ten processors reach it, none of them holding the
  * request. Threading a scope parameter through all of them would widen every versioning method and
  * every processor to carry a value none of them is about — the reason

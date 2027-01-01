@@ -48,26 +48,28 @@ import { recordCheckpointedWrite } from './checkpointed-write.js';
 import { resetConfig, resolveConfigPath, setConfigValueAtPath } from './config-operations.js';
 import { readFileTree } from './object-store.js';
 import { resolveStateDbPath } from './version-history-location.js';
+import { cliHistoryScope } from './version-history-scope.js';
 import { openStateDb, resolveConfiguredMaxVersions } from './version-history.js';
 
 import type { ConfigResetResult, ConfigSetResult } from './config-operations.js';
 import type { LoadedTree } from './object-store.js';
 import type { HistoryRowRequest } from './version-history-types.js';
 
-import { configTenantId } from '#shared/utils/config-scope.js';
+import { configWorkspaceId } from '#shared/utils/config-scope.js';
 import { hashBytes } from '#shared/utils/hash.js';
 
 /**
  * The type and id every config row is keyed under.
  *
- * One id, not one per workspace: rows are already scoped by `tenant_id`, so two workspaces on one
+ * One id, not one per workspace: rows are already scoped by `workspace_id`, so two workspaces on one
  * `state.db` hold two histories under the same id, exactly as two workspaces holding a gate called
  * `alpha` do. A per-workspace id would be a second scope channel beside the one that already works.
  *
- * What scopes a config row is NOT the workspace scope every other row uses, though — it is
- * `configTenantId(configPath)`, a function of the file's own path (`shared/utils/config-scope.ts`).
- * Every surface that writes or reads one goes through that function, because the surfaces do not
- * share a working directory and the workspace derivation is a cwd basename.
+ * What scopes a config row is NOT the workspace id every other row uses, though — it is
+ * `configWorkspaceId(configPath)`, a function of the file's own path
+ * (`shared/utils/config-scope.ts`). Every surface that writes or reads one goes through that
+ * function, because the surfaces do not share a working directory and a process's workspace is
+ * derived from its own.
  */
 export const CONFIG_RESOURCE_TYPE = 'config' as const;
 export const CONFIG_RESOURCE_ID = 'config';
@@ -169,6 +171,9 @@ export async function recordConfigWrite(
   }
   const opened = openStateDb(dbPath);
   if ('error' in opened) {
+    if (opened.requiresUpgrade === true) {
+      return { written: false, rolledBack: false, error: opened.error };
+    }
     return writeUnrecorded(write, opened.error);
   }
 
@@ -180,11 +185,12 @@ export async function recordConfigWrite(
     max_versions: resolveConfiguredMaxVersions(workspaceDir),
   };
   try {
-    // The tenant is a function of THIS FILE's path, never of either process's cwd — see
-    // `configTenantId`. A server toggling `gates.enabled` from its install directory and a `cpm
+    // The workspace is a function of THIS FILE's path, never of either process's cwd — see
+    // `configWorkspaceId`. A server toggling `gates.enabled` from its install directory and a `cpm
     // config set` run from the workspace are the same history exactly because they name the same
     // file.
-    const result = await recordCheckpointedWrite(db, configTenantId(configPath), request, {
+    const scope = cliHistoryScope(configWorkspaceId(configPath));
+    const result = await recordCheckpointedWrite(db, scope, request, {
       loadTree: () => readConfigTree(configPath),
       targets: [{ path: configPath, kind: 'file' }],
       priorSnapshot: readConfigSnapshot(configPath),
@@ -281,7 +287,9 @@ export async function setConfigValueRecorded(
     return {
       success: false,
       key,
-      message: outcome.written ? 'The config write reported nothing' : `Failed to set ${key}`,
+      message: outcome.written
+        ? 'The config write reported nothing'
+        : `Failed to set ${key}: ${outcome.error}`,
       ...recordFields(outcome),
     };
   }
@@ -312,7 +320,9 @@ export async function resetConfigRecorded(
     return {
       success: false,
       configPath,
-      message: outcome.written ? 'The config reset reported nothing' : 'Failed to reset config',
+      message: outcome.written
+        ? 'The config reset reported nothing'
+        : `Failed to reset config: ${outcome.error}`,
       ...recordFields(outcome),
     };
   }

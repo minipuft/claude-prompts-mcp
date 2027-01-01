@@ -147,7 +147,8 @@ describe('GateStateStore (persistence)', () => {
       `SELECT tenant_id, workspace_id FROM kv_state WHERE workspace_id = ? AND key = 'gates'`,
       ['workspace-a']
     );
-    expect(rowA?.tenant_id).toBe('workspace-a');
+    // The workspace isolates the row; the owner is the unauthenticated default.
+    expect(rowA?.tenant_id).toBe('local');
     expect(rowA?.workspace_id).toBe('workspace-a');
   });
 
@@ -212,5 +213,69 @@ describe('GateStateStore (persistence)', () => {
     const owner = new GateStateStore(logger, store, { defaultScope: owning });
     await owner.initialize();
     expect(owner.isGateSystemEnabled(owning)).toBe(true);
+  });
+
+  test('two workspaces in one state.db keep their own enablement across a restart', async () => {
+    const logger = createLogger();
+    const off = { workspaceId: 'iso-off' };
+    const on = { workspaceId: 'iso-on' };
+
+    const first = new GateStateStore(logger, createStateStore(dbManager, logger), {
+      defaultScope: off,
+    });
+    await first.initialize();
+    await first.disableGateSystem('off-workspace', off);
+    // Disable first: enabling an already-enabled workspace writes nothing, and a workspace with
+    // no row of its own would adopt whatever an earlier test left in the default row.
+    await first.disableGateSystem('on-workspace-baseline', on);
+    await first.enableGateSystem('on-workspace', on);
+    // A third owner writing the SAME workspace shares its state rather than splitting it.
+    await createStateStore(dbManager, logger).save(
+      { ...(await createStateStore(dbManager, logger).load(off)), enabled: false },
+      { ...off, organizationId: 'another-owner' }
+    );
+
+    const restarted = new GateStateStore(logger, createStateStore(dbManager, logger), {
+      defaultScope: on,
+    });
+    await restarted.initialize();
+    expect(restarted.isGateSystemEnabled(off)).toBe(false);
+    expect(restarted.isGateSystemEnabled(on)).toBe(true);
+  });
+
+  test('the default row is copied into a launch workspace without its own row, and left in place', async () => {
+    const logger = createLogger();
+    const store = createStateStore(dbManager, logger);
+    const disabled: PersistedGateSystemState = {
+      enabled: false,
+      enabledAt: new Date().toISOString(),
+      enableReason: 'legacy default row',
+      validationMetrics: {
+        totalValidations: 0,
+        successfulValidations: 0,
+        averageValidationTime: 0,
+        lastValidationTime: null,
+      },
+    };
+    await store.save(disabled);
+
+    const launch = { workspaceId: 'copy-once-launch' };
+    const manager = new GateStateStore(logger, store, { defaultScope: launch });
+    await manager.initialize();
+    expect(manager.isGateSystemEnabled(launch)).toBe(false);
+
+    // Copied, not moved: the default row is still there for the next workspace to adopt.
+    const rows = dbManager.query<{ workspace_id: string }>(
+      `SELECT workspace_id FROM kv_state WHERE key = 'gates' AND workspace_id IN ('default', ?)
+       ORDER BY workspace_id`,
+      [launch.workspaceId]
+    );
+    expect(rows.map((row) => row.workspace_id)).toEqual(['copy-once-launch', 'default']);
+
+    // Enabling the workspace afterwards sticks: the next start does not copy over it again.
+    await manager.enableGateSystem('own choice', launch);
+    const restarted = new GateStateStore(logger, store, { defaultScope: launch });
+    await restarted.initialize();
+    expect(restarted.isGateSystemEnabled(launch)).toBe(true);
   });
 });

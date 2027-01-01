@@ -107,12 +107,12 @@ describe('Retention enforcement (6.4)', () => {
 
   it('leaves unbounded-justified tables untouched', () => {
     engine.run(
-      `INSERT INTO kv_state (tenant_id, key, state, updated_at)
-       VALUES ('a', 'framework', '{}', datetime('now'))`
+      `INSERT INTO kv_state (tenant_id, workspace_id, key, state, updated_at)
+       VALUES ('local', 'a', 'framework', '{}', datetime('now'))`
     );
     engine.run(
-      `INSERT INTO kv_state (tenant_id, key, state, updated_at)
-       VALUES ('b', 'framework', '{}', datetime('now'))`
+      `INSERT INTO kv_state (tenant_id, workspace_id, key, state, updated_at)
+       VALUES ('local', 'b', 'framework', '{}', datetime('now'))`
     );
 
     enforceRetention(engine, mockLogger as any);
@@ -129,8 +129,8 @@ describe('Retention enforcement (6.4)', () => {
     for (let v = 1; v <= 60; v++) {
       engine.run(
         `INSERT INTO version_history
-           (tenant_id, resource_type, resource_id, version, snapshot, created_at)
-         VALUES ('t', 'prompt', 'p', ?, '{}', ?)`,
+           (tenant_id, workspace_id, resource_type, resource_id, version, snapshot, created_at)
+         VALUES ('local', 't', 'prompt', 'p', ?, '{}', ?)`,
         [v, new Date().toISOString()]
       );
     }

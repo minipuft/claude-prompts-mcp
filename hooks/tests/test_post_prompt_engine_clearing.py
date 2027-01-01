@@ -307,6 +307,19 @@ def _gate_reason(workspace: Path) -> str:
 
 
 class TestConversationControlPacket:
+    @pytest.mark.parametrize("scope", ["w", "other"])
+    def test_explicit_owner_does_not_change_the_tracked_workspace(self, workspace, scope):
+        before = _pause(workspace)
+        reply = _control("resumed", workspace=scope)
+        reply["conversation_control"]["run"]["scope"]["organizationId"] = "org"
+        _run_hook(_call("resume", reply), workspace)
+        after = _load_row(workspace, "sess-clear")
+        if scope == "w":
+            assert "conversation_pause" not in after
+            assert after["run_identity"] == {**before["run_identity"], "organization_id": "org"}
+        else:
+            assert after == before
+
     def test_pause_records_identity_pause_and_custody_never_the_token(self, workspace):
         row = _pause(workspace)
         identity = {"run_id": "r", "chain_id": "chain-demo#1", "organization_id": None, "workspace_id": "w"}

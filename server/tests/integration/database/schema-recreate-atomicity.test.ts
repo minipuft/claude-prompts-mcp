@@ -71,8 +71,9 @@ describe('a schema recreate is one transaction', () => {
         ALTER TABLE vh_outgoing RENAME TO version_history;`);
       raw
         .prepare(
-          `INSERT INTO version_history (tenant_id, resource_type, resource_id, version, snapshot, created_at)
-           VALUES ('ws', 'prompt', 'seed', 1, ?, '2026-01-01T00:00:00.000Z')`
+          `INSERT INTO version_history
+             (tenant_id, workspace_id, resource_type, resource_id, version, snapshot, created_at)
+           VALUES ('local', 'ws', 'prompt', 'seed', 1, ?, '2026-01-01T00:00:00.000Z')`
         )
         .run(snapshot);
     } finally {

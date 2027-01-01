@@ -207,7 +207,9 @@ export async function createRuntimeFoundation(
   const activeScopeId = configManager.getConfig().identity.launchDefaults.workspaceId;
   logger.info(
     `Project scope id: ${activeScopeId ?? 'default'} (source: ${
-      derivedProjectScope?.source ?? 'explicit configuration'
+      derivedProjectScope === undefined
+        ? 'explicit configuration'
+        : `${derivedProjectScope.source}, hashed from ${derivedProjectScope.idSource}`
     })`
   );
 

@@ -72,7 +72,7 @@ describe('resolveRequestIdentity', () => {
     });
   });
 
-  test('derives workspace from organization claim when workspace claim is absent', () => {
+  test('does not derive the workspace from the organization claim', () => {
     const extra = httpExtra({
       authInfo: {
         extra: {
@@ -83,7 +83,7 @@ describe('resolveRequestIdentity', () => {
 
     expect(resolveRequestIdentity(extra)).toEqual({
       organizationId: 'org-shared',
-      workspaceId: 'org-shared',
+      workspaceId: 'default',
       identitySource: 'token',
       clientProfile: UNKNOWN_CLIENT_PROFILE,
     });
@@ -143,7 +143,7 @@ describe('resolveRequestIdentity', () => {
 
     expect(resolveRequestIdentity(extra)).toEqual({
       organizationId: 'org-subject',
-      workspaceId: 'org-subject',
+      workspaceId: 'default',
       actorId: 'subject-99',
       identitySource: 'token',
       clientProfile: UNKNOWN_CLIENT_PROFILE,
@@ -543,18 +543,29 @@ describe('validateStrictIdentityClaims', () => {
     });
 
     expect(result.valid).toBe(false);
-    expect(result.missingClaims).toEqual(['organizationId', 'workspaceId']);
+    expect(result.missingClaims).toEqual(['workspaceId']);
     expect(result.message).toContain('Strict identity mode');
   });
 
-  test('rejects organization-missing identity in strict mode', () => {
+  test('accepts a workspace-only identity: the organization is the owner, not a location', () => {
     const result = validateStrictIdentityClaims({
+      organizationId: 'default',
       workspaceId: 'workspace-legacy',
+      identitySource: 'launch-default',
+    });
+
+    expect(result).toEqual({ valid: true, missingClaims: [] });
+  });
+
+  test('rejects an organization-only identity: it names no workspace', () => {
+    const result = validateStrictIdentityClaims({
+      organizationId: 'org-acme',
+      workspaceId: 'default',
       identitySource: 'token',
-    } as any);
+    });
 
     expect(result.valid).toBe(false);
-    expect(result.missingClaims).toContain('organizationId');
+    expect(result.missingClaims).toEqual(['workspaceId']);
   });
 
   test('accepts request identity context input shape', () => {
@@ -576,7 +587,71 @@ describe('validateStrictIdentityClaims', () => {
   });
 });
 
+describe('--organization-id feeds the owner and never the workspace', () => {
+  const resolve = (launchDefaults: { organizationId?: string; workspaceId?: string }) =>
+    resolveRequestIdentityContext(undefined, {
+      mode: 'permissive',
+      allowPerRequestOverride: true,
+      launchDefaults,
+      transportMode: 'stdio',
+    });
+
+  test('an organization launch default alone leaves the workspace unresolved', () => {
+    const context = resolve({ organizationId: 'org-cli' });
+
+    expect(context.organizationId).toBe('org-cli');
+    expect(context.workspaceId).toBe('default');
+    expect(context.continuityScopeId).toBe('default');
+    expect(context.provenance?.usedDefaultFallback).toBe(true);
+    expect(context.launchProfile?.continuityScopeId).toBe('default');
+  });
+
+  test('a workspace launch default alone leaves the organization unresolved, not the workspace name', () => {
+    const context = resolve({ workspaceId: 'ws-cli' });
+
+    expect(context.workspaceId).toBe('ws-cli');
+    expect(context.continuityScopeId).toBe('ws-cli');
+    expect(context.organizationId).toBe('default');
+    expect(context.launchProfile).not.toHaveProperty('organizationId');
+    expect(context.provenance?.usedDefaultFallback).toBe(false);
+  });
+
+  test('both launch defaults keep their own value', () => {
+    const context = resolve({ organizationId: 'org-cli', workspaceId: 'ws-cli' });
+
+    expect(context.organizationId).toBe('org-cli');
+    expect(context.workspaceId).toBe('ws-cli');
+    expect(context.continuityScopeId).toBe('ws-cli');
+  });
+
+  test('request claims follow the same rule over http', () => {
+    const context = resolveRequestIdentityContext(
+      httpExtra({ authInfo: { extra: { organizationId: 'org-claim' } } }),
+      {
+        mode: 'permissive',
+        allowPerRequestOverride: true,
+        launchDefaults: { workspaceId: 'ws-launch' },
+        transportMode: 'streamable-http',
+      }
+    );
+
+    expect(context.organizationId).toBe('org-claim');
+    expect(context.workspaceId).toBe('ws-launch');
+  });
+});
+
 describe('validateLockedIdentityContext', () => {
+  test('passes on a launch that names only a workspace', () => {
+    const context = resolveRequestIdentityContext(undefined, {
+      mode: 'locked',
+      allowPerRequestOverride: false,
+      launchDefaults: { workspaceId: 'workspace-launch' },
+      transportMode: 'stdio',
+    });
+
+    expect(validateLockedIdentityContext(context).valid).toBe(true);
+  });
+
   test('fails when launch defaults are missing', () => {
     const context = resolveRequestIdentityContext(undefined, {
       mode: 'locked',

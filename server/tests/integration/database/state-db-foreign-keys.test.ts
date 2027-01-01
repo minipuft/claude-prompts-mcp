@@ -78,9 +78,9 @@ describe('state.db foreign keys hold on both writers', () => {
   function insertVersionRow(engine: SqliteEngine, resourceId: string): number {
     engine.run(
       `INSERT INTO version_history
-         (tenant_id, organization_id, workspace_id, resource_type, resource_id,
+         (tenant_id, workspace_id, resource_type, resource_id,
           version, snapshot, diff_summary, description, created_at, tree_hash, tree_origin)
-       VALUES ('ws', NULL, 'ws', 'prompt', ?, 1, '{}', '', '', ?, 'sha256:tree', 'primary')`,
+       VALUES ('ws', 'ws', 'prompt', ?, 1, '{}', '', '', ?, 'sha256:tree', 'primary')`,
       [resourceId, '2026-01-01T00:00:00.000Z']
     );
     const row = engine.queryOne<{ id: number }>(
@@ -92,8 +92,8 @@ describe('state.db foreign keys hold on both writers', () => {
 
   function insertObject(engine: SqliteEngine, hash: string): void {
     engine.run(
-      `INSERT INTO objects (tenant_id, hash, bytes, size, created_at)
-       VALUES ('ws', ?, ?, 2, '2026-01-01T00:00:00.000Z')`,
+      `INSERT INTO objects (tenant_id, workspace_id, hash, bytes, size, created_at)
+       VALUES ('ws', 'ws', ?, ?, 2, '2026-01-01T00:00:00.000Z')`,
       [hash, new Uint8Array([7, 7])]
     );
   }
@@ -121,8 +121,8 @@ describe('state.db foreign keys hold on both writers', () => {
       insertObject(engine, HASH_A);
       insertObject(engine, HASH_B);
       engine.run(
-        `INSERT INTO version_entries (version_row_id, tenant_id, path, object_hash)
-         VALUES (?, 'ws', 'prompt.yaml', ?)`,
+        `INSERT INTO version_entries (version_row_id, tenant_id, workspace_id, path, object_hash)
+         VALUES (?, 'ws', 'ws', 'prompt.yaml', ?)`,
         [versionRowId, HASH_A]
       );
 
@@ -147,8 +147,8 @@ describe('state.db foreign keys hold on both writers', () => {
       insertObject(engine, HASH_A);
       for (const id of [doomedId, keptId]) {
         engine.run(
-          `INSERT INTO version_entries (version_row_id, tenant_id, path, object_hash)
-           VALUES (?, 'ws', 'prompt.yaml', ?)`,
+          `INSERT INTO version_entries (version_row_id, tenant_id, workspace_id, path, object_hash)
+           VALUES (?, 'ws', 'ws', 'prompt.yaml', ?)`,
           [id, HASH_A]
         );
       }
@@ -180,15 +180,15 @@ describe('state.db foreign keys hold on both writers', () => {
       const seedDb = new DatabaseSync(dbPath);
       seedDb
         .prepare(
-          `INSERT INTO objects (tenant_id, hash, bytes, size, created_at)
-           SELECT tenant_id, ?, ?, 2, '2026-01-01T00:00:00.000Z'
+          `INSERT INTO objects (tenant_id, workspace_id, hash, bytes, size, created_at)
+           SELECT tenant_id, workspace_id, ?, ?, 2, '2026-01-01T00:00:00.000Z'
            FROM version_history WHERE resource_id = 'doomed'`
         )
         .run(HASH_A, new Uint8Array([7, 7]));
       seedDb
         .prepare(
-          `INSERT INTO version_entries (version_row_id, tenant_id, path, object_hash)
-           SELECT id, tenant_id, 'prompt.yaml', ? FROM version_history
+          `INSERT INTO version_entries (version_row_id, tenant_id, workspace_id, path, object_hash)
+           SELECT id, tenant_id, workspace_id, 'prompt.yaml', ? FROM version_history
            WHERE resource_id IN ('doomed', 'kept')`
         )
         .run(HASH_A);

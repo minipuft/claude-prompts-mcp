@@ -144,6 +144,55 @@ describe('FrameworkStateStore (persistence)', () => {
     await migrated.shutdown();
   });
 
+  test('two workspaces in one state.db keep their own active framework across a restart', async () => {
+    const logger = createLogger();
+    const alpha = { workspaceId: 'restart-alpha' };
+    const beta = { workspaceId: 'restart-beta' };
+    const first = await createFrameworkStateStore(logger, stateDbPath, { defaultScope: alpha });
+    await first.switchFramework({ targetFramework: 'react', reason: 'alpha' }, alpha);
+    await first.switchFramework({ targetFramework: 'scamper', reason: 'beta' }, beta);
+    await first.shutdown();
+
+    // Launched on a third workspace, so both rows come back through the cross-scope load.
+    const restarted = await createFrameworkStateStore(logger, stateDbPath, {
+      defaultFramework: () => 'cageerf',
+      defaultScope: { workspaceId: 'restart-gamma' },
+    });
+    expect(restarted.getCurrentState(alpha).activeFramework.toLowerCase()).toBe('react');
+    expect(restarted.getCurrentState(beta).activeFramework.toLowerCase()).toBe('scamper');
+    await restarted.shutdown();
+  });
+
+  test('the default row is copied once into a workspace with none and never over one with a row', async () => {
+    const logger = createLogger();
+    const db = await SqliteEngine.getInstance(logger as any, { dbPath: stateDbPath });
+    const kv = (workspace: string): string[] =>
+      db
+        .query<{ state: string }>(
+          `SELECT state FROM kv_state WHERE workspace_id = ? AND key = 'framework'`,
+          [workspace]
+        )
+        .map((row) => (JSON.parse(row.state) as PersistedFrameworkState).activeFramework);
+
+    // The 'default' row holds 'react' from the first test; a workspace with its own row keeps it.
+    const owning = { workspaceId: 'owns-its-row' };
+    const seed = await createFrameworkStateStore(logger, stateDbPath, { defaultScope: owning });
+    await seed.switchFramework({ targetFramework: 'scamper', reason: 'own' }, owning);
+    await seed.shutdown();
+    const keeps = await createFrameworkStateStore(logger, stateDbPath, { defaultScope: owning });
+    expect(keeps.getCurrentState().activeFramework.toLowerCase()).toBe('scamper');
+    await keeps.shutdown();
+
+    // A workspace with none copies it, and the 'default' row stays for the next one.
+    const fresh = { workspaceId: 'has-no-row-yet' };
+    expect(kv(fresh.workspaceId)).toEqual([]);
+    const adopting = await createFrameworkStateStore(logger, stateDbPath, { defaultScope: fresh });
+    expect(adopting.getCurrentState().activeFramework.toLowerCase()).toBe('react');
+    await adopting.shutdown();
+    expect(kv(fresh.workspaceId).map((id) => id.toLowerCase())).toEqual(['react']);
+    expect(kv('default').map((id) => id.toLowerCase())).toEqual(['react']);
+  });
+
   test('the configured default does not override a scope that already persisted a switch', async () => {
     const logger = createLogger();
     // tmpRoot still holds the 'react' row written by the restoration test above.

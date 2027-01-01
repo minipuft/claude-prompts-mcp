@@ -1,3 +1,4 @@
+import { checkRenameHistorySchema } from '@cli-shared/version-history.js';
 import { renameHistoryResource, renameResource, runValidatedMutation } from '@cli-shared/index.js';
 import {
   resolveWorkspace,
@@ -64,6 +65,8 @@ export async function rename(options: RenameOptions): Promise<number> {
     console.error(`${singularName(type)} '${options.newId}' already exists.`);
     return 1;
   }
+
+  if (isVersionedType(type)) checkRenameHistorySchema(match.file);
 
   const mutation = runValidatedMutation({
     resourceType: type,

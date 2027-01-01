@@ -15,6 +15,7 @@ import {
   formatHistoryTable,
 } from '../../../src/cli-shared/version-history.js';
 import { saveVersion } from '../../helpers/version-history-writer.js';
+import { deriveWorkspaceId } from '../../../src/shared/utils/project-scope.js';
 import type { HistoryFile } from '../../../src/modules/versioning/types.js';
 import type { HistoryResourceRef } from '../../../src/cli-shared/version-history.js';
 import { seedStateDbSchema } from '../../helpers/test-database.js';
@@ -539,14 +540,16 @@ describe('version-history', () => {
   // not fail — it would fall back to the environment-derived id and write this process's history
   // into a different scope from the server's, which reads as "the history is empty".
   describe('workspace id read from the config beside runtime-state', () => {
-    /** Every tenant the version rows were written under. */
-    function recordedTenants(): string[] {
+    /** Every workspace the version rows were written under. */
+    function recordedWorkspaces(): string[] {
       const db = new DatabaseSync(join(tempDir, 'runtime-state', 'state.db'));
       try {
-        const rows = db.prepare('SELECT DISTINCT tenant_id FROM version_history').all() as Array<{
-          tenant_id: string;
+        const rows = db
+          .prepare('SELECT DISTINCT workspace_id FROM version_history')
+          .all() as Array<{
+          workspace_id: string;
         }>;
-        return rows.map((row) => row.tenant_id);
+        return rows.map((row) => row.workspace_id);
       } finally {
         db.close();
       }
@@ -571,50 +574,52 @@ describe('version-history', () => {
         true
       );
 
-      expect(recordedTenants()).toEqual(['hand-scoped-workspace']);
+      expect(recordedWorkspaces()).toEqual(['hand-scoped-workspace']);
     });
 
-    it('CONTROL: without that file the rows land under a different tenant', () => {
+    it('CONTROL: without that file the rows land under a different workspace', () => {
       expect(saveVersion(promptDir, 'prompt', 'test-prompt', { id: 'test-prompt' }).success).toBe(
         true
       );
 
-      expect(recordedTenants()).not.toEqual(['hand-scoped-workspace']);
-      expect(recordedTenants()).toHaveLength(1);
+      expect(recordedWorkspaces()).not.toEqual(['hand-scoped-workspace']);
+      expect(recordedWorkspaces()).toHaveLength(1);
     });
   });
 
-  // B.82: `resolveTenantId` only GUESSES the scope — it cannot see the server's own launch cwd,
+  // B.82: `guessWorkspaceId` only GUESSES the scope — it cannot see the server's own launch cwd,
   // only `CLAUDE_PROJECT_DIR` if this process happens to share it. When a server derives its scope
   // from a launch cwd this process never shares (the background-daemon shape: one fixed install
   // path serving many per-project MCP_WORKSPACE directories), the guess and the server's actual
   // resolution disagree, and `cpm history`/`cpm rollback` reported "no history" / "Version N not
   // found" against history that exists (measured: `cpm rollback -w <workspace>` run from an
-  // unrelated cwd with no `CLAUDE_PROJECT_DIR` set). `resolveEffectiveTenantId` corrects the guess
-  // against the db's own `tenant_id` column, which records what the writer actually used.
-  describe('effective tenant correction when the guess disagrees with recorded history', () => {
+  // unrelated cwd with no `CLAUDE_PROJECT_DIR` set). `resolveEffectiveWorkspaceId` corrects the guess
+  // against the db's own `workspace_id` column, which records what the writer actually used.
+  describe('effective workspace correction when the guess disagrees with recorded history', () => {
     const locations = isolateResourceLocations();
 
-    function tenantsFor(resourceType: string, resourceId: string): string[] {
+    const workspaceIdOf = (dir: string): string => deriveWorkspaceId(dir).id;
+
+    function workspacesFor(resourceType: string, resourceId: string): string[] {
       const db = new DatabaseSync(join(tempDir, 'runtime-state', 'state.db'));
       try {
         const rows = db
           .prepare(
-            'SELECT DISTINCT tenant_id FROM version_history WHERE resource_type = ? AND resource_id = ?'
+            'SELECT DISTINCT workspace_id FROM version_history WHERE resource_type = ? AND resource_id = ?'
           )
-          .all(resourceType, resourceId) as Array<{ tenant_id: string }>;
-        return rows.map((row) => row.tenant_id);
+          .all(resourceType, resourceId) as Array<{ workspace_id: string }>;
+        return rows.map((row) => row.workspace_id);
       } finally {
         db.close();
       }
     }
 
-    it('corrects a read when the guess has no rows but exactly one other tenant does', () => {
+    it('corrects a read when the guess has no rows but exactly one other workspace does', () => {
       // "The server" writes under a scope derived from ITS launch cwd.
       locations.set({ projectDir: '/srv/server-tenant' });
       saveVersion(promptDir, 'prompt', 'test-prompt', { id: 'test-prompt', description: 'v1' });
       saveVersion(promptDir, 'prompt', 'test-prompt', { id: 'test-prompt', description: 'v2' });
-      expect(tenantsFor('prompt', 'test-prompt')).toEqual(['server-tenant']);
+      expect(workspacesFor('prompt', 'test-prompt')).toEqual([workspaceIdOf('/srv/server-tenant')]);
 
       // "The CLI" runs later from an unrelated cwd.
       locations.set({ projectDir: '/home/user/cli-tenant' });
@@ -625,7 +630,7 @@ describe('version-history', () => {
       expect(history!.versions).toHaveLength(2);
     });
 
-    it('rollback records the restored version under the corrected tenant, never a new one', async () => {
+    it('rollback records the restored version under the corrected workspace, never a new one', async () => {
       locations.set({ projectDir: '/srv/server-tenant' });
       saveVersion(promptDir, 'prompt', 'test-prompt', { id: 'test-prompt', description: 'v1' });
       saveVersion(promptDir, 'prompt', 'test-prompt', { id: 'test-prompt', description: 'v2' });
@@ -641,19 +646,21 @@ describe('version-history', () => {
 
       expect(result.success).toBe(true);
       expect(result.restored_version).toBe(1);
-      // Still exactly one tenant for this resource — the rollback's own write (recordEditResult)
-      // landed in the corrected tenant, not under the CLI's uncorrected guess.
-      expect(tenantsFor('prompt', 'test-prompt')).toEqual(['server-tenant']);
+      // Still exactly one workspace for this resource — the rollback's own write (recordEditResult)
+      // landed in the corrected workspace, not under the CLI's uncorrected guess.
+      expect(workspacesFor('prompt', 'test-prompt')).toEqual([workspaceIdOf('/srv/server-tenant')]);
     });
 
-    it('does not correct, and REFUSES rather than reads as empty, when two other tenants both hold rows', () => {
+    it('does not correct, and REFUSES rather than reads as empty, when two other workspaces both hold rows', () => {
       locations.set({ projectDir: '/srv/tenant-a' });
       saveVersion(promptDir, 'prompt', 'test-prompt', { id: 'test-prompt', description: 'a' });
 
       locations.set({ projectDir: '/srv/tenant-b' });
       saveVersion(promptDir, 'prompt', 'test-prompt', { id: 'test-prompt', description: 'b' });
 
-      expect(tenantsFor('prompt', 'test-prompt').sort()).toEqual(['tenant-a', 'tenant-b']);
+      expect(workspacesFor('prompt', 'test-prompt').sort()).toEqual(
+        [workspaceIdOf('/srv/tenant-a'), workspaceIdOf('/srv/tenant-b')].sort()
+      );
 
       // A third, unrelated guess: two real candidates exist, so correcting would have to pick one
       // and silently serve the wrong project's history. It must refuse instead — and refuse LOUDLY:
@@ -664,18 +671,18 @@ describe('version-history', () => {
       expect(() => loadHistory(promptDir, PROMPT_REF)).toThrow(/2 other scopes/);
     });
 
-    it('CONTROL: a genuinely empty history (no tenant anywhere) still reads as empty, not a refusal', () => {
-      // No saveVersion call for this resource under ANY tenant — nothing to be ambiguous between.
+    it('CONTROL: a genuinely empty history (no workspace anywhere) still reads as empty, not a refusal', () => {
+      // No saveVersion call for this resource under ANY workspace — nothing to be ambiguous between.
       locations.set({ projectDir: '/home/user/tenant-c' });
-      expect(tenantsFor('prompt', 'test-prompt')).toEqual([]);
+      expect(workspacesFor('prompt', 'test-prompt')).toEqual([]);
       expect(loadHistory(promptDir, PROMPT_REF)).toBeNull();
     });
 
-    it('CONTROL: a write starts its own tenant rather than joining an existing one it collides with', () => {
+    it('CONTROL: a write starts its own workspace rather than joining an existing one it collides with', () => {
       locations.set({ projectDir: '/srv/tenant-a' });
       saveVersion(promptDir, 'prompt', 'test-prompt', { id: 'test-prompt', description: 'a' });
 
-      // A second, genuinely different, correctly-resolved tenant writes a resource under the SAME
+      // A second, genuinely different, correctly-resolved workspace writes a resource under the SAME
       // resource_type/resource_id (a shared state.db serving two unrelated projects). Correcting
       // this write into tenant-a's history — the naive "one candidate exists" rule applied to
       // writes too — would silently merge two unrelated projects' resources.
@@ -687,7 +694,9 @@ describe('version-history', () => {
 
       expect(result.success).toBe(true);
       expect(result.version).toBe(1); // its own v1, not appended after tenant-a's history
-      expect(tenantsFor('prompt', 'test-prompt').sort()).toEqual(['tenant-a', 'tenant-b']);
+      expect(workspacesFor('prompt', 'test-prompt').sort()).toEqual(
+        [workspaceIdOf('/srv/tenant-a'), workspaceIdOf('/srv/tenant-b')].sort()
+      );
     });
 
     it('corrects a delete too — cpm delete has the same shape as cpm rollback', () => {
@@ -697,9 +706,49 @@ describe('version-history', () => {
       locations.set({ projectDir: '/home/user/cli-tenant' });
       expect(deleteVersionRows(promptDir, PROMPT_REF)).toBe(true);
 
-      // The rows are gone under the tenant that actually held them, not left behind as an orphan
+      // The rows are gone under the workspace that actually held them, not left behind as an orphan
       // nothing can reach because the guess never matched them.
-      expect(tenantsFor('prompt', 'test-prompt')).toEqual([]);
+      expect(workspacesFor('prompt', 'test-prompt')).toEqual([]);
+    });
+
+    /** A row the v38 upgrade carried: owner `local`, workspace `legacy:<basename-era id>`. */
+    function seedLegacyRow(workspaceId: string, description: string): void {
+      const db = new DatabaseSync(join(tempDir, 'runtime-state', 'state.db'));
+      try {
+        db.prepare(
+          `INSERT INTO version_history
+             (tenant_id, workspace_id, resource_type, resource_id, version, snapshot,
+              description, created_at)
+           VALUES ('local', ?, 'prompt', 'test-prompt', 1, ?, ?, '2026-10-01T00:00:00.000Z')`
+        ).run(workspaceId, JSON.stringify({ id: 'test-prompt', description }), description);
+      } finally {
+        db.close();
+      }
+    }
+
+    it('never corrects onto a legacy: workspace, so an upgrade-carried history reads as empty', () => {
+      seedLegacyRow('legacy:claude-prompts-mcp', 'basename era');
+      locations.set({ projectDir: '/home/user/cli-tenant' });
+
+      // Positive control: the legacy row is there, and is the only workspace holding this id.
+      expect(workspacesFor('prompt', 'test-prompt')).toEqual(['legacy:claude-prompts-mcp']);
+      expect(loadHistory(promptDir, PROMPT_REF)).toBeNull();
+    });
+
+    it('a legacy: workspace is not a second candidate either: one real workspace still corrects', () => {
+      seedLegacyRow('legacy:claude-prompts-mcp', 'basename era');
+      locations.set({ projectDir: '/srv/server-tenant' });
+      saveVersion(
+        promptDir,
+        'prompt',
+        'test-prompt',
+        { id: 'test-prompt' },
+        { description: 'real v1' }
+      );
+
+      locations.set({ projectDir: '/home/user/cli-tenant' });
+      const history = loadHistory(promptDir, PROMPT_REF);
+      expect(history?.versions.map((entry) => entry.description)).toEqual(['real v1']);
     });
   });
 });

@@ -111,8 +111,8 @@ describe('Streamable HTTP: a gate review states one state', () => {
       seedReaderRecords: (records) => {
         const db = new DatabaseSync(path.join(roots.runtimeRoot, 'runtime-state', 'state.db'));
         try {
-          const row = db.prepare('SELECT tenant_id FROM execution_records LIMIT 1').get() as {
-            tenant_id: string;
+          const row = db.prepare('SELECT workspace_id FROM execution_records LIMIT 1').get() as {
+            workspace_id: string;
           };
           const port = {
             run: (sql: string, params: readonly (string | number | null)[]) =>
@@ -135,7 +135,7 @@ describe('Streamable HTTP: a gate review states one state', () => {
               startedAt: Date.now(),
               completedAt: Date.now(),
               gateVerdicts: record.summaries,
-              scope: { continuityScopeId: row.tenant_id },
+              scope: { continuityScopeId: row.workspace_id },
             });
         } finally {
           db.close();

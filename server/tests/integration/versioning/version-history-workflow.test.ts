@@ -28,6 +28,7 @@ import { MockLogger } from '../../helpers/test-helpers.js';
 import { FileOperations } from '../../../src/mcp/tools/resource-manager/prompt/operations/file-operations.js';
 import { PromptVersioningProcessor } from '../../../src/mcp/tools/resource-manager/prompt/services/prompt-versioning-processor.js';
 import { VersionHistoryService } from '../../../src/modules/versioning/version-history-service.js';
+import { runWithRequestStateScope } from '../../../src/shared/utils/request-state-scope.js';
 import { parseYamlOrThrow } from '../../../src/shared/utils/yaml/yaml-parser.js';
 
 import type { VersioningConfig, HistoryFile } from '../../../src/modules/versioning/types.js';
@@ -292,13 +293,13 @@ describe('Version History Workflow Integration', () => {
   /**
    * Tier 4 — version_history workspace scoping.
    *
-   * All nine query sites filtered a hardcoded `tenant_id = 'default'` literal, so every project
-   * sharing one state.db read, wrote, and pruned the same rollback history. These read the table
-   * directly: `getHistory()` projects rows without the scope columns, so asserting through it
-   * would pass whatever those columns held.
+   * Every query site filters on `workspace_id`; `tenant_id` names the owner and isolates nothing.
+   * One state.db serves every project, so a missed filter reads, writes or prunes another
+   * project's rollback history. These read the table directly: `getHistory()` projects rows
+   * without the scope columns, so asserting through it would pass whatever those columns held.
    */
   describe('workspace scoping', () => {
-    it('stamps the configured workspace on rows it writes', async () => {
+    it('stamps the configured workspace and owner on rows it writes', async () => {
       const scoped = new VersionHistoryService({
         logger: mockLogger as unknown as Logger,
         configManager: mockConfigProvider,
@@ -317,17 +318,50 @@ describe('Version History Workflow Integration', () => {
 
       const rows = dbManager.query<{
         tenant_id: string;
-        workspace_id: string | null;
-        organization_id: string | null;
-      }>(`SELECT tenant_id, workspace_id, organization_id FROM version_history`);
+        workspace_id: string;
+      }>(`SELECT tenant_id, workspace_id FROM version_history`);
 
       expect(rows).toHaveLength(1);
+      // The workspace is where the row belongs; the organization is who owns it.
       expect(rows[0]?.workspace_id).toBe('ws-alpha');
-      expect(rows[0]?.organization_id).toBe('org-alpha');
-      // tenant_id derives from the same scope rather than staying the literal 'default' that
-      // made every project's rollback history indistinguishable.
-      expect(rows[0]?.tenant_id).toBe('ws-alpha');
+      expect(rows[0]?.tenant_id).toBe('org-alpha');
     });
+
+    it.each([
+      [{ organizationId: 'request-owner' }, 'launch-scope', 'request-owner'],
+      [{ workspaceId: 'request-workspace' }, 'request-workspace', 'launch-owner'],
+    ] as const)(
+      'inherits the missing launch dimension for %j',
+      async (request, workspace, owner) => {
+        const service = new VersionHistoryService({
+          logger: mockLogger as unknown as Logger,
+          configManager: mockConfigProvider,
+          dbManager,
+          scope: {
+            continuityScopeId: 'launch-scope',
+            workspaceId: 'launch-workspace',
+            organizationId: 'launch-owner',
+          },
+        });
+        await service.saveVersion('prompt', 'partial', { v: 'launch' });
+        await runWithRequestStateScope(request, async () => {
+          const inLaunch = workspace === 'launch-scope';
+          expect(await service.compareWithLatest('prompt', 'partial', { v: 'launch' })).toBe(
+            inLaunch ? 'same' : 'none'
+          );
+          await service.saveVersion('prompt', 'partial', { v: 'request' });
+          expect((await service.loadHistory('prompt', 'partial'))?.current_version).toBe(
+            inLaunch ? 2 : 1
+          );
+        });
+        expect(
+          dbManager.query('SELECT workspace_id, tenant_id FROM version_history ORDER BY id')
+        ).toEqual([
+          { workspace_id: 'launch-scope', tenant_id: 'launch-owner' },
+          { workspace_id: workspace, tenant_id: owner },
+        ]);
+      }
+    );
 
     it('does not let one workspace read or version over another', async () => {
       const alpha = new VersionHistoryService({
@@ -351,10 +385,10 @@ describe('Version History Workflow Integration', () => {
       await beta.saveVersion('prompt', 'shared-id', { v: 'b1' }, { description: 'b1' });
 
       const betaRows = dbManager.query<{ version: number }>(
-        `SELECT version FROM version_history WHERE tenant_id = 'ws-beta' ORDER BY version`
+        `SELECT version FROM version_history WHERE workspace_id = 'ws-beta' ORDER BY version`
       );
       const alphaRows = dbManager.query<{ version: number }>(
-        `SELECT version FROM version_history WHERE tenant_id = 'ws-alpha' ORDER BY version`
+        `SELECT version FROM version_history WHERE workspace_id = 'ws-alpha' ORDER BY version`
       );
 
       expect(betaRows.map((r) => r.version)).toEqual([1]);
@@ -409,7 +443,7 @@ describe('Version History Workflow Integration', () => {
       const saved = await beta.saveVersion('prompt', 'cross-id', { v: 'b2' }, {});
       expect(saved.version).toBe(2);
       const betaAfter = dbManager.query<{ version: number }>(
-        `SELECT version FROM version_history WHERE tenant_id = 'ws-beta' AND resource_id = 'cross-id' ORDER BY version`
+        `SELECT version FROM version_history WHERE workspace_id = 'ws-beta' AND resource_id = 'cross-id' ORDER BY version`
       );
       expect(betaAfter.map((r) => r.version)).toEqual([1, 2]);
     });

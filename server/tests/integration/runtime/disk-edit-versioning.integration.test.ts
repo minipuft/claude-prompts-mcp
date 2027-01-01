@@ -235,7 +235,7 @@ describe('a disk edit records a version, or its refusal, before the reload', () 
     const row = db.queryOne<{ bytes: Uint8Array }>(
       `SELECT o.bytes AS bytes FROM version_history v
        JOIN version_entries e ON e.version_row_id = v.id
-       JOIN objects o ON o.tenant_id = e.tenant_id AND o.hash = e.object_hash
+       JOIN objects o ON o.workspace_id = e.workspace_id AND o.tenant_id = e.tenant_id AND o.hash = e.object_hash
        WHERE v.resource_type = 'prompt' AND v.resource_id = ? AND v.version = ? AND e.path LIKE ?`,
       [id, version, `%${fileName}`]
     );

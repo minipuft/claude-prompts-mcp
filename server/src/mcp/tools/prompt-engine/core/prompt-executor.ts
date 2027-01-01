@@ -228,9 +228,7 @@ export class PromptExecutor {
     // Read before either store is constructed: `applyRuntimeIdentityOverrides` has already
     // populated this during runtime bootstrap (deriving from cwd when nothing explicit was
     // given), and a value read after construction never reaches the constructed store.
-    const launchWorkspaceId = configManager.getConfig().identity.launchDefaults.workspaceId;
-    const workspaceScope =
-      launchWorkspaceId != null ? { workspaceId: launchWorkspaceId } : undefined;
+    const workspaceScope = buildIdentityScope(configManager.getConfig().identity.launchDefaults);
 
     // Built unconditionally rather than only when `sessionConfig` exists: the scope has to
     // survive the no-session-config branch, which previously collapsed the whole object to

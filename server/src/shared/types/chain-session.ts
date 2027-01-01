@@ -297,6 +297,7 @@ export interface SessionBlueprint {
 
 /** SQL storage namespace and resolved caller continuity are separate, exact identity axes. */
 export interface ExactControlScope {
+  /** The explicit owner organization, or null when none was given; never a workspace. */
   readonly organizationId: string | null;
   readonly workspaceId: string | null;
   readonly continuityScopeId: string;

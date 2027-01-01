@@ -212,7 +212,8 @@ describe("built cpm semantic gate version fidelity", () => {
       expect(rows).toHaveLength(2);
       for (const row of rows) {
         const expected = row.version === 1 ? ORIGINAL : CURRENT;
-        expect(row.tenant_id).toBe(SCOPE);
+        // workspace_id isolates a row; tenant_id names its owner, `local` until authentication exists.
+        expect(row.tenant_id).toBe("local");
         expect(row.workspace_id).toBe(SCOPE);
         expect(row.tree_origin).toBe("primary");
         expect(row.tree_hash).toBe(
@@ -223,7 +224,7 @@ describe("built cpm semantic gate version fidelity", () => {
         );
         const files = db
           .prepare(
-            "SELECT e.path, e.object_hash, o.bytes FROM version_entries e JOIN objects o ON o.tenant_id = e.tenant_id AND o.hash = e.object_hash WHERE e.version_row_id = ? AND e.tenant_id = ? ORDER BY e.path",
+            "SELECT e.path, e.object_hash, o.bytes FROM version_entries e JOIN objects o ON o.tenant_id = e.tenant_id AND o.workspace_id = e.workspace_id AND o.hash = e.object_hash WHERE e.version_row_id = ? AND e.workspace_id = ? ORDER BY e.path",
           )
           .all(row.id, SCOPE) as Array<{
           path: string;
@@ -247,7 +248,7 @@ describe("built cpm semantic gate version fidelity", () => {
         expect(
           db
             .prepare(
-              "SELECT COUNT(*) AS count FROM objects WHERE tenant_id = ? AND hash = ?",
+              "SELECT COUNT(*) AS count FROM objects WHERE workspace_id = ? AND hash = ?",
             )
             .get(SCOPE, hashBytes(excluded)),
         ).toEqual({ count: 0 });
@@ -304,7 +305,7 @@ describe("built cpm semantic gate version fidelity", () => {
       withDatabase((db) =>
         db
           .prepare(
-            "SELECT COUNT(*) AS count FROM version_history WHERE tenant_id = ? AND resource_type = ? AND resource_id = ?",
+            "SELECT COUNT(*) AS count FROM version_history WHERE workspace_id = ? AND resource_type = ? AND resource_id = ?",
           )
           .get(SCOPE, "gate", ID),
       ),
@@ -395,7 +396,7 @@ describe("built cpm semantic gate version fidelity", () => {
       withDatabase((db) =>
         db
           .prepare(
-            "SELECT version, snapshot, tree_hash FROM version_history WHERE tenant_id = ? AND resource_type = ? AND resource_id = ? ORDER BY version",
+            "SELECT version, snapshot, tree_hash FROM version_history WHERE workspace_id = ? AND resource_type = ? AND resource_id = ? ORDER BY version",
           )
           .all(SCOPE, "gate", ID),
       );

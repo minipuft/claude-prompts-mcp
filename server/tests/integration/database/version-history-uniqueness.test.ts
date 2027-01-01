@@ -125,9 +125,9 @@ describe('version_history uniqueness', () => {
       const insert = (resourceId: string, version: number): void => {
         engine.run(
           `INSERT INTO version_history
-             (tenant_id, organization_id, workspace_id, resource_type, resource_id,
+             (tenant_id, workspace_id, resource_type, resource_id,
               version, snapshot, diff_summary, description, created_at)
-           VALUES ('ws', NULL, 'ws', 'prompt', ?, ?, '{}', '', '', '2026-01-01T00:00:00.000Z')`,
+           VALUES ('ws', 'ws', 'prompt', ?, ?, '{}', '', '', '2026-01-01T00:00:00.000Z')`,
           [resourceId, version]
         );
       };
@@ -136,6 +136,29 @@ describe('version_history uniqueness', () => {
       expect(() => insert('p', 1)).toThrow(/UNIQUE/i);
       // Positive control: the probe above sees the KEY, not merely any second insert.
       expect(() => insert('p', 2)).not.toThrow();
+
+      await engine.shutdown();
+    });
+
+    it("refuses a second owner's duplicate version in one workspace, and admits it in another", async () => {
+      const engine = await SqliteEngine.getInstance(logger as never, { dbPath });
+      await engine.initialize();
+
+      const insert = (owner: string, workspace: string): void => {
+        engine.run(
+          `INSERT INTO version_history
+             (tenant_id, workspace_id, resource_type, resource_id,
+              version, snapshot, diff_summary, description, created_at)
+           VALUES (?, ?, 'prompt', 'p', 1, '{}', '', '', '2026-01-01T00:00:00.000Z')`,
+          [owner, workspace]
+        );
+      };
+
+      insert('owner-a', 'ws-1');
+      // Versions are numbered per workspace, so the owner is not part of the key.
+      expect(() => insert('owner-b', 'ws-1')).toThrow(/UNIQUE/i);
+      // Positive control: the same version under another workspace is a different history.
+      expect(() => insert('owner-b', 'ws-2')).not.toThrow();
 
       await engine.shutdown();
     });
@@ -171,15 +194,15 @@ describe('version_history uniqueness', () => {
             const row = other
               .prepare(
                 `SELECT MAX(version) AS latest FROM version_history
-                 WHERE tenant_id = 'ws' AND resource_type = 'prompt' AND resource_id = 'raced'`
+                 WHERE workspace_id = 'ws' AND resource_type = 'prompt' AND resource_id = 'raced'`
               )
               .get() as { latest: number | null } | undefined;
             other
               .prepare(
                 `INSERT INTO version_history
-                   (tenant_id, organization_id, workspace_id, resource_type, resource_id,
+                   (tenant_id, workspace_id, resource_type, resource_id,
                     version, snapshot, diff_summary, description, created_at)
-                 VALUES ('ws', NULL, 'ws', 'prompt', 'raced', ?, '{}', '', 'other writer', ?)`
+                 VALUES ('local', 'ws', 'prompt', 'raced', ?, '{}', '', 'other writer', ?)`
               )
               .run(Number(row?.latest ?? 0) + 1, new Date().toISOString());
             other.exec('COMMIT');
@@ -295,7 +318,7 @@ describe('version_history uniqueness', () => {
            const db = new DatabaseSync(${JSON.stringify(dbPath)});
            db.exec('PRAGMA busy_timeout = 0');
            db.exec('BEGIN IMMEDIATE');
-           db.prepare("INSERT INTO version_history (tenant_id, organization_id, workspace_id, resource_type, resource_id, version, snapshot, diff_summary, description, created_at) VALUES ('ws', NULL, 'ws', 'prompt', 'held', 1, '{}', '', 'holder', '2026-01-01T00:00:00.000Z')").run();
+           db.prepare("INSERT INTO version_history (tenant_id, workspace_id, resource_type, resource_id, version, snapshot, diff_summary, description, created_at) VALUES ('ws', 'ws', 'prompt', 'held', 1, '{}', '', 'holder', '2026-01-01T00:00:00.000Z')").run();
            process.stdout.write('locked\\n');
            process.stdin.once('data', () => {
              setTimeout(() => { db.exec('COMMIT'); db.close(); process.exit(0); }, ${RELEASE_DELAY_MS});
@@ -328,9 +351,9 @@ describe('version_history uniqueness', () => {
         db.exec('BEGIN IMMEDIATE');
         db.prepare(
           `INSERT INTO version_history
-             (tenant_id, organization_id, workspace_id, resource_type, resource_id,
+             (tenant_id, workspace_id, resource_type, resource_id,
               version, snapshot, diff_summary, description, created_at)
-           VALUES ('ws', NULL, 'ws', 'prompt', ?, 1, '{}', '', 'waiter', '2026-01-02T00:00:00.000Z')`
+           VALUES ('ws', 'ws', 'prompt', ?, 1, '{}', '', 'waiter', '2026-01-02T00:00:00.000Z')`
         ).run(resourceId);
         db.exec('COMMIT');
       } finally {

@@ -66,15 +66,15 @@ export interface HistoryRequest extends HistoryRowRequest {
   action: 'load_history' | 'get_version' | 'compare_versions' | 'delete_history' | 'rename_history';
   db_path: string;
   /**
-   * The tenant this request acts under, already resolved by the caller.
+   * The workspace this request acts in, already resolved by the caller.
    *
    * Absent is the ordinary case: the dispatcher derives a workspace guess and corrects it against
    * the database. Present means the caller knows the answer exactly and it must NOT be corrected —
-   * today that is config, whose tenant is a function of the config file's own path
-   * (`configTenantId`, `#shared/utils/config-scope.js`) rather than of any process's cwd. A config
-   * request arriving WITHOUT it is refused by name; see `runSqlite`.
+   * today that is config, whose workspace is a function of the config file's own path
+   * (`configWorkspaceId`, `#shared/utils/config-scope.js`) rather than of any process's cwd. A
+   * config request arriving WITHOUT it is refused by name; see `runSqlite`.
    */
-  tenant_id?: string;
+  workspace_id?: string;
   version?: number;
   from_version?: number;
   to_version?: number;
@@ -92,8 +92,8 @@ export interface HistoryResponse {
   to?: VersionEntry;
   version?: number;
   /**
-   * Set alongside `success: false` by `load_history` when `resolveEffectiveTenantId` found the
-   * guessed tenant empty AND more than one other tenant holding rows for this resource — refused
+   * Set alongside `success: false` by `load_history` when `resolveEffectiveWorkspaceId` found the
+   * guessed workspace empty AND more than one other workspace holding rows for this resource — refused
    * rather than guessed between two real candidates. Distinguishes this from every other
    * `success: false` (missing `state.db`, missing table): those map to `loadHistory` returning
    * `null`, same as a genuinely empty history; this one must not, or a caller cannot tell

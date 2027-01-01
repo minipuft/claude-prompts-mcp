@@ -84,8 +84,8 @@ export type ByteRestoreAvailability =
 /** What {@link resolveByteRestore} needs. Every value comes from the caller's own row read. */
 export interface ByteRestoreQuery {
   db: ObjectStoreDatabase;
-  /** The value the target `version_history` row carries. Never re-derived (ruling R56). */
-  tenantId: string;
+  /** The workspace the target `version_history` row carries. Never re-derived (ruling R56). */
+  workspaceId: string;
   resourceType: ResourceType;
   resourceId: string;
   version: number;
@@ -199,7 +199,7 @@ export async function resolveByteRestore(
   query: ByteRestoreQuery
 ): Promise<ByteRestoreAvailability> {
   const tree = loadVersionTree(query.db, {
-    tenantId: query.tenantId,
+    workspaceId: query.workspaceId,
     versionRowId: query.versionRowId,
   });
   if (tree.status === 'incomplete') {
