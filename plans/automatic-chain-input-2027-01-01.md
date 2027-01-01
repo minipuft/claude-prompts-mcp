@@ -1,5 +1,7 @@
 ---
 title: Pass the answer to the next prompt
+date: 2027-01-01
+tags: [chains, prompts, docs, onboarding]
 type: implementation
 status: active
 tracking: none
@@ -13,7 +15,7 @@ worker_cap: 8
 
 ## Now (2027-01-01)
 
-The local candidate implements D1 and D2. The technical checks and the first-run timing exercise have separate outcomes. Final design review · pending until the owner has reviewed the choices.
+Local commit `a9f750144` implements D1 and D2. The next step is the first-use observation in 4.1. Final design review · pending until the owner has reviewed the choices.
 
 ## Rulings
 
@@ -580,7 +582,7 @@ Prove ordinary and delegated delivery, preserve explicit mapping, and show the s
 
 ### Local verification on 2027-01-01
 
-On the candidate, 545 tests passed across 22 focused suites, including 26 new end-to-end checks. The README and walkthrough command completed twice using submitted fixture answers, once with a plain prompt and once with `{{input}}`. These runs verify server behavior. They do not measure a person's setup time.
+On `a9f750144`, 545 tests passed across 22 focused suites, including 26 new end-to-end checks. The README and walkthrough command completed twice using submitted fixture answers, once with a plain prompt and once with `{{input}}`. All 20 MCP surface checks passed. These runs verify server behavior. They do not measure a person's setup time.
 
 ### Release
 
