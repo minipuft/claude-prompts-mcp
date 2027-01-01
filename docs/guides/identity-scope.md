@@ -259,7 +259,7 @@ The CLI leaves an older history database alone and asks you to start the server 
 The v38 upgrade keeps every version-history row written under a directory-name scope, under
 `workspace_id = 'legacy:<name>'` with `tenant_id = 'local'`. Nothing adopts these rows, because the
 upgrade cannot know which project root a name referred to, so a repository starts a fresh history
-under its new id. A legacy history is read by naming it:
+under its new id. Name the prior scope explicitly to read its history.
 
 ```
 resource_manager(resource_type: "prompt", action: "history", id: "my_prompt", source_workspace: "legacy:my-project")

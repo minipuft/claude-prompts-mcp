@@ -12,11 +12,21 @@ tags: [database, persistence, identity, hooks]
 
 # One isolating workspace column in state.db
 
-## Now (2026-10-30)
+## Now (2027-01-01)
 
 Goal: one repository has one version history across its subdirectories and worktrees; every scoped row is isolated by `workspace_id`, and `tenant_id` names the owner (`'local'` until auth exists).
-Slice: none — every row is ✓ or ✗; retired to `reference` in the PR that lands it.
-Next decision: none open.
+Integration: the October branch completed the rows below against v35. Main subsequently used
+v36 for resource changes and v37 for skills sync. Apply the workspace migration at v38 and
+retain both intervening changes. Check the combined build with automatic chain input and the
+semantic gate suites before landing. Use disposable databases for upgrade checks.
+No owner decision is open. Q5 still rules out automatic adoption of history by folder name.
+
+## October implementation record
+
+The rows below describe the October checkout and its test results. References to v36 in these rows
+mean the unshipped October build. The integrated implementation uses v38 and tests upgrades in
+`server/tests/integration/database/schema-v38.test.ts`. The newer run-end recorder reads the owner,
+so it keeps `ExecutionRecord.organizationId`. Argument history was removed upstream.
 
 ## Intent
 

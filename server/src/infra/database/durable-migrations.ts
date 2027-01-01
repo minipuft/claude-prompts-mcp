@@ -17,6 +17,8 @@
  * declared the loss (`undeclaredColumnLoss`).
  */
 
+import { LEGACY_WORKSPACE_PREFIX } from '#shared/utils/request-identity-scope.js';
+
 /**
  * One snapshot row. Values are `unknown` because that is what the engine's `SELECT *` yields and
  * what its restore binds, so snapshot rows pass through without a cast.
@@ -61,7 +63,7 @@ function rekeyWorkspace(table: string, row: DurableRow): DurableRow {
         'Restore the database backup from before the experimental workspace upgrade.'
     );
   }
-  const workspace = tenant.startsWith('config:') ? tenant : `legacy:${tenant}`;
+  const workspace = tenant.startsWith('config:') ? tenant : `${LEGACY_WORKSPACE_PREFIX}${tenant}`;
   return { ...row, tenant_id: 'local', workspace_id: workspace };
 }
 
@@ -72,7 +74,7 @@ const V38_WORKSPACE_SCOPE: DurableMigration = {
   tables: V38_REKEYED_TABLES,
   droppedColumns: { version_history: ['organization_id'] },
   summary:
-    "Set tenant_id to 'local' and workspace_id to the config location or legacy:<old tenant_id>. " +
+    "Set tenant_id to 'local' and workspace_id to the config location or the prefixed prior scope. " +
     'Drop organization_id from version_history.',
   migrate(snapshot) {
     const next = new Map(snapshot);

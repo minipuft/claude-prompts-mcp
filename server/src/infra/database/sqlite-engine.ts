@@ -1262,7 +1262,7 @@ export class SqliteEngine implements DatabasePort {
         -- v38: the owner ('local' until auth exists). It does not isolate; workspace_id does.
         tenant_id TEXT NOT NULL DEFAULT 'local',
         -- v38: the location a history belongs to -- a workspace id, a config file's
-        -- config:<digest>, or legacy:<old tenant_id> for a row the v38 step carried. NOT NULL with
+        -- config:<digest>, or a prefixed pre-upgrade scope. NOT NULL with
         -- no DDL DEFAULT: a writer that omits it fails rather than filing a row nowhere.
         workspace_id TEXT NOT NULL,
         resource_type TEXT NOT NULL,

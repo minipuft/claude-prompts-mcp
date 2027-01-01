@@ -26,6 +26,7 @@ import {
   rollbackConfigVersion,
 } from '../../../src/cli-shared/config-restore.js';
 import {
+  checkRenameHistorySchema,
   deleteVersionRows,
   loadHistory,
   recordResourceWrite,
@@ -110,6 +111,19 @@ describe('CLI access before the server upgrades a basename-era history', () => {
       refusal: expect.stringMatching(repair),
     });
     expect(fs.readFileSync(dbPath)).toEqual(before);
+  });
+
+  it('allows renaming only after the server upgrades an existing history', async () => {
+    const before = fs.readFileSync(dbPath);
+    expect(() => checkRenameHistorySchema(root)).toThrow(repair);
+    expect(fs.readFileSync(dbPath)).toEqual(before);
+    const engine = await SqliteEngine.getInstance(createMockLogger(), { dbPath });
+    try {
+      await engine.initialize();
+      expect(() => checkRenameHistorySchema(root)).not.toThrow();
+    } finally {
+      await SqliteEngine.shutdownInstance();
+    }
   });
 
   it('refuses resource and config edits before either callback can touch a file', async () => {

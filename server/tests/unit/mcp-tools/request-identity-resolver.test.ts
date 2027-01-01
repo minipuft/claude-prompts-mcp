@@ -181,7 +181,7 @@ describe('toIdentityContext', () => {
     expect(context.provenance).toBeDefined();
   });
 
-  test('sets continuity scope to workspace first and organization fallback', () => {
+  test('uses workspace continuity even when an organization is given', () => {
     const workspaceContext = toIdentityContext({
       organizationId: 'org-a',
       workspaceId: 'workspace-a',
@@ -189,12 +189,12 @@ describe('toIdentityContext', () => {
     });
     expect(workspaceContext.continuityScopeId).toBe('workspace-a');
 
-    const organizationFallbackContext = toIdentityContext({
+    const defaultWorkspace = toIdentityContext({
       organizationId: 'org-b',
-      workspaceId: 'org-b',
+      workspaceId: 'default',
       identitySource: 'header',
     });
-    expect(organizationFallbackContext.continuityScopeId).toBe('org-b');
+    expect(defaultWorkspace.continuityScopeId).toBe('default');
   });
 });
 

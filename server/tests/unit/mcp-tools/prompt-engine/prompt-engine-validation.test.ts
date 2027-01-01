@@ -670,7 +670,7 @@ describe('PromptEngine Validation', () => {
         expected: launchScope,
       },
       {
-        name: 'default workspace retains organization fallback',
+        name: 'default workspace retains only the explicit owner',
         sdk: {},
         mode: 'permissive',
         override: true,

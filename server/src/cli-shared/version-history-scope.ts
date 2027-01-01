@@ -25,16 +25,11 @@ import type { DatabaseSync } from 'node:sqlite';
 import { configFileFormat, parseConfigText } from '#shared/utils/config-file-format.js';
 import { selectLaunchConfigFile } from '#shared/utils/config-file-selection.js';
 import { deriveProjectScopeId } from '#shared/utils/project-scope.js';
-import { resolveContinuityScopeId, resolveTenantId } from '#shared/utils/request-identity-scope.js';
-
-/**
- * What a v38 upgrade-carried workspace id starts with (`durable-migrations.ts`, owner ruling Q5).
- *
- * Those rows are readable only when a caller names the workspace (`source_workspace` on the
- * server); the correction below never selects one, because nothing on this machine can say which
- * project a basename-era id named.
- */
-const LEGACY_WORKSPACE_PREFIX = 'legacy:';
+import {
+  LEGACY_WORKSPACE_PREFIX,
+  resolveContinuityScopeId,
+  resolveTenantId,
+} from '#shared/utils/request-identity-scope.js';
 
 /**
  * The scope a `cpm` write binds: the resolved workspace, and the owner this process writes as.

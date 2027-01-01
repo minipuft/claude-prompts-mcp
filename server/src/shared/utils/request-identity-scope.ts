@@ -1,6 +1,9 @@
 // @lifecycle canonical - Shared identity scope resolver for continuity semantics.
 const DEFAULT_IDENTITY_SCOPE_ID = 'default';
 
+/** Persisted v38 namespace for histories that require an explicit source_workspace read. */
+export const LEGACY_WORKSPACE_PREFIX = 'legacy:';
+
 export interface IdentityScopeInput {
   continuityScopeId?: unknown;
   workspaceId?: unknown;
