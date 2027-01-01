@@ -125,47 +125,98 @@ describe.each<Transport>(['stdio', 'streamable-http'])(
       return replies;
     }
 
-    test('previous_message places the resolved input once, even in a worker brief', async () => {
-      await author('ai_legacy', 'LEGACY[{{previous_message}}]', { arguments: [optional('input')] });
-      const [single] = await run('>>ai_legacy input:"STANDALONE"');
-      expect(single).toContain('LEGACY[STANDALONE]');
-      for (const arrow of ['-->', '==>']) {
-        const [, next] = await run(`>>ai_first ${arrow} >>ai_legacy`, 'OLD-NAME');
-        expect(next).toContain('LEGACY[OLD-NAME]');
-        expect(times(next!, 'OLD-NAME')).toBe(1);
-      }
-      const [, override] = await run('>>ai_first --> >>ai_legacy input:"OTHER"', 'NOT-SENT');
-      expect(override).toContain('LEGACY[OTHER]');
-      expect(override).not.toContain('NOT-SENT');
-      expect(times(override!, 'OTHER')).toBe(1);
-      await author('ai_legacy_route', 'chain', {
+    test.each(['previous_message', 'previous_step_output'])(
+      '%s places the resolved input once, even in a worker brief',
+      async (alias) => {
+        const id = `ai_${alias}`;
+        await author(id, `LEGACY[{{${alias}}}]`, { arguments: [optional('input')] });
+        const [single] = await run(`>>${id} input:"STANDALONE"`);
+        expect(single).toContain('LEGACY[STANDALONE]');
+        for (const arrow of ['-->', '==>']) {
+          const [, next] = await run(`>>ai_first ${arrow} >>${id}`, 'OLD-NAME');
+          expect(next).toContain('LEGACY[OLD-NAME]');
+          expect(times(next!, 'OLD-NAME')).toBe(1);
+        }
+        const [, override] = await run(`>>ai_first --> >>${id} input:"OTHER"`, 'NOT-SENT');
+        expect(override).toContain('LEGACY[OTHER]');
+        expect(override).not.toContain('NOT-SENT');
+        expect(times(override!, 'OTHER')).toBe(1);
+        const [, blank] = await run(`>>ai_first --> >>${id} input:""`, 'UNUSED');
+        expect(blank).toContain('LEGACY[]');
+        expect(blank).not.toContain('UNUSED');
+        await author(`${id}_route`, 'chain', {
+          chain_steps: [
+            { promptId: 'ai_first', stepName: 'Original' },
+            { promptId: 'ai_plain', stepName: 'Review' },
+            {
+              promptId: id,
+              stepName: 'Use',
+              inputMapping: { input: 'steps.Original.result' },
+            },
+          ],
+        });
+        const [, , routed] = await run(`>>${id}_route`, 'EARLIER', 'LATER');
+        expect(routed).toContain('LEGACY[EARLIER]');
+        expect(times(routed!, 'EARLIER')).toBe(1);
+        expect(routed).not.toContain('LATER');
+        await author(`${id}_private`, 'chain', {
+          chain_steps: [
+            {
+              promptId: 'ai_first',
+              stepName: 'One',
+              visibility: { withhold: ['previous_step_output'] },
+            },
+            { promptId: id, stepName: 'Two' },
+          ],
+        });
+        const [, withheld] = await run(`>>${id}_private`, 'PRIVATE-ANSWER');
+        expect(withheld).toContain('LEGACY[**[CONTEXT WITHHELD]');
+        expect(withheld).not.toContain('PRIVATE-ANSWER');
+      },
+      60000
+    );
+
+    test('template aliases follow the local input while a mapping can request the prior answer', async () => {
+      await author(
+        'ai_both',
+        'SLOTS[{{input}}|{{previous_message}}|{{previous_step_output}}] PRIOR[{{note}}]'
+      );
+      await author('ai_both_chain', 'chain', {
         chain_steps: [
-          { promptId: 'ai_first', stepName: 'Original' },
-          { promptId: 'ai_plain', stepName: 'Review' },
+          { promptId: 'ai_first', stepName: 'First' },
           {
-            promptId: 'ai_legacy',
-            stepName: 'Use',
-            inputMapping: { input: 'steps.Original.result' },
+            promptId: 'ai_both',
+            stepName: 'Second',
+            args: { input: 'LOCAL' },
+            inputMapping: { note: 'previous_step_output' },
           },
         ],
       });
-      const [, , routed] = await run('>>ai_legacy_route', 'EARLIER', 'LATER');
-      expect(routed).toContain('LEGACY[EARLIER]');
-      expect(times(routed!, 'EARLIER')).toBe(1);
-      expect(routed).not.toContain('LATER');
-      await author('ai_private', 'chain', {
+      const [, reply] = await run('>>ai_both_chain', 'PRIOR-ANSWER');
+      expect(reply).toContain('SLOTS[LOCAL|LOCAL|LOCAL] PRIOR[PRIOR-ANSWER]');
+      expect(times(reply!, 'PRIOR-ANSWER')).toBe(1);
+      expect(reply).not.toContain('### Input');
+    }, 60000);
+
+    test('a saved step preserves explicit arguments that share the alias names', async () => {
+      await author(
+        'ai_owned',
+        'OWN[{{previous_step_output}}|{{previous_message}}] INPUT[{{input}}]',
+        {
+          arguments: [
+            { ...optional('previous_step_output'), defaultValue: 'A' },
+            { ...optional('previous_message'), defaultValue: 'B' },
+          ],
+        }
+      );
+      await author('ai_owned_chain', 'chain', {
         chain_steps: [
-          {
-            promptId: 'ai_first',
-            stepName: 'One',
-            visibility: { withhold: ['previous_step_output'] },
-          },
-          { promptId: 'ai_legacy', stepName: 'Two' },
+          { promptId: 'ai_first', stepName: 'First' },
+          { promptId: 'ai_owned', stepName: 'Second' },
         ],
       });
-      const [, withheld] = await run('>>ai_private', 'PRIVATE-ANSWER');
-      expect(withheld).toContain('LEGACY[**[CONTEXT WITHHELD]');
-      expect(withheld).not.toContain('PRIVATE-ANSWER');
+      const [, reply] = await run('>>ai_owned_chain', 'ANSWER');
+      expect(reply).toContain('OWN[A|B] INPUT[ANSWER]');
     }, 60000);
 
     test('a prompt with no {{input}} is still given the answer, once', async () => {

@@ -47,7 +47,11 @@ import type { VisibilityDecision } from '../pipeline/decisions/visibility/index.
 import type { ConvertedPrompt } from '../types.js';
 
 import { Logger } from '#infra/logging/index.js';
-import { DEFAULT_FRAMEWORK_ID, NAMED_OUTPUT_NAMESPACE } from '#shared/utils/constants.js';
+import {
+  DEFAULT_FRAMEWORK_ID,
+  NAMED_OUTPUT_NAMESPACE,
+  PREVIOUS_STEP_OUTPUT,
+} from '#shared/utils/constants.js';
 import { PromptError } from '#shared/utils/index.js';
 import { processTemplate, processTemplateWithRefs } from '#shared/utils/jsonUtils.js';
 
@@ -1165,7 +1169,13 @@ export class ChainOperatorExecutor {
     withheld: ReadonlySet<VisibilityItem>;
     workerOwed: boolean;
   }): Promise<{ render: TemplateRender; task: string; intent: string | null }> {
-    const context = { ...run, ...this.normalizeStepArgs(ownArgs, convertedPrompt, stepIndex) };
+    // Keep the transport fallback in run for storedAnswer. Only authored arguments can
+    // shadow the template alias, including a default supplied by this step's prompt.
+    const { [PREVIOUS_STEP_OUTPUT]: _response, ...runContext } = run;
+    const context = {
+      ...runContext,
+      ...this.normalizeStepArgs(ownArgs, convertedPrompt, stepIndex),
+    };
     // Remove withheld history before a mapping can publish it under a new name.
     this.stripWithheld(context, withheld);
     const inputs = resolveStepInputs({ stepPrompts, stepIndex, context, run, ownArgs, withheld });

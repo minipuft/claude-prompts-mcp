@@ -47,7 +47,6 @@ export function resolveStepInputs({
   const context: Record<string, unknown> = { ...given };
   const prior = stepPrompts[previousStepIndex(stepPrompts, stepIndex, run)];
   const previous = previousAnswer(prior, run, withheld);
-  context['previous_step_output'] = previous;
   context['previous_step_result'] = previous;
 
   const automatic = supplyInput(
@@ -116,7 +115,7 @@ export function inputSection(
   const automatic = render.inputMapping?.['input'] === 'previous_step_output';
   if (workerOwed && automatic) return undefined;
   const value = typeof input === 'string' ? input : JSON.stringify(input);
-  const raw = render.context['previous_step_output'];
+  const raw = render.context['previous_step_result'];
   if (
     automatic &&
     raw !== value &&
@@ -137,10 +136,12 @@ function fillMappedNames(
 ): { mappedFrom: Record<string, string>; unfilled: string[] } {
   const mappedFrom: Record<string, string> = {};
   const unfilled: string[] = [];
+  // Capture once so an earlier mapping cannot replace the source for a later one.
+  const previous = context['previous_step_result'];
   for (const [name, source] of Object.entries(stepPrompts[stepIndex]?.inputMapping ?? {})) {
     const fromChain = parseStepInputSource(source).kind === 'chain-arg';
     const path = contextPathOf(source, stepPrompts.slice(0, stepIndex));
-    const value = path === undefined ? undefined : valueAt(context, path);
+    const value = path === 'previous_step_output' ? previous : valueAt(context, path);
     // A chain argument nobody typed arrives as a blank, which leaves what the step already has.
     if (fromChain && value === '') continue;
     if (value !== undefined) {
@@ -213,7 +214,8 @@ function contextPathOf(source: string, earlier: readonly ChainStepPrompt[]): str
   }
 }
 
-function valueAt(context: Readonly<Record<string, unknown>>, path: string): unknown {
+function valueAt(context: Readonly<Record<string, unknown>>, path: string | undefined): unknown {
+  if (path === undefined) return undefined;
   if (path in context) return context[path];
   const dot = path.indexOf('.');
   if (dot === -1) return undefined;
@@ -255,7 +257,7 @@ function previousAnswer(
   const stored = storedAnswer(context, previous.stepNumber);
   return (
     stored ??
-    `**[CONTEXT INSTRUCTION]**: Use the response you produced for Step ${previous.stepNumber} (${name}) wherever {{previous_step_output}} is referenced.`
+    `**[CONTEXT INSTRUCTION]**: Use the response you produced for Step ${previous.stepNumber} (${name}) as input.`
   );
 }
 

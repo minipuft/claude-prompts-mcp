@@ -101,7 +101,7 @@ and say which tool to call and what to pass. The parts of the brief, in order:
 ### Which answers the brief lists
 
 - **The previous answer** reaches the worker by default. A prompt
-  that places it whole, with `{{input}}`, `{{previous_step_output}}` or another name for it, has it
+  that places it whole, with `{{input}}` or another name for it, has it
   there. Any other prompt gets it in this list. A prompt that changes it on the way in, or that uses
   [`{{ref:…}}` or `{{script:…}}`](template-syntax.md), still gets the whole answer here.
 - **An `input` the step sets for itself,** with a value, a blank or an `inputMapping`, changes what

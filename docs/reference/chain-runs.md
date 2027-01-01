@@ -22,15 +22,14 @@ see [Delegated steps](delegated-steps.md).
 Steps run one at a time, in the order written, unless [edges](chain-schema.md#edges) reorder them.
 A prompt's template can use:
 
-| Write                      | You get                                                                                                                                                                                   |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{{input}}`                | After the first step, [the answer just before](#the-automatic-input), unless the step sets `input` itself                                                                                 |
-| `{{previous_step_output}}` | The answer just before this step                                                                                                                                                          |
-| `{{step1_result}}`         | The first step's answer. `{{step2_result}}` is the second's, and so on                                                                                                                    |
-| `{{step_results}}`         | Every answer so far, as a set. Take one with `{{step_results["1"]}}`                                                                                                                      |
-| `{{outputs.bullet}}`       | The answer of the step that declares `outputMapping: { bullet: output }`                                                                                                                  |
-| `{{change}}`               | The run's value for that argument, in every step: one the chain takes, or one typed on the first step of a `-->` line. A value typed on a later step wins there. `input` is the exception |
-| `{{original_args}}`        | All of the run's arguments, as JSON                                                                                                                                                       |
+| Write                | You get                                                                                                                                                                                   |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{{input}}`          | After the first step, [the answer just before](#the-automatic-input), unless the step sets `input` itself                                                                                 |
+| `{{step1_result}}`   | The first step's answer. `{{step2_result}}` is the second's, and so on                                                                                                                    |
+| `{{step_results}}`   | Every answer so far, as a set. Take one with `{{step_results["1"]}}`                                                                                                                      |
+| `{{outputs.bullet}}` | The answer of the step that declares `outputMapping: { bullet: output }`                                                                                                                  |
+| `{{change}}`         | The run's value for that argument, in every step: one the chain takes, or one typed on the first step of a `-->` line. A value typed on a later step wins there. `input` is the exception |
+| `{{original_args}}`  | All of the run's arguments, as JSON                                                                                                                                                       |
 
 A [detached step](delegated-steps.md#detached-steps-await-run) that has not reported reads as:
 
@@ -64,9 +63,8 @@ where the note goes. Without it, the server still adds the answer to the step.
 The run's own `input`, typed on the first step or passed to the chain, is kept apart. Read it as
 `{{original_args.input}}`, or map it back in a saved chain with `input: chain_args.input`.
 
-Older templates can still place this input with [`{{previous_message}}`](template-syntax.md#input-in-a-chain).
-Use `{{input}}` for new work. To quote the previous step even when a different input was supplied,
-use `{{previous_step_output}}`.
+Use [`{{input}}` for placement](template-syntax.md#input-in-a-chain). If you need both the
+step’s input and an earlier answer, name that answer explicitly, for example `{{step1_result}}`.
 
 When the template places the whole answer, the server leaves off the separate Input section.
 If you shorten or reformat the answer, the full text can still follow. The server also keeps
@@ -153,11 +151,11 @@ Where the bullet would be, the second step reads:
 **[CONTEXT WITHHELD]**: Step 1 (Release Note)'s output was withheld by its visibility declaration. Proceed without it.
 ```
 
-| Item                   | What is withheld                                                                                                                                                                                                                   |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `previous_step_output` | `{{previous_step_output}}`, `{{previous_step_result}}` and the [automatic `input`](#the-automatic-input). The step reads a `**[CONTEXT WITHHELD]**` line in their place, and a delegated step's brief has no entry for that answer |
-| `chain_history`        | `step_results`, `previous_step_results`, `step{N}_result` and `outputs.*`. They are removed before `inputMapping` runs, so a mapping cannot bring one back under another name                                                      |
-| `unknowns_ledger`      | The [Unknowns Ledger](#unknowns-ledger) section, in ordinary steps and in gate reviews, and `{{unknowns_ledger}}`. Both are left out whole, not summarized                                                                         |
+| Item                   | What is withheld                                                                                                                                                              |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `previous_step_output` | The previous answer, including its use as [automatic input](#the-automatic-input). A `**[CONTEXT WITHHELD]**` line takes its place. An explicit local input stays local.      |
+| `chain_history`        | `step_results`, `previous_step_results`, `step{N}_result` and `outputs.*`. They are removed before `inputMapping` runs, so a mapping cannot bring one back under another name |
+| `unknowns_ledger`      | The [Unknowns Ledger](#unknowns-ledger) section, in ordinary steps and in gate reviews, and `{{unknowns_ledger}}`. Both are left out whole, not summarized                    |
 
 - `withhold` applies to every **later** step. It does not affect the step that declares it.
 - `expose` on a later step lifts the withholding for that step alone.
@@ -325,7 +323,7 @@ The first call goes to the client that has the run, and the second to the one th
 | Rule                    | What the server does                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Token                   | Works once. It is sent without a `chain_id`, because two scopes sharing one database can each hold a `chain-research#1`                                                                                                                                                                                                                                                                                                                   |
-| Earlier answers         | Go with the run. The next step gets them as if it had never moved: `{{previous_step_output}}`, `{{step1_result}}`, `{{outputs.bullet}}` and whatever `inputMapping` takes from them                                                                                                                                                                                                                                                       |
+| Earlier answers         | Go with the run. The next step gets them as if it had never moved: `{{input}}`, `{{step1_result}}`, `{{outputs.bullet}}` and whatever `inputMapping` takes from them                                                                                                                                                                                                                                                                      |
 | Without a pause         | The token goes when the first client's server is gone and a new one starts. Only a paused run waits for its token                                                                                                                                                                                                                                                                                                                         |
 | A running chain         | The new owner is recorded and the token is used up in one step. The same call then returns the current step                                                                                                                                                                                                                                                                                                                               |
 | A paused run            | The claim changes the owner and stops there. The run is still paused, and the reply holds a new token, so it can be recovered again after another restart                                                                                                                                                                                                                                                                                 |

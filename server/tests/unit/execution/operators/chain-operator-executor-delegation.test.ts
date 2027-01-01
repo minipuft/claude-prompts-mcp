@@ -105,13 +105,16 @@ describe('ChainOperatorExecutor delegation rendering (R-1)', () => {
   for (const review of [false, true]) {
     const path = review ? 'gate-review brief' : 'normal brief';
 
-    test(`${path}: input carries the work without the previous worker's reporting block`, async () => {
-      const body = 'work done\n\n```\nHANDOFF RESULT\nnode: n1\n```';
-      const brief = await briefAfter('Use [{{input}}]', body, handedOff, review);
-      expect(brief).toContain('Use [work done]');
-      expect(copies(brief, 'work done')).toBe(1);
-      expect(brief.match(/^node: .*$/gm)).toEqual(['node: n2']);
-    });
+    test.each(['input', 'previous_message', 'previous_step_output'])(
+      `${path}: %s carries the work without the previous worker's reporting block`,
+      async (name) => {
+        const body = 'work done\n\n```\nHANDOFF RESULT\nnode: n1\n```';
+        const brief = await briefAfter(`Use [{{${name}}}]`, body, handedOff, review);
+        expect(brief).toContain('Use [work done]');
+        expect(copies(brief, 'work done')).toBe(1);
+        expect(brief.match(/^node: .*$/gm)).toEqual(['node: n2']);
+      }
+    );
 
     test(`${path}: a mapped input and history deliver the chosen answer once`, async () => {
       for (const source of ['steps.n1.result', 'previous_step_result']) {

@@ -337,8 +337,12 @@ A later step no longer takes the run's `input` by name. Where one relies on it, 
 
 On a `-->` line, read `{{original_args.input}}` in the template or type the value on that segment.
 A later template that read the step's argument object through `{{input}}`, such as
-`{{input.topic}}`, now reads the previous answer: use `{{topic}}`. Other argument names, mappings
-and `{{previous_step_output}}` read as before.
+`{{input.topic}}`, now reads the previous answer. Use `{{topic}}` for the topic.
+
+In templates, [use `{{input}}`](template-syntax.md#input-in-a-chain) for the value the step
+receives. If the step overrides `input`, `{{previous_step_output}}` now follows that override.
+To read the preceding answer separately, keep `previous_step_output` as a mapping source,
+for example `inputMapping: { note: previous_step_output }`, and use `{{note}}` in the template.
 
 Start a new run to use automatic input. A run saved by an older server can already contain a
 blank or default value for the step, which the new server treats as a supplied input.
