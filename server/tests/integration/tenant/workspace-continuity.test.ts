@@ -400,7 +400,7 @@ test('STDIO reload keeps derived scope, follows valid file edits and retains ide
         startupTest: false,
         testEnvironment: true,
         transport: 'stdio',
-        paths: { workspace, configPath },
+        paths: { workspace, config: configPath },
         serverRoot: fileURLToPath(new URL('../../../', import.meta.url)),
         identityDefaults: { clientFamily: 'codex' },
       },
