@@ -751,6 +751,7 @@ export interface ResourcePathSource {
 
 export class ConfigLoader extends EventEmitter implements ConfigManager {
   private config: Config;
+  private applyLaunchIdentity?: (config: Pick<Config, 'identity'>) => void;
   private configPath: string;
   // Removed: private toolDescriptionLoader - now injected via dependency injection
   private fileWatcher: FSWatcher | undefined;
@@ -803,6 +804,11 @@ export class ConfigLoader extends EventEmitter implements ConfigManager {
     this.projectConfigScope = options.projectConfigScope;
   }
 
+  /** Apply launch precedence before either the watcher or a persisted toggle publishes a new config. */
+  setLaunchIdentityResolver(apply: (config: Pick<Config, 'identity'>) => void): void {
+    this.applyLaunchIdentity = apply;
+  }
+
   /**
    * Load configuration from file
    */
@@ -836,7 +842,9 @@ export class ConfigLoader extends EventEmitter implements ConfigManager {
 
       const file = asConfigFile(record);
 
-      this.config = normalizeConfigFile(file, this.configPath);
+      const next = normalizeConfigFile(file, this.configPath);
+      this.applyLaunchIdentity?.(next);
+      this.config = next;
 
       this.emitConfigChange(previousFrameworks);
 
@@ -857,7 +865,14 @@ export class ConfigLoader extends EventEmitter implements ConfigManager {
       console.error('Using default configuration');
       // The same mapping a real file goes through, fed a file that declares nothing — so the
       // fallback config cannot drift from what an empty config.json resolves to.
-      this.config = normalizeConfigFile(EMPTY_CONFIG_FILE, this.configPath);
+      const fallback = normalizeConfigFile(EMPTY_CONFIG_FILE, this.configPath);
+      // An unreadable edit must not move requests to a different workspace or reset locked mode.
+      if (this.config === DEFAULT_CONFIG) {
+        this.applyLaunchIdentity?.(fallback);
+      } else {
+        fallback.identity = this.config.identity;
+      }
+      this.config = fallback;
       this.emitConfigChange(previousFrameworks);
       return this.config;
     }

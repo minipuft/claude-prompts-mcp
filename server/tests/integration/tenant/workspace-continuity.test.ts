@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, jest, test } from '@
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { createFrameworkManager } from '../../../src/engine/frameworks/framework-manager.js';
 import {
@@ -14,7 +15,11 @@ import {
 } from '../../../src/engine/gates/gate-state-store.js';
 import { SqliteEngine, SqliteStateStore } from '../../../src/infra/database/index.js';
 import { ChainSessionStore } from '../../../src/modules/chains/manager.js';
+import { createRuntimeFoundation } from '../../../src/runtime/context.js';
+import { deriveProjectScopeId } from '../../../src/shared/utils/project-scope.js';
 import { resolveContinuityScopeId } from '../../../src/shared/utils/request-identity-scope.js';
+
+import { withResourceLocations } from '../../helpers/resource-locations.js';
 
 import type { Logger } from '../../../src/infra/logging/index.js';
 
@@ -376,4 +381,59 @@ describe('Shared Workspace Continuity', () => {
 
     await chainSessionStore.cleanup();
   });
+});
+
+test('STDIO reload keeps derived scope, follows valid file edits and retains identity on a parse error', async () => {
+  const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'identity-reload-'));
+  const configPath = path.join(workspace, 'config.json');
+  const locations = withResourceLocations({ runtimeRoot: workspace, workspace });
+  const previousPrompts = process.env['PROMPTS_PATH'];
+  const write = (identity?: unknown) =>
+    fs.writeFile(configPath, JSON.stringify({ version: 5, identity }));
+  try {
+    await write();
+    const { configManager, serviceOrchestrator } = await createRuntimeFoundation(
+      {
+        args: [],
+        verbose: false,
+        quiet: true,
+        startupTest: false,
+        testEnvironment: true,
+        transport: 'stdio',
+        paths: { workspace, configPath },
+        serverRoot: fileURLToPath(new URL('../../../', import.meta.url)),
+        identityDefaults: { clientFamily: 'codex' },
+      },
+      { logger: createLogger() }
+    );
+    // Drive the same loader synchronously so a file watch cannot race the assertions.
+    await serviceOrchestrator.stopAll();
+    const derived = deriveProjectScopeId()?.value;
+    expect(derived).toBeDefined();
+    const reload = async () => (await configManager.loadConfig()).identity;
+    const launchDefaults = { workspaceId: derived, clientFamily: 'codex' };
+    expect((await reload()).launchDefaults).toEqual(launchDefaults);
+
+    await write({ mode: 'locked', launchDefaults: { workspaceId: 'file-choice' } });
+    const locked = await reload();
+    expect(locked).toMatchObject({
+      mode: 'locked',
+      launchDefaults: { workspaceId: 'file-choice', clientFamily: 'codex' },
+    });
+    await fs.writeFile(configPath, '{');
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await reload()).toEqual(locked);
+      expect(errors).toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+    }
+    await write();
+    expect(await reload()).toMatchObject({ mode: 'permissive', launchDefaults });
+  } finally {
+    locations.cleanup();
+    if (previousPrompts === undefined) delete process.env['PROMPTS_PATH'];
+    else process.env['PROMPTS_PATH'] = previousPrompts;
+    await fs.rm(workspace, { recursive: true, force: true });
+  }
 });

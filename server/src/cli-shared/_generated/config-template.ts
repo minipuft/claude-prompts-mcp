@@ -84,8 +84,8 @@ export const CONFIG_JSONC_TEMPLATE: string = `// Configuration for the claude-pr
 //     — one of: "permissive", "locked"
 //     "mode": "permissive",
 
-//     — In permissive mode, allow HTTP claims to override launch values and STDIO claims to
-//       fill missing values.
+//     — In permissive mode, allow HTTP claims to override launch values. STDIO uses launch
+//       values.
 //     — default: true
 //     "allowPerRequestOverride": true,
 

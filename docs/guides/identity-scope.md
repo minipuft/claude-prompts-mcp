@@ -171,18 +171,21 @@ For attribution, you can also set `identity.launchDefaults.organizationId` to a 
 The server resolves workspace and organization independently. For example, an HTTP request
 that supplies only an organization keeps the launch workspace.
 
-| Setting                                                      | HTTP                                               | STDIO                                              |
-| ------------------------------------------------------------ | -------------------------------------------------- | -------------------------------------------------- |
-| `permissive` with `allowPerRequestOverride: true` (defaults) | Request claims take precedence over launch values. | Launch values win. Claims can fill missing values. |
-| `permissive` with `allowPerRequestOverride: false`           | Use launch values.                                 | Use launch values.                                 |
-| `locked`                                                     | Ignore request claims for these two fields.        | Ignore request claims for these two fields.        |
+| Setting                                                      | HTTP                                               | STDIO                                            |
+| ------------------------------------------------------------ | -------------------------------------------------- | ------------------------------------------------ |
+| `permissive` with `allowPerRequestOverride: true` (defaults) | Request claims take precedence over launch values. | Use launch values. STDIO carries no HTTP claims. |
+| `permissive` with `allowPerRequestOverride: false`           | Use launch values.                                 | Use launch values.                               |
+| `locked`                                                     | Ignore request claims for these two fields.        | Ignore request claims for these two fields.      |
 
 ### Resolution Priority
 
-At startup, `--identity-mode`, `--workspace-id` and `--organization-id` take precedence over
+At startup and on config reload, `--identity-mode`, `--workspace-id` and `--organization-id` take precedence over
 their corresponding config values. With no workspace ID configured, the server derives one
 from the project. If the directory has no usable name and no other workspace is selected,
 the request uses the shared `default` workspace. An organization ID never fills that gap.
+
+If a running server cannot read or parse an edited file, it keeps the previous identity settings.
+A valid edit takes effect for settings the launch flags do not override.
 
 ### Derived Project Scope
 

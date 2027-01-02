@@ -373,3 +373,52 @@ it('locked HTTP requests keep both resource history and framework state under th
     rmSync(workspace, { recursive: true, force: true });
   }
 }, 60000);
+
+it('a persisted setting reload keeps the HTTP launch flags in effect', async () => {
+  const workspace = mkdtempSync(path.join(tmpdir(), 'locked-reload-'));
+  const configPath = path.join(workspace, 'config.json');
+  writeFileSync(configPath, JSON.stringify({ version: 5, identity: { mode: 'permissive' } }));
+  const port = await getAvailablePort();
+  const url = `http://localhost:${port}`;
+  const proc = startServerWithHttp(port, {
+    launchArgs: [
+      '--identity-mode=locked',
+      '--workspace-id=ws-launch',
+      '--organization-id=org-launch',
+    ],
+    env: { MCP_RUNTIME_ROOT: workspace, MCP_WORKSPACE: workspace, MCP_CONFIG_PATH: configPath },
+  });
+  try {
+    await waitForHealth(url, { timeout: 20000, interval: 200 });
+    const client = new ModernMcpClient(url);
+    const headers = { 'x-workspace-id': 'ws-request', 'x-organization-id': 'org-request' };
+    const persisted = (await client.callTool(
+      'system_control',
+      { action: 'gates', operation: 'disable', persist: true },
+      1,
+      { headers }
+    )) as ToolResult;
+    expect(textOf(persisted)).toContain('Persisted gates.enabled=false');
+    expect(JSON.parse(readFileSync(configPath, 'utf8')).identity).toEqual({ mode: 'permissive' });
+    const switched = (await client.callTool(
+      'system_control',
+      { action: 'framework', operation: 'switch', framework: 'react' },
+      2,
+      { headers }
+    )) as ToolResult;
+    expect(textOf(switched)).toContain('Framework Switch Successful');
+    const db = new DatabaseSync(path.join(workspace, 'runtime-state', 'state.db'), {
+      readOnly: true,
+    });
+    try {
+      expect(
+        db.prepare("SELECT workspace_id, tenant_id FROM kv_state WHERE key = 'framework'").all()
+      ).toEqual([{ workspace_id: 'ws-launch', tenant_id: 'org-launch' }]);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await killServer(proc);
+    rmSync(workspace, { recursive: true, force: true });
+  }
+}, 60000);

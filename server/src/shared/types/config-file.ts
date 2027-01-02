@@ -112,7 +112,7 @@ interface ConfigFileIdentity {
    */
   mode?: IdentityPolicyMode;
   /**
-   * In permissive mode, allow HTTP claims to override launch values and STDIO claims to fill missing values.
+   * In permissive mode, allow HTTP claims to override launch values. STDIO uses launch values.
    *
    * @default true
    */

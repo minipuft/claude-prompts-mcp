@@ -55,6 +55,7 @@ export function startServerWithHttp(
   port: number,
   options: {
     transport?: string;
+    launchArgs?: readonly string[];
     quiet?: boolean;
     debug?: boolean;
     /** Run current source via tsx; built hosts retain the default freshness check. */
@@ -82,6 +83,7 @@ export function startServerWithHttp(
         ]
       : [SERVER_PATH, `--transport=${transport}`];
 
+  args.push(...(options.launchArgs ?? []));
   if (options.quiet !== false) {
     args.push('--quiet');
   }

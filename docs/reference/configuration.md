@@ -174,8 +174,7 @@ the project. Linked Git worktrees share that ID.
 | `identity.mode`                          | `--identity-mode`   | Defaults to `permissive`. With `locked`, requests use the launch workspace and organization even if they specify different IDs. |
 
 In permissive mode, `identity.allowPerRequestOverride` defaults to `true`. HTTP claims can
-override launch values. STDIO claims can fill missing values. Set it to `false` to use the
-launch values on both transports.
+override launch values. Set it to `false` to ignore those claims. STDIO uses launch values.
 
 **These settings do not authenticate users or enforce workspace permissions.** Locked mode
 leaves the config readable and does not prevent someone who controls the files or launch

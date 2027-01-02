@@ -76,7 +76,7 @@
         },
         "allowPerRequestOverride": {
           "type": "boolean",
-          "description": "In permissive mode, allow HTTP claims to override launch values and STDIO claims to fill missing values.",
+          "description": "In permissive mode, allow HTTP claims to override launch values. STDIO uses launch values.",
           "default": true
         },
         "launchDefaults": {

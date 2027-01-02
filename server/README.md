@@ -389,9 +389,9 @@ npx claude-prompts --startup-test --verbose
 | `--init /path`            | Initialize a new workspace with starters                                               |
 | `--workspace /path`       | Base directory for all user assets                                                     |
 | `--config /path`          | Custom config file path (`.jsonc` or `.json`); must be readable, or startup is refused |
-| `--workspace-id VALUE`    | Launch default workspace scope                                                         |
-| `--organization-id VALUE` | Launch default organization scope                                                      |
-| `--identity-mode VALUE`   | Identity policy: `permissive` or `locked`                                              |
+| `--workspace-id VALUE`    | Select run state, preferences and resource history                                     |
+| `--organization-id VALUE` | Optional owner label for records. Grants no permissions.                               |
+| `--identity-mode VALUE`   | `permissive` (default) or `locked` to ignore request workspace and organization IDs    |
 | `--client VALUE`          | Client preset: `claude-code`, `codex`, `gemini`, `opencode`, `cursor`, `unknown`       |
 | `--transport MODE`        | Transport: `stdio` (default), `streamable-http`, or `both`                             |
 | `--log-level LEVEL`       | Log level: `debug`, `info`, `warn`, `error`                                            |
