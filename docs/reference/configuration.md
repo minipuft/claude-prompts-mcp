@@ -176,6 +176,8 @@ the project. Linked Git worktrees share that ID.
 In permissive mode, `identity.allowPerRequestOverride` defaults to `true`. HTTP claims can
 override launch values. Set it to `false` to ignore those claims. STDIO uses launch values.
 
+Restart after changing either ID so [file history and new requests use the same values](../guides/identity-scope.md#resolution-priority).
+
 **These settings do not authenticate users or enforce workspace permissions.** Locked mode
 leaves the config readable and does not prevent someone who controls the files or launch
 command from changing the settings. Keep secrets out of the config and its version history.

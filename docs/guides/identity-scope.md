@@ -185,7 +185,9 @@ from the project. If the directory has no usable name and no other workspace is 
 the request uses the shared `default` workspace. An organization ID never fills that gap.
 
 If a running server cannot read or parse an edited file, it keeps the previous identity settings.
-A valid edit takes effect for settings the launch flags do not override.
+After a successful reload, new requests use the edited values unless a launch flag overrides them.
+**Restart after changing the workspace or organization ID** so services that record file edits
+use the same IDs as new requests. Those services read the IDs at startup.
 
 ### Derived Project Scope
 
