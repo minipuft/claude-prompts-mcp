@@ -751,7 +751,9 @@ export interface ResourcePathSource {
 
 export class ConfigLoader extends EventEmitter implements ConfigManager {
   private config: Config;
-  private applyLaunchIdentity?: (config: Pick<Config, 'identity'>) => void;
+  // File-only readers such as the startup config check have no server launch options.
+  private resolveLaunchIdentity: (identity: IdentityConfig) => IdentityConfig = (identity) =>
+    identity;
   private configPath: string;
   // Removed: private toolDescriptionLoader - now injected via dependency injection
   private fileWatcher: FSWatcher | undefined;
@@ -805,8 +807,8 @@ export class ConfigLoader extends EventEmitter implements ConfigManager {
   }
 
   /** Apply launch precedence before either the watcher or a persisted toggle publishes a new config. */
-  setLaunchIdentityResolver(apply: (config: Pick<Config, 'identity'>) => void): void {
-    this.applyLaunchIdentity = apply;
+  setLaunchIdentityResolver(resolve: (identity: IdentityConfig) => IdentityConfig): void {
+    this.resolveLaunchIdentity = resolve;
   }
 
   /**
@@ -843,7 +845,7 @@ export class ConfigLoader extends EventEmitter implements ConfigManager {
       const file = asConfigFile(record);
 
       const next = normalizeConfigFile(file, this.configPath);
-      this.applyLaunchIdentity?.(next);
+      next.identity = this.resolveLaunchIdentity(next.identity);
       this.config = next;
 
       this.emitConfigChange(previousFrameworks);
@@ -867,11 +869,10 @@ export class ConfigLoader extends EventEmitter implements ConfigManager {
       // fallback config cannot drift from what an empty config.json resolves to.
       const fallback = normalizeConfigFile(EMPTY_CONFIG_FILE, this.configPath);
       // An unreadable edit must not move requests to a different workspace or reset locked mode.
-      if (this.config === DEFAULT_CONFIG) {
-        this.applyLaunchIdentity?.(fallback);
-      } else {
-        fallback.identity = this.config.identity;
-      }
+      fallback.identity =
+        this.config === DEFAULT_CONFIG
+          ? this.resolveLaunchIdentity(fallback.identity)
+          : this.config.identity;
       this.config = fallback;
       this.emitConfigChange(previousFrameworks);
       return this.config;

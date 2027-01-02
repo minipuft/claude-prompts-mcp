@@ -159,9 +159,12 @@ export async function createRuntimeFoundation(
     });
   // Derive once per process, even when a later config temporarily names an explicit workspace.
   let derivedProjectScope: ProjectScopeDerivation | undefined;
-  const derive = () => (derivedProjectScope ??= deriveProjectScopeId());
-  configManager.setLaunchIdentityResolver((config) => {
+  const derive = (): ProjectScopeDerivation | undefined =>
+    (derivedProjectScope ??= deriveProjectScopeId());
+  configManager.setLaunchIdentityResolver((identity) => {
+    const config = { identity };
     applyRuntimeIdentityOverrides(config, options, derive);
+    return config.identity;
   });
   await configManager.loadConfig();
   // The resolver chose the config file, so it learns that file's `paths.resources` and
