@@ -77,24 +77,25 @@ export const CONFIG_JSONC_TEMPLATE: string = `// Configuration for the claude-pr
 //     "registerWithMcp": true,
 //   },
 
-//   — Identity and client-profile resolution for scope isolation and delegation routing.
+//   — Select workspace state and client routing. These settings do not authorize access.
 //   "identity": {
-//     — Identity precedence mode.
+//     — In locked mode, ignore workspace and organization claims and use launch values.
 //     — default: "permissive"
 //     — one of: "permissive", "locked"
 //     "mode": "permissive",
 
-//     — Allow request claims to override launch defaults based on transport policy.
+//     — In permissive mode, allow HTTP claims to override launch values and STDIO claims to
+//       fill missing values.
 //     — default: true
 //     "allowPerRequestOverride": true,
 
-//     — Launch-time defaults used when request identity/profile metadata is missing.
+//     — Launch values for workspace selection, ownership labels and client routing.
 //     "launchDefaults": {
-//       — Default organization scope.
+//       — Optional owner label for stored records. It grants no permissions.
 //       — no default
 //       "organizationId": "<organizationId>",
 
-//       — Default workspace scope.
+//       — Selects run state, preferences and history. Derived from the project when omitted.
 //       — no default
 //       "workspaceId": "<workspaceId>",
 

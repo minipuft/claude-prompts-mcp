@@ -162,6 +162,27 @@ built-in default; the file didn't set it), or `environment` (`PORT` or `LOG_LEVE
 both). A `--log-level` flag is not reflected in this `source` label; it changes what the running
 logger uses without changing what the config layer reports the key as.
 
+## Workspace identity and access
+
+For a local server, you can omit `identity`. The server derives a workspace ID from
+the project. Linked Git worktrees share that ID.
+
+| Setting                                  | Launch flag         | What it does                                                                                                                    |
+| ---------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `identity.launchDefaults.workspaceId`    | `--workspace-id`    | Selects run state, preferences and resource history. Use `--workspace` for the directory.                                       |
+| `identity.launchDefaults.organizationId` | `--organization-id` | Adds an optional owner label to records. Leaving it out grants no extra rights.                                                 |
+| `identity.mode`                          | `--identity-mode`   | Defaults to `permissive`. With `locked`, requests use the launch workspace and organization even if they specify different IDs. |
+
+In permissive mode, `identity.allowPerRequestOverride` defaults to `true`. HTTP claims can
+override launch values. STDIO claims can fill missing values. Set it to `false` to use the
+launch values on both transports.
+
+**These settings do not authenticate users or enforce workspace permissions.** Locked mode
+leaves the config readable and does not prevent someone who controls the files or launch
+command from changing the settings. Keep secrets out of the config and its version history.
+See [Before sharing a server](../guides/identity-scope.md#before-sharing-a-server) for deployment
+guidance and [a config example](../guides/identity-scope.md#configure-via-configjsonc).
+
 ## Editor Validation
 
 A freshly written `config.jsonc` carries a `$schema` line pointing at a fetchable URL:

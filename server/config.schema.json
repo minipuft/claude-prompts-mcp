@@ -71,12 +71,12 @@
             "permissive",
             "locked"
           ],
-          "description": "Identity precedence mode.",
+          "description": "In locked mode, ignore workspace and organization claims and use launch values.",
           "default": "permissive"
         },
         "allowPerRequestOverride": {
           "type": "boolean",
-          "description": "Allow request claims to override launch defaults based on transport policy.",
+          "description": "In permissive mode, allow HTTP claims to override launch values and STDIO claims to fill missing values.",
           "default": true
         },
         "launchDefaults": {
@@ -84,11 +84,11 @@
           "properties": {
             "organizationId": {
               "type": "string",
-              "description": "Default organization scope."
+              "description": "Optional owner label for stored records. It grants no permissions."
             },
             "workspaceId": {
               "type": "string",
-              "description": "Default workspace scope."
+              "description": "Selects run state, preferences and history. Derived from the project when omitted."
             },
             "clientFamily": {
               "type": "string",
@@ -124,11 +124,11 @@
             }
           },
           "additionalProperties": false,
-          "description": "Launch-time defaults used when request identity/profile metadata is missing."
+          "description": "Launch values for workspace selection, ownership labels and client routing."
         }
       },
       "additionalProperties": false,
-      "description": "Identity and client-profile resolution for scope isolation and delegation routing."
+      "description": "Select workspace state and client routing. These settings do not authorize access."
     },
     "frameworks": {
       "type": "object",

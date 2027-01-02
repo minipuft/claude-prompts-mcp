@@ -103,21 +103,21 @@ interface ConfigFilePrompts {
   registerWithMcp?: boolean;
 }
 
-/** Identity and client-profile resolution for scope isolation and delegation routing. */
+/** Select workspace state and client routing. These settings do not authorize access. */
 interface ConfigFileIdentity {
   /**
-   * Identity precedence mode.
+   * In locked mode, ignore workspace and organization claims and use launch values.
    *
    * @default "permissive"
    */
   mode?: IdentityPolicyMode;
   /**
-   * Allow request claims to override launch defaults based on transport policy.
+   * In permissive mode, allow HTTP claims to override launch values and STDIO claims to fill missing values.
    *
    * @default true
    */
   allowPerRequestOverride?: boolean;
-  /** Launch-time defaults used when request identity/profile metadata is missing. */
+  /** Launch values for workspace selection, ownership labels and client routing. */
   launchDefaults?: IdentityLaunchDefaults;
 }
 
@@ -631,7 +631,7 @@ export interface ConfigFile {
   paths?: ConfigFilePaths;
   /** Prompt loading and registration. */
   prompts?: ConfigFilePrompts;
-  /** Identity and client-profile resolution for scope isolation and delegation routing. */
+  /** Select workspace state and client routing. These settings do not authorize access. */
   identity?: ConfigFileIdentity;
   /** Frameworks (CAGEERF, ReACT, etc.) that guide LLM behavior. */
   frameworks?: ConfigFileFrameworks;
