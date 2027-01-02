@@ -168,8 +168,8 @@ describe('ChainSessionStore', () => {
     expect(context.chain_run_id).toBe('session-chain-context');
     expect(context.total_steps).toBe(2);
     expect(context.currentStepArgs).toEqual({ input: 'alpha' });
-    // {{input}} exposes current step's arguments for template access
-    expect(context.input).toEqual({ input: 'alpha' });
+    // Only the step renderer knows the preceding visible answer.
+    expect(context).not.toHaveProperty('input');
     expect(context.chain_metadata).toEqual(
       expect.objectContaining({
         chainId: 'chain-alpha',

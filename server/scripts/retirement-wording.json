@@ -80,6 +80,23 @@
   ],
   "exemptions": [
     {
+      "id": "workspace-history-prefix",
+      "phrase": "legacy",
+      "sites": [
+        {
+          "file": "server/src/shared/utils/request-identity-scope.ts",
+          "lines": 1
+        },
+        {
+          "file": "docs/guides/identity-scope.md",
+          "lines": 4
+        }
+      ],
+      "reason": "The literal prefix in a stored workspace id selects history migrated from directory names. The examples use it as the value of source_workspace.",
+      "asOf": "2027-01-01",
+      "removeWhen": "the server no longer stores or reads workspace history under this prefix"
+    },
+    {
       "id": "outside-the-product",
       "phrase": "deprecated",
       "sites": [

@@ -54,7 +54,7 @@ export interface DroppedRun {
   session: ChainSession;
 }
 
-const RUN_COLUMNS = `session_id, chain_id, base_chain_id, run_owner_pid, organization_id, workspace_id,
+const RUN_COLUMNS = `session_id, chain_id, base_chain_id, run_owner_pid, workspace_id,
   run_status, current_node_id, state, created_at, last_activity, run_completed_at, handoff_token`;
 const NODE_COLUMNS = `session_id, node_id, position, prompt_id, step_name, milestone,
   is_placeholder, rendered_at, responded_at, completed_at, origin, origin_unknown_id,
@@ -139,7 +139,7 @@ interface ChainRunRow {
   handoff_token: string | null;
 }
 
-type ClaimRow = ChainRunRow & { workspace_id: string | null; organization_id: string | null };
+type ClaimRow = ChainRunRow & { workspace_id: string | null };
 
 /** What a registry claim hands back: the run, or the reason it was refused at the row level. */
 export type ClaimRunResult = ChainHandoffClaimResult;
@@ -206,7 +206,6 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
     const row = this.db.queryOne<
       ChainRunRow & {
         run_owner_pid: string;
-        organization_id: string | null;
         workspace_id: string | null;
       }
     >('SELECT * FROM chain_runs WHERE session_id = ?', [sessionId]);
@@ -215,9 +214,7 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
       return { status: 'refused', reason: 'ownership-lost' };
     }
     if (
-      row.organization_id !== (ownerScope.organizationId ?? null) ||
       row.workspace_id !== (ownerScope.workspaceId ?? null) ||
-      row.organization_id !== scope.organizationId ||
       row.workspace_id !== scope.workspaceId
     )
       return { status: 'refused', reason: 'scope-mismatch' };
@@ -236,7 +233,9 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
       run: {
         ownerPid: row.run_owner_pid,
         scope: {
-          organizationId: row.organization_id,
+          // The owner's explicit organization (`--organization-id`), else null: `chain_runs`
+          // holds none since v38, and the control packet's hook readers still take the key.
+          organizationId: ownerScope.organizationId ?? null,
           workspaceId: row.workspace_id,
           continuityScopeId,
         },
@@ -293,7 +292,6 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
    */
   async save(sessions: readonly ChainSession[], scope?: StateStoreOptions): Promise<string[]> {
     const runOwnerPid = resolveRunOwnerPid(scope);
-    const organizationId = scope?.organizationId ?? null;
     const workspaceId = scope?.workspaceId ?? null;
 
     // A stored paused run survives unless memory holds it unpaused or terminal. The DELETE decides
@@ -323,7 +321,7 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
     );
 
     const updatedAt = Date.now();
-    const namespace = { runOwnerPid, organizationId, workspaceId };
+    const namespace = { runOwnerPid, workspaceId };
     for (const session of sessions) {
       if (claimedElsewhere.has(session.sessionId) || retained.has(session.sessionId)) continue;
       this.writeSession(serializeSessionRows(session, namespace, updatedAt));
@@ -359,18 +357,12 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
       return { status: 'refused', reason: 'scope-mismatch' };
     const namespace = {
       runOwnerPid: owned.run.ownerPid,
-      organizationId: owned.run.scope.organizationId,
       workspaceId: owned.run.scope.workspaceId,
     };
-    const identity = [
-      session.sessionId,
-      namespace.runOwnerPid,
-      namespace.organizationId,
-      namespace.workspaceId,
-    ];
+    const identity = [session.sessionId, namespace.runOwnerPid, namespace.workspaceId];
     const before = this.db.queryOne<{ state: string }>(
       `SELECT state FROM chain_runs WHERE session_id = ? AND run_owner_pid = ?
-        AND organization_id IS ? AND workspace_id IS ?`,
+        AND workspace_id IS ?`,
       identity
     );
     if (before === null) return { status: 'refused', reason: 'ownership-lost' };
@@ -384,7 +376,7 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
     const rows = serializeSessionRows(session, namespace, Date.now());
     const winner = this.db.queryOne<{ session_id: string }>(
       `DELETE FROM chain_runs WHERE session_id = ? AND run_owner_pid = ?
-        AND organization_id IS ? AND workspace_id IS ? AND state = ? RETURNING session_id`,
+        AND workspace_id IS ? AND state = ? RETURNING session_id`,
       [...identity, before.state]
     );
     if (winner === null) return { status: 'refused', reason: 'ownership-lost' };
@@ -454,12 +446,10 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
   ): ClaimRunResult {
     const claimantPid = resolveRunOwnerPid(scope);
     const claimantWorkspace = scope?.workspaceId ?? null;
-    const claimantOrganization = scope?.organizationId ?? null;
 
     const row = this.db.queryOne<ClaimRow>(
       `SELECT session_id, chain_id, run_status, current_node_id, state,
-              created_at, last_activity, run_completed_at, handoff_token, workspace_id,
-              organization_id
+              created_at, last_activity, run_completed_at, handoff_token, workspace_id
          FROM chain_runs
         WHERE handoff_token = ?`,
       [token]
@@ -502,10 +492,9 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
     const session = reconstructSession({ ...row, handoff_token: null }, this.claimNodeRows(row));
     const transferred = this.db.queryOne<{ session_id: string }>(
       `UPDATE chain_runs
-          SET run_owner_pid = ?, organization_id = COALESCE(?, organization_id),
-              workspace_id = COALESCE(?, workspace_id), handoff_token = NULL
+          SET run_owner_pid = ?, workspace_id = COALESCE(?, workspace_id), handoff_token = NULL
         WHERE session_id = ? AND handoff_token = ? RETURNING session_id`,
-      [claimantPid, claimantOrganization, claimantWorkspace, row.session_id, token]
+      [claimantPid, claimantWorkspace, row.session_id, token]
     );
     return transferred === null ? { status: 'unknown-token' } : { status: 'claimed', session };
   }
@@ -524,7 +513,6 @@ export class DirectChainRunRegistry implements ChainRunRegistry {
   ): ClaimRunResult {
     const residual = parseResidual(row.state);
     if (
-      row.organization_id !== (scope?.organizationId ?? null) ||
       row.workspace_id !== (scope?.workspaceId ?? null) ||
       resolveContinuityScopeId({ continuityScopeId: residual.continuityScopeId }) !==
         resolveContinuityScopeId({ continuityScopeId: requestContinuityFilter })
@@ -649,7 +637,6 @@ const TERMINAL_RUN_STATUS_JSON = JSON.stringify(
 
 type RunRowNamespace = {
   runOwnerPid: string;
-  organizationId: string | null;
   workspaceId: string | null;
 };
 
@@ -664,7 +651,6 @@ function serializeSessionRows(
       session.chainId,
       stripRunNumber(session.chainId),
       namespace.runOwnerPid,
-      namespace.organizationId,
       namespace.workspaceId,
       session.runStatus,
       session.state.currentNodeId,
@@ -715,12 +701,11 @@ function serializeSessionRows(
 /**
  * Resolve which owning process a scope addresses.
  *
- * `continuityScopeId` first, matching the blob registry it replaces: the caller merges the PID
- * scope with the workspace scope, and the PID is what decides row ownership. The workspace keys
- * fill the scope columns and must not be able to change who owns a run.
+ * The store passes its PID as `continuityScopeId` alongside the launch workspace.
+ * Check the PID first because naming a workspace cannot change which process owns a run.
  */
 function resolveRunOwnerPid(scope?: StateStoreOptions): string {
-  return scope?.continuityScopeId ?? scope?.workspaceId ?? scope?.organizationId ?? 'default';
+  return scope?.continuityScopeId ?? scope?.workspaceId ?? 'default';
 }
 
 function toResidual(session: ChainSession): ResidualRunState {

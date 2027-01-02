@@ -41,17 +41,21 @@ export interface VersionTreeRow {
 }
 
 /**
- * Entries whose object is not in the store, per tenant.
+ * Entries whose object is not in the store under the entry's own key.
  *
- * ONE indexed join: `idx_version_entries_object` is on `(tenant_id, object_hash)` and `objects` is
- * keyed on `(tenant_id, hash)`, so this is an index scan against an index probe. The tenant column
- * is part of the join and not a filter — the check is per workspace by construction rather than by
- * remembering to add a WHERE clause.
+ * ONE indexed join: `idx_version_entries_object` is on `(tenant_id, workspace_id, object_hash)` and
+ * `objects` is keyed on `(tenant_id, workspace_id, hash)`, so this is an index scan against an index
+ * probe. The workspace column is part of the join and not a filter — the check is per workspace by
+ * construction rather than by remembering to add a WHERE clause, and an object with the same hash
+ * in another workspace never satisfies an entry here.
  */
 export const DANGLING_ENTRY_SQL = `
   SELECT DISTINCT ve.version_row_id AS version_row_id
   FROM version_entries ve
-  LEFT JOIN objects o ON o.tenant_id = ve.tenant_id AND o.hash = ve.object_hash
+  LEFT JOIN objects o
+    ON o.tenant_id = ve.tenant_id
+   AND o.workspace_id = ve.workspace_id
+   AND o.hash = ve.object_hash
   WHERE o.hash IS NULL
 `;
 

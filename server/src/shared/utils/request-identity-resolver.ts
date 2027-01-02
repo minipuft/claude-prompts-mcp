@@ -1,8 +1,12 @@
 // @lifecycle canonical - Resolves request identity from MCP request handler extra.
-import { resolveContinuityScopeId } from '../../shared/utils/request-identity-scope.js';
+import {
+  buildIdentityScope,
+  resolveContinuityScopeId,
+} from '../../shared/utils/request-identity-scope.js';
 
 import type {
   ClientFamily,
+  ConfigManager,
   DelegationProfile,
   IdentityLaunchDefaults,
   IdentityPolicyMode,
@@ -82,7 +86,7 @@ const DELEGATION_PROFILE_ALIASES: Record<string, DelegationProfile> = {
   'neutral-v1': 'neutral_v1',
 };
 
-type StrictIdentityClaim = 'organizationId' | 'workspaceId';
+type StrictIdentityClaim = 'workspaceId';
 
 export interface StrictIdentityValidationResult {
   valid: boolean;
@@ -126,6 +130,29 @@ export interface RequestIdentityResolverOptions {
   allowPerRequestOverride: boolean;
   launchDefaults?: IdentityLaunchDefaults;
   transportMode?: TransportMode;
+}
+
+/** Every tool and the discovery surface use the launch policy and the actual transport. */
+export function identityResolverOptions(
+  configManager: ConfigManager
+): RequestIdentityResolverOptions {
+  const { mode, allowPerRequestOverride, launchDefaults } = configManager.getConfig().identity;
+  return {
+    mode,
+    allowPerRequestOverride,
+    launchDefaults,
+    transportMode: configManager.getTransportMode(),
+  };
+}
+
+/** Standalone handlers without a configured server have only the request's own claims. */
+export function resolveRequestStateScope(
+  extra: McpRequestExtra | undefined,
+  policy?: RequestIdentityResolverOptions
+): ReturnType<typeof buildIdentityScope> {
+  if (policy !== undefined) return buildIdentityScope(resolveRequestIdentityContext(extra, policy));
+  const identity = resolveRequestIdentity(extra);
+  return buildIdentityScope({ ...identity, continuityScopeId: resolveContinuityScopeId(identity) });
 }
 
 interface IdentityClaimMatch {
@@ -669,19 +696,11 @@ function resolveRequestClaimsIdentity(extra?: McpRequestExtra | null): RequestCl
     matchIdentityClaim(claims, ORGANIZATION_CLAIM_KEYS, headers, ORGANIZATION_HEADER_KEYS)
   );
 
-  const workspaceDirectSelection = selectIdentityClaim(
+  // The workspace claim stands alone: an organization claim names the owner and is never read
+  // as a location.
+  const workspaceSelection = selectIdentityClaim(
     matchIdentityClaim(claims, WORKSPACE_CLAIM_KEYS, headers, WORKSPACE_HEADER_KEYS)
   );
-
-  const workspaceSelection =
-    workspaceDirectSelection.value != null
-      ? workspaceDirectSelection
-      : organizationSelection.value != null
-        ? {
-            value: organizationSelection.value,
-            source: organizationSelection.source,
-          }
-        : workspaceDirectSelection;
 
   const actorMatchBase = matchIdentityClaim(claims, ACTOR_CLAIM_KEYS, headers, ACTOR_HEADER_KEYS);
   const actorMatch: IdentityClaimMatch = {
@@ -709,18 +728,16 @@ function resolveRequestClaimsIdentity(extra?: McpRequestExtra | null): RequestCl
 /**
  * Resolve canonical request identity from MCP request handler metadata.
  *
- * Priority for canonical derivation:
- * 1. organizationId from token/header organization claims
- * 2. workspaceId from token/header workspace/project claims
- * 3. fallback workspaceId to organizationId
- * 4. "default"
+ * `organizationId` (the owner) and `workspaceId` (the location) each come from their own claim and
+ * each fall back to "default"; neither is derived from the other, because an organization owns
+ * workspaces and is not one.
  */
 export function resolveRequestIdentity(extra?: McpRequestExtra | null): RequestIdentity {
   const claimsIdentity = resolveRequestClaimsIdentity(extra);
   const clientProfile = resolveClientProfile(extra ?? undefined, {}).profile;
 
   const organizationId = claimsIdentity.organizationId ?? DEFAULT_SCOPE_ID;
-  const workspaceId = claimsIdentity.workspaceId ?? organizationId;
+  const workspaceId = claimsIdentity.workspaceId ?? DEFAULT_SCOPE_ID;
   const identitySource = resolveIdentitySource([
     claimsIdentity.organizationSource,
     claimsIdentity.workspaceSource,
@@ -750,8 +767,8 @@ export function resolveRequestIdentityContext(
   const allowPerRequestOverride = options.allowPerRequestOverride;
 
   const launchDefaults = normalizeLaunchDefaults(options.launchDefaults);
-  const launchOrganizationId = launchDefaults.organizationId ?? launchDefaults.workspaceId;
-  const launchWorkspaceId = launchDefaults.workspaceId ?? launchDefaults.organizationId;
+  const launchOrganizationId = launchDefaults.organizationId;
+  const launchWorkspaceId = launchDefaults.workspaceId;
   const resolvedClientProfile = resolveClientProfile(extra, launchDefaults);
 
   const claimsIdentity = resolveRequestClaimsIdentity(extra);
@@ -775,9 +792,8 @@ export function resolveRequestIdentityContext(
   });
 
   const organizationId = selectedOrganization.value ?? DEFAULT_SCOPE_ID;
-  const workspaceSource =
-    selectedWorkspace.value != null ? selectedWorkspace.source : selectedOrganization.source;
-  const workspaceId = selectedWorkspace.value ?? organizationId;
+  const workspaceSource = selectedWorkspace.source;
+  const workspaceId = selectedWorkspace.value ?? DEFAULT_SCOPE_ID;
 
   const identity: RequestIdentity = {
     organizationId,
@@ -790,8 +806,9 @@ export function resolveRequestIdentityContext(
     clientProfile: resolvedClientProfile.profile,
   };
 
-  const usedDefaultFallback =
-    organizationId === DEFAULT_SCOPE_ID || workspaceId === DEFAULT_SCOPE_ID;
+  // The location is what the fallback replaces; an absent organization is the ordinary case
+  // (the tenant is then `local`).
+  const usedDefaultFallback = workspaceId === DEFAULT_SCOPE_ID;
 
   const precedence =
     mode === 'locked'
@@ -820,8 +837,8 @@ export function resolveRequestIdentityContext(
 /**
  * Build the normalized context shape passed into tool handlers/services.
  *
- * continuityScopeId precedence is canonical:
- * workspaceId -> organizationId -> default.
+ * continuityScopeId is `resolveContinuityScopeId`: the workspace, or default. The organization
+ * is carried on the identity as the owner and takes no part in it.
  */
 // Structured provenance emission is intentionally explicit.
 // eslint-disable-next-line complexity,sonarjs/cognitive-complexity
@@ -855,10 +872,7 @@ export function toIdentityContext(
           ...(launchDelegationProfile != null
             ? { delegationProfile: launchDelegationProfile }
             : {}),
-          continuityScopeId: resolveContinuityScopeId({
-            organizationId: launchOrganizationId,
-            workspaceId: launchWorkspaceId,
-          }),
+          continuityScopeId: resolveContinuityScopeId({ workspaceId: launchWorkspaceId }),
         }
       : undefined;
 
@@ -921,17 +935,14 @@ function isMissingStrictClaim(value: string | undefined): boolean {
 
 /**
  * Strict identity validation for multi-workspace deployments.
- * Requires concrete organization/workspace scope claims (no default fallback scope).
+ * Requires a concrete workspace claim (no default fallback scope). The organization is the
+ * owner, not an isolation key, so a launch that names only a workspace is complete.
  */
 export function validateStrictIdentityClaims(
   identity: RequestIdentity | RequestIdentityContext
 ): StrictIdentityValidationResult {
   const resolvedIdentity = 'identity' in identity ? identity.identity : identity;
   const missingClaims: StrictIdentityClaim[] = [];
-
-  if (isMissingStrictClaim(resolvedIdentity.organizationId)) {
-    missingClaims.push('organizationId');
-  }
 
   if (isMissingStrictClaim(resolvedIdentity.workspaceId)) {
     missingClaims.push('workspaceId');
@@ -948,7 +959,7 @@ export function validateStrictIdentityClaims(
     valid: false,
     missingClaims,
     message:
-      'Strict identity mode requires organization/workspace identity claims from token, headers, or launch defaults; request resolved to default fallback scope.',
+      'Strict identity mode requires a workspace identity claim from token, headers, or launch defaults; request resolved to default fallback scope.',
   };
 }
 
@@ -961,7 +972,7 @@ export function validateLockedIdentityContext(
       valid: false,
       reason: 'missing-launch-default',
       message:
-        'Locked identity mode requires launch defaults. Provide --workspace-id/--organization-id or identity.launchDefaults in config.',
+        'Locked identity mode requires launch defaults. Provide --workspace-id or identity.launchDefaults.workspaceId in config.',
     };
   }
 
@@ -970,7 +981,7 @@ export function validateLockedIdentityContext(
       valid: false,
       reason: 'override-attempted',
       message:
-        'Locked identity mode rejected request-scope override. Start a new launch profile to switch workspace/organization scope.',
+        'Locked identity mode rejected request-scope override. Start a new launch profile to switch workspace scope.',
     };
   }
 

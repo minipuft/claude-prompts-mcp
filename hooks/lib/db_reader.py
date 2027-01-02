@@ -318,7 +318,8 @@ def resolve_run_identity(chain_id: str) -> RunIdentity | None:
     if not conn:
         return None
     sql = (
-        "SELECT run_owner_pid, organization_id, workspace_id, continuity_scope_id, chain_id, state "
+        "SELECT run_owner_pid, NULL AS organization_id, workspace_id, "
+        "workspace_id AS continuity_scope_id, chain_id, state "
         "FROM chain_sessions WHERE chain_id = ?"
     )
     try:
@@ -346,9 +347,13 @@ def _owner_alive(row: sqlite3.Row) -> bool | None:
 
 
 def _identity_params(identity: RunIdentity) -> list[object]:
-    """Bind values for the identity clause both routes append, in clause order."""
-    keys = ("run_id", "continuity_scope_id", "organization_id", "workspace_id")
-    return [identity[key] for key in keys]
+    """Bind values for the identity clause both routes append, in clause order.
+
+    The run's scope is the `workspace_id` column alone (v38 dropped `continuity_scope_id` and the
+    owner column). `RunIdentity` keeps its three scope fields, so the clause compares the column to
+    both: an identity whose two scope fields disagree names no row.
+    """
+    return [identity["run_id"], identity["workspace_id"], identity["continuity_scope_id"]]
 
 
 def _select_row(rows: list[sqlite3.Row], identity: RunIdentity | None, convert) -> dict | None:
@@ -386,7 +391,7 @@ def _load_from_execution_view(
     terminal chain as active. The column is NOT NULL, so every row carries a
     status and there is no unset phase to admit.
 
-    The view projects neither the pause nor the continuity scope, so it joins its own row
+    The view projects the run's `workspace_id` but not the pause, so it joins its own row
     (`row_id`); an exact identity selects only that run UUID in that exact scope.
     """
     sql = (
@@ -398,7 +403,7 @@ def _load_from_execution_view(
     )
     params: list[object] = [chain_id]
     if identity is not None:
-        sql += "AND v.session_id = ? AND cs.continuity_scope_id = ? AND v.organization_id IS ? AND v.workspace_id IS ? "
+        sql += "AND v.session_id = ? AND v.workspace_id = ? AND v.workspace_id = ? "
         params += _identity_params(identity)
     try:
         rows = conn.execute(sql + "ORDER BY v.last_activity DESC, v.updated_at DESC", params).fetchall()
@@ -540,10 +545,7 @@ def _load_from_session_table(
     sql = "SELECT run_owner_pid, chain_id, state FROM chain_sessions WHERE chain_id = ? "
     params: list[object] = [chain_id]
     if identity is not None:
-        sql += (
-            "AND json_extract(state, '$.sessionId') = ? AND continuity_scope_id = ? "
-            "AND organization_id IS ? AND workspace_id IS ? "
-        )
+        sql += "AND json_extract(state, '$.sessionId') = ? AND workspace_id = ? AND workspace_id = ? "
         params += _identity_params(identity)
     try:
         rows = conn.execute(sql + "ORDER BY updated_at DESC", params).fetchall()

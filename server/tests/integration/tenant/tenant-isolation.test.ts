@@ -76,36 +76,22 @@ describe('Tenant Isolation', () => {
 
     let store: SqliteStateStore<TestState>;
 
-    beforeEach(() => {
-      // Create test table if it doesn't exist
-      try {
-        dbManager.run(`
-          CREATE TABLE IF NOT EXISTS test_tenant_state (
-            tenant_id TEXT PRIMARY KEY DEFAULT 'default',
-            value TEXT NOT NULL,
-            updated_at TEXT
-          )
-        `);
-      } catch {
-        // Table may already exist
-      }
+    // The store runs against the engine's own `kv_state` table, so the fixture cannot drift from
+    // the DDL the engine creates; a discriminator key keeps these rows apart from real slots.
+    const SLOT_KEY = 'test-tenant-isolation';
 
+    beforeEach(() => {
       store = new SqliteStateStore<TestState>(
         dbManager,
         {
-          tableName: 'test_tenant_state',
-          stateColumn: 'value',
+          tableName: 'kv_state',
+          key: SLOT_KEY,
           defaultState: () => ({ value: 'initial', counter: 0 }),
         },
         logger
       );
 
-      // Clean up test table
-      try {
-        dbManager.run('DELETE FROM test_tenant_state');
-      } catch {
-        // Table may not exist yet
-      }
+      dbManager.run('DELETE FROM kv_state WHERE key = ?', [SLOT_KEY]);
     });
 
     test('different scopes have isolated state', async () => {
@@ -224,13 +210,18 @@ describe('Tenant Isolation', () => {
       );
 
       try {
-        await scopedStore.createSession('scoped-session', 'chain-scoped#1', 2, {}, {});
+        await scopedStore.createSession(
+          'scoped-session',
+          'chain-scoped#1',
+          2,
+          {},
+          { workspaceId: 'ws-alpha' }
+        );
 
         const sessionRows = dbManager.query<{
           run_owner_pid: string;
-          workspace_id: string | null;
-          organization_id: string | null;
-        }>(`SELECT run_owner_pid, workspace_id, organization_id FROM chain_sessions`);
+          workspace_id: string;
+        }>(`SELECT run_owner_pid, workspace_id FROM chain_sessions`);
 
         expect(sessionRows.length).toBeGreaterThan(0);
         expect(sessionRows.every((row) => row.workspace_id === 'ws-alpha')).toBe(true);
@@ -298,13 +289,13 @@ describe('Tenant Isolation', () => {
     /** The hook projection's rows for `chainId`: the run each row carries and its scope. */
     const projectedRuns = (chainId: string): Array<{ sessionId: string; scope: string }> =>
       dbManager
-        .query<{ state: string; continuity_scope_id: string }>(
-          `SELECT state, continuity_scope_id FROM chain_sessions WHERE chain_id = ? ORDER BY id`,
+        .query<{ state: string; workspace_id: string }>(
+          `SELECT state, workspace_id FROM chain_sessions WHERE chain_id = ? ORDER BY id`,
           [chainId]
         )
         .map((row) => ({
           sessionId: (JSON.parse(row.state) as { sessionId: string }).sessionId,
-          scope: row.continuity_scope_id,
+          scope: row.workspace_id,
         }));
 
     test('P6.147 (a) one process projects both scopes runs of one chain id', async () => {

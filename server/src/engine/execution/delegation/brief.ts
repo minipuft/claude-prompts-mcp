@@ -91,12 +91,37 @@ function previousAnswerPaths({ stepNumber, outputMapping }: PreviousStep): reado
   ];
 }
 
+/** Explicitly routed input is already in the task, either placed or attached. */
+export function deliveredInTask(
+  render: TemplateRender | undefined,
+  prior: PreviousStep,
+  isPrevious: boolean,
+  output: string,
+  work: string
+): boolean {
+  if (render === undefined) return false;
+  const source = render.inputMapping?.['input'];
+  if (
+    source !== undefined &&
+    source !== 'previous_step_output' &&
+    (isPrevious || source !== 'previous_step_result') &&
+    previousAnswerPaths(prior).includes(source) &&
+    render.context['input'] === output
+  )
+    return true;
+  return (
+    isPrevious &&
+    (templatePlacedOutput(render, output, prior) ||
+      (work !== output && templatePlacedOutput(render, work, prior)))
+  );
+}
+
 /** `value`, found at `path`, with `output` swapped for the marker wherever `paths` reach it. */
 function markPreviousAnswer(
   value: unknown,
   path: string,
   paths: readonly string[],
-  output: string
+  output: unknown
 ): unknown {
   if (paths.includes(path)) return value === output ? PLACEMENT_MARKER : value;
   const holdsOne = paths.some((known) => known.startsWith(`${path}.`));
@@ -124,27 +149,33 @@ function markPreviousAnswer(
 export function templatePlacedOutput(
   render: TemplateRender,
   output: string,
-  previous: PreviousStep
+  previous: PreviousStep | undefined
 ): boolean {
   if (/\{\{\s*(ref|script):/.test(render.source)) return false;
-  const paths = previousAnswerPaths(previous);
+  // A local override or mapping has its own source. Only its own placement counts.
+  const paths =
+    previous !== undefined
+      ? previousAnswerPaths(previous)
+      : [render.inputMapping?.['input'] ?? 'input'];
+  // Match a typed override before formatting it. A template can print a list as "a,b"
+  // while an attached input section would carry the same list as JSON.
+  const target = previous === undefined ? render.context['input'] : output;
   const context = Object.fromEntries(
     Object.entries(render.context).map(([key, value]) => [
       key,
       // An `inputMapping` name holds what its source holds, so it is read at the source's place.
-      markPreviousAnswer(value, render.inputMapping?.[key] ?? key, paths, output),
+      markPreviousAnswer(value, render.inputMapping?.[key] ?? key, paths, target),
     ])
   );
-  let probe: string;
   try {
-    probe = processTemplate(render.source, context, {});
+    const probe = processTemplate(render.source, context, {});
+    if (!probe.includes(PLACEMENT_MARKER)) return false;
+    const printed =
+      typeof target === 'string' ? target : processTemplate('{{input}}', { input: target });
+    return probe.split(PLACEMENT_MARKER).join(printed) === render.rendered;
   } catch {
     return false;
   }
-  return (
-    probe.includes(PLACEMENT_MARKER) &&
-    probe.split(PLACEMENT_MARKER).join(output) === render.rendered
-  );
 }
 
 /**

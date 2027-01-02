@@ -17,6 +17,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from '@jest/gl
 
 import { buildServerEnv, createHermeticRoots } from '../../../scripts/lib/hermetic-server-env.js';
 import { hashBytes } from '../../../src/shared/utils/hash.js';
+import { deriveWorkspaceId } from '../../../src/shared/utils/project-scope.js';
 import {
   getAvailablePort,
   killServer,
@@ -1493,7 +1494,7 @@ describe.each(['stdio', 'http'] as const)(
     test('conversation pause, default launch (scope from cwd), stop-old-first: custody acknowledged, still paused, successor returned', async () => {
       const context = await pausedReview(CWD_SCOPE);
       const { fx, snapshot, packet, token } = context;
-      expect(packet.run?.scope.workspaceId).toBe(path.basename(SERVER_ROOT));
+      expect(packet.run?.scope.workspaceId).toBe(deriveWorkspaceId(SERVER_ROOT).id);
       const next = await fx.replace();
       expect(next.liveAtLaunch).toEqual([]);
       expect(runSnapshot(fx.runtimeRoot, fx.chainId)).toEqual(snapshot);

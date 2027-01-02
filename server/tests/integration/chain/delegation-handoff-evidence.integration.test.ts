@@ -172,8 +172,7 @@ const createInMemoryDb = (): { db: DatabaseSync; port: DatabasePort } => {
   db.exec(`
     CREATE TABLE execution_records (
       execution_id TEXT PRIMARY KEY,
-      tenant_id TEXT NOT NULL DEFAULT 'default',
-      organization_id TEXT,
+      tenant_id TEXT NOT NULL DEFAULT 'local',
       workspace_id TEXT,
       session_id TEXT NOT NULL,
       chain_id TEXT,

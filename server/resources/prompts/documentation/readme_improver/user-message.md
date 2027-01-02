@@ -4,9 +4,6 @@ Write documentation following the **Diátaxis framework** (https://diataxis.fr/)
 **Context:** {{ context | default("Not specified") }}
 **Audience:** {{ audience | default("mixed") }}
 
-{% if previous_step_output %}**Previous Workflow Output:**
-{{ previous_step_output }}
-{% endif %}
 **Input Content:**
 {{ content | default("No content provided - generate from context.") }}
 

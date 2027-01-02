@@ -1,12 +1,14 @@
-// @lifecycle test - Pins the tenant key each caller of resolveContinuityScopeId writes under
+// @lifecycle test - Pins the workspace and owner each scoped writer stores for one identity input
 /**
- * Three callers answer "which tenant do these rows belong to?": the execution-record ledger, the
- * version-history service, and the CLI's guess in `cli-shared/version-history-scope.ts`. Each
- * once carried its own resolver (`resolveTenantId`) and its own fallback; all three now end in
- * `resolveContinuityScopeId`, so one input yields one key wherever it is written.
+ * Two questions, two resolvers. "Where do these rows belong?" is `resolveContinuityScopeId`, and
+ * its answer is the `workspace_id` every read filters on. "Who owns them?" is `resolveTenantId`
+ * (`organizationId ?? 'local'`), stored in `tenant_id` and filtered on by nothing. An organization
+ * is an owner, never a workspace, so an organization alone leaves the workspace at the default.
  *
- * Each case reads the key back out of the real table the caller wrote, so the assertion is on
- * what is stored, not on what a helper returned.
+ * Three callers write these: the execution-record ledger, the version-history service, and the
+ * CLI's guess in `cli-shared/version-history-scope.ts`. Each case reads the values back out of the
+ * real table the caller wrote, so the assertion is on what is stored, not on what a helper
+ * returned.
  */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,34 +19,48 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 
 import { createTestDatabaseManager } from '../../helpers/test-database.js';
 import { isolateResourceLocations } from '../../helpers/resource-locations.js';
-import { resolveTenantId as guessCliTenantId } from '../../../src/cli-shared/version-history-scope.js';
+import { deriveWorkspaceId } from '../../../src/shared/utils/project-scope.js';
+import { guessWorkspaceId } from '../../../src/cli-shared/version-history-scope.js';
 import { ExecutionRecordStore } from '../../../src/modules/chains/execution-record-store.js';
 import { VersionHistoryService } from '../../../src/modules/versioning/version-history-service.js';
 
 import type { TestDatabaseContext } from '../../helpers/test-database.js';
 import type { StateStoreOptions } from '../../../src/shared/types/persistence.js';
 
-const SCOPE_CASES: ReadonlyArray<{ label: string; scope: StateStoreOptions; expected: string }> = [
+const SCOPE_CASES: ReadonlyArray<{
+  label: string;
+  scope: StateStoreOptions;
+  workspace: string;
+  owner: string;
+}> = [
   {
     label: 'workspace set',
     scope: { workspaceId: 'ws-a', organizationId: 'org-a' },
-    expected: 'ws-a',
+    workspace: 'ws-a',
+    owner: 'org-a',
   },
-  { label: 'organization only', scope: { organizationId: 'org-a' }, expected: 'org-a' },
-  { label: 'neither', scope: {}, expected: 'default' },
+  {
+    label: 'organization only',
+    scope: { organizationId: 'org-a' },
+    workspace: 'default',
+    owner: 'org-a',
+  },
+  { label: 'neither', scope: {}, workspace: 'default', owner: 'local' },
   {
     label: 'an already-resolved continuity scope wins',
     scope: { continuityScopeId: 'resolved-x', workspaceId: 'ws-a' },
-    expected: 'resolved-x',
+    workspace: 'resolved-x',
+    owner: 'local',
   },
   {
     label: 'a blank continuity scope falls through to the workspace',
     scope: { continuityScopeId: '   ', workspaceId: 'ws-a' },
-    expected: 'ws-a',
+    workspace: 'ws-a',
+    owner: 'local',
   },
 ];
 
-describe('tenant key per caller', () => {
+describe('workspace and owner per caller', () => {
   let dbCtx: TestDatabaseContext;
 
   beforeEach(async () => {
@@ -56,42 +72,87 @@ describe('tenant key per caller', () => {
   });
 
   describe('execution-record ledger', () => {
-    it.each(SCOPE_CASES)('$label -> $expected', ({ scope, expected }) => {
+    // The ledger writes the owner (`tenant_id`) and the location (`workspace_id`) separately:
+    // an organization never stands in for the workspace.
+    const LEDGER_CASES: ReadonlyArray<{
+      label: string;
+      scope: StateStoreOptions;
+      tenant: string;
+      workspace: string;
+    }> = [
+      {
+        label: 'workspace and organization set',
+        scope: { workspaceId: 'ws-a', organizationId: 'org-a' },
+        tenant: 'org-a',
+        workspace: 'ws-a',
+      },
+      {
+        label: 'organization only',
+        scope: { organizationId: 'org-a' },
+        tenant: 'org-a',
+        workspace: 'default',
+      },
+      {
+        label: 'workspace only',
+        scope: { workspaceId: 'ws-a' },
+        tenant: 'local',
+        workspace: 'ws-a',
+      },
+      { label: 'neither', scope: {}, tenant: 'local', workspace: 'default' },
+      {
+        label: 'an already-resolved continuity scope wins',
+        scope: { continuityScopeId: 'resolved-x', workspaceId: 'ws-a' },
+        tenant: 'local',
+        workspace: 'resolved-x',
+      },
+      {
+        label: 'a blank continuity scope falls through to the workspace',
+        scope: { continuityScopeId: '   ', workspaceId: 'ws-a' },
+        tenant: 'local',
+        workspace: 'ws-a',
+      },
+    ];
+
+    it.each(LEDGER_CASES)('$label -> tenant $tenant, workspace $workspace', (testCase) => {
       const store = new ExecutionRecordStore(dbCtx.dbManager, dbCtx.logger);
       const executionId = store.append({
         sessionId: 'sess-tenant',
         status: 'working',
         startedAt: Date.now(),
-        scope,
+        scope: testCase.scope,
       });
 
-      const row = dbCtx.dbManager.queryOne<{ tenant_id: string }>(
-        'SELECT tenant_id FROM execution_records WHERE execution_id = ?',
+      const row = dbCtx.dbManager.queryOne<{ tenant_id: string; workspace_id: string }>(
+        'SELECT tenant_id, workspace_id FROM execution_records WHERE execution_id = ?',
         [executionId]
       );
-      expect(row?.tenant_id).toBe(expected);
+      expect(row).toEqual({ tenant_id: testCase.tenant, workspace_id: testCase.workspace });
     });
   });
 
   describe('version-history service', () => {
-    it.each(SCOPE_CASES)('$label -> $expected', async ({ scope, expected }) => {
-      const service = new VersionHistoryService({
-        logger: dbCtx.logger,
-        configManager: {
-          getVersioningConfig: () => ({ enabled: true, maxVersions: 5, autoVersion: true }),
-          getServerRoot: () => dbCtx.testDir,
-        },
-        dbManager: dbCtx.dbManager,
-        scope,
-      });
+    it.each(SCOPE_CASES)(
+      '$label -> $workspace, owner $owner',
+      async ({ scope, workspace, owner }) => {
+        const service = new VersionHistoryService({
+          logger: dbCtx.logger,
+          configManager: {
+            getVersioningConfig: () => ({ enabled: true, maxVersions: 5, autoVersion: true }),
+            getServerRoot: () => dbCtx.testDir,
+          },
+          dbManager: dbCtx.dbManager,
+          scope,
+        });
 
-      await service.saveVersion('prompt', 'tenant-probe', { a: 1 });
+        await service.saveVersion('prompt', 'tenant-probe', { a: 1 });
 
-      const row = dbCtx.dbManager.queryOne<{ tenant_id: string }>(
-        `SELECT tenant_id FROM version_history WHERE resource_type = 'prompt' AND resource_id = 'tenant-probe'`
-      );
-      expect(row?.tenant_id).toBe(expected);
-    });
+        const row = dbCtx.dbManager.queryOne<{ tenant_id: string; workspace_id: string }>(
+          `SELECT tenant_id, workspace_id FROM version_history
+         WHERE resource_type = 'prompt' AND resource_id = 'tenant-probe'`
+        );
+        expect(row).toEqual({ tenant_id: owner, workspace_id: workspace });
+      }
+    );
   });
 
   describe('cli guess (workspace id or launch directory only; it has no organization input)', () => {
@@ -117,20 +178,20 @@ describe('tenant key per caller', () => {
       );
       locations.set({ projectDir: '/srv/launch-dir' });
 
-      expect(guessCliTenantId(dbPath)).toBe('ws-configured');
+      expect(guessWorkspaceId(dbPath)).toBe('ws-configured');
     });
 
-    it('with no configured id, the launch directory names the tenant', () => {
+    it('with no configured id, the launch directory names the workspace', () => {
       locations.set({ projectDir: '/srv/launch-dir' });
 
-      expect(guessCliTenantId(dbPath)).toBe('launch-dir');
+      expect(guessWorkspaceId(dbPath)).toBe(deriveWorkspaceId('/srv/launch-dir').id);
     });
 
-    it('with neither a configured id nor a launch directory name, the tenant is the shared default', () => {
+    it('with neither a configured id nor a launch directory name, the workspace is the shared default', () => {
       locations.reset();
       jest.spyOn(process, 'cwd').mockReturnValue('/');
 
-      expect(guessCliTenantId(dbPath)).toBe('default');
+      expect(guessWorkspaceId(dbPath)).toBe('default');
     });
   });
 });

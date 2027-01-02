@@ -184,8 +184,8 @@ const JSONC_PARSER_ESM_ENTRY = resolveEsmEntry("jsonc-parser", SERVER_ROOT);
  * 507,960 leaves 4,040 B; the ledger grows with every retirement, and each entry `cpm` reaches
  * costs its text. Re-measure before quoting this figure.
  *
- * BUNDLE_BUDGET_BYTES held again on 2026-12-30. Main at `9bd001aae` measured 510,136 B, and refusing
- * a framework's retired `min_length` took it to 513,426: `cpm validate` and `cpm rollback` now run
+ * BUNDLE_BUDGET_BYTES held again on 2026-12-30. Main at `9bd001aae` measured 510,136 B, and adding
+ * framework phase validation took it to 513,426: `cpm validate` and `cpm rollback` now run
  * the server's own phases check, which tree-shaking had dropped before. Reclaimed by leaving out
  * zod's JSON Schema reader, which nothing calls (`esbuild-plugins/zod-unused-trim.mjs`):
  * 502,531 B. Only a production build applies this ceiling (`npm run build:prod` in `server/`).

@@ -24,17 +24,19 @@
  * (`checkpointed-write.ts`). Everything else here stays synchronous.
  *
  * **Scope must also match, and cannot always be derived — so it is read back instead.**
- * `resolveTenantId` derives a scope guess independently of the server's own resolution (see its
- * doc comment for the precedence and why it can diverge). Rather than leave that guess as the
- * only answer, `resolveEffectiveTenantId` corrects it against the db's own `tenant_id` column
- * when the guess finds no rows and exactly one other tenant does — the server's resolution is
- * the source of truth, and an existing row already records what it was. See
- * `resolveEffectiveTenantId` for the exact rule and why it stays conservative under ambiguity.
+ * `guessWorkspaceId` derives a workspace guess independently of the server's own resolution (see
+ * its doc comment for the precedence and why it can diverge). Rather than leave that guess as the
+ * only answer, `resolveEffectiveWorkspaceId` corrects it against the db's own `workspace_id`
+ * column when the guess finds no rows and exactly one other workspace does — the server's
+ * resolution is the source of truth, and an existing row already records what it was. See
+ * `resolveEffectiveWorkspaceId` for the exact rule and why it stays conservative under ambiguity.
+ * Every read filters on `workspace_id` alone; `tenant_id` is the owner every write binds
+ * (`cliHistoryScope`).
  *
  * **Config is the exception, and it needs neither half.** A config file's history belongs to the
- * FILE, so its tenant comes from `configTenantId` — exact on both surfaces, derived from a
+ * FILE, so its workspace comes from `configWorkspaceId` — exact on both surfaces, derived from a
  * path both processes name rather than from a cwd neither shares. A config request therefore
- * arrives with its tenant already resolved, is never corrected, and is refused outright if it
+ * arrives with its workspace already resolved, is never corrected, and is refused outright if it
  * arrives without one (`runSqlite`).
  */
 
@@ -53,7 +55,11 @@ import {
   selectVersion,
   toEntry,
 } from './version-history-rows.js';
-import { resolveEffectiveTenantId, resolveTenantId } from './version-history-scope.js';
+import {
+  cliHistoryScope,
+  guessWorkspaceId,
+  resolveEffectiveWorkspaceId,
+} from './version-history-scope.js';
 import { DEFAULT_MAX_VERSIONS } from './version-history-types.js';
 
 import type { ResourceMutationTarget } from '#modules/resources/services/resource-mutation-transaction.js';
@@ -95,15 +101,16 @@ export interface HistoryResourceRef {
   resourceType: HistoryResourceType;
   resourceId: string;
   /**
-   * The tenant this resource's rows live under, when the caller can resolve it exactly.
+   * The workspace this resource's rows live in, when the caller can resolve it exactly.
    *
    * It rides with the ref rather than as a parameter on each of the five read/delete entry points
    * because it is a property OF the resource, not of the call: every action about a config file
    * needs the same one, and a per-function parameter is five places for a new caller to omit it.
    * Absent keeps the existing behaviour — derive a workspace guess, correct it against the db.
-   * Config must always supply it (`configTenantId`); `runSqlite` refuses a config request without.
+   * Config must always supply it (`configWorkspaceId`); `runSqlite` refuses a config request
+   * without.
    */
-  tenantId?: string;
+  workspaceId?: string;
 }
 
 /**
@@ -115,7 +122,7 @@ export interface HistoryResourceRef {
  *
  * **This deliberately does NOT create the schema.** The old helper carried its own
  * `ensure_schema()` whose DDL predated the scope columns, so a CLI invocation on a fresh
- * machine created `version_history` without `organization_id`/`workspace_id` and wrote no
+ * machine created `version_history` without its scope columns and wrote no
  * `schema_version` row. The engine then read version 0, took the "fresh" path, and
  * `CREATE TABLE IF NOT EXISTS` silently no-opped against that table — leaving the column
  * absent and the server unable to boot (`no such column: workspace_id`, thrown from
@@ -123,35 +130,35 @@ export interface HistoryResourceRef {
  * single owner of this DDL; the CLI reports a missing table instead of inventing one.
  */
 function runSqlite(request: HistoryRequest): HistoryResponse {
-  // A config request whose caller did not resolve its own tenant is refused rather than guessed
-  // (P4.109). `resolveTenantId` answers "which WORKSPACE is this process in", and a config file's
+  // A config request whose caller did not resolve its own workspace is refused rather than guessed
+  // (P4.109). `guessWorkspaceId` answers "which WORKSPACE is this process in", and a config file's
   // history belongs to the file, not to whichever cwd a writer happened to have — see
-  // `configTenantId`. This is the one choke point every dispatched read passes through, so a new
+  // `configWorkspaceId`. This is the one choke point every dispatched read passes through, so a new
   // config reader that skipped the derivation fails here by name instead of reading a history that
   // is not its own.
   //
   // It THROWS rather than returning `success: false`, because every read entry point here maps a
   // failed response onto `null` — the same value a genuinely empty history produces. A new config
-  // reader that omitted the tenant would then print "no config versions recorded yet" against a
+  // reader that omitted the workspace would then print "no config versions recorded yet" against a
   // history that exists, which is the exact symptom this whole scope correction arc exists to
   // remove. A caller cannot handle this; it is a wiring mistake, so it fails where it is made.
-  if (request.resource_type === 'config' && request.tenant_id === undefined) {
+  if (request.resource_type === 'config' && request.workspace_id === undefined) {
     throw new Error(
-      'a config history request must carry the tenant resolved by configTenantId(<the config ' +
+      'a config history request must carry the workspace resolved by configWorkspaceId(<the config ' +
         "file's path>) " +
         "(#shared/utils/config-scope.js); a config file's history belongs to the FILE, and this " +
         'process cannot derive it from its working directory'
     );
   }
-  const opened = openStateDb(request.db_path);
+  const opened = openResourceHistoryDb(request.db_path);
   if ('error' in opened) {
     return { success: false, error: opened.error };
   }
 
   try {
-    return request.tenant_id === undefined
-      ? dispatch(opened.db, request, { id: resolveTenantId(request.db_path), exact: false })
-      : dispatch(opened.db, request, { id: request.tenant_id, exact: true });
+    return request.workspace_id === undefined
+      ? dispatch(opened.db, request, { id: guessWorkspaceId(request.db_path), exact: false })
+      : dispatch(opened.db, request, { id: request.workspace_id, exact: true });
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : String(error) };
   } finally {
@@ -173,7 +180,9 @@ function runSqlite(request: HistoryRequest): HistoryResponse {
  * `state.db` without `STATE_DB_WRITER_PRAGMAS` and without the missing-table refusal, which is the
  * divergence this function exists to prevent.
  */
-export function openStateDb(dbPath: string): { db: DatabaseSync } | { error: string } {
+export function openStateDb(
+  dbPath: string
+): { db: DatabaseSync } | { error: string; requiresUpgrade?: true } {
   if (!existsSync(dbPath)) {
     return { error: `state.db not found at ${dbPath}` };
   }
@@ -195,11 +204,41 @@ export function openStateDb(dbPath: string): { db: DatabaseSync } | { error: str
         error: 'version_history table is absent — start the MCP server once to create the schema',
       };
     }
+    // Before v38, workspace_id was nullable metadata. A single old basename could otherwise
+    // win the CLI's workspace lookup and be restored or deleted before the server migrates it.
+    const scoped = db
+      .prepare(
+        `SELECT 1 FROM pragma_table_info('version_history')
+         WHERE name = 'workspace_id' AND "notnull" = 1`
+      )
+      .get();
+    if (scoped === undefined) {
+      db.close();
+      return {
+        requiresUpgrade: true,
+        error: 'This state.db uses older version history. Start the MCP server once to upgrade it.',
+      };
+    }
   } catch (error) {
     db.close();
     return { error: error instanceof Error ? error.message : String(error) };
   }
   return { db };
+}
+
+/** Resource commands otherwise treat unavailable history as empty or allow unrecorded edits. */
+function openResourceHistoryDb(dbPath: string): { db: DatabaseSync } | { error: string } {
+  const opened = openStateDb(dbPath);
+  if ('error' in opened && opened.requiresUpgrade === true) throw new Error(opened.error);
+  return opened;
+}
+
+/** A rename moves the file before re-keying its history, so check the schema before either. */
+export function checkRenameHistorySchema(resourcePath: string): void {
+  const dbPath = resolveStateDbPath(resourcePath);
+  if (dbPath === null) return;
+  const opened = openResourceHistoryDb(dbPath);
+  if ('db' in opened) opened.db.close();
 }
 
 function versionHistoryExists(db: DatabaseSync): boolean {
@@ -212,27 +251,27 @@ function versionHistoryExists(db: DatabaseSync): boolean {
 /**
  * Route one request to its SQL. Mirrors the action set the Python helper dispatched.
  *
- * `tenant.id` is `resolveTenantId`'s derivation, unverified against this db, UNLESS `tenant.exact`
- * says the caller resolved it itself — which is what a config caller does, from the config file's
- * own path (`configTenantId`). The five actions that only ever act on EXISTING rows resolve their
- * own `effectiveTenantId` via `resolveEffectiveTenantId` before using a guess; `save_version` uses
- * it as given (a legitimate new write must not be redirected), and `rename_history` does too for a
- * narrower reason — see `resolveEffectiveTenantId`'s doc comment for both. An exact tenant is
- * never corrected: there is nothing to correct, and the correction's own premise does not hold for
- * the one resource type that supplies one.
+ * `workspace.id` is `guessWorkspaceId`'s derivation, unverified against this db, UNLESS
+ * `workspace.exact` says the caller resolved it itself — which is what a config caller does, from
+ * the config file's own path (`configWorkspaceId`). The actions that only ever act on EXISTING
+ * rows resolve their own effective workspace via `resolveEffectiveWorkspaceId` before using a
+ * guess; `save_version` uses it as given (a legitimate new write must not be redirected), and
+ * `rename_history` does too for a narrower reason — see `resolveEffectiveWorkspaceId`'s doc
+ * comment for both. An exact workspace is never corrected: there is nothing to correct, and the
+ * correction's own premise does not hold for the one resource type that supplies one.
  */
 function dispatch(
   db: DatabaseSync,
   request: HistoryRequest,
-  tenant: { id: string; exact: boolean }
+  workspace: { id: string; exact: boolean }
 ): HistoryResponse {
-  const tenantId = tenant.id;
-  const effectiveTenant = (): { tenantId: string; ambiguousCandidateCount?: number } =>
-    tenant.exact ? { tenantId } : resolveEffectiveTenantId(db, tenantId, request);
+  const workspaceId = workspace.id;
+  const effectiveWorkspace = (): { workspaceId: string; ambiguousCandidateCount?: number } =>
+    workspace.exact ? { workspaceId } : resolveEffectiveWorkspaceId(db, workspaceId, request);
 
   switch (request.action) {
     case 'load_history': {
-      const resolved = effectiveTenant();
+      const resolved = effectiveWorkspace();
       // An ambiguous resolution must not collapse into the same shape a genuinely empty history
       // produces below (`success: true, history: null`) — that is the exact symptom this fix
       // exists to remove, just moved one level down. Refuse by name instead, through the
@@ -247,25 +286,25 @@ function dispatch(
           ambiguous: true,
         };
       }
-      const history = loadRows(db, resolved.tenantId, request);
+      const history = loadRows(db, resolved.workspaceId, request);
       return { success: true, history: history.versions.length > 0 ? history : null };
     }
 
     case 'get_version': {
-      const effectiveTenantId = effectiveTenant().tenantId;
-      const row = selectVersion(db, effectiveTenantId, request, Number(request.version));
+      const effectiveWorkspaceId = effectiveWorkspace().workspaceId;
+      const row = selectVersion(db, effectiveWorkspaceId, request, Number(request.version));
       return { success: true, entry: row !== undefined ? toEntry(row) : null };
     }
 
     case 'compare_versions': {
-      const effectiveTenantId = effectiveTenant().tenantId;
+      const effectiveWorkspaceId = effectiveWorkspace().workspaceId;
       const fromVersion = Number(request.from_version);
       const toVersion = Number(request.to_version);
-      const fromRow = selectVersion(db, effectiveTenantId, request, fromVersion);
+      const fromRow = selectVersion(db, effectiveWorkspaceId, request, fromVersion);
       if (fromRow === undefined) {
         return { success: false, error: `Version ${fromVersion} not found` };
       }
-      const toRow = selectVersion(db, effectiveTenantId, request, toVersion);
+      const toRow = selectVersion(db, effectiveWorkspaceId, request, toVersion);
       if (toRow === undefined) {
         return { success: false, error: `Version ${toVersion} not found` };
       }
@@ -280,12 +319,12 @@ function dispatch(
       // Corrected the same way rollback is: `cpm delete` is reached only from
       // `cli/src/commands/delete.ts` (via `deleteResourceDir`), never from the server, so a wrong
       // guess here would leave the server's rows behind as an orphan nothing can reach — the
-      // resource directory is gone, but its history under the real tenant is not. The correction
+      // resource directory is gone, but its history under the real workspace is not. The correction
       // itself keys on the resource's OWN exact id, not the subtree the DELETE below removes: for
-      // a chain that has ever been edited as a whole, its own row exists and names the tenant
+      // a chain that has ever been edited as a whole, its own row exists and names the workspace
       // correctly; a chain versioned only step-by-step is outside what this check can see.
-      const effectiveTenantId = effectiveTenant().tenantId;
-      return deleteSubtree(db, effectiveTenantId, request);
+      const effectiveWorkspaceId = effectiveWorkspace().workspaceId;
+      return deleteSubtree(db, effectiveWorkspaceId, request);
     }
 
     case 'rename_history': {
@@ -293,7 +332,7 @@ function dispatch(
       if (newResourceId === undefined || newResourceId === '') {
         return { success: false, error: 'new_resource_id is required' };
       }
-      return renameSubtree(db, tenantId, request, newResourceId);
+      return renameSubtree(db, workspaceId, request, newResourceId);
     }
   }
 }
@@ -320,7 +359,7 @@ function createRequest(
     resource_id: ref.resourceId,
     db_path: dbPath,
     action,
-    ...(ref.tenantId !== undefined ? { tenant_id: ref.tenantId } : {}),
+    ...(ref.workspaceId !== undefined ? { workspace_id: ref.workspaceId } : {}),
   };
 }
 
@@ -329,12 +368,12 @@ function createRequest(
 /**
  * Load a resource's version history.
  *
- * Throws only for the `ambiguous` case (`HistoryResponse.ambiguous`, set by `dispatch`'s
- * `load_history` case) — a resource with recorded history under more than one tenant, where this
+ * Throws for a database requiring upgrade and for the `ambiguous` case (`HistoryResponse.ambiguous`, set by `dispatch`'s
+ * `load_history` case) — a resource with recorded history in more than one workspace, where this
  * process's scope guess matches none of them. `null` stays reserved for every OTHER outcome,
  * including a genuinely empty history and a missing `state.db`/`version_history` table (both
  * pre-existing `success: false` cases with no distinguishing field): a caller must be able to
- * tell "there is nothing to find" from "this process could not tell which of several tenants you
+ * tell "there is nothing to find" from "this process could not tell which of several workspaces you
  * meant", and collapsing the second into the first reproduces the exact "no history" symptom this
  * correction exists to remove — just one layer further out.
  */
@@ -470,9 +509,9 @@ export interface ResourceWriteRecord {
  * version table. `cpm create` and `cpm toggle` reach it; `cpm rollback` reaches the same ordering
  * through `rollbackVersion`, which additionally has to load its target first.
  *
- * **The tenant is the derived one, uncorrected** — the same rule `dispatch` applies to
- * `save_version`, and for the same reason: `resolveEffectiveTenantId`
- * redirects a write onto a tenant that already holds rows for this id, which is right for an
+ * **The workspace is the derived one, uncorrected** — the same rule `dispatch` applies to
+ * `save_version`, and for the same reason: `resolveEffectiveWorkspaceId`
+ * redirects a write onto a workspace that already holds rows for this id, which is right for an
  * operation acting on EXISTING history (a rollback reads its target from there) and wrong for one
  * that may legitimately be starting a new one. A create under a fresh workspace has no rows by
  * construction, and redirecting it would file the new resource's history under someone else's
@@ -487,7 +526,7 @@ export async function recordResourceWrite(
   if (dbPath === null || !isNonEmptyString(ref.resourceType) || !isNonEmptyString(ref.resourceId)) {
     return await writeUnrecorded(record, 'no state.db could be located for this workspace');
   }
-  const opened = openStateDb(dbPath);
+  const opened = openResourceHistoryDb(dbPath);
   if ('error' in opened) {
     return await writeUnrecorded(record, opened.error);
   }
@@ -500,7 +539,8 @@ export async function recordResourceWrite(
     max_versions: record.maxVersions ?? DEFAULT_MAX_VERSIONS,
   };
   try {
-    const result = await recordCheckpointedWrite(db, resolveTenantId(dbPath), request, {
+    const scope = cliHistoryScope(guessWorkspaceId(dbPath));
+    const result = await recordCheckpointedWrite(db, scope, request, {
       loadTree: treeFromFileSet(record.enumerate),
       targets: record.targets,
       priorSnapshot: record.priorSnapshot,
@@ -638,7 +678,7 @@ export interface RollbackRestore {
  */
 async function resolveCliByteRestore(
   db: DatabaseSync,
-  tenantId: string,
+  workspaceId: string,
   request: HistoryRowRequest,
   input: { targetVersion: number } & Pick<RollbackRestore, 'location' | 'refuses'>
 ): Promise<Awaited<ReturnType<typeof resolveByteRestore>>> {
@@ -649,11 +689,7 @@ async function resolveCliByteRestore(
   if (input.location === undefined) {
     return { status: 'projection-only', reason: 'no resource location was supplied' };
   }
-  // Asked BEFORE the SELECT below, not after it. `cpm` opens whatever `state.db` it finds, and one
-  // written by a server older than v29 has neither the object store nor `version_history`'s tree
-  // columns — a SELECT naming `tree_hash` there THROWS, which would turn a perfectly ordinary
-  // rollback against an older database into a failure. The tables and the columns arrived in the
-  // same bump, so one lookup answers for both.
+  // A projection-only database has no tree columns, so check the store before selecting them.
   if (!hasObjectStore(asObjectStoreDatabase(db))) {
     return {
       status: 'projection-only',
@@ -663,9 +699,9 @@ async function resolveCliByteRestore(
   const row = db
     .prepare(
       `SELECT id, tree_hash, tree_origin FROM version_history
-       WHERE tenant_id = ? AND resource_type = ? AND resource_id = ? AND version = ?`
+       WHERE workspace_id = ? AND resource_type = ? AND resource_id = ? AND version = ?`
     )
-    .get(tenantId, request.resource_type, request.resource_id, input.targetVersion) as
+    .get(workspaceId, request.resource_type, request.resource_id, input.targetVersion) as
     { id: number; tree_hash: string | null; tree_origin: string | null } | undefined;
   if (row?.tree_hash == null) {
     return {
@@ -675,7 +711,7 @@ async function resolveCliByteRestore(
   }
   const available = await resolveByteRestore({
     db: asObjectStoreDatabase(db),
-    tenantId,
+    workspaceId,
     resourceType,
     resourceId: request.resource_id,
     version: input.targetVersion,
@@ -728,11 +764,15 @@ export async function rollbackVersion(
     max_versions: restore.maxVersions ?? DEFAULT_MAX_VERSIONS,
   };
   try {
-    // The tenant is corrected ONCE and the same value carries both rows — a rollback that read
-    // its target from a corrected tenant must record the restored state there too, or the
-    // operation splits across two tenants and the next read sees a one-row history.
-    const tenantId = resolveEffectiveTenantId(db, resolveTenantId(dbPath), request).tenantId;
-    const targetRow = selectVersion(db, tenantId, request, targetVersion);
+    // The workspace is corrected ONCE and the same value carries both rows — a rollback that read
+    // its target from a corrected workspace must record the restored state there too, or the
+    // operation splits across two workspaces and the next read sees a one-row history.
+    const workspaceId = resolveEffectiveWorkspaceId(
+      db,
+      guessWorkspaceId(dbPath),
+      request
+    ).workspaceId;
+    const targetRow = selectVersion(db, workspaceId, request, targetVersion);
     if (targetRow === undefined) {
       return { success: false, error: `Version ${targetVersion} not found` };
     }
@@ -741,7 +781,7 @@ export async function rollbackVersion(
     // The SAME resolution the server performs, over the same tables, through the same function —
     // which is what makes a `cpm rollback` and a `resource_manager rollback` of one version put
     // back the same bytes rather than two implementations agreeing by inspection.
-    const available = await resolveCliByteRestore(db, tenantId, request, {
+    const available = await resolveCliByteRestore(db, workspaceId, request, {
       targetVersion,
       location: restore.location,
       refuses: restore.refuses,
@@ -763,7 +803,7 @@ export async function rollbackVersion(
       };
     }
 
-    const result = await recordCheckpointedWrite(db, tenantId, request, {
+    const result = await recordCheckpointedWrite(db, cliHistoryScope(workspaceId), request, {
       loadTree: treeFromFileSet(restore.enumerate),
       // The plan's own paths on the byte path: those are the files that change, and they are what
       // must go back byte-identical if the version record fails. The caller's `targets` (the entry

@@ -19,7 +19,6 @@ import { describeUndeclaredParameterRefusal } from '../../shared/undeclared-para
 import type { GateService } from '#engine/gates/services/gate-service-interface.js';
 import type { GateSystemSettings } from '#shared/types/index.js';
 import type { StateStoreOptions } from '#shared/types/persistence.js';
-import type { RequestIdentityResolverOptions } from '#shared/utils/request-identity-resolver.js';
 import type { PipelineDependencies } from './pipeline-dependencies.js';
 
 import { RemainderProcessor } from '#engine/execution/capture/remainder-processor.js';
@@ -86,26 +85,7 @@ import { retargetGates } from '#modules/workflow-ir/chain-prompt-expansion.js';
 import { compileWorkflowIR } from '#modules/workflow-ir/compiler.js';
 import { DEFAULT_WORKFLOW_CAPS } from '#modules/workflow-ir/node-schema.js';
 import { validateWorkflowIR } from '#modules/workflow-ir/validator.js';
-
-/**
- * The identity policy every request scope resolves under: stage 03 for run creation, and
- * `PromptExecutor` for the calls it answers before the pipeline (control, claim, mint, abort).
- * No "is identity configured?" guard: the loader resolves the whole section (row 6.2 / R57), and
- * the guard that stood here discarded the derived launch workspace for every ordinary launch.
- */
-export function identityResolverOptions(
-  configManager: PipelineDependencies['configManager']
-): RequestIdentityResolverOptions {
-  const identityConfig = configManager.getConfig().identity;
-  return {
-    mode: identityConfig.mode,
-    allowPerRequestOverride: identityConfig.allowPerRequestOverride,
-    launchDefaults: identityConfig.launchDefaults,
-    // Not `getConfig().transport` — `Config` carries no such member (transport is
-    // launch-time-only, Ruling R30). `getTransportMode()` is the launch-option-aware read.
-    transportMode: configManager.getTransportMode(),
-  };
-}
+import { identityResolverOptions } from '#shared/utils/request-identity-resolver.js';
 
 /**
  * Factory that constructs and wires the PromptExecutionPipeline.

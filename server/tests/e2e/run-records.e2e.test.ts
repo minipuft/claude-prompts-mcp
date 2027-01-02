@@ -502,7 +502,7 @@ describe('the records of a run agree with the run', () => {
     }
   }, 60000);
 
-  test('every record names the workspace and organization of its run', async () => {
+  test('every record names the workspace and local owner of its run', async () => {
     const chainId = await start('>>ra --> >>rb');
     await engine({ chain_id: chainId, user_response: 'one' });
     await engine({ chain_id: chainId, user_response: 'two' });
@@ -513,7 +513,7 @@ describe('the records of a run agree with the run', () => {
       db
         .prepare(
           `SELECT chain_id, status, node_id FROM execution_records
-           WHERE workspace_id IS NULL OR organization_id IS NULL`
+           WHERE workspace_id IS NULL OR tenant_id IS NOT 'local'`
         )
         .all()
     );

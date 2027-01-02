@@ -405,11 +405,10 @@ describe('gate_action:"abort" terminates the run', () => {
     expect(rows[0]!.gateVerdicts).toEqual([]);
     expect(
       engine.queryOne(
-        'SELECT tenant_id, organization_id, workspace_id, node_id, step_number, evidence_json FROM execution_records'
+        'SELECT tenant_id, workspace_id, node_id, step_number, evidence_json FROM execution_records'
       )
     ).toEqual({
-      tenant_id: scope.workspaceId,
-      organization_id: scope.organizationId,
+      tenant_id: scope.organizationId,
       workspace_id: scope.workspaceId,
       node_id: null,
       step_number: null,
@@ -440,9 +439,11 @@ describe('gate_action:"abort" terminates the run', () => {
     await executor.executePromptCommand({ chain_id: 'chain-abort#2', gate_action: 'abort' }, {});
     const record = executor.getExecutionRecordStore()!.queryBySession('sess-cold', scope)[0];
     expect(record).toMatchObject({ status: 'cancelled', stepsPlanned: 2 });
-    expect(engine.queryOne('SELECT organization_id, workspace_id FROM execution_records')).toEqual({
-      organization_id: null,
-      workspace_id: null,
+    expect(engine.queryOne('SELECT tenant_id, workspace_id FROM execution_records')).toEqual({
+      // The abort named no organization, so the owner is the local tenant; the run's own
+      // workspace isolates the record.
+      tenant_id: 'local',
+      workspace_id: scope.workspaceId,
     });
 
     const reader = newStore();

@@ -133,7 +133,7 @@ restart.
 Isolation depends on each project resolving a distinct scope id. Confirm it in the startup log:
 
 ```
-[INFO] Project scope id: spicetify-theme (source: CLAUDE_PROJECT_DIR)
+[INFO] Project scope id: spicetify-theme-3fa9c1d2 (source: CLAUDE_PROJECT_DIR, hashed from git-common-dir)
 ```
 
 If two projects report the same id they share one row, and switching in either changes both.
@@ -292,7 +292,8 @@ processingSteps:
 | `forbidden_terms` | string[] | Terms that must NOT appear         |
 
 > [!NOTE]
-> Phase guards are separate from gates. Guards check **structure** (did the LLM produce a `## Context` section?). Gates check **quality** (is the context analysis thorough?). See [Phase Guards Guide](./phase-guards.md) for details.
+> [Phase guards](./phase-guards.md) can require a heading. If selected prompts need a minimum length,
+> [run a separate gate](./gates.md#check-answer-length-for-one-framework) without editing the framework.
 
 ---
 

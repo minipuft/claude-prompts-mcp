@@ -53,26 +53,26 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import { planRestore } from '#modules/versioning/restore-plan.js';
 import { configFileFormat, parseConfigText } from '#shared/utils/config-file-format.js';
-import { configTenantId } from '#shared/utils/config-scope.js';
+import { configWorkspaceId } from '#shared/utils/config-scope.js';
 import { hashBytes } from '#shared/utils/hash.js';
 import { unversionedConfigFileRefusal } from '#shared/utils/unversioned-config-file.js';
 
 /**
- * Which rows a config operation reads — the same key AND the same tenant `config-checkpoint.ts`
+ * Which rows a config operation reads — the same key AND the same workspace `config-checkpoint.ts`
  * writes under.
  *
- * A function rather than a constant because the tenant is a function of the config FILE's path
- * (`configTenantId`, P4.109), not of the workspace scope every other resource uses: the server
+ * A function rather than a constant because the workspace is a function of the config FILE's path
+ * (`configWorkspaceId`, P4.109), not of the workspace id every other resource uses: the server
  * writes this file from its own install directory and `cpm` from the operator's, and a cwd-derived
  * scope makes those two the same file with two histories. Carrying it on the ref means every
- * dispatched action about config — load, get, compare — takes the same exact tenant and none of
+ * dispatched action about config — load, get, compare — takes the same exact workspace and none of
  * them is corrected against another workspace's rows.
  */
 function configRef(configPath: string): HistoryResourceRef {
   return {
     resourceType: CONFIG_RESOURCE_TYPE,
     resourceId: CONFIG_RESOURCE_ID,
-    tenantId: configTenantId(configPath),
+    workspaceId: configWorkspaceId(configPath),
   };
 }
 
@@ -229,16 +229,16 @@ function readRecordedConfigFile(
     };
   }
 
-  // The config file's own tenant, not a workspace guess and not a correction against whatever
+  // The config file's own workspace, not a workspace guess and not a correction against whatever
   // other rows this shared `state.db` holds — every workspace keys its config under the same
   // `('config','config')` pair, so a correction here would restore another project's file.
-  const tenantId = configTenantId(configPath);
+  const workspaceId = configWorkspaceId(configPath);
   const row = db
     .prepare(
       `SELECT id, tree_hash FROM version_history
-       WHERE tenant_id = ? AND resource_type = ? AND resource_id = ? AND version = ?`
+       WHERE workspace_id = ? AND resource_type = ? AND resource_id = ? AND version = ?`
     )
-    .get(tenantId, CONFIG_RESOURCE_TYPE, CONFIG_RESOURCE_ID, targetVersion) as
+    .get(workspaceId, CONFIG_RESOURCE_TYPE, CONFIG_RESOURCE_ID, targetVersion) as
     { id: number; tree_hash: string | null } | undefined;
   if (row === undefined) {
     return { refusal: `config version ${targetVersion} not found` };
@@ -252,7 +252,7 @@ function readRecordedConfigFile(
     };
   }
 
-  const tree = loadVersionTree(store, { tenantId, versionRowId: Number(row.id) });
+  const tree = loadVersionTree(store, { workspaceId, versionRowId: Number(row.id) });
   if (tree.status === 'incomplete') {
     return {
       refusal: `config version ${targetVersion} claims recorded bytes that are not in the object store: ${tree.reason}`,

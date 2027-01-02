@@ -75,9 +75,22 @@ export interface ObjectStoreDatabase {
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): T[];
 }
 
-export interface RecordTreeInput {
-  /** The value the OWNING `version_history` row carries. Never re-derived here (ruling R56). */
+/**
+ * The two identity values a history row carries, resolved once by the caller and passed down.
+ *
+ * `workspaceId` is where the row belongs and the ONLY column any read filters on: a workspace id,
+ * a config file's `config:<digest>`, or `legacy:<name>` for a row the v38 upgrade carried.
+ * `tenantId` names the row's owner (`resolveTenantId`, `'local'` until authentication exists); it
+ * is bound on every insert and is two thirds of the object key with `workspaceId`, never a filter.
+ */
+export interface HistoryScope {
+  workspaceId: string;
   tenantId: string;
+}
+
+export interface RecordTreeInput {
+  /** The values the OWNING `version_history` row carries. Never re-derived here (ruling R56). */
+  scope: HistoryScope;
   /** `version_history.id` of the row already inserted in this transaction. */
   versionRowId: number;
   /**
@@ -141,7 +154,7 @@ function objectStoreExists(db: ObjectStoreDatabase): boolean {
 }
 
 export function recordTree(db: ObjectStoreDatabase, input: RecordTreeInput): RecordTreeOutcome {
-  const { tenantId, versionRowId, tree } = input;
+  const { scope, versionRowId, tree } = input;
   if (tree === null) {
     return { recorded: false, reason: 'projection-only by request (bridge row)' };
   }
@@ -163,17 +176,24 @@ export function recordTree(db: ObjectStoreDatabase, input: RecordTreeInput): Rec
     // one already recorded IS the row already there. Ignoring the duplicate is what makes fifty
     // versions of a resource whose guidance never changed hold one copy of that guidance.
     db.run(
-      `INSERT OR IGNORE INTO objects (tenant_id, hash, bytes, size, created_at)
-       VALUES (?, ?, ?, ?, ?)`,
-      [tenantId, entry.hash, entry.bytes, entry.bytes.byteLength, createdAt]
+      `INSERT OR IGNORE INTO objects (tenant_id, workspace_id, hash, bytes, size, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        scope.tenantId,
+        scope.workspaceId,
+        entry.hash,
+        entry.bytes,
+        entry.bytes.byteLength,
+        createdAt,
+      ]
     );
   }
 
   for (const entry of contents.entries) {
     db.run(
-      `INSERT INTO version_entries (version_row_id, tenant_id, path, object_hash)
-       VALUES (?, ?, ?, ?)`,
-      [versionRowId, tenantId, entry.path, entry.hash]
+      `INSERT INTO version_entries (version_row_id, tenant_id, workspace_id, path, object_hash)
+       VALUES (?, ?, ?, ?, ?)`,
+      [versionRowId, scope.tenantId, scope.workspaceId, entry.path, entry.hash]
     );
   }
 
@@ -187,7 +207,7 @@ export function recordTree(db: ObjectStoreDatabase, input: RecordTreeInput): Rec
 }
 
 /**
- * Delete every object of `tenantId` that no manifest row of that tenant references.
+ * Delete every object of `workspaceId` that no manifest row references under its own full key.
  *
  * **Runs inside the caller's transaction, in the SAME one as the delete that orphaned them.** A
  * sweep in a later transaction would be a second pass over a table whose contents another writer
@@ -205,33 +225,38 @@ export function recordTree(db: ObjectStoreDatabase, input: RecordTreeInput): Rec
  * `FOREIGN KEY constraint failed` and aborting the caller's whole transaction, taking the
  * `version_history` deletes with it. The constraint is the backstop, not the guard.
  *
- * **Scoped to one tenant** (ruling R56): objects are keyed `(tenant_id, hash)`, so two workspaces
- * holding byte-identical files hold two rows, and neither's sweep can read or reach the other's.
+ * **Scoped to one workspace** (ruling R56): objects are keyed `(tenant_id, workspace_id, hash)`, so
+ * two workspaces holding byte-identical files hold two rows, and neither's sweep can read or reach
+ * the other's. The reference test matches all three key columns: matched on owner and hash alone,
+ * a reference in another workspace kept this workspace's orphan alive, since every row's owner is
+ * `'local'`. Every owner in the workspace is swept, because the deletes that orphan objects filter
+ * on the workspace and so remove rows of any owner.
  *
  * @returns how many objects were removed.
  */
-export function sweepUnreferencedObjects(db: ObjectStoreDatabase, tenantId: string): number {
+export function sweepUnreferencedObjects(db: ObjectStoreDatabase, workspaceId: string): number {
   if (!objectStoreExists(db)) {
     return 0;
   }
 
-  const UNREFERENCED = `tenant_id = ?
+  const UNREFERENCED = `workspace_id = ?
        AND NOT EXISTS (
          SELECT 1 FROM version_entries
          WHERE version_entries.tenant_id = objects.tenant_id
+           AND version_entries.workspace_id = objects.workspace_id
            AND version_entries.object_hash = objects.hash
        )`;
 
   const counted = db.queryOne<{ cnt: number }>(
     `SELECT COUNT(*) AS cnt FROM objects WHERE ${UNREFERENCED}`,
-    [tenantId]
+    [workspaceId]
   );
   const orphans = Number(counted?.cnt ?? 0);
   if (orphans === 0) {
     return 0;
   }
 
-  db.run(`DELETE FROM objects WHERE ${UNREFERENCED}`, [tenantId]);
+  db.run(`DELETE FROM objects WHERE ${UNREFERENCED}`, [workspaceId]);
   return orphans;
 }
 
@@ -267,28 +292,29 @@ export type LoadedVersionTree =
 /**
  * Read back every file of one version row, bytes included.
  *
- * Scoped by `tenantId` on BOTH tables (ruling R56): objects are keyed `(tenant_id, hash)`, so a
- * read that joined on hash alone could reach another workspace's bytes for a colliding digest. The
- * tenant arrives from the owning `version_history` row — never re-derived here, for the same
- * reason `recordTree` does not re-derive it.
+ * Scoped by `workspaceId` on BOTH tables (ruling R56): objects are keyed
+ * `(tenant_id, workspace_id, hash)`, so a read that joined on hash alone could reach another
+ * workspace's bytes for a colliding digest. The workspace arrives from the owning `version_history`
+ * row — never re-derived here, for the same reason `recordTree` does not re-derive it — and each
+ * object is read under its entry's own owner, the third part of the key.
  *
  * Ordered by path so two reads of one row produce the same list, which is what lets a preview and
  * an apply be compared as ONE value.
  */
 export function loadVersionTree(
   db: ObjectStoreDatabase,
-  input: { tenantId: string; versionRowId: number }
+  input: { workspaceId: string; versionRowId: number }
 ): LoadedVersionTree {
   if (!objectStoreExists(db)) {
     return { status: 'absent' };
   }
-  const { tenantId, versionRowId } = input;
+  const { workspaceId, versionRowId } = input;
 
-  const manifest = db.query<{ path: string; object_hash: string }>(
-    `SELECT path, object_hash FROM version_entries
-     WHERE version_row_id = ? AND tenant_id = ?
+  const manifest = db.query<{ path: string; object_hash: string; tenant_id: string }>(
+    `SELECT path, object_hash, tenant_id FROM version_entries
+     WHERE version_row_id = ? AND workspace_id = ?
      ORDER BY path`,
-    [versionRowId, tenantId]
+    [versionRowId, workspaceId]
   );
   if (manifest.length === 0) {
     return { status: 'absent' };
@@ -297,8 +323,8 @@ export function loadVersionTree(
   const files: StoredFile[] = [];
   for (const entry of manifest) {
     const object = db.queryOne<{ bytes: Uint8Array }>(
-      `SELECT bytes FROM objects WHERE tenant_id = ? AND hash = ?`,
-      [tenantId, entry.object_hash]
+      `SELECT bytes FROM objects WHERE tenant_id = ? AND workspace_id = ? AND hash = ?`,
+      [entry.tenant_id, workspaceId, entry.object_hash]
     );
     if (object === null) {
       return {

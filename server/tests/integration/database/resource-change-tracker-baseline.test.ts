@@ -153,10 +153,11 @@ describe('ResourceChangeTracker baseline comparison', () => {
   /**
    * Scope stamping (Tier 4.3).
    *
-   * `resource_changes` declares `workspace_id` and `organization_id`, and until this tier no
-   * writer bound either — every row landed NULL and a startup migration backfilled them on the
-   * next boot, forever. These cases assert the writer now emits scope itself, which is the
-   * precondition for deleting that migration in 4.5.
+   * `resource_changes` declares `workspace_id` (where) and `tenant_id` (the owner). Until Tier 4
+   * no writer bound the scope columns — every row landed NULL and a startup migration backfilled
+   * them on the next boot, forever. These cases assert the writer emits scope itself: the
+   * workspace in `workspace_id`, the organization (else `'local'`) in `tenant_id`, and no
+   * organization column at all.
    *
    * They read the table directly rather than through `getChanges()`, because the projection
    * `getChanges()` returns does not carry the scope columns: asserting through it would pass
@@ -166,13 +167,10 @@ describe('ResourceChangeTracker baseline comparison', () => {
     interface ScopeRow {
       tenant_id: string;
       workspace_id: string | null;
-      organization_id: string | null;
     }
 
     const readScopeRows = (): ScopeRow[] =>
-      dbManager.query<ScopeRow>(
-        `SELECT tenant_id, workspace_id, organization_id FROM resource_changes`
-      );
+      dbManager.query<ScopeRow>(`SELECT tenant_id, workspace_id FROM resource_changes`);
 
     it('stamps the configured defaultScope onto rows it writes', async () => {
       const tracker = createResourceChangeTracker(logger as any, {
@@ -188,13 +186,11 @@ describe('ResourceChangeTracker baseline comparison', () => {
 
       expect(rows).toHaveLength(1);
       expect(rows[0]?.workspace_id).toBe('ws-alpha');
-      expect(rows[0]?.organization_id).toBe('org-alpha');
-      // tenant_id derives from the same scope rather than staying the literal 'default' that
-      // made every project's rows indistinguishable in a shared state.db.
-      expect(rows[0]?.tenant_id).toBe('ws-alpha');
+      // The owner is the organization the launch named; it never stands in for the workspace.
+      expect(rows[0]?.tenant_id).toBe('org-alpha');
     });
 
-    it('falls back to the default tenant and NULL scope when no defaultScope is configured', async () => {
+    it('falls back to the local tenant and NULL workspace when no defaultScope is configured', async () => {
       const tracker = createResourceChangeTracker(logger as any, {
         dbPath: path.join(TEST_DIR, 'runtime-state', 'state.db'),
       });
@@ -206,12 +202,10 @@ describe('ResourceChangeTracker baseline comparison', () => {
       const rows = readScopeRows();
 
       expect(rows).toHaveLength(1);
-      expect(rows[0]?.tenant_id).toBe('default');
-      // Documented, not aspirational: a tracker built without a workspace still writes NULLs.
-      // 4.5 deletes the migration that repaired these, so this row shape becomes permanent —
-      // the composition root supplying defaultScope is what keeps it from occurring in practice.
+      expect(rows[0]?.tenant_id).toBe('local');
+      // Documented, not aspirational: a tracker built without a workspace still writes a NULL
+      // workspace; the composition root supplying defaultScope is what keeps it from occurring.
       expect(rows[0]?.workspace_id).toBeNull();
-      expect(rows[0]?.organization_id).toBeNull();
     });
 
     it('stamps scope on removals, which take a different branch to the same insert', async () => {
@@ -227,14 +221,13 @@ describe('ResourceChangeTracker baseline comparison', () => {
       await tracker.compareBaseline([]);
 
       const removalRows = dbManager.query<ScopeRow & { operation: string }>(
-        `SELECT tenant_id, workspace_id, organization_id, operation FROM resource_changes WHERE operation = 'removed'`
+        `SELECT tenant_id, workspace_id, operation FROM resource_changes WHERE operation = 'removed'`
       );
 
       expect(removalRows).toHaveLength(1);
       expect(removalRows[0]?.workspace_id).toBe('ws-beta');
-      // organizationId was never supplied, so it stays NULL rather than echoing the workspace.
-      expect(removalRows[0]?.organization_id).toBeNull();
-      expect(removalRows[0]?.tenant_id).toBe('ws-beta');
+      // No organization was supplied, so the owner is the local tenant, not the workspace.
+      expect(removalRows[0]?.tenant_id).toBe('local');
     });
   });
 });

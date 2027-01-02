@@ -6,6 +6,8 @@ import { fileURLToPath } from 'url'; // For ES module __dirname equivalent
 
 import nunjucks from 'nunjucks';
 
+import { DEPRECATED_INPUT_ALIASES } from './constants.js';
+
 import type { PromptArgument } from '../types/index.js';
 
 type PromptDefinition = { arguments: PromptArgument[] };
@@ -213,6 +215,20 @@ function isPlainObject(value: unknown): value is object {
   return prototype === Object.prototype || prototype === null;
 }
 
+/** Bind aliases to raw values for references and escaped values for the final render. */
+function templateContext(
+  args: Record<string, unknown>,
+  fallback: Record<string, string>
+): Record<string, unknown> {
+  const context = { ...fallback, ...args };
+  if (Object.hasOwn(args, 'input')) {
+    for (const alias of DEPRECATED_INPUT_ALIASES) {
+      if (!Object.hasOwn(args, alias)) context[alias] = args['input'];
+    }
+  }
+  return context;
+}
+
 /**
  * Processes a template string by replacing placeholders with values using Nunjucks
  * @param template The template string with placeholders and potential Nunjucks logic
@@ -238,7 +254,7 @@ export function processTemplate(
     }
   }
 
-  const context = { ...specialContext, ...escapedArgs };
+  const context = templateContext(escapedArgs, specialContext);
 
   try {
     // Use Nunjucks to render the template with the combined context
@@ -389,7 +405,7 @@ export async function processTemplateWithRefs(
   // 1. Resolve {{ref:...}} patterns first (prompt references)
   const promptResolver = resolver ?? options?.promptResolver;
   if (promptResolver) {
-    const combinedContext = { ...specialContext, ...args };
+    const combinedContext = templateContext(args, specialContext);
     const preResolveResult = await promptResolver.preResolve(resolvedTemplate, combinedContext);
     resolvedTemplate = preResolveResult.resolvedTemplate;
 
@@ -407,7 +423,7 @@ export async function processTemplateWithRefs(
   // 2. Resolve {{script:...}} patterns (inline script references)
   const scriptResolver = options?.scriptResolver;
   if (scriptResolver?.hasScriptReferences(resolvedTemplate)) {
-    const combinedContext = { ...specialContext, ...args };
+    const combinedContext = templateContext(args, specialContext);
     const scriptResolveResult = await scriptResolver.preResolve(
       resolvedTemplate,
       combinedContext,

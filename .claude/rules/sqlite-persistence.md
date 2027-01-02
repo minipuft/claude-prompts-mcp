@@ -29,8 +29,8 @@ EXISTS` would preserve obsolete DDL. The restore is strict: a column that vanish
   column with no default needs a step that supplies it. Never edit the lock by hand.
 - Upgrades start at `MIGRATION_FLOOR`: an older file is refused unchanged, and each upgrade is
   backed up to `<db>.v<version>.bak` first.
-- Scope reads and writes together. `run_owner_pid` is process lifetime; `workspace_id`/`tenant_id`
-  are isolation dimensions. Do not infer one from the other.
+- Scope reads and writes together. `run_owner_pid` is process lifetime, `workspace_id` isolates rows
+  and `tenant_id` names the owner (nothing filters on it). Do not infer one from another.
 - Defaulted columns evade the phantom-column writer check. Avoid a default when a missing writer
   must fail visibly.
 - Every accepted exception needs `closedBy`; shared exception hygiene rejects satisfied,

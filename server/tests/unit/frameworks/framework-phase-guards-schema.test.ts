@@ -213,7 +213,7 @@ describe('validatePhasesSchema', () => {
     );
   });
 
-  it('refuses the retired min_length, naming the phase it sits on and the repair', () => {
+  it('loads an older phases file without applying a minimum', () => {
     const result = validatePhasesSchema({
       processingSteps: [
         makeStep({
@@ -223,12 +223,8 @@ describe('validatePhasesSchema', () => {
       ],
     });
 
-    expect(result.valid).toBe(false);
-    expect(result.errors).toContainEqual(
-      expect.stringMatching(
-        /^processingSteps\.test_step\.guards\.min_length: .*and delete the line/
-      )
-    );
+    expect(result.valid).toBe(true);
+    expect(result.data?.processingSteps?.[0]?.guards).toEqual({ required: true });
   });
 
   it('errors on duplicate processing step order', () => {

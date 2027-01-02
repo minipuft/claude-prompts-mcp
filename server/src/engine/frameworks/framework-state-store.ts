@@ -418,7 +418,7 @@ export class FrameworkStateStore extends EventEmitter {
    * defaults, and a toggle or switch written under a workspace survived in `state.db` and was
    * never read again. `GateStateStore.loadPersistedStates` loads every row for the same reason.
    *
-   * The row's `tenant_id` is the in-memory key: `SqliteStateStore.save` writes
+   * The row's `workspace_id` is the in-memory key: `SqliteStateStore.save` writes
    * `resolveContinuityScopeId` of the scope there, which is what `resolveStateKey` computes.
    */
   private loadRemainingScopes(): void {
@@ -429,33 +429,32 @@ export class FrameworkStateStore extends EventEmitter {
     }
 
     try {
-      const rows = this.stateStore.query<{ tenant_id: string; state: unknown }>(
-        `SELECT tenant_id, state FROM ${this.stateStore.getTableName()} WHERE key = ?`,
+      const rows = this.stateStore.query<{ workspace_id: string; state: unknown }>(
+        `SELECT workspace_id, state FROM ${this.stateStore.getTableName()} WHERE key = ?`,
         [FRAMEWORK_STATE_KEY]
       );
 
       for (const row of rows) {
-        if (this.scopedStates.has(row.tenant_id)) continue;
+        if (this.scopedStates.has(row.workspace_id)) continue;
 
         const persisted: unknown =
           typeof row.state === 'string' ? JSON.parse(row.state) : row.state;
         if (!this.isValidPersistedState(persisted)) {
           this.logger.warn(
-            `⚠️ Invalid framework state format for scope '${row.tenant_id}', using defaults`
+            `⚠️ Invalid framework state format for scope '${row.workspace_id}', using defaults`
           );
           continue;
         }
 
-        // The resolved scope id read back out of the column `resolveContinuityScopeId` wrote,
-        // which reads `continuityScopeId` first — so this round-trips exactly, and no
-        // `workspaceId` is recoverable from it. `GateStateStore.loadPersistedStates` does the
-        // same for the same reason.
-        const state = this.getOrCreateScopedState({ continuityScopeId: row.tenant_id });
+        // The resolved scope id read back out of the `workspace_id` column that
+        // `resolveContinuityScopeId` wrote; `continuityScopeId` carries an already-resolved key,
+        // so this round-trips exactly. `GateStateStore.loadPersistedStates` does the same.
+        const state = this.getOrCreateScopedState({ continuityScopeId: row.workspace_id });
         state.frameworkSystemEnabled = persisted.frameworkSystemEnabled;
         state.activeFramework = persisted.activeFramework;
         state.switchedAt = new Date(persisted.lastSwitchedAt);
         state.switchReason = persisted.switchReason;
-        this.restoreSwitchHistory(row.tenant_id, persisted);
+        this.restoreSwitchHistory(row.workspace_id, persisted);
       }
     } catch (error) {
       this.logger.warn(

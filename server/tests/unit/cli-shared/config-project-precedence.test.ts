@@ -28,7 +28,7 @@ import {
   resolveConfigPath,
   validateConfig,
 } from '../../../src/cli-shared/config-operations.js';
-import { resolveTenantId } from '../../../src/cli-shared/version-history-scope.js';
+import { guessWorkspaceId } from '../../../src/cli-shared/version-history-scope.js';
 import { isolateResourceLocations } from '../../helpers/resource-locations.js';
 
 const WORKSPACE_CONFIG = `{
@@ -263,7 +263,7 @@ describe('cpm follows the server order for a project config', () => {
       writeFileSync(projectJsonc(), SCOPED('project-scope'), 'utf8');
       const dbPath = join(workspace, 'runtime-state', 'state.db');
 
-      expect(resolveTenantId(dbPath)).toBe('project-scope');
+      expect(guessWorkspaceId(dbPath)).toBe('project-scope');
     });
 
     it('reads the workspace id from the workspace config when the project folder is gone (control)', () => {
@@ -272,7 +272,7 @@ describe('cpm follows the server order for a project config', () => {
       removeProjectFolder();
       const dbPath = join(workspace, 'runtime-state', 'state.db');
 
-      expect(resolveTenantId(dbPath)).toBe('workspace-scope');
+      expect(guessWorkspaceId(dbPath)).toBe('workspace-scope');
     });
   });
 });

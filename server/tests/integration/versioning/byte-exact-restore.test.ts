@@ -30,7 +30,7 @@ import { resourceFileSet } from '../../../src/shared/utils/resource-file-set.js'
 import { isolateResourceLocations } from '../../helpers/resource-locations.js';
 import { createTestDatabaseManager } from '../../helpers/test-database.js';
 
-const TENANT = 'byte-restore-tenant';
+const WORKSPACE = 'byte-restore-workspace';
 
 /** The entry filename each type is addressed by — the same table the enumerator validates on. */
 const ENTRY: Record<string, string> = {
@@ -75,7 +75,7 @@ function service(): VersionHistoryService {
     logger: ctx.logger as never,
     configManager: new FixedVersioningConfig(ctx.testDir),
     dbManager: ctx.dbManager,
-    scope: { workspaceId: TENANT },
+    scope: { workspaceId: WORKSPACE },
     resourceFileLocator: locator,
   });
 }
@@ -162,9 +162,9 @@ describe('planByteRestore', () => {
     const version = await recordVersion('gate', 'alpha', { 'gate.yaml': 'id: alpha\n' });
     // A tampered `state.db`, which is the only way to reach this: no writer in this repository
     // stores a path with a `..` segment.
-    ctx.dbManager.run(`UPDATE version_entries SET path = ? WHERE tenant_id = ?`, [
+    ctx.dbManager.run(`UPDATE version_entries SET path = ? WHERE workspace_id = ?`, [
       '../escaped.yaml',
-      TENANT,
+      WORKSPACE,
     ]);
 
     const available = await service().planByteRestore('gate', 'alpha', version);
@@ -227,8 +227,9 @@ describe('planByteRestore', () => {
   });
 
   it("does not read another workspace's object for the same digest", async () => {
-    // Objects are keyed `(tenant_id, hash)` (ruling R56), so two workspaces holding byte-identical
-    // files hold two rows with the SAME digest. Drop one tenant's object and its rollback must
+    // Objects are keyed `(tenant_id, workspace_id, hash)` (ruling R56), so two workspaces holding
+    // byte-identical files hold two rows with the SAME digest and the SAME owner. Drop one
+    // workspace's object and its rollback must
     // refuse — a read joined on hash alone would find the other workspace's copy and report a
     // byte-exact restore from bytes this workspace never recorded.
     const version = await recordVersion('gate', 'alpha', { 'gate.yaml': 'id: alpha\n' });
@@ -237,19 +238,22 @@ describe('planByteRestore', () => {
     );
     const hash = entry?.object_hash ?? '';
 
-    // A second workspace's row for the identical bytes, under a different tenant.
+    // A second workspace's row for the identical bytes, under the same owner.
     ctx.dbManager.run(
-      `INSERT INTO objects (tenant_id, hash, bytes, size, created_at)
-       SELECT 'other-workspace', hash, bytes, size, created_at FROM objects WHERE hash = ?`,
+      `INSERT INTO objects (tenant_id, workspace_id, hash, bytes, size, created_at)
+       SELECT tenant_id, 'other-workspace', hash, bytes, size, created_at FROM objects WHERE hash = ?`,
       [hash]
     );
-    // Positive control: both rows exist, so a hash-only read would find one.
+    // Positive control: both rows exist under one owner, so an owner-and-hash read would find one.
     expect(
-      ctx.dbManager.query(`SELECT tenant_id FROM objects WHERE hash = ?`, [hash])
+      ctx.dbManager.query(`SELECT DISTINCT tenant_id FROM objects WHERE hash = ?`, [hash])
+    ).toHaveLength(1);
+    expect(
+      ctx.dbManager.query(`SELECT workspace_id FROM objects WHERE hash = ?`, [hash])
     ).toHaveLength(2);
 
     ctx.dbManager.run(`PRAGMA foreign_keys = OFF`);
-    ctx.dbManager.run(`DELETE FROM objects WHERE hash = ? AND tenant_id = ?`, [hash, TENANT]);
+    ctx.dbManager.run(`DELETE FROM objects WHERE hash = ? AND workspace_id = ?`, [hash, WORKSPACE]);
     ctx.dbManager.run(`PRAGMA foreign_keys = ON`);
 
     const available = await service().planByteRestore('gate', 'alpha', version);
@@ -257,20 +261,10 @@ describe('planByteRestore', () => {
   });
 });
 
-/**
- * A `cpm` rollback against a database written by a server older than schema v29.
- *
- * EXPLICIT, because the coverage that caught this was an accident. `cpm` opens whatever `state.db`
- * it finds, and a pre-v29 file has neither the object store nor `version_history`'s tree columns —
- * so a SELECT naming `tree_hash` THROWS rather than returning nothing, and an ordinary rollback
- * against an older database fails. It was found by the CLI suite's hand-seeded fixture, whose
- * subject is `cpm rollback` output and not schema compatibility at all; a fixture cleanup there
- * would have removed this net without anyone noticing what it protected. Same shape as the two
- * compatibility defects the previous worker on this arc recorded.
- */
-describe('rollbackVersion against a pre-v29 database', () => {
+// A projection-only fixture has no tree columns. A query naming tree_hash would throw.
+describe('rollbackVersion against a projection-only database', () => {
   it('restores through the projection path instead of throwing', async () => {
-    const workspace = await mkdtemp(path.join(tmpdir(), 'pre-v29-rollback-'));
+    const workspace = await mkdtemp(path.join(tmpdir(), 'projection-rollback-'));
     try {
       const gateDir = path.join(workspace, 'resources', 'gates', 'alpha');
       await mkdir(gateDir, { recursive: true });
@@ -281,20 +275,20 @@ describe('rollbackVersion against a pre-v29 database', () => {
         'utf8'
       );
 
-      // The v28 shape: no `objects`, no `version_entries`, and no tree columns.
+      // No `objects`, no `version_entries`, and no tree columns.
       const db = new DatabaseSync(path.join(workspace, 'runtime-state', 'state.db'));
       try {
         db.exec(`CREATE TABLE version_history (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
-          tenant_id TEXT NOT NULL DEFAULT 'default',
-          organization_id TEXT, workspace_id TEXT,
+          tenant_id TEXT NOT NULL DEFAULT 'local',
+          workspace_id TEXT NOT NULL,
           resource_type TEXT NOT NULL, resource_id TEXT NOT NULL, version INTEGER NOT NULL,
           snapshot TEXT NOT NULL, diff_summary TEXT DEFAULT '', description TEXT DEFAULT '',
           created_at TEXT NOT NULL)`);
         db.prepare(
           `INSERT INTO version_history
-             (tenant_id, resource_type, resource_id, version, snapshot, created_at)
-           VALUES ('default', 'gate', 'alpha', 1, ?, ?)`
+             (tenant_id, workspace_id, resource_type, resource_id, version, snapshot, created_at)
+           VALUES ('local', 'default', 'gate', 'alpha', 1, ?, ?)`
         ).run(JSON.stringify({ id: 'alpha', name: 'Recorded' }), new Date().toISOString());
       } finally {
         db.close();

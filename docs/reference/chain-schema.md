@@ -11,11 +11,11 @@ one input reaches all three. See [Workflow IR](workflow-ir.md).
 
 ## Why This Matters
 
-| Problem           | Solution       | Result                            |
-| ----------------- | -------------- | --------------------------------- |
-| **Manual Piping** | `inputMapping` | Auto-pass Step A output to Step B |
-| **Fragility**     | `retries`      | Auto-retry failed network calls   |
-| **Complexity**    | Step Names     | Clear debugging trace             |
+| Problem               | Solution   | Result                                      |
+| --------------------- | ---------- | ------------------------------------------- |
+| **Passing an answer** | Automatic  | Use `{{input}}` only to choose its position |
+| **Fragility**         | `retries`  | Auto-retry failed network calls             |
+| **Complexity**        | Step Names | Clear debugging trace                       |
 
 ---
 
@@ -114,8 +114,8 @@ budget:
 ### Step args
 
 `args` declared on a step are merged OVER the run's invocation arguments for that step only, so a
-constant declared on the step beats whatever the caller passed. Upstream step results still arrive
-through `inputMapping`.
+constant declared on the step beats whatever the caller passed. The previous step's answer arrives
+as [`input`](#the-previous-answer-as-input) on its own, and `inputMapping` names any other.
 
 ```yaml
 chainSteps:
@@ -247,6 +247,22 @@ chainSteps:
 
 How to pass data between steps.
 
+### The previous answer as `input`
+
+No mapping is needed to pass an answer to the next step. Each step after the first receives the last
+available answer as `input`, and `{{input}}` in its template places it. `args.input`, blank
+included, or a mapping to `input` replaces it for that step.
+[The automatic input](chain-runs.md#the-automatic-input) covers skipped, unreported and withheld
+answers.
+
+```yaml
+chainSteps:
+  - promptId: release_note # a prompt you make
+    stepName: Note
+  - promptId: announcement # receives the note without a mapping
+    stepName: Post
+```
+
 **Syntax**: `target_arg: source_path`
 
 ### Source Paths
@@ -296,6 +312,9 @@ A later step's arguments come from, in this order:
    that step takes from its environment counts, and so does a blank typed there (`topic:""`);
 3. the step prompt's own default.
 
+`input` after the first step skips 2 and 3: when the step sets nothing, it is the
+[previous answer](#the-previous-answer-as-input), ahead of the step prompt's default.
+
 On a typed line the first prompt's default also fills a later argument that has no default of its
 own. Where the later argument has a default, a run value that its type, pattern or length rule
 refuses is not taken. A number or a yes/no sent on to a text argument is written out as text; a list
@@ -304,6 +323,29 @@ or an object is not sent to a text argument.
 In a saved chain, a `chain_args` mapping whose argument nobody typed leaves the step's own value.
 A mapping beats a run value of the same name. A declared chain argument nobody typed otherwise reaches a step as a blank, in place of the step
 prompt's default. A saved chain does not check a run value against the step prompt's rules.
+
+### Chains written before automatic input
+
+A later step no longer takes the run's `input` by name. Where one relies on it, map it back:
+
+```yaml
+- promptId: audit
+  stepName: Audit
+  inputMapping:
+    input: chain_args.input # the chain prompt declares `input`
+```
+
+On a `-->` line, read `{{original_args.input}}` in the template or type the value on that segment.
+A later template that read the step's argument object through `{{input}}`, such as
+`{{input.topic}}`, now reads the previous answer. Use `{{topic}}` for the topic.
+
+In templates, [use `{{input}}`](template-syntax.md#input-in-a-chain) for the value the step
+receives. If the step overrides `input`, `{{previous_step_output}}` now follows that override.
+To read the preceding answer separately, keep `previous_step_output` as a mapping source,
+for example `inputMapping: { note: previous_step_output }`, and use `{{note}}` in the template.
+
+Start a new run to use automatic input. A run saved by an older server can already contain a
+blank or default value for the step, which the new server treats as a supplied input.
 
 ### Example Mapping
 

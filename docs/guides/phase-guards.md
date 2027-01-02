@@ -107,8 +107,7 @@ evaluation and declarability per criterion:
 An optional section's line reads `(optional; if included, mentions one of "risk", "cost")`: its rules
 apply only when the answer contains the section.
 
-There is no rule for how long a section must be. A header with nothing under it satisfies `required`;
-whether a section says enough is a question for a [gate](./gates.md).
+A heading alone satisfies `required`. To enforce a minimum length, [use a separate gate](./gates.md#check-answer-length-for-one-framework).
 
 `required` is not in this table: it addresses _which_ header must be present, not what its content
 must satisfy, so it is not a criterion. The two negative criteria carry `declare?: never` in their

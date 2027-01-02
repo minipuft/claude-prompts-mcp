@@ -415,8 +415,8 @@ export const DEFAULT_TELEMETRY_CONFIG: TelemetryConfig = {
 
 /**
  * Identity policy mode for request scoping.
- * - 'permissive': Accept per-request identity overrides from tokens/headers
- * - 'locked': Enforce launch defaults, reject overrides
+ * - 'permissive': Apply transport precedence and allowPerRequestOverride.
+ * - 'locked': Ignore workspace and organization claims and use launch values.
  */
 export type IdentityPolicyMode = 'permissive' | 'locked';
 
@@ -437,13 +437,12 @@ export type DelegationProfile =
   | 'neutral_v1';
 
 /**
- * Launch-time identity defaults for workspace/organization scoping.
- * Set via CLI flags or config; used as fallback when request lacks identity claims.
+ * Launch values for workspace selection, attribution and client routing.
  */
 export interface IdentityLaunchDefaults {
-  /** Default organization scope. */
+  /** Optional owner label for stored records. It grants no permissions. */
   organizationId?: string;
-  /** Default workspace scope. */
+  /** Selects run state, preferences and history. Derived from the project when omitted. */
   workspaceId?: string;
   /** Authoritative launch-level client family for delegation routing. */
   clientFamily?: ClientFamily;
@@ -468,7 +467,7 @@ export interface IdentityConfig {
   mode: IdentityPolicyMode;
   /** Allow per-request identity overrides from tokens/headers */
   allowPerRequestOverride: boolean;
-  /** Launch-time identity defaults for workspace/organization scoping; `{}` when none are set */
+  /** Launch values for workspace selection, attribution and client routing. */
   launchDefaults: IdentityLaunchDefaults;
 }
 

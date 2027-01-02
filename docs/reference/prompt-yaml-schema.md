@@ -108,6 +108,23 @@ arguments:
     defaultValue: 3
 ```
 
+### An argument named `input`
+
+In a chain, steps after the first don't need this argument: the last answer reaches them anyway.
+Declare it when the prompt should also work on its own or as the first step. For `announcement`, the
+prompt you make in [Chains](../concepts/chains-lifecycle.md):
+
+```yaml
+arguments:
+  - name: input
+    type: string
+    description: The release note to announce
+```
+
+`>>announcement input:'Search results now load 50 at a time.'` then fills `{{input}}` in its
+template. Without the declaration, `{{input}}` is empty there and the text you typed is dropped with
+no warning. See [`{{input}}` in a chain](template-syntax.md#input-in-a-chain).
+
 ---
 
 ## Gate Configuration

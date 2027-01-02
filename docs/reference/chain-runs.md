@@ -8,6 +8,7 @@ see [Delegated steps](delegated-steps.md).
 | Your question                                          | Section                                                               |
 | ------------------------------------------------------ | --------------------------------------------------------------------- |
 | Why is an answer missing, or marked `CONTEXT PENDING`? | [What a step can read](#what-a-step-can-read)                         |
+| What is `{{input}}` in a later step?                   | [The automatic input](#the-automatic-input)                           |
 | Why did the next step get the old answer?              | [After a correction](#after-a-correction)                             |
 | Why was my chain refused, or a step not found?         | [Step references](#step-references-must-resolve)                      |
 | Which step ID stays the same when steps are added?     | [Step identity](#step-identity)                                       |
@@ -21,14 +22,14 @@ see [Delegated steps](delegated-steps.md).
 Steps run one at a time, in the order written, unless [edges](chain-schema.md#edges) reorder them.
 A prompt's template can use:
 
-| Write                      | You get                                                                                                                                                         |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{{previous_step_output}}` | The answer just before this step                                                                                                                                |
-| `{{step1_result}}`         | The first step's answer. `{{step2_result}}` is the second's, and so on                                                                                          |
-| `{{step_results}}`         | Every answer so far, as a set. Take one with `{{step_results["1"]}}`                                                                                            |
-| `{{outputs.bullet}}`       | The answer of the step that declares `outputMapping: { bullet: output }`                                                                                        |
-| `{{change}}`               | The run's value for that argument, in every step: one the chain takes, or one typed on the first step of a `-->` line. A value typed on a later step wins there |
-| `{{original_args}}`        | All of the run's arguments, as JSON                                                                                                                             |
+| Write                | You get                                                                                                                                                                                   |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{{input}}`          | After the first step, [the answer just before](#the-automatic-input), unless the step sets `input` itself                                                                                 |
+| `{{step1_result}}`   | The first step's answer. `{{step2_result}}` is the second's, and so on                                                                                                                    |
+| `{{step_results}}`   | Every answer so far, as a set. Take one with `{{step_results["1"]}}`                                                                                                                      |
+| `{{outputs.bullet}}` | The answer of the step that declares `outputMapping: { bullet: output }`                                                                                                                  |
+| `{{change}}`         | The run's value for that argument, in every step: one the chain takes, or one typed on the first step of a `-->` line. A value typed on a later step wins there. `input` is the exception |
+| `{{original_args}}`  | All of the run's arguments, as JSON                                                                                                                                                       |
 
 A [detached step](delegated-steps.md#detached-steps-await-run) that has not reported reads as:
 
@@ -36,7 +37,50 @@ A [detached step](delegated-steps.md#detached-steps-await-run) that has not repo
 **[CONTEXT PENDING]**: Step 2 has not reported an answer yet. Proceed without it.
 ```
 
-`inputMapping` on a step gives an earlier answer to an ordinary argument:
+### The automatic input
+
+Every step after the first is given the last available step's answer as its `input`. Nothing has to
+be declared or mapped:
+
+```text
+%clean >>release_note change:'Search results now load in pages of 50' --> >>announcement
+```
+
+Here `release_note` and `announcement` are prompts you make, as in
+[Chains](../concepts/chains-lifecycle.md). Put `{{input}}` in the `announcement` template to choose
+where the note goes. Without it, the server still adds the answer to the step.
+
+| The step                                         | Its `input`                                                                                       |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| Is first, or is a prompt run alone               | What you give it. No answer is filled in                                                          |
+| Sets nothing                                     | The previous answer, ahead of a prompt default. The server removes a matching worker result block |
+| Sets `input` itself, on its segment or in `args` | That value. A blank (`input:""`) counts: no answer is filled in                                   |
+| Maps to `input` with `inputMapping`              | What the mapping delivers, which wins over `args`                                                 |
+| Follows a skipped step                           | The answer of the nearest step that was not skipped                                               |
+| Follows a step that has not reported             | The `[CONTEXT PENDING]` line. The server does not reach further back for an older answer          |
+| Has `previous_step_output` withheld              | The `[CONTEXT WITHHELD]` line, never the answer                                                   |
+
+The run's own `input`, typed on the first step or passed to the chain, is kept apart. Read it as
+`{{original_args.input}}`, or map it back in a saved chain with `input: chain_args.input`.
+
+Use [`{{input}}` for placement](template-syntax.md#input-in-a-chain). If you need both the
+step’s input and an earlier answer, name that answer explicitly, for example `{{step1_result}}`.
+
+When the template places the whole answer, the server leaves off the separate Input section.
+If you shorten or reformat the answer, the full text can still follow. The server also keeps
+the full text for templates with `{{ref:…}}` or `{{script:…}}` because it cannot safely run them
+twice to check placement. A [delegated step](delegated-steps.md#which-answers-the-brief-lists)
+receives prior answers in its brief. Replacing `input` does not hide history.
+
+If a mapping to `input` cannot deliver a value, the server keeps any input supplied on the step
+itself. Otherwise that slot is empty. This prevents another answer from filling in for the one
+you chose.
+
+The server can pass on only the answer you send as `user_response`. You choose what goes in it. When
+a step advances with no answer on file, `input` reads as an instruction to use the response already
+in the conversation.
+
+`inputMapping` gives an earlier answer to an argument with another name, or an answer further back:
 
 ```yaml
 chainSteps:
@@ -56,7 +100,8 @@ Mapping](chain-schema.md#input-mapping).
 - **A source the step can never read** is refused when the chain is saved, and the reply names what
   to write. In a chain already on disk, the step reads a `**[CONTEXT MISSING]**` line that names the
   argument and the source.
-- **An argument nobody supplies** is left empty, with no warning.
+- **An argument nobody supplies** is left empty, with no warning. `input` after the first step is
+  [filled from the previous answer](#the-automatic-input).
 
 ### After a correction
 
@@ -67,6 +112,8 @@ A correction is not always saved. The reply says which answer the next step gets
 | `Saved the corrected answer for step 1.`                             | The correction                       |
 | `Step 1 kept its saved answer.` or `The step kept its saved answer.` | The answer it was meant to replace   |
 | `Nothing was recorded.`                                              | The same: the whole call was refused |
+
+The automatic `input` is read from the saved answer, so it follows the same table.
 
 For a step held by its gate review, this saves it: the whole corrected answer and a PASS, in one
 call.
@@ -104,11 +151,11 @@ Where the bullet would be, the second step reads:
 **[CONTEXT WITHHELD]**: Step 1 (Release Note)'s output was withheld by its visibility declaration. Proceed without it.
 ```
 
-| Item                   | What is withheld                                                                                                                                                                    |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `previous_step_output` | `{{previous_step_output}}` and `{{previous_step_result}}`. The step reads a `**[CONTEXT WITHHELD]**` line in their place, and a delegated step's brief has no entry for that answer |
-| `chain_history`        | `step_results`, `previous_step_results`, `step{N}_result` and `outputs.*`. They are removed before `inputMapping` runs, so a mapping cannot bring one back under another name       |
-| `unknowns_ledger`      | The [Unknowns Ledger](#unknowns-ledger) section, in ordinary steps and in gate reviews, and `{{unknowns_ledger}}`. Both are left out whole, not summarized                          |
+| Item                   | What is withheld                                                                                                                                                              |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `previous_step_output` | The previous answer, including its use as [automatic input](#the-automatic-input). A `**[CONTEXT WITHHELD]**` line takes its place. An explicit local input stays local.      |
+| `chain_history`        | `step_results`, `previous_step_results`, `step{N}_result` and `outputs.*`. They are removed before `inputMapping` runs, so a mapping cannot bring one back under another name |
+| `unknowns_ledger`      | The [Unknowns Ledger](#unknowns-ledger) section, in ordinary steps and in gate reviews, and `{{unknowns_ledger}}`. Both are left out whole, not summarized                    |
 
 - `withhold` applies to every **later** step. It does not affect the step that declares it.
 - `expose` on a later step lifts the withholding for that step alone.
@@ -273,18 +320,18 @@ prompt_engine(claim_token:"hnd_…")
 
 The first call goes to the client that has the run, and the second to the one that takes it.
 
-| Rule                    | What the server does                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Token                   | Works once. It is sent without a `chain_id`, because two scopes sharing one database can each hold a `chain-research#1`                                                                                                                                                                                                                                                                                                                   |
-| Earlier answers         | Go with the run. The next step gets them as if it had never moved: `{{previous_step_output}}`, `{{step1_result}}`, `{{outputs.bullet}}` and whatever `inputMapping` takes from them                                                                                                                                                                                                                                                       |
-| Without a pause         | The token goes when the first client's server is gone and a new one starts. Only a paused run waits for its token                                                                                                                                                                                                                                                                                                                         |
-| A running chain         | The new owner is recorded and the token is used up in one step. The same call then returns the current step                                                                                                                                                                                                                                                                                                                               |
-| A paused run            | The claim changes the owner and stops there. The run is still paused, and the reply holds a new token, so it can be recovered again after another restart                                                                                                                                                                                                                                                                                 |
-| The first client        | Can go on answering until the claim lands. It keeps its copy until the next time it saves. It then finds the run is no longer its own and drops it                                                                                                                                                                                                                                                                                        |
-| Refused claims          | A run that has ended, or that this server cannot run, is refused before anything moves. The owner and the token stay as they were                                                                                                                                                                                                                                                                                                         |
-| Two claims at once      | Only the one whose change was saved is told it succeeded                                                                                                                                                                                                                                                                                                                                                                                  |
-| Scope                   | A request with a scope must match the run's. If it does not, the claim is refused, and the token can be used from the right scope. For a paused run, a claim from another organization, workspace or scope is answered as an unknown token                                                                                                                                                                                                |
-| How scope is worked out | As for any request: launch defaults apply when no headers are sent, and always apply where overriding them is locked or disabled. By default the workspace is [the name of the project folder](../guides/identity-scope.md#derived-project-scope), not its path: `CLAUDE_PROJECT_DIR` if it is set, or else the folder the server starts in. A new server matches from any folder of that name, and is refused from one with another name |
+| Rule                    | What the server does                                                                                                                                                                                                                                                                                                                                                                             |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Token                   | Works once. It is sent without a `chain_id`, because two scopes sharing one database can each hold a `chain-research#1`                                                                                                                                                                                                                                                                          |
+| Earlier answers         | Go with the run. The next step gets them as if it had never moved: `{{input}}`, `{{step1_result}}`, `{{outputs.bullet}}` and whatever `inputMapping` takes from them                                                                                                                                                                                                                             |
+| Without a pause         | The token goes when the first client's server is gone and a new one starts. Only a paused run waits for its token                                                                                                                                                                                                                                                                                |
+| A running chain         | The new owner is recorded and the token is used up in one step. The same call then returns the current step                                                                                                                                                                                                                                                                                      |
+| A paused run            | The claim changes the owner and stops there. The run is still paused, and the reply holds a new token, so it can be recovered again after another restart                                                                                                                                                                                                                                        |
+| The first client        | Can go on answering until the claim lands. It keeps its copy until the next time it saves. It then finds the run is no longer its own and drops it                                                                                                                                                                                                                                               |
+| Refused claims          | A run that has ended, or that this server cannot run, is refused before anything moves. The owner and the token stay as they were                                                                                                                                                                                                                                                                |
+| Two claims at once      | Only the one whose change was saved is told it succeeded                                                                                                                                                                                                                                                                                                                                         |
+| Scope                   | A request with a scope must match the run's. If it does not, the claim is refused, and the token can be used from the right scope. For a paused run, a claim from another workspace or continuity scope is answered as an unknown token                                                                                                                                                          |
+| How scope is worked out | As for any request: launch defaults apply when no headers are sent, and always apply where overriding them is locked or disabled. By default the [workspace id](../guides/identity-scope.md#derived-project-scope) comes from the Git common directory, or the real project path outside Git. Linked worktrees share the id. Separate clones need the same explicit workspace id to share state. |
 
 A claim never changes the run's workspace. A request with no scope can read runs from every scope,
 which does not relax the storage or ownership checks.

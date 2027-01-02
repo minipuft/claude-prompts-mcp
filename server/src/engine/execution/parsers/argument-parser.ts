@@ -125,7 +125,7 @@ export interface ArgumentParsingResult {
 export interface ArgumentContext {
   environmentVars?: Record<string, string>;
   promptDefaults?: Record<string, string | number | boolean | null>;
-  /** The caller merges request-level inputs and validates the final map (`validateResolvedArguments`). */
+  /** The caller validates after merging request inputs or resolving a chain segment. */
   deferSchemaValidation?: boolean;
 }
 
@@ -159,12 +159,20 @@ export class ArgumentParser {
     );
   }
 
-  /** Validate the final typed argument map after request-level inputs have been merged. */
-  validateResolvedArguments(prompt: ConvertedPrompt, args: Record<string, unknown>): void {
+  /** Later segments can validate only the arguments already supplied at parse time. */
+  validateResolvedArguments(
+    prompt: ConvertedPrompt,
+    args: Record<string, unknown>,
+    supplied?: ReadonlySet<string>
+  ): void {
     const validation = this.schemaValidator.validate(prompt, args);
-    if (validation.success) return;
+    const issues =
+      supplied === undefined
+        ? validation.issues
+        : validation.issues.filter((issue) => supplied.has(issue.argument));
+    if (issues.length === 0) return;
 
-    throw new ArgumentValidationError(validation.issues, {
+    throw new ArgumentValidationError(issues, {
       id: prompt.id,
       arguments: prompt.arguments.map((argument) => ({
         name: argument.name,

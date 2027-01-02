@@ -83,6 +83,32 @@ describe('ChainOperatorExecutor', () => {
     expect(result.content).toContain('Analyze this code: function foo() {}');
   });
 
+  test.each([
+    { input: 42, expected: '42' },
+    { input: false, expected: 'false' },
+    { input: { title: 'Typed' }, expected: '{\n  "title": "Typed"\n}' },
+    { input: ['a', 'b'], expected: 'a,b' },
+  ])('places a typed override once for $expected', async ({ input, expected }) => {
+    const render = async (template: string) => {
+      const result = await new ChainOperatorExecutor(mockLogger, [
+        { ...mockConvertedPrompts[1]!, userMessageTemplate: template },
+      ]).renderStep({
+        executionType: 'normal',
+        stepPrompts: [
+          { stepNumber: 1, promptId: 'analyze', args: {} },
+          { stepNumber: 2, promptId: 'summarize', args: { input } },
+        ],
+        currentStepIndex: 1,
+        chainContext: { step_results: { '1': 'UNUSED' } },
+      });
+      return result.content;
+    };
+    const placed = await render('Quote[{{input}}]');
+    expect(placed).toContain(`Quote[${expected}]`);
+    expect(placed).not.toContain('### Input');
+    expect(await render('Quote this.')).toContain(`### Input\n\n${JSON.stringify(input)}`);
+  });
+
   test('injects stored previous step output when available', async () => {
     const chainContext = {
       step_results: {

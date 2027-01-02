@@ -206,12 +206,11 @@ def _insert_session(
     *,
     run_status: str = "working",
     chain_id: str = "chain-demo",
-    continuity_scope_id: str = "default",
+    workspace_id: str = "default",
 ) -> None:
     conn.execute(
-        "INSERT INTO chain_sessions (run_owner_pid, continuity_scope_id, chain_id, state, run_status) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (run_owner_pid, continuity_scope_id, chain_id, state, run_status),
+        "INSERT INTO chain_sessions (run_owner_pid, workspace_id, chain_id, state, run_status) VALUES (?, ?, ?, ?, ?)",
+        (run_owner_pid, workspace_id, chain_id, state, run_status),
     )
     conn.commit()
 
@@ -372,7 +371,7 @@ class TestActiveChainState:
         dead["lastActivity"] = 2000
         _insert_session(state_db, str(LIVE_PID), _chain_session_state(current=2, total=3))
         state_db.execute(
-            "INSERT INTO chain_sessions (run_owner_pid, continuity_scope_id, chain_id, state, run_status, updated_at) "
+            "INSERT INTO chain_sessions (run_owner_pid, workspace_id, chain_id, state, run_status, updated_at) "
             "VALUES (?, 'default', ?, ?, ?, datetime('now', '+1 minute'))",
             (str(_dead_pid()), "chain-demo", json.dumps(dead), "working"),
         )
@@ -391,19 +390,19 @@ class TestActiveChainState:
         scope or session id in hooks-state.db and the loader selects by it).
 
         One HTTP server serving two workspaces numbers runs per scope, so both hold `chain-demo`,
-        and since v33 the projection holds both rows (keyed by `continuity_scope_id`). The loader
+        and since v33 the projection holds both rows (keyed by `workspace_id`). The loader
         selects by chain id and owner liveness only: the two runs are told apart by recency alone,
         and the most recently active one is served whichever scope the conversation belongs to.
         """
         _insert_session(
-            state_db, str(LIVE_PID), _chain_session_state(session_id="a", current=1), continuity_scope_id="tenant-a"
+            state_db, str(LIVE_PID), _chain_session_state(session_id="a", current=1), workspace_id="tenant-a"
         )
         # Positive control: with one scope's run the loader serves it.
         assert db_reader.load_active_chain_state("chain-demo")["current_step"] == 1
         newer = json.loads(_chain_session_state(session_id="b", current=2))
         newer["lastActivity"] = 2000
         state_db.execute(
-            "INSERT INTO chain_sessions (run_owner_pid, continuity_scope_id, chain_id, state, run_status, updated_at) "
+            "INSERT INTO chain_sessions (run_owner_pid, workspace_id, chain_id, state, run_status, updated_at) "
             "VALUES (?, 'tenant-b', 'chain-demo', ?, 'working', datetime('now', '+1 minute'))",
             (str(LIVE_PID), json.dumps(newer)),
         )
@@ -953,8 +952,8 @@ def _insert_run(conn, pid, run_id, scope, *, step=1, updated="2026-10-15 12:00:0
         doc["conversationPause"] = {"kind": "conversation", "nodeId": "n1", "pausedAt": 1760000000000}
         doc["owed"] = [{"kind": "review", "nodeId": "n1", "step": 1, "review": {"kind": "gate", "phase": "x"}}]
     conn.execute(
-        "INSERT INTO chain_sessions (run_owner_pid, workspace_id, continuity_scope_id, chain_id, state, updated_at) "
-        "VALUES (?, 'ws', ?, 'chain-demo', ?, ?)",
+        "INSERT INTO chain_sessions (run_owner_pid, workspace_id, chain_id, state, updated_at) "
+        "VALUES (?, ?, 'chain-demo', ?, ?)",
         (str(pid), scope, json.dumps(doc), updated),
     )
     conn.commit()
@@ -963,8 +962,8 @@ def _insert_run(conn, pid, run_id, scope, *, step=1, updated="2026-10-15 12:00:0
 class TestConversationPauseIdentity:
     SESSION = "sess-pause"
     A: ClassVar[dict] = {"run_id": "run-a", "chain_id": "chain-demo", "continuity_scope_id": "scope-a"}
-    A |= {"organization_id": None, "workspace_id": "ws"}
-    B: ClassVar[dict] = {**A, "run_id": "run-b", "continuity_scope_id": "scope-b"}
+    A |= {"organization_id": None, "workspace_id": "scope-a"}
+    B: ClassVar[dict] = {**A, "run_id": "run-b", "continuity_scope_id": "scope-b", "workspace_id": "scope-b"}
 
     @pytest.fixture(params=["view", "session_table"])
     def routed_db(self, state_db, request):
@@ -990,6 +989,26 @@ class TestConversationPauseIdentity:
             {"kind": "review", "node_id": "n1", "step": 1, "review": {"kind": "gate", "phase": "x"}}
         ]
         assert holds_pause_exemption(state, self.A) and not holds_pause_exemption(state, self.B)
+
+    def test_one_run_uuid_in_two_workspaces_selects_the_identitys_workspace(self, routed_db):
+        """The scope clause is `workspace_id` alone: same UUID and chain id in two workspaces."""
+        _insert_run(routed_db, LIVE_PID, "run-a", "scope-a")
+        _insert_run(routed_db, LIVE_PID, "run-a", "scope-b", step=2, updated="2026-10-15 12:00:09")
+
+        assert self._track(self.A)["current_step"] == 1
+        assert self._track({**self.A, "workspace_id": "scope-b", "continuity_scope_id": "scope-b"})["current_step"] == 2
+        # An identity whose two scope fields disagree names no stored row, so no pause is attached.
+        state = self._track({**self.A, "continuity_scope_id": "scope-b"})
+        assert state is None or "conversation_pause" not in state
+
+    def test_an_explicit_owner_keeps_the_run_in_its_workspace(self, routed_db):
+        _insert_run(routed_db, LIVE_PID, "run-a", "scope-a")
+        identity = {**self.A, "organization_id": "org"}
+        state = self._track(identity)
+        assert state["pause_custody"] == "owned" and state["run_identity"] == identity
+        assert holds_pause_exemption(state, self.A)
+        assert not holds_pause_exemption(state, {**identity, "workspace_id": "other"})
+        assert self._track({**identity, "workspace_id": "other", "continuity_scope_id": "other"}) is None
 
     def test_ambiguous_identity_borrows_no_pause(self, routed_db):
         """No tracked identity: the chain id alone matches both scopes, so no pause is attached."""
@@ -1407,7 +1426,7 @@ def test_review_refresh_does_not_borrow_a_same_named_run(state_db):
     _insert_session(state_db, str(LIVE_PID), _chain_session_state(current_step_review={"gateIds": ["first"]}))
     identity = db_reader.resolve_run_identity("chain-demo")
     assert identity
-    _insert_session(state_db, str(LIVE_PID), _chain_session_state(session_id="two"), continuity_scope_id="other")
+    _insert_session(state_db, str(LIVE_PID), _chain_session_state(session_id="two"), workspace_id="other")
     assert db_reader.resolve_run_identity("chain-demo") is None
     assert db_reader.read_run_projection(identity)["pending_gate"] == "first"
     assert db_reader.read_run_projection({**identity, "continuity_scope_id": "other"}) is None

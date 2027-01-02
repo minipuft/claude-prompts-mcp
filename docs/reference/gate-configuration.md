@@ -224,9 +224,10 @@ retry_config:
 
 ### Reminders and checks
 
-Put a self-assessment prompt in `guidance` or `guidanceFile`. For an automated length or
-pattern check, use `shell_verify` with `shell_stdin_source: agent_response` or a registered
-`script_tool`. The loader refuses fields outside a criterion's contract.
+Put a self-assessment prompt in `guidance` or `guidanceFile`. For an automated check, use
+`shell_verify` with `shell_stdin_source: agent_response` or a registered `script_tool`.
+The loader refuses fields outside a criterion's contract.
+See [how to check answer length for one framework](../guides/gates.md#check-answer-length-for-one-framework).
 
 ---
 

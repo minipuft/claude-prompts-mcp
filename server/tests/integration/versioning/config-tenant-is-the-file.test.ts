@@ -1,12 +1,13 @@
 // @lifecycle canonical - Integration tests for P4.109: a config file's history belongs to the file.
 /**
- * Which tenant a `version_history` row about a CONFIG file is keyed under.
+ * Which workspace a `version_history` row about a CONFIG file is keyed under (`config:<digest>`,
+ * stored in `workspace_id`; owner ruling Q4).
  *
- * WHAT WAS BROKEN. Every config writer used to resolve its tenant the way every other resource
- * does — `resolveTenantId`, the basename of the writing process's `CLAUDE_PROJECT_DIR`/cwd. The
+ * WHAT WAS BROKEN. Every config writer used to resolve its scope the way every other resource
+ * does — the basename of the writing process's `CLAUDE_PROJECT_DIR`/cwd. The
  * writers do not share a working directory: the server runs from its install path while `cpm` runs
  * from the operator's. Measured 2026-09-21 against a hermetic server serving a temp workspace,
- * before the fix: `system_control gates disable --persist` recorded under tenant `server` and `cpm
+ * before the fix: `system_control gates disable --persist` recorded under scope `server` and `cpm
  * config set` against the SAME file recorded under the workspace basename — one file, two
  * histories, both numbered from 1, and `cpm config history` listed only one of them.
  *
@@ -17,7 +18,7 @@
  *   2. Two workspaces sharing one `state.db` keep two histories and cannot read each other's.
  *      Every config row in the repository is keyed `('config','config')`, so this is the property
  *      that the generic scope CORRECTION would have broken in the other direction.
- *   3. A config request that reaches the generic tenant machinery is refused by name rather than
+ *   3. A config request that reaches the generic workspace guess is refused by name rather than
  *      answered, at both places it could arrive.
  *
  * Each absence assertion carries a positive control, because "workspace B does not see workspace
@@ -31,9 +32,9 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { setConfigValueRecorded } from '../../../src/cli-shared/config-checkpoint.js';
 import { loadConfigHistory } from '../../../src/cli-shared/config-restore.js';
-import { resolveEffectiveTenantId } from '../../../src/cli-shared/version-history-scope.js';
+import { resolveEffectiveWorkspaceId } from '../../../src/cli-shared/version-history-scope.js';
 import { loadHistory } from '../../../src/cli-shared/version-history.js';
-import { configTenantId } from '../../../src/shared/utils/config-scope.js';
+import { configWorkspaceId } from '../../../src/shared/utils/config-scope.js';
 import { testScratchPath } from '../../helpers/scratch-path.js';
 import { isolateResourceLocations } from '../../helpers/resource-locations.js';
 import { seedStateDbSchema } from '../../helpers/test-database.js';
@@ -82,7 +83,7 @@ describe('a config file owns its version history, whatever wrote it', () => {
     await setConfigValueRecorded(workspace, 'gates.enabled', 'false');
 
     // Writer 2: the shape of a server launched from its own install directory. Under the old
-    // derivation this was a second tenant, and everything below is what that cost.
+    // derivation this was a second scope, and everything below is what that cost.
     const installDir = path.join(root, 'install');
     mkdirSync(installDir, { recursive: true });
     process.chdir(installDir);
@@ -91,11 +92,16 @@ describe('a config file owns its version history, whatever wrote it', () => {
 
     const db = new DatabaseSync(path.join(workspace, 'runtime-state', 'state.db'));
     try {
-      const tenants = db
-        .prepare(`SELECT DISTINCT tenant_id FROM version_history WHERE resource_type = 'config'`)
-        .all() as Array<{ tenant_id: string }>;
-      expect(tenants.map((row) => row.tenant_id)).toEqual([
-        configTenantId(path.join(workspace, 'config.jsonc')),
+      const scopes = db
+        .prepare(
+          `SELECT DISTINCT tenant_id, workspace_id FROM version_history WHERE resource_type = 'config'`
+        )
+        .all() as Array<{ tenant_id: string; workspace_id: string }>;
+      expect(scopes).toEqual([
+        {
+          tenant_id: 'local',
+          workspace_id: configWorkspaceId(path.join(workspace, 'config.jsonc')),
+        },
       ]);
     } finally {
       db.close();
@@ -140,21 +146,21 @@ describe('a config file owns its version history, whatever wrote it', () => {
     // Control: a DIFFERENT directory is still a different history, so the agreement above is about
     // the symlink resolving and not about every path collapsing onto one id.
     const other = makeWorkspace('other');
-    expect(configTenantId(path.join(other, 'config.jsonc'))).not.toBe(
-      configTenantId(path.join(workspace, 'config.jsonc'))
+    expect(configWorkspaceId(path.join(other, 'config.jsonc'))).not.toBe(
+      configWorkspaceId(path.join(workspace, 'config.jsonc'))
     );
   });
 
-  it('refuses a config request that resolved its tenant the generic way, at both entry points', async () => {
+  it('refuses a config request that resolved its workspace the generic way, at both entry points', async () => {
     const workspace = makeWorkspace('refused');
     await seedStateDbSchema(workspace);
 
-    // (a) the dispatcher: a ref with no tenant is a reader that skipped `configTenantId`.
+    // (a) the dispatcher: a ref with no workspace is a reader that skipped `configWorkspaceId`.
     expect(() => loadHistory(workspace, { resourceType: 'config', resourceId: 'config' })).toThrow(
-      /configTenantId/
+      /configWorkspaceId/
     );
 
-    // Control: the same call for a resource whose tenant IS a workspace scope is not refused.
+    // Control: the same call for a resource whose workspace IS a process scope is not refused.
     expect(loadHistory(workspace, { resourceType: 'gate', resourceId: 'anything' })).toBeNull();
 
     // (b) the correction itself, which would otherwise serve another project's config history —
@@ -162,11 +168,11 @@ describe('a config file owns its version history, whatever wrote it', () => {
     const db = new DatabaseSync(':memory:');
     try {
       expect(() =>
-        resolveEffectiveTenantId(db, 'some-workspace', {
+        resolveEffectiveWorkspaceId(db, 'some-workspace', {
           resource_type: 'config',
           resource_id: 'config',
         })
-      ).toThrow(/configTenantId/);
+      ).toThrow(/configWorkspaceId/);
     } finally {
       db.close();
     }

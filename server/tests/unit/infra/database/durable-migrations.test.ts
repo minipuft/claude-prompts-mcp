@@ -1,7 +1,7 @@
 /**
  * Durable migrations are planned and applied as pure functions over the snapshot rows.
  *
- * Drives the exported functions with hand-built registries (the shipped registry is empty): step
+ * Drives the exported functions with hand-built registries: step
  * selection across a sparse registry, the malformed-registry refusals, in-order folding without
  * mutating the input, and undeclared column loss.
  */
@@ -36,8 +36,11 @@ function versionsOf(plan: ReturnType<typeof planDurableMigrations>): number[] {
 }
 
 describe('planDurableMigrations', () => {
-  it('ships the v37 manifest column drop above a floor of 35', () => {
-    expect(DURABLE_MIGRATIONS.map((shipped) => shipped.toVersion)).toEqual([37]);
+  it('applies the v37 manifest drop before the v38 workspace migration when needed', () => {
+    expect(DURABLE_MIGRATIONS.map((step) => step.toVersion)).toEqual([37, 38]);
+    expect(versionsOf(planDurableMigrations(35, 38))).toEqual([37, 38]);
+    expect(versionsOf(planDurableMigrations(36, 38))).toEqual([37, 38]);
+    expect(versionsOf(planDurableMigrations(37, 38))).toEqual([38]);
     expect(MIGRATION_FLOOR).toBe(35);
   });
 

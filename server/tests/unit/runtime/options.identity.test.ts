@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from '@jest/globals';
 
 import { parseServerCliArgs } from '../../../src/runtime/cli.js';
 import { deriveProjectScopeId, resolveRuntimeLaunchOptions } from '../../../src/runtime/options.js';
+import { deriveWorkspaceId } from '../../../src/shared/utils/project-scope.js';
 
 describe('runtime identity launch options', () => {
   const originalWorkspaceId = process.env['MCP_WORKSPACE_ID'];
@@ -30,6 +31,15 @@ describe('runtime identity launch options', () => {
     expect(cli.organizationId).toBe('org-cli');
     expect(cli.identityMode).toBe('locked');
     expect(cli.client).toBe('codex');
+  });
+
+  test('--organization-id becomes the organization launch default and names no workspace', () => {
+    const options = resolveRuntimeLaunchOptions(
+      parseServerCliArgs(['--transport', 'stdio', '--organization-id', 'org-cli']),
+      ['node', 'index.js']
+    );
+
+    expect(options.identityDefaults).toEqual({ organizationId: 'org-cli' });
   });
 
   test('uses CLI identity defaults and does not hydrate from environment variables', () => {
@@ -148,25 +158,37 @@ describe('RuntimeLaunchOptions.transport', () => {
 });
 
 describe('deriveProjectScopeId', () => {
+  const idOf = (dir: string): string => deriveWorkspaceId(dir).id;
+
   test('prefers CLAUDE_PROJECT_DIR over the working directory', () => {
     const derived = deriveProjectScopeId(
       { CLAUDE_PROJECT_DIR: '/home/dev/spicetify-theme' },
       '/home/dev/some-other-place'
     );
 
-    expect(derived).toEqual({ value: 'spicetify-theme', source: 'CLAUDE_PROJECT_DIR' });
+    expect(derived).toEqual({
+      value: idOf('/home/dev/spicetify-theme'),
+      source: 'CLAUDE_PROJECT_DIR',
+      idSource: 'path',
+    });
+    expect(derived?.value).toMatch(/^spicetify-theme-[0-9a-f]{8}$/);
   });
 
   test('falls back to the working directory when CLAUDE_PROJECT_DIR is absent', () => {
     const derived = deriveProjectScopeId({}, '/home/dev/claude-prompts-mcp');
 
-    expect(derived).toEqual({ value: 'claude-prompts-mcp', source: 'cwd' });
+    expect(derived).toEqual({
+      value: idOf('/home/dev/claude-prompts-mcp'),
+      source: 'cwd',
+      idSource: 'path',
+    });
   });
 
-  test('reduces a path to its basename so raw paths stay out of state and logs', () => {
+  test('keeps raw paths out of state and logs: the id is a label plus a one-way hash', () => {
     const derived = deriveProjectScopeId({ CLAUDE_PROJECT_DIR: '/a/deeply/nested/project' }, '/x');
 
-    expect(derived?.value).toBe('project');
+    expect(derived?.value).toMatch(/^project-[0-9a-f]{8}$/);
+    expect(derived?.value).not.toContain('deeply');
   });
 
   test('treats trailing separators as equivalent to none', () => {
@@ -179,10 +201,14 @@ describe('deriveProjectScopeId', () => {
   test('ignores a blank CLAUDE_PROJECT_DIR rather than deriving an empty id', () => {
     const derived = deriveProjectScopeId({ CLAUDE_PROJECT_DIR: '   ' }, '/home/dev/fallback');
 
-    expect(derived).toEqual({ value: 'fallback', source: 'cwd' });
+    expect(derived).toEqual({
+      value: idOf('/home/dev/fallback'),
+      source: 'cwd',
+      idSource: 'path',
+    });
   });
 
-  test('returns undefined when no directory yields a basename', () => {
+  test('returns undefined when no directory yields a name', () => {
     expect(deriveProjectScopeId({}, '/')).toBeUndefined();
   });
 

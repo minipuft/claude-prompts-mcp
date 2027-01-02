@@ -188,7 +188,7 @@ export class GateStateStore extends EventEmitter {
    * restart, then the three gate parameters came back. Loading only the launch scope would fix
    * STDIO and leave every HTTP identity beyond it with the same miss.
    *
-   * The row's `tenant_id` is the in-memory key: `SqliteStateStore.save` writes
+   * The row's `workspace_id` is the in-memory key: `SqliteStateStore.save` writes
    * `resolveContinuityScopeId` of the scope there, which is what `resolveStateKey` computes.
    */
   private async loadPersistedStates(): Promise<void> {
@@ -196,8 +196,8 @@ export class GateStateStore extends EventEmitter {
     const loadedKeys = new Set<string>();
 
     try {
-      const rows = stateStore.query<{ tenant_id: string; state: unknown }>(
-        `SELECT tenant_id, state FROM ${stateStore.getTableName()} WHERE key = ?`,
+      const rows = stateStore.query<{ workspace_id: string; state: unknown }>(
+        `SELECT workspace_id, state FROM ${stateStore.getTableName()} WHERE key = ?`,
         [GATE_STATE_KEY]
       );
 
@@ -206,15 +206,15 @@ export class GateStateStore extends EventEmitter {
           typeof row.state === 'string' ? JSON.parse(row.state) : row.state;
         if (!this.isValidPersistedState(persistedState)) {
           this.logger.warn(
-            `⚠️ Invalid gate state format for scope '${row.tenant_id}', using defaults`
+            `⚠️ Invalid gate state format for scope '${row.workspace_id}', using defaults`
           );
           continue;
         }
         this.applyPersistedState(
-          this.getOrCreateScopedState({ continuityScopeId: row.tenant_id }),
+          this.getOrCreateScopedState({ continuityScopeId: row.workspace_id }),
           persistedState
         );
-        loadedKeys.add(row.tenant_id);
+        loadedKeys.add(row.workspace_id);
       }
 
       this.logger.info(`✅ Loaded gate system state for ${loadedKeys.size} scope(s)`);

@@ -1,23 +1,43 @@
-# How to Configure Multi-Tenant Identity Scope
+# Choose which workspace state a server uses
 
-This guide shows you how to isolate state per workspace or organization when deploying the MCP server to multi-user environments. Use this when multiple Claude Code instances, Codex sessions, or API clients share a single server.
+**For local use, leave `identity` out.** The server derives a workspace ID from the project.
+Linked Git worktrees share history. Set `--workspace-id` if you want to keep their state separate.
 
-## Prerequisites
+| Question                                                        | What controls it                                                                                                                                  |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Which runs, preferences and version history does a request use? | The resolved workspace ID.                                                                                                                        |
+| Whose name goes on a record?                                    | The optional organization ID. Records with a `tenant_id` use `local` when no organization is supplied.                                            |
+| Who can use the server or change a resource?                    | The access controls around the server, the operations it exposes and its filesystem permissions. Neither ID grants rights or verifies membership. |
 
-- Claude Prompts MCP server v1.7+
-- Node.js >= 22.13.0 (required for unflagged native SQLite)
-- Understanding of your deployment transport (STDIO vs streamable-HTTP)
+Two callers using the same workspace see the same framework selection even if their
+organization IDs differ. Omitting the organization grants no special privileges. The server
+has no workspace membership check.
+
+## Before sharing a server
+
+Treat clients with access to the server as trusted to use the tools it exposes. **Locked mode
+selects the launch workspace even when a caller requests another one.** The request can
+still run there. Resource files are shared, and `history` and `compare` can explicitly read
+another workspace through `source_workspace`.
+
+For clients that must be kept apart, use separate server processes with separate resource
+directories, runtime roots and operating-system permissions. Protect the launch command
+and config from changes by those clients. A flag cannot enforce a restriction on someone
+who controls the process or can edit the same files directly.
+
+For shared HTTP access, authenticate callers and authorize their operations at a trusted
+gateway. Restrict direct access to the server and have the gateway replace client-supplied
+identity headers with values it controls. The [catalog tokens](../architecture/overview.md#transports-srcinfrahttptransport)
+protect specific REST routes. They do not authenticate calls to `/mcp`.
 
 ## How It Works
-
-The server extracts identity from MCP SDK transport metadata and uses it to isolate all persisted state (chain sessions, framework switches, gate system state) per workspace.
 
 ```
 MCP SDK handler ctx ──► RequestIdentityResolver ──► continuityScopeId ──► SQLite scoped queries
    │                                                    │
-   ├─ http.authInfo.extra (OAuth claims)                ├─ workspaceId (highest priority)
-   ├─ http.req headers (gateway headers)                ├─ organizationId (fallback)
-   └─ launch defaults (CLI flags)                       └─ "default" (single-tenant fallback)
+   ├─ http.authInfo.extra (OAuth claims)                ├─ workspaceId
+   ├─ http.req headers (gateway headers)                └─ "default" (no workspace resolved)
+   └─ launch defaults (CLI flags)
 
 Client signals ──────► RequestIdentityResolver ──► clientProfile ──► handoff strategy
    │                                                │
@@ -29,11 +49,10 @@ Client signals ──────► RequestIdentityResolver ──► clientPro
                                                     └─ neutral_v1 (unknown fallback)
 ```
 
-All scope parameters are optional. Single-tenant deployments (STDIO with Claude Desktop) work unchanged with the `default` scope.
-
 ## Configure Identity for STDIO (Claude Desktop / CLI)
 
-Use CLI flags to pin identity at launch time:
+Run these examples from `server/` after building. The `--workspace` flag selects a directory.
+The `--workspace-id` flag selects stored state. Setting one does not set the other.
 
 Client presets: `claude-code`, `codex`, `gemini`, `opencode`, `cursor`, `unknown`.
 
@@ -50,13 +69,13 @@ Client presets: `claude-code`, `codex`, `gemini`, `opencode`, `cursor`, `unknown
 # Pin to a specific workspace
 node dist/index.js --transport=stdio --workspace-id=my-workspace
 
-# Pin to an organization (workspace falls back to organization)
+# Add an optional owner label and keep the derived workspace
 node dist/index.js --transport=stdio --organization-id=my-org
 
 # Pin handoff client profile at launch (recommended for deterministic client routing)
 node dist/index.js --transport=stdio --client=codex
 
-# Locked mode: reject any per-request overrides
+# Ignore workspace and organization claims supplied by the request
 node dist/index.js --transport=stdio --workspace-id=my-workspace --identity-mode=locked
 ```
 
@@ -78,9 +97,9 @@ For Claude Desktop, add the flags to your MCP server configuration:
 }
 ```
 
-## Configure Identity for HTTP (Multi-Tenant Gateway)
+## Configure Identity for HTTP
 
-When deployed behind an API gateway (Kong, Envoy, NGINX) that injects identity headers:
+The listener binds to loopback by default. For a gateway on the same host, start the server as follows.
 
 ```bash
 # The port comes from the PORT env var or `server.port` in your config file.
@@ -89,16 +108,15 @@ When deployed behind an API gateway (Kong, Envoy, NGINX) that injects identity h
 PORT=3000 node dist/index.js --transport=streamable-http
 ```
 
-The server reads these headers automatically:
+With the default HTTP settings, the server reads these headers. If the host supplies
+authenticated claims in `authInfo.extra`, those claims take priority over matching headers.
 
-| Header                           | Maps To              | Priority   |
-| -------------------------------- | -------------------- | ---------- |
-| `x-workspace-id`, `x-project-id` | `workspaceId`        | Highest    |
-| `x-organization-id`, `x-org-id`  | `organizationId`     | Fallback   |
-| `x-actor-id`, `x-user-id`        | `actorId`            | Audit only |
-| `mcp-session-id`                 | `transportSessionId` | Audit only |
-
-OAuth token claims (via `authInfo.extra`) take priority over headers when both are present.
+| Header                                          | Maps to              | Purpose                                            |
+| ----------------------------------------------- | -------------------- | -------------------------------------------------- |
+| `x-workspace-id`, `x-workspace`, `x-project-id` | `workspaceId`        | Select workspace state                             |
+| `x-organization-id`, `x-org-id`                 | `organizationId`     | Attribute records                                  |
+| `x-actor-id`, `x-user-id`, `x-user-sub`         | `actorId`            | Identify the actor in request metadata             |
+| `mcp-session-id`, `x-session-id`                | `transportSessionId` | Identify the transport session in request metadata |
 
 ### What a Header Does Over HTTP
 
@@ -110,7 +128,7 @@ and a request with no identity header uses the server's launch workspace. A
 `system_control framework switch` sent under A is reported by `system_control status` under A and
 by nothing else. Header names are case-insensitive.
 
-A header workspace is a full tenant. Under A, a request reads and writes A's:
+A header workspace keeps its own state. Under A, a request reads and writes A's:
 
 - **framework selection** — which framework `prompt_engine` renders with, and the framework the
   advertised `prompt_engine` description names;
@@ -123,59 +141,68 @@ A header workspace is a full tenant. Under A, a request reads and writes A's:
   reads another workspace's history on purpose);
 - **chain sessions** — `system_control session list` and `inspect` show A's runs only.
 
-A request with no identity header, and every STDIO request, keeps the launch workspace's behaviour.
-The resource files themselves are one shared tree per server: a prompt created under A exists for
-every workspace; only its version history is A's.
-
-Before this was corrected, from 4.0.0 on, no header or token claim reached any per-request state
-over HTTP: every request used the launch workspace, so a switch sent under one workspace changed
-it for every client.
+The resource files themselves are shared across workspace IDs. A prompt created under A
+is available to other workspaces on the same HTTP server. Its versions are recorded under A.
 
 ## Configure via config.jsonc
 
-Add an `identity` section to your config file (`config.jsonc` or `config.json`):
+To have one server use a single workspace for requests, set the following in
+[the selected config file](../reference/configuration.md#which-file-is-read).
+The example works as either `config.jsonc` or `config.json`.
 
 ```json
 {
+  "version": 5,
   "identity": {
-    "mode": "permissive",
-    "allowPerRequestOverride": true,
+    "mode": "locked",
     "launchDefaults": {
-      "organizationId": "my-org",
-      "workspaceId": "my-workspace"
+      "workspaceId": "team-alpha"
     }
   }
 }
 ```
 
-CLI launch flags (`--workspace-id`, `--organization-id`, `--client`) override `identity.launchDefaults` in memory for that server process.
+For attribution, you can also set `identity.launchDefaults.organizationId` to a label such as
+`"design"`. Keep credentials out of these settings. Clients can read them with
+`system_control(action:"config", operation:"list")`.
 
 ### Policy Modes
 
-| Mode                   | Behavior                                                                                                                                  | Use Case                            |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| `permissive` (default) | HTTP: per-request claims override launch defaults. STDIO: launch defaults preferred, overrides allowed if `allowPerRequestOverride: true` | Multi-tenant gateways, development  |
-| `locked`               | Launch defaults always authoritative. Override attempts are logged and rejected.                                                          | Production single-workspace servers |
+The server resolves workspace and organization independently. For example, an HTTP request
+that supplies only an organization keeps the launch workspace.
+
+| Setting                                                      | HTTP                                               | STDIO                                            |
+| ------------------------------------------------------------ | -------------------------------------------------- | ------------------------------------------------ |
+| `permissive` with `allowPerRequestOverride: true` (defaults) | Request claims take precedence over launch values. | Use launch values. STDIO carries no HTTP claims. |
+| `permissive` with `allowPerRequestOverride: false`           | Use launch values.                                 | Use launch values.                               |
+| `locked`                                                     | Ignore request claims for these two fields.        | Ignore request claims for these two fields.      |
 
 ### Resolution Priority
 
-The server resolves identity through this hierarchy (first match wins):
+At startup and on config reload, `--identity-mode`, `--workspace-id` and `--organization-id` take precedence over
+their corresponding config values. With no workspace ID configured, the server derives one
+from the project. If the directory has no usable name and no other workspace is selected,
+the request uses the shared `default` workspace. An organization ID never fills that gap.
 
-| Source                                             | Transport | When Used                       |
-| -------------------------------------------------- | --------- | ------------------------------- |
-| OAuth token claims (`authInfo.extra`)              | HTTP      | Gateway forwards JWT claims     |
-| Request headers (`x-workspace-id`)                 | HTTP      | Gateway injects headers         |
-| Launch defaults (`--workspace-id`)                 | Both      | CLI flags or config             |
-| Derived project scope (`CLAUDE_PROJECT_DIR` → cwd) | Both      | Nothing explicit was configured |
-| Default (`"default"`)                              | Both      | No directory yields a basename  |
+If a running server cannot read or parse an edited file, it keeps the previous identity settings.
+After a successful reload, new requests use the edited values unless a launch flag overrides them.
+**Restart after changing the workspace or organization ID** so services that record file edits
+use the same IDs as new requests. Those services read the IDs at startup.
 
 ### Derived Project Scope
 
 When neither a CLI flag nor `identity.launchDefaults.workspaceId` supplies a workspace, the server
 derives one from its launch environment: `CLAUDE_PROJECT_DIR` if set, otherwise the working
-directory. The value is reduced to a **basename** — `/home/dev/spicetify-theme` becomes
-`spicetify-theme` — so a full home-directory path is not written into `kv_state.workspace_id` or
-printed in logs.
+directory. The id is `<label>-<8 hex>`, for example `spicetify-theme-3fa9c1d2`:
+
+- Inside a git repository the hash is taken over the real path of the git common directory, so the
+  repository's root, its subdirectories and its linked worktrees all resolve to one id, and the
+  label is the main checkout's folder name.
+- Outside git the hash is taken over the real path of the directory, and the label is its name.
+
+The label and a one-way hash, rather than the path, keep a full home-directory path out of
+`kv_state.workspace_id` and out of logs, and two projects whose folders share a name get different
+ids.
 
 Explicit configuration always outranks derivation, so setting `--workspace-id` cannot be
 overwritten by the directory the server happens to start in.
@@ -188,13 +215,14 @@ loads `.claude-prompts/`.
 The resolved value and its source are reported once at startup:
 
 ```
-[INFO] Project scope id: spicetify-theme (source: CLAUDE_PROJECT_DIR)
-[INFO] Project scope id: claude-prompts-mcp (source: cwd)
+[INFO] Project scope id: spicetify-theme-3fa9c1d2 (source: CLAUDE_PROJECT_DIR, hashed from git-common-dir)
+[INFO] Project scope id: scratch-91b04e7a (source: cwd, hashed from path)
 [INFO] Project scope id: workspace-a (source: explicit configuration)
 ```
 
-**Check this line before trusting isolation.** If two projects report the same scope id, they share
-one row and a framework switch in either is visible to both. That happens when the launcher gives
+**Check this line when projects unexpectedly share state.** Subdirectories and worktrees of one repository report
+the same id on purpose. If two unrelated projects report the same scope id, they share one row and
+a framework switch in either is visible to both. That happens when the launcher gives
 every server the same working directory and does not set `CLAUDE_PROJECT_DIR` — the fix is to pass
 `--workspace-id` explicitly in the MCP server registration.
 
@@ -206,17 +234,17 @@ adopts a pre-scoping `default` row if one exists, so an existing install does no
 
 One exception to everything above, and it is deliberate: the `version_history` rows recording
 changes to a **config file** are keyed by that file's own directory, not by the resolved workspace
-scope.
+id. A config file is a location, so its `workspace_id` is the file's `config:<digest>`.
 
 Config is the only checkpointed thing written by processes that do not share a working directory.
 `cpm config set`, `cpm enable`/`cpm disable` and `cpm config rollback` run from wherever the
 operator is; `system_control gates`/`framework` with `persist: true` writes the same file from
 wherever the server was launched — typically a fixed install path serving many workspaces. Under a
-cwd-derived scope those were two tenants, so one config file grew two histories, each numbered from
-1, and `cpm config history` listed only the last writer's.
+cwd-derived workspace id those were two histories for one config file, each numbered from 1, and
+`cpm config history` listed only the last writer's.
 
-The tenant is therefore `config:` plus 16 hex characters of a SHA-256 over the config file's
-symlink-resolved **directory** (`shared/utils/config-scope.ts`). What follows:
+The `workspace_id` is therefore `config:` plus 16 hex characters of a SHA-256 over the config
+file's symlink-resolved **directory** (`shared/utils/config-scope.ts`). What follows:
 
 - Two workspaces sharing one `state.db` keep two config histories, because they are two
   directories. Neither can list or roll back the other's.
@@ -228,8 +256,36 @@ symlink-resolved **directory** (`shared/utils/config-scope.ts`). What follows:
 - A workspace with no config of its own: the server writes the packaged `config.json`, and that
   file's history keys off ITS directory like any other.
 
-Rows recorded before this rule are not re-keyed and are not listed. Nothing is lost in practice:
-the next config write records the current file as a fresh version 1 before changing it.
+Config rows recorded before this rule carry only a basename, so they sit under `legacy:<name>`
+(next section) and `cpm config history` does not list them. Nothing is lost in practice: the next
+config write records the current file as a fresh version 1 before changing it.
+
+### History Recorded Before Schema v38
+
+**Upgrade every writer that shares this database together.** Finish active chains, stop the
+servers and update all server and `cpm` installations that use the same runtime root. An old
+CLI can treat several workspaces as one and remove their history when you delete a resource.
+
+Start one updated server to upgrade the database before using `cpm` to edit resources.
+The updated CLI leaves an older history database alone and asks you to start the server.
+
+The v38 upgrade keeps every version-history row written under a directory-name scope, under
+`workspace_id = 'legacy:<name>'` with `tenant_id = 'local'`. Nothing adopts these rows, because the
+upgrade cannot know which project root a name referred to, so a repository starts a fresh history
+under its new id. Name the prior scope explicitly to read its history.
+
+```
+resource_manager(resource_type: "prompt", action: "history", id: "my_prompt", source_workspace: "legacy:my-project")
+resource_manager(resource_type: "prompt", action: "compare", id: "my_prompt", from_version: 1, to_version: 3, source_workspace: "legacy:my-project")
+```
+
+`source_workspace` is read-only: it is valid on `history` and `compare` and refused on every other
+action. The read looks the prompt up in the current catalog first, so the history of a prompt that
+was renamed or deleted stays in `state.db` and is not reachable through the tool. The upgrade also
+leaves `state.db.v<previous-version>.bak` beside the database.
+
+The upgrade recreates temporary state, including runs and
+execution records. Framework selection and gate enablement start from configuration.
 
 ### Client Profile Resolution Priority (Handoff Routing)
 
@@ -254,52 +310,26 @@ In practice:
 
 ## Verify Scope Isolation
 
-1. **Check which scope a request resolved to** by its effect. No `system_control` action prints
-   the resolved identity, so switch the framework under one workspace and read `status` under
-   another:
+Use two clients connected to a disposable HTTP server with the default identity settings.
+Start with a workspace where ReACT is not already selected.
 
-   ```
-   system_control(action: "framework", operation: "switch", framework: "react")   # under workspace A
-   system_control(action: "status")                                               # under A, then under B
-   ```
+1. Send `system_control(action:"framework", operation:"switch", framework:"react")` under workspace A.
+2. Read `system_control(action:"status")` under A and B. A should show ReACT and B should keep its previous setting.
+3. Change only the organization label under A. The selected framework should stay the same.
+4. Repeat with `locked` and a launch workspace. Both requests should use that workspace.
 
-   `status` names the active framework in its `Framework System` line. Under A it reads the
-   switched framework; under B, and under any request that resolved to a different scope, it does
-   not. If both read the switch, both requests resolved to the same scope.
-
-2. **Test isolation** by running the same chain from two different workspaces:
-
-   ```bash
-   # Terminal 1: workspace-a
-   node dist/index.js --transport=stdio --workspace-id=workspace-a
-
-   # Terminal 2: workspace-b
-   node dist/index.js --transport=stdio --workspace-id=workspace-b
-   ```
-
-   Chain sessions, framework state, and gate state are fully isolated between workspaces.
-
-3. **Run tenant isolation tests**:
-
-   ```bash
-   cd server
-   NODE_OPTIONS=--experimental-vm-modules npx jest --runInBand tests/integration/tenant
-   ```
-
-   Expected: 15 tests passing across two suites, `workspace-continuity.test.ts` and
-   `tenant-isolation.test.ts`.
+This checks which state the server selects. To verify access restrictions, check the
+permissions enforced by your gateway or operating system separately.
 
 ## What Gets Isolated
 
-| State              | Isolated Per Scope | Notes                                                                                          |
-| ------------------ | ------------------ | ---------------------------------------------------------------------------------------------- |
-| Chain sessions     | Yes                | Same `chain_id` runs independently across workspaces                                           |
-| Framework switches | Yes                | Active framework, enabled flag and switch history, including what `prompt_engine` renders with |
-| Gate system state  | Yes                | Enable/disable, health metrics, validation history                                             |
-| Argument history   | Yes                | Per-workspace argument tracking                                                                |
-| Version history    | Yes                | Prompt, gate, framework and category versions (`source_workspace` reads across)                |
-| Resource index     | No                 | Shared file-based resources (prompts, gates, styles)                                           |
-| Config history     | By FILE, not scope | See "Config Version History Is Scoped By the File"                                             |
+| State                          | How the server selects it                                                                |
+| ------------------------------ | ---------------------------------------------------------------------------------------- |
+| Chain sessions                 | The run's workspace and the server's run ownership and handoff rules                     |
+| Framework and gate preferences | The resolved workspace                                                                   |
+| Resource version history       | The resolved workspace by default. `source_workspace` selects another history for reads. |
+| Resource files and index       | The server's resource locations, shared across workspace IDs                             |
+| Config history                 | The directory containing the config file                                                 |
 
 Resource files use launch-time paths, independently of `workspaceId`. Each type uses
 `<workspace>/resources/<type>`, which its first write creates. The type directory need not exist
@@ -309,14 +339,14 @@ the bundled resources still contribute to reads. A missing workspace refuses sta
 
 ## Troubleshooting
 
-**Issue:** All state lands in `default` scope despite passing `--workspace-id`
+**Issue:** All workspace preferences land in `default` scope despite passing `--workspace-id`
 **Fix:** Verify the flag format. Both `--workspace-id=value` and `--workspace-id value` are accepted. Then switch the framework under that workspace and read `system_control(action: "status")` under it and under another, as in "Verify Scope Isolation", to see which scope the server resolved.
 
 **Issue:** HTTP gateway headers are not picked up
 **Fix:** Header names are case-insensitive, so `X-Workspace-ID` works. Check that the gateway forwards the header on the HTTP request to the `/mcp` endpoint itself, that `identity.mode` is not `locked`, and that `identity.allowPerRequestOverride` is not `false`. Either setting makes the launch workspace win.
 
-**Issue:** Locked mode rejects requests
-**Fix:** In `locked` mode, `launchDefaults` must be set. If no launch defaults are configured, the server falls back to `default` scope and logs a warning.
+**Issue:** Locked mode ignores a request's workspace
+**Fix:** In `locked` mode the launch workspace always wins and a request's workspace claim is ignored. The mismatch alone does not cause a refusal. With no launch workspace (none configured and no directory yields a name), the server falls back to `default`. Set `--workspace-id` or `identity.launchDefaults.workspaceId`.
 
 ## See Also
 

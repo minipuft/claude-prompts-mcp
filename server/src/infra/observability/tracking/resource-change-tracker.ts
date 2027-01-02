@@ -46,7 +46,7 @@ import type {
 } from '#shared/types/index.js';
 
 import { enforceRetention } from '#infra/database/retention.js';
-import { resolveContinuityScopeId } from '#shared/utils/request-identity-scope.js';
+import { resolveTenantId } from '#shared/utils/request-identity-scope.js';
 
 /**
  * The log's data contract lives in `shared/types` — `ResourceChangeLogPort` and the four shapes
@@ -284,11 +284,10 @@ export class ResourceChangeTracker implements ResourceChangeLogPort {
     const timestamp = new Date().toISOString();
     const scope = this.config.defaultScope;
     this.dbManager!.run(
-      `INSERT INTO resource_changes (tenant_id, organization_id, workspace_id, timestamp, source, operation, resource_type, resource_id, file_path, content_hash, previous_hash, version_recorded, reason)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO resource_changes (tenant_id, workspace_id, timestamp, source, operation, resource_type, resource_id, file_path, content_hash, previous_hash, version_recorded, reason)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        resolveContinuityScopeId(scope),
-        scope?.organizationId ?? null,
+        resolveTenantId(scope),
         scope?.workspaceId ?? null,
         timestamp,
         params.source,

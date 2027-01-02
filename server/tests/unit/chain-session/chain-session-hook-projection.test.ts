@@ -202,9 +202,7 @@ describe('chain_sessions hook projection — byte parity', () => {
 
     expect(latestHookRow(db)!.columns).toEqual([
       'run_owner_pid',
-      'organization_id',
       'workspace_id',
-      'continuity_scope_id',
       'chain_id',
       'state',
       'run_status',

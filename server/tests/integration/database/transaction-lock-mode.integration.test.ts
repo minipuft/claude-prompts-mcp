@@ -167,9 +167,9 @@ describe('transaction lock mode', () => {
     await engine.initialize();
     engine.run(
       `INSERT INTO version_history
-         (tenant_id, organization_id, workspace_id, resource_type, resource_id,
+         (tenant_id, workspace_id, resource_type, resource_id,
           version, snapshot, diff_summary, description, created_at)
-       VALUES ('ws', NULL, 'ws', 'prompt', 'visible', 1, '{}', '', 'committed', '2026-01-01T00:00:00.000Z')`
+       VALUES ('ws', 'ws', 'prompt', 'visible', 1, '{}', '', 'committed', '2026-01-01T00:00:00.000Z')`
     );
     await engine.shutdown();
 
@@ -182,7 +182,7 @@ describe('transaction lock mode', () => {
          const db = new DatabaseSync(${JSON.stringify(dbPath)});
          db.exec('PRAGMA busy_timeout = 0');
          db.exec('BEGIN IMMEDIATE');
-         db.prepare("INSERT INTO version_history (tenant_id, organization_id, workspace_id, resource_type, resource_id, version, snapshot, diff_summary, description, created_at) VALUES ('ws', NULL, 'ws', 'prompt', 'uncommitted', 1, '{}', '', 'holder', '2026-01-02T00:00:00.000Z')").run();
+         db.prepare("INSERT INTO version_history (tenant_id, workspace_id, resource_type, resource_id, version, snapshot, diff_summary, description, created_at) VALUES ('ws', 'ws', 'prompt', 'uncommitted', 1, '{}', '', 'holder', '2026-01-02T00:00:00.000Z')").run();
          process.stdout.write('locked\\n');
          process.stdin.once('data', () => { db.exec('ROLLBACK'); db.close(); process.exit(0); });`,
       ],

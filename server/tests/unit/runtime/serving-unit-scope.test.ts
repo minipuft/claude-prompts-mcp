@@ -31,8 +31,7 @@ describe('resolveServingUnitScope', () => {
   // `sqlite-layer-remediation-2026-08-03` Tier 4.1 fixed at one site and missed here: stores keyed
   // on `resolveContinuityScopeId` never read `continuityScopeId`, so this scope resolved to the
   // `'default'` bucket and the advertised `inputSchema` never narrowed however the gate switch was
-  // set. `organizationId` appears only where the organization claim was the source, because
-  // `resolveRequestIdentity` already promotes it into `workspaceId`.
+  // set. An organization claim records ownership separately from the workspace.
 
   test('derives the scope from a workspace auth claim', () => {
     const scope = resolveServingUnitScope({
@@ -45,17 +44,48 @@ describe('resolveServingUnitScope', () => {
     });
   });
 
-  test('falls back to the organization claim when no workspace claim exists', () => {
+  test('an organization claim alone names the owner and no workspace', () => {
     const scope = resolveServingUnitScope({
       authInfo: { extra: { organizationId: 'org-beta' } },
     });
 
+    expect(scope).toEqual({ organizationId: 'org-beta' });
+  });
+
+  test('an organization claim alone leaves the launch workspace in force', () => {
+    const scope = resolveServingUnitScope(
+      { authInfo: { extra: { organizationId: 'org-beta' } } },
+      {
+        mode: 'permissive',
+        allowPerRequestOverride: true,
+        transportMode: 'streamable-http',
+        launchDefaults: { workspaceId: 'launch-ws' },
+      }
+    );
+
     expect(scope).toEqual({
-      continuityScopeId: 'org-beta',
-      workspaceId: 'org-beta',
+      workspaceId: 'launch-ws',
+      continuityScopeId: 'launch-ws',
       organizationId: 'org-beta',
     });
   });
+
+  test.each(['locked', 'override-disabled'])(
+    'honors %s policy when advertising tools',
+    (policy) => {
+      expect(
+        resolveServingUnitScope(
+          { requestInfo: { headers: { 'x-workspace-id': 'other' } } },
+          {
+            mode: policy === 'locked' ? 'locked' : 'permissive',
+            allowPerRequestOverride: policy === 'locked',
+            transportMode: 'streamable-http',
+            launchDefaults: { workspaceId: 'launch-ws' },
+          }
+        )
+      ).toEqual({ workspaceId: 'launch-ws', continuityScopeId: 'launch-ws' });
+    }
+  );
 
   test('prefers the workspace claim over the organization claim', () => {
     const scope = resolveServingUnitScope({

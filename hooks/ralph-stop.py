@@ -141,7 +141,6 @@ def clear_verify_state(session_id: str) -> None:
 SCOPE_KEYS = (
     ("continuityScopeId", "continuity_scope_id"),
     ("workspaceId", "workspace_id"),
-    ("organizationId", "organization_id"),
 )
 
 

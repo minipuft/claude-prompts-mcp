@@ -338,7 +338,8 @@ describe('VersionHistoryService', () => {
       const row = dbCtx.dbManager.queryOne<{ tenant_id: string; workspace_id: string | null }>(
         `SELECT tenant_id, workspace_id FROM version_history WHERE resource_id = 'scoped'`
       );
-      expect(row).toEqual({ tenant_id: 'ws-a', workspace_id: 'ws-a' });
+      // The header names a workspace and no organization, so the owner is the local default.
+      expect(row).toEqual({ tenant_id: 'local', workspace_id: 'ws-a' });
     });
 
     it('an undefined request scope leaves the construction scope in force', async () => {

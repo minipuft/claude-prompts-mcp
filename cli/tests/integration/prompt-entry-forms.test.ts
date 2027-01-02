@@ -163,6 +163,21 @@ describe('cpm and the two prompt forms', () => {
   });
 
   describe('rename', () => {
+    it('refuses an unupgraded database before changing a file or its history', () => {
+      mkdirSync(join(workspace, 'runtime-state'), { recursive: true });
+      const dbPath = join(workspace, 'runtime-state', 'state.db');
+      const db = new DatabaseSync(dbPath);
+      db.exec("CREATE TABLE version_history (tenant_id TEXT NOT NULL, workspace_id TEXT)");
+      db.close();
+      const before = readFileSync(dbPath);
+      const { status, stderr } = cpm(['rename', 'prompt', 'single', 'solo', '--workspace', workspace]);
+      expect(status).toBe(1);
+      expect(stderr).toMatch(/start the MCP server.*upgrade/i);
+      expect(readFileSync(at('single.yaml'), 'utf8')).toBe(body('single'));
+      expect(existsSync(at('solo.yaml'))).toBe(false);
+      expect(readFileSync(dbPath)).toEqual(before);
+    });
+
     it('renames a nested step: path and id change together', () => {
       const { status } = cpm(['rename', 'prompt', 'chain/step_dir', 'chain/step_moved', '--workspace', workspace]);
       expect(status).toBe(0);
@@ -233,8 +248,8 @@ describe('cpm and the two prompt forms', () => {
       );
       const db = new DatabaseSync(join(workspace, 'runtime-state', 'state.db'));
       db.exec(`CREATE TABLE IF NOT EXISTS version_history (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL DEFAULT 'default',
-        organization_id TEXT, workspace_id TEXT, resource_type TEXT NOT NULL,
+        id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL DEFAULT 'local',
+        workspace_id TEXT NOT NULL, resource_type TEXT NOT NULL,
         resource_id TEXT NOT NULL, version INTEGER NOT NULL, snapshot TEXT NOT NULL,
         diff_summary TEXT DEFAULT '', description TEXT DEFAULT '', created_at TEXT NOT NULL)`);
       const insert = db.prepare(
@@ -242,7 +257,7 @@ describe('cpm and the two prompt forms', () => {
          snapshot, description, created_at) VALUES (?, ?, 'prompt', ?, ?, '{}', 'seeded', ?)`,
       );
       for (let v = 1; v <= versions; v++) {
-        insert.run(SCOPE, SCOPE, resourceId, v, '2026-09-17T00:00:00.000Z');
+        insert.run('local', SCOPE, resourceId, v, '2026-09-17T00:00:00.000Z');
       }
       db.close();
     };

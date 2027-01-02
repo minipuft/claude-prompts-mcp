@@ -7,7 +7,7 @@
  */
 
 import type { ResourceType } from '#modules/versioning/types.js';
-import type { Logger, ToolResponse } from '#shared/types/index.js';
+import type { ConfigManager, Logger, ToolResponse } from '#shared/types/index.js';
 import type { CategoryToolHandler } from '../../category-manager/index.js';
 import type { FrameworkToolHandler } from '../../framework-manager/index.js';
 import type { GateToolHandler } from '../../gate-manager/index.js';
@@ -159,6 +159,7 @@ export interface PromptResourceHandlerPort {
  * Dependencies for the ResourceManagerRouter
  */
 export interface ResourceManagerDependencies {
+  configManager?: ConfigManager;
   logger: Logger;
   promptResourceHandler: PromptResourceHandlerPort;
   gateManager: GateToolHandler;

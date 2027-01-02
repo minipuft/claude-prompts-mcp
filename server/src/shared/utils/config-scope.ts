@@ -1,10 +1,11 @@
-// @lifecycle canonical - Sole derivation of the tenant a config file's version history is keyed under.
+// @lifecycle canonical - Sole derivation of the workspace a config file's version history is keyed under.
 /**
- * Which tenant `version_history` rows about a CONFIG FILE are keyed under (owner ruling, P4.109).
+ * Which workspace `version_history` rows about a CONFIG FILE are keyed under (owner rulings P4.109
+ * and Q4: a config file is a location, so its `config:<digest>` is the row's `workspace_id`).
  *
  * WHY THIS IS NOT `deriveProjectScopeId`. Every other checkpointed thing belongs to a WORKSPACE:
  * a gate called `alpha` in one project and a gate called `alpha` in another are two resources, and
- * the scope id — the basename of `CLAUDE_PROJECT_DIR`/cwd, or a configured
+ * the workspace id — derived from the project's git common directory, or a configured
  * `identity.launchDefaults.workspaceId` — is what tells them apart. A config file is not like
  * that. It belongs to ITSELF: one file on disk, written by up to four surfaces (`cpm config
  * set`/`reset`, `cpm enable`/`disable`, and the two `system_control` persist paths), each of which
@@ -13,12 +14,12 @@
  *
  * Measured on this tree 2026-09-21, before this module existed: a server launched from its own
  * install directory serving a workspace elsewhere (`MCP_WORKSPACE`, the daemon and Claude Code
- * plugin shape) recorded `system_control gates disable --persist` under tenant `server`, while
+ * plugin shape) recorded `system_control gates disable --persist` under scope `server`, while
  * `cpm config set` against the SAME file recorded under the workspace's basename. One config file,
  * two histories, both numbered from 1, and `cpm config history` listed only the CLI's — the
  * server's change had silently vanished from the list an operator rolls back from.
  *
- * SO THE TENANT IS A FUNCTION OF THE FILE'S PATH, AND OF NOTHING ELSE. Two properties follow, and
+ * SO THE WORKSPACE IS A FUNCTION OF THE FILE'S PATH, AND OF NOTHING ELSE. Two properties follow, and
  * they are the two requirements this derivation exists to satisfy:
  *
  *   - Two workspaces sharing one `state.db` hold two config files, so they hold two histories.
@@ -26,12 +27,12 @@
  *   - One config file reached from two working directories, with or without `--workspace-id`, is
  *     ONE history — because the path is the same path.
  *
- * WHY A HASH RATHER THAN THE PATH ITSELF. `tenant_id` is read back in logs and diagnostics, and a
- * raw `/home/<user>/…` there leaks more than it identifies — the same reasoning that makes
- * `deriveProjectScopeId` take a basename. A basename cannot be used HERE (every workspace's file
+ * WHY A HASH RATHER THAN THE PATH ITSELF. `workspace_id` is read back in logs and diagnostics, and
+ * a raw `/home/<user>/…` there leaks more than it identifies — the same reasoning that makes a
+ * derived workspace id a label plus a digest. A label cannot be used HERE (every workspace's file
  * is called `config.json`), so the identity is kept and the text discarded: 64 bits of SHA-256
  * over the normalized absolute path, behind a `config:` prefix that says what keyed it and can
- * never collide with a workspace-derived scope id, none of which contain a colon.
+ * never collide with a derived workspace id, none of which contain a colon.
  *
  * THE IDENTITY IS THE DIRECTORY, NOT THE FILENAME, AND THAT IS DELIBERATE. A directory holds at
  * most one config: `ambiguousConfigError` (`cli-shared/config-operations.ts`) refuses a directory
@@ -54,13 +55,13 @@ import { dirname, isAbsolute, resolve } from 'node:path';
 import { hashBytes } from './hash.js';
 
 /**
- * What every config tenant id starts with.
+ * What every config workspace id starts with.
  *
  * Deliberately NOT exported: nothing outside this module should be branching on the SHAPE of a
- * tenant id, and an exported constant with no consumer reads as a surface someone is expected to
- * key on. A reader who needs the answer calls {@link configTenantId}.
+ * workspace id, and an exported constant with no consumer reads as a surface someone is expected to
+ * key on. A reader who needs the answer calls {@link configWorkspaceId}.
  */
-const CONFIG_TENANT_PREFIX = 'config:';
+const CONFIG_WORKSPACE_PREFIX = 'config:';
 
 /** How many hex characters of the digest the id carries. 64 bits over a handful of paths. */
 const DIGEST_LENGTH = 16;
@@ -84,14 +85,14 @@ function normalizeConfigDirectory(configPath: string): string {
 }
 
 /**
- * The tenant every `version_history` row about `configPath` is written and read under.
+ * The workspace every `version_history` row about `configPath` is written and read under.
  *
  * THE one derivation: `cli-shared/config-checkpoint.ts` (every writer) and
  * `cli-shared/config-restore.ts` (every reader) both call this and nothing else, and a config row
- * reaching the generic tenant guess is refused by name rather than resolved
+ * reaching the generic workspace guess is refused by name rather than resolved
  * (`version-history-scope.ts`).
  */
-export function configTenantId(configPath: string): string {
+export function configWorkspaceId(configPath: string): string {
   const digest = hashBytes(normalizeConfigDirectory(configPath)).replace(/^sha256:/, '');
-  return `${CONFIG_TENANT_PREFIX}${digest.slice(0, DIGEST_LENGTH)}`;
+  return `${CONFIG_WORKSPACE_PREFIX}${digest.slice(0, DIGEST_LENGTH)}`;
 }

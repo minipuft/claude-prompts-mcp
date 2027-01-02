@@ -314,13 +314,12 @@ describe('DirectChainRunRegistry handoff transfer', () => {
       });
       expect(
         engine.queryOne(
-          'SELECT run_owner_pid, workspace_id, organization_id, handoff_token FROM chain_runs WHERE session_id = ?',
+          'SELECT run_owner_pid, workspace_id, handoff_token FROM chain_runs WHERE session_id = ?',
           [session.sessionId]
         )
       ).toEqual({
         run_owner_pid: 'pid-donor',
         workspace_id: 'ws-a',
-        organization_id: 'storage-org',
         handoff_token: 'hnd_f20-retention',
       });
       expect(refused).toEqual({
@@ -345,13 +344,12 @@ describe('DirectChainRunRegistry handoff transfer', () => {
       ).toMatchObject({ status: 'claimed', session: { continuityScopeId: 'request-original' } });
       expect(
         engine.queryOne(
-          'SELECT run_owner_pid, workspace_id, organization_id, handoff_token FROM chain_runs WHERE session_id = ?',
+          'SELECT run_owner_pid, workspace_id, handoff_token FROM chain_runs WHERE session_id = ?',
           [session.sessionId]
         )
       ).toEqual({
         run_owner_pid: String(process.pid),
         workspace_id: 'ws-a',
-        organization_id: 'storage-org',
         handoff_token: null,
       });
       expect(store.hasActiveSession(session.sessionId)).toBe(true);
@@ -383,9 +381,18 @@ describe('DirectChainRunRegistry handoff transfer', () => {
   test.each([
     ['absent', undefined, 'foreign', 'claimed'],
     ['default', { continuityScopeId: 'default', workspaceId: 'default' }, 'foreign', 'claimed'],
+    // An organization owns workspaces and is not one: a requester naming only an organization
+    // names no workspace, so it is unscoped like the two cases above. It is refused for nothing
+    // an organization could claim; a requester naming a different WORKSPACE still is (below).
     [
-      'organization fallback',
+      'organization only',
       buildIdentityScope({ workspaceId: 'default', organizationId: 'org-request' }),
+      'foreign',
+      'claimed',
+    ],
+    [
+      'foreign workspace',
+      buildIdentityScope({ workspaceId: 'ws-requested', organizationId: 'org-request' }),
       'foreign',
       'request-continuity-mismatch',
     ],
@@ -410,7 +417,7 @@ describe('DirectChainRunRegistry handoff transfer', () => {
           expect(result).toEqual({
             status,
             runContinuityScopeId: 'foreign',
-            requestContinuityScopeId: 'org-request',
+            requestContinuityScopeId: 'ws-requested',
           });
           expect(store.hasActiveSession(session.sessionId)).toBe(false);
           expect(
@@ -1070,12 +1077,12 @@ describe('ChainSessionStore handoff refusals over a shared database', () => {
       for (const scope of [
         { continuityScopeId: 'pid-x' },
         { continuityScopeId: 'pid-x', workspaceId: 'ws-b' },
-        { continuityScopeId: 'pid-x', workspaceId: 'ws-a', organizationId: 'org' },
       ])
         expect(registry.claimRunByToken(token, scope, 'scope-p', mint)).toEqual({
           status: 'unknown-token',
         });
-      const exact = { continuityScopeId: 'pid-x', workspaceId: 'ws-a' };
+      // An organization is the owner, not part of the namespace: naming one changes nothing.
+      const exact = { continuityScopeId: 'pid-x', workspaceId: 'ws-a', organizationId: 'org' };
       expect(() => registry.claimRunByToken(token, exact, 'scope-p')).toThrow('factory');
       expect(raw('p-namespace')).toEqual(before);
       expect(registry.claimRunByToken(token, exact, 'scope-p', mint).status).toBe('claimed');

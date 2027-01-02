@@ -74,7 +74,11 @@ function createRuntimeOptions(overrides: Partial<RuntimeLaunchOptions> = {}): Ru
 // Derivation is injected so these assertions do not depend on the directory the
 // suite happens to run from.
 const deriveNothing = (): undefined => undefined;
-const deriveProject = () => ({ value: 'derived-project', source: 'cwd' as const });
+const deriveProject = () => ({
+  value: 'derived-project',
+  source: 'cwd' as const,
+  idSource: 'path' as const,
+});
 
 describe('applyRuntimeIdentityOverrides', () => {
   test('applies runtime client defaults when config carries no launch defaults', () => {
@@ -140,7 +144,7 @@ describe('applyRuntimeIdentityOverrides', () => {
     const derived = applyRuntimeIdentityOverrides(config, createRuntimeOptions(), deriveProject);
 
     expect(config.identity?.launchDefaults?.workspaceId).toBe('derived-project');
-    expect(derived).toEqual({ value: 'derived-project', source: 'cwd' });
+    expect(derived).toEqual({ value: 'derived-project', source: 'cwd', idSource: 'path' });
   });
 
   test('config workspaceId outranks the derived one', () => {

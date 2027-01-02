@@ -24,7 +24,7 @@ import { MAX_OBJECT_BYTES } from '../../../src/cli-shared/object-store.js';
 import { VersionHistoryService } from '../../../src/modules/versioning/version-history-service.js';
 import { createTestDatabaseManager } from '../../helpers/test-database.js';
 
-const TENANT = 'object-store-tenant';
+const WORKSPACE = 'object-store-workspace';
 
 class FixedVersioningConfig implements VersioningConfigProvider {
   constructor(private readonly root: string) {}
@@ -73,7 +73,7 @@ function serviceWith(locator?: ResourceFileLocatorPort): VersionHistoryService {
     } as never,
     configManager: new FixedVersioningConfig(ctx.testDir),
     dbManager: ctx.dbManager,
-    scope: { workspaceId: TENANT },
+    scope: { workspaceId: WORKSPACE },
     ...(locator !== undefined ? { resourceFileLocator: locator } : {}),
   });
 }
@@ -92,8 +92,8 @@ async function writeGate(id: string, yaml: string, guidance: string): Promise<vo
   await writeFile(path.join(dir, 'guidance.md'), guidance);
 }
 
-const objectRows = (): Array<{ tenant_id: string; hash: string; size: number }> =>
-  ctx.dbManager.query('SELECT tenant_id, hash, size FROM objects');
+const objectRows = (): Array<{ workspace_id: string; hash: string; size: number }> =>
+  ctx.dbManager.query('SELECT workspace_id, hash, size FROM objects');
 
 const entryRows = (): Array<{ version_row_id: number; path: string; object_hash: string }> =>
   ctx.dbManager.query('SELECT version_row_id, path, object_hash FROM version_entries');
@@ -181,7 +181,7 @@ describe('object store write path', () => {
     expect(guidanceHashes.size).toBe(1);
   });
 
-  it('keeps two tenants apart even when their bytes are identical', async () => {
+  it('keeps two workspaces apart even when their bytes are identical', async () => {
     const shared = serviceWith(locatorOver(gatesRoot));
     await shared.saveVersion('gate', 'alpha', { id: 'alpha', v: 1 });
 
@@ -198,7 +198,9 @@ describe('object store write path', () => {
     // Four rows over two distinct hashes: no cross-workspace dedup (owner ruling R56).
     expect(rows).toHaveLength(4);
     expect(new Set(rows.map((r) => r.hash)).size).toBe(2);
-    expect(new Set(rows.map((r) => r.tenant_id))).toEqual(new Set([TENANT, 'a-second-workspace']));
+    expect(new Set(rows.map((r) => r.workspace_id))).toEqual(
+      new Set([WORKSPACE, 'a-second-workspace'])
+    );
   });
 
   it('leaves no objects, rows or entries when the manifest insert throws', async () => {
@@ -298,7 +300,8 @@ describe('object store write path', () => {
 
     const stored = ctx.dbManager.queryOne<{ bytes: Uint8Array; size: number; length: number }>(
       `SELECT o.bytes, o.size, length(o.bytes) AS length
-         FROM objects o JOIN version_entries e ON e.object_hash = o.hash AND e.tenant_id = o.tenant_id
+         FROM objects o JOIN version_entries e
+           ON e.object_hash = o.hash AND e.tenant_id = o.tenant_id AND e.workspace_id = o.workspace_id
         WHERE e.path = 'guidance.md'`
     );
     expect(stored).not.toBeNull();

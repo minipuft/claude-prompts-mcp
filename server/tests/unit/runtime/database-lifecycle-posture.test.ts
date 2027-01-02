@@ -138,7 +138,7 @@ describe('Database init failure fails startup (5.3)', () => {
     const params = {
       logger: mockLogger,
       runtimeOptions: { verbose: false },
-      configManager: { getConfig: () => ({}) },
+      configManager: { getConfig: () => ({ identity: { launchDefaults: {} } }) },
       serverRoot: brokenRoot,
       pathResolver: {
         getStateDatabasePath: () => path.join(brokenRoot, 'runtime-state', 'state.db'),
@@ -150,7 +150,7 @@ describe('Database init failure fails startup (5.3)', () => {
     // before any of those params are read. That is why they are absent above rather
     // than stubbed.
     await expect(initializeModules(params as never)).rejects.toThrow(
-      /Failed to initialize ResourceChangeTracker/
+      `Failed to initialize ResourceChangeTracker (state.db at ${path.join(brokenRoot, 'runtime-state', 'state.db')})`
     );
   });
 });

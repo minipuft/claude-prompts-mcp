@@ -15,6 +15,7 @@ import type { McpServer } from '@modelcontextprotocol/server';
 
 import { type Logger } from '#shared/types/index.js';
 import { isChainPrompt } from '#shared/utils/chainUtils.js';
+import { PREVIOUS_MESSAGE } from '#shared/utils/constants.js';
 // TemplateProcessor functionality consolidated into UnifiedPromptProcessor
 
 /**
@@ -295,7 +296,7 @@ export class PromptRegistry {
       // Process the template with special context
       // Using direct processing since TemplateProcessor was consolidated
       userMessageText = await this.processTemplateDirect(userMessageText, args, {
-        previous_message: previousMessageContext,
+        [PREVIOUS_MESSAGE]: previousMessageContext,
       });
 
       // Store in conversation history for future reference

@@ -27,6 +27,7 @@ import { MIGRATION_FLOOR } from '../../../src/infra/database/durable-migrations.
 import { SqliteEngine } from '../../../src/infra/database/sqlite-engine.js';
 import { createMockLogger } from '../../helpers/test-database.js';
 import { testScratchPath } from '../../helpers/scratch-path.js';
+import { readOnly, readShape } from '../../helpers/state-db-shape.js';
 
 import type {
   DurableMigration,
@@ -43,21 +44,6 @@ interface HistoryRow {
   readonly workspace_id: string | null;
   readonly resource_id: string;
   readonly snapshot: string;
-}
-
-/** What `PRAGMA table_info` + `index_list` + `index_info` say about every table, and the views. */
-interface SchemaShape {
-  readonly tables: Record<string, { columns: unknown[]; indexes: unknown[] }>;
-  readonly views: string[];
-}
-
-function readOnly<T>(file: string, read: (db: DatabaseSync) => T): T {
-  const db = new DatabaseSync(file, { readOnly: true });
-  try {
-    return read(db);
-  } finally {
-    db.close();
-  }
 }
 
 function readVersion(file: string): unknown {
@@ -77,34 +63,6 @@ function readHistory(file: string): HistoryRow[] {
         )
         .all() as unknown as HistoryRow[]
   );
-}
-
-function readShape(file: string): SchemaShape {
-  return readOnly(file, (db) => {
-    const names = (type: string): string[] =>
-      (
-        db
-          .prepare("SELECT name FROM sqlite_master WHERE type = ? AND name NOT GLOB 'sqlite_*'")
-          .all(type) as Array<{ name: string }>
-      )
-        .map((row) => row.name)
-        .sort();
-    const tables: SchemaShape['tables'] = {};
-    for (const table of names('table')) {
-      const indexes = (
-        db.prepare(`PRAGMA index_list("${table}")`).all() as Array<
-          { name: string } & Record<string, unknown>
-        >
-      )
-        .sort((left, right) => left.name.localeCompare(right.name))
-        .map((index) => ({
-          ...index,
-          columns: db.prepare(`PRAGMA index_info("${index.name}")`).all(),
-        }));
-      tables[table] = { columns: db.prepare(`PRAGMA table_info("${table}")`).all(), indexes };
-    }
-    return { tables, views: names('view') };
-  });
 }
 
 /** Rewrite every `version_history` row through `change`; the input snapshot is left untouched. */
@@ -342,49 +300,20 @@ describe('durable rows cross an upgrade only through declared steps', () => {
     expect(readShape(dbPath)).not.toEqual(created);
   });
 
-  it('carries a v36 manifest row across the shipped v37 step, without its version columns', async () => {
-    await seedFile(dbPath);
-    // The v36 shape of the one table v37 changed: two more columns, holding a value.
+  it('refuses to re-key history from an experimental workspace schema marked v36', async () => {
+    await seedFile(dbPath, ['already-scoped']);
     const raw = new DatabaseSync(dbPath);
-    raw.exec('ALTER TABLE skills_sync_manifests ADD COLUMN version INTEGER');
-    raw.exec('ALTER TABLE skills_sync_manifests ADD COLUMN version_date TEXT');
-    raw.exec(
-      `INSERT INTO skills_sync_manifests
-         (client, scope, resource_key, resource_id, resource_type, source_hash, output_hash,
-          output_files, exported_at, config_hash, version, version_date)
-       VALUES ('codex', 'user', 'prompt:a/b', 'b', 'prompt', 's', 'o', '["b/SKILL.md"]',
-               '2026-01-01T00:00:00.000Z', 'c', 3, '2026-01-01')`
-    );
+    raw.exec("UPDATE version_history SET tenant_id = 'local'");
     raw.exec('UPDATE schema_version SET version = 36');
     raw.close();
-
-    // No test seam: the shipped target and the shipped registry.
+    const before = readHistory(dbPath);
+    const originalBackup = `${dbPath}.v35.bak`;
+    await fs.writeFile(originalBackup, 'pre-experiment backup');
     const engine = await SqliteEngine.getInstance(logger, { dbPath });
-    await engine.initialize();
-    await engine.shutdown();
-
-    expect(readVersion(dbPath)).toBe(37);
-    expect(
-      readOnly(dbPath, (db) =>
-        db
-          .prepare('SELECT * FROM skills_sync_manifests')
-          .all()
-          .map((row) => ({ ...row }))
-      )
-    ).toEqual([
-      {
-        client: 'codex',
-        scope: 'user',
-        resource_key: 'prompt:a/b',
-        resource_id: 'b',
-        resource_type: 'prompt',
-        source_hash: 's',
-        output_hash: 'o',
-        output_files: '["b/SKILL.md"]',
-        exported_at: '2026-01-01T00:00:00.000Z',
-        config_hash: 'c',
-        source_snapshot: null,
-      },
-    ]);
+    await expect(engine.initialize()).rejects.toThrow(/already workspace-scoped/);
+    await SqliteEngine.shutdownInstance();
+    expect(readVersion(dbPath)).toBe(36);
+    expect(readHistory(dbPath)).toEqual(before);
+    expect(await fs.readFile(originalBackup, 'utf8')).toBe('pre-experiment backup');
   });
 });

@@ -30,6 +30,7 @@ import * as path from 'node:path';
 
 import { RemainderProcessor } from '../../../src/engine/execution/capture/remainder-processor.js';
 import { parseAppendCommand } from '../../../src/engine/execution/parsers/append-command-parser.js';
+import { ResponseAssembler } from '../../../src/engine/execution/formatting/response-assembler.js';
 import { SqliteEngine } from '../../../src/infra/database/index.js';
 import { DEFAULT_WORKFLOW_CAPS } from '../../../src/modules/workflow-ir/node-schema.js';
 import { validateWorkflowIR } from '../../../src/modules/workflow-ir/validator.js';
@@ -40,7 +41,7 @@ import { DirectChainRunRegistry } from '../../../src/modules/chains/run-registry
 import type { Logger } from '../../../src/infra/logging/index.js';
 import type { ChainNode } from '../../../src/shared/types/chain-execution.js';
 import { resolveReviewTarget } from '../../../src/engine/execution/pipeline/decisions/gates/review-target.js';
-import type { ChainSession } from '../../../src/shared/types/chain-session.js';
+import type { ChainSession, ExactControlScope } from '../../../src/shared/types/chain-session.js';
 import type { RemainderSubmission } from '../../../src/modules/workflow-ir/types.js';
 import type { DatabasePort } from '../../../src/shared/types/persistence.js';
 
@@ -169,7 +170,6 @@ describe('chain run storage (chain_runs + chain_run_nodes)', () => {
       expect(raw('paused')).toEqual(before);
       expect(before.runs[0]).toMatchObject({
         handoff_token: expect.stringMatching(/^hnd_/),
-        organization_id: null,
         workspace_id: 'ws-storage',
       });
       for (const id of ['ordinary', 'terminal']) expect(raw(id)).toEqual({ runs: [], nodes: [] });
@@ -235,7 +235,7 @@ describe('chain run storage (chain_runs + chain_run_nodes)', () => {
       const exact = reader.getConversationControlScope('caller');
       expect(reader.inspectConversationControl('dormant', exact)?.scope).toEqual(exact);
       expect(
-        reader.inspectConversationControl('dormant', { ...exact, organizationId: 'other' })
+        reader.inspectConversationControl('dormant', { ...exact, workspaceId: 'other' })
       ).toBeUndefined();
       await reader['persistQueue'];
       expect(held).toEqual(memory);
@@ -400,7 +400,7 @@ describe('chain run storage (chain_runs + chain_run_nodes)', () => {
         .map(({ updated_at: _writeClock, ...domain }) => domain),
     };
     expect(createHash('sha256').update(JSON.stringify(packet)).digest('hex')).toBe(
-      'be425405cefa6c332dd99de240505663517a262cccc7547f4589906e65c855bf'
+      'c1b094749162c9402e4035455a7046b0915aa731a8d367e48974883af5faa412'
     );
   });
 
@@ -997,6 +997,67 @@ describe('chain run storage (chain_runs + chain_run_nodes)', () => {
       await store.cleanup();
     });
 
+    test.each([
+      { defaultScope: { workspaceId: 'ws-packet' }, organization: null },
+      {
+        defaultScope: { workspaceId: 'ws-launch', organizationId: 'org-packet' },
+        organization: 'org-packet',
+      },
+    ])(
+      "the control packet carries the run's workspace as continuityScopeId and only an explicit organization: %j",
+      async ({ defaultScope, organization }) => {
+        const store = new ChainSessionStore(
+          logger,
+          new StubTextReferenceStore() as never,
+          { cleanupIntervalMs: 60_000, defaultScope },
+          engine
+        );
+        const held = await store.createSession(
+          'packet-run',
+          'chain-packet#1',
+          2,
+          {},
+          { workspaceId: 'ws-packet', nodes: nodes(['n1', 'p1', 'One'], ['n2', 'p2', 'Two']) }
+        );
+        const paused = await store.pauseConversation(
+          held.sessionId,
+          store.getConversationControlScope(held.continuityScopeId ?? 'default')
+        );
+        if (paused.outcome !== 'paused') throw new Error('positive pause missing');
+
+        const packet = new ResponseAssembler().formatConversationControl(held.chainId, paused)
+          .structuredContent?.['conversation_control'] as {
+          run: { scope: ExactControlScope };
+        };
+        const stored = engine.queryOne<{ workspace_id: string }>(
+          'SELECT workspace_id FROM chain_runs WHERE session_id = ?',
+          [held.sessionId]
+        );
+        const projected = engine.queryOne<{ workspace_id: string }>(
+          'SELECT workspace_id FROM chain_sessions WHERE chain_id = ?',
+          [held.chainId]
+        );
+
+        expect(stored).toEqual({ workspace_id: defaultScope.workspaceId });
+        expect(projected).toEqual({ workspace_id: 'ws-packet' });
+        expect(packet.run.scope).toEqual({
+          organizationId: organization,
+          workspaceId: projected?.workspace_id,
+          continuityScopeId: projected?.workspace_id,
+        });
+        if (defaultScope.workspaceId !== 'ws-packet') {
+          expect(
+            store.inspectConversationControl(held.sessionId, packet.run.scope)
+          ).toBeUndefined();
+          const wrong = store.getConversationControlScope(defaultScope.workspaceId);
+          expect(store.inspectConversationControl(held.sessionId, wrong)).toBeUndefined();
+        }
+        const rebound = store.getConversationControlScope(packet.run.scope.continuityScopeId);
+        expect((await store.resumeConversation(held.sessionId, rebound)).outcome).toBe('resumed');
+        await store.cleanup();
+      }
+    );
+
     test.each([{}, { workspaceId: 'storage' }, { workspaceId: 'storage', organizationId: 'org' }])(
       'nullable namespace is exact, authoritative and read-only: %j',
       async (defaultScope) => {
@@ -1010,7 +1071,7 @@ describe('chain run storage (chain_runs + chain_run_nodes)', () => {
         const scope = store.getConversationControlScope('request-continuity');
         expect(store.inspectConversationControl(held.sessionId, scope)?.scope).toEqual(scope);
         const localBefore = structuredClone(held);
-        for (const column of ['organization_id', 'workspace_id']) {
+        for (const column of ['workspace_id']) {
           const original = rows()[0];
           if (original === undefined) throw new Error('positive namespace row missing');
           const replacement = original[column] === null ? 'foreign-namespace' : null;
@@ -1299,8 +1360,8 @@ describe('chain run storage (chain_runs + chain_run_nodes)', () => {
     });
   });
 
-  test('the v22 schema declares both run tables and no longer declares the retired blob', () => {
-    expect(engine.getSchemaVersion()).toBe(37);
+  test('the schema declares both run tables and no longer declares the retired blob', () => {
+    expect(engine.getSchemaVersion()).toBe(38);
 
     const tables = engine
       .query<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table'`)
@@ -1873,7 +1934,7 @@ describe('chain run storage (chain_runs + chain_run_nodes)', () => {
 
     const seedHookRow = (ownerPid: string): void => {
       engine.run(
-        `INSERT INTO chain_sessions (run_owner_pid, continuity_scope_id, chain_id, state)
+        `INSERT INTO chain_sessions (run_owner_pid, workspace_id, chain_id, state)
          VALUES (?, ?, ?, ?)`,
         [ownerPid, ownerPid, `chain-hook-${ownerPid}#1`, '{}']
       );

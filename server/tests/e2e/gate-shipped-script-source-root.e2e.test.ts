@@ -210,6 +210,54 @@ describe.each(['stdio', 'http'] as const)('shipped tool checks over %s (P4.140)'
     return { start, script, checkedAnswers, marker, inlineCommand, authorReminder, call };
   }
 
+  test('an optional length script only checks answers under its selected framework', async () => {
+    const checkLength = `printf '%s' "$answer" | node -e 'process.exitCode = require("node:fs").readFileSync(0, "utf8").trim().length >= 60 ? 0 : 1'`;
+    const { call, checkedAnswers } = await startFixture(checkLength, (workspace) => {
+      const gate = path.join(workspace, 'resources/gates', GATE_ID, 'gate.yaml');
+      writeFileSync(
+        gate,
+        readFileSync(gate, 'utf8') +
+          [
+            'gate_type: framework',
+            'activation:',
+            '  framework_context: [ReACT]',
+            '  prompt_categories: [general]',
+            '',
+          ].join('\n')
+      );
+    });
+    await call('resource_manager', {
+      resource_type: 'prompt',
+      action: 'create',
+      id: 'sv_length',
+      name: 'Note',
+      category: 'general',
+      description: 'Write a note',
+      user_message_template: 'Write a note.',
+      gate_configuration: { exclude: ['content-structure'] },
+    });
+    const check = async (framework: string, answer: string) => {
+      const opening = await call('prompt_engine', {
+        command: `^${framework} >>sv_length --> sv_final`,
+      });
+      const chain_id = /chain_id="(chain-[A-Za-z0-9_#-]+)"/.exec(opening)?.[1];
+      if (chain_id === undefined) throw new Error(opening);
+      return call('prompt_engine', { chain_id, user_response: answer, ...PASS });
+    };
+    const other = await check('focus', '## Frame\na\n## Observe\nb\n## Undertake\nc');
+    expect(other).toContain('SV-FINAL-BODY');
+    expect(readFileSync(checkedAnswers, 'utf8')).toBe('');
+    // More than 60 UTF-8 bytes but only 59 UTF-16 code units.
+    const short = '## Reasoning\na\n## Action\nb\n## Observation\nc'.padEnd(59, '漢');
+    const held = await check('react', short);
+    expect(readFileSync(checkedAnswers, 'utf8')).toBe(short + '\n');
+    expect(held).toContain('Shipped Script — FAILED');
+    expect(held).not.toContain('SV-FINAL-BODY');
+    const enough = short.padEnd(60, 'x');
+    expect(await check('react', enough)).toContain('SV-FINAL-BODY');
+    expect(readFileSync(checkedAnswers, 'utf8')).toBe(short + '\n' + enough + '\n');
+  }, 60000);
+
   test.each(['typed on the final step', 'sent in the gates list'] as const)(
     'live provider path: checks only the answers in scope when %s',
     async (placement) => {

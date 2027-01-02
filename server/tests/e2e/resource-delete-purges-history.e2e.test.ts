@@ -15,10 +15,10 @@
  * exactly that enum, so a new resource type is a red test in this file until its delete purges too.
  *
  * SCOPE, and the edge this deliberately does not close. `version_history` rows are keyed by a
- * tenant id, and the server and `cpm` still derive different ids for one workspace (#341 added
- * `resolveEffectiveTenantId` on the CLI side to READ across that gap, it did not unify it). So
+ * workspace id, and the server and `cpm` still derive different ids for one workspace (#341 added
+ * `resolveEffectiveWorkspaceId` on the CLI side to READ across that gap, it did not unify it). So
  * every row asserted here is written through the MCP surface and purged through it. **Rows `cpm`
- * wrote under a different tenant key are not purged by an MCP delete — that closes with the
+ * wrote under a different workspace key are not purged by an MCP delete — that closes with the
  * tutorial plan's row B.89 (server persists its resolved scope).**
  */
 

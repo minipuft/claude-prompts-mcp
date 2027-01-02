@@ -323,6 +323,10 @@ RUNTIME OPTIONS:
   --verbose               Detailed diagnostics and strategy information
   --debug-startup         Alias for --verbose with extra debugging
   --startup-test          Validate startup and exit (for testing)
+  --workspace-id=ID       Select run state, preferences and history (derived from the project by default)
+  --organization-id=ID    Label records with an owner. This grants no permissions.
+  --identity-mode=MODE    permissive (default) or locked. Locked ignores request workspace and
+                          organization claims. It does not authenticate callers.
   --client=VALUE          Client preset (claude-code, codex, gemini, opencode, cursor, unknown)
   --help                  Show this help message
 

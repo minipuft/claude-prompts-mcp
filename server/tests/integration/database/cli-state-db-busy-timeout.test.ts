@@ -83,7 +83,7 @@ describe('the CLI connection waits on a held state.db write lock', () => {
          const db = new DatabaseSync(${JSON.stringify(dbPath)});
          db.exec('PRAGMA busy_timeout = 0');
          db.exec('BEGIN IMMEDIATE');
-         db.prepare("INSERT INTO version_history (tenant_id, organization_id, workspace_id, resource_type, resource_id, version, snapshot, diff_summary, description, created_at) VALUES ('ws', NULL, 'ws', 'prompt', 'holder', 1, '{}', '', 'holder', '2026-01-01T00:00:00.000Z')").run();
+         db.prepare("INSERT INTO version_history (tenant_id, workspace_id, resource_type, resource_id, version, snapshot, diff_summary, description, created_at) VALUES ('local', 'ws', 'prompt', 'holder', 1, '{}', '', 'holder', '2026-01-01T00:00:00.000Z')").run();
          process.stdout.write('locked\\n');
          process.stdin.once('data', () => {
            setTimeout(() => { db.exec('COMMIT'); db.close(); process.exit(0); }, ${RELEASE_DELAY_MS});

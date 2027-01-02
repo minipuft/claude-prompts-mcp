@@ -10,6 +10,14 @@
  */
 export const DEFAULT_FRAMEWORK_ID = 'CAGEERF';
 
+/** @deprecated Use `{{input}}` in templates. */
+export const PREVIOUS_MESSAGE = 'previous_message';
+
+/** @deprecated Use `{{input}}` in templates. The visibility key and mapping source are separate. */
+export const PREVIOUS_STEP_OUTPUT = 'previous_step_output';
+
+export const DEPRECATED_INPUT_ALIASES = [PREVIOUS_MESSAGE, PREVIOUS_STEP_OUTPUT] as const;
+
 /**
  * Reserved rendering-context key under which a chain step's `outputMapping` names are published.
  *

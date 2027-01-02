@@ -38,11 +38,14 @@
  */
 export type Posture = 'derived' | 'ephemeral' | 'durable';
 
-/** What the identity columns (`run_owner_pid`/`tenant_id`, `workspace_id`, `organization_id`) mean in a table. */
+/**
+ * What the identity columns mean in a table. Since v38 `workspace_id` is the one isolating column,
+ * `tenant_id` names the owner (`'local'` until auth exists), and `run_owner_pid` is process lifetime.
+ */
 export type ScopeKind =
   /** No meaningful scope — the table is global to the file. */
   | 'none'
-  /** Rows are partitioned per workspace, resolved via `resolveContinuityScopeId`. */
+  /** Rows are partitioned by `workspace_id`; `tenant_id`, where present, is the owner. */
   | 'workspace'
   /** `run_owner_pid` holds the OS process id of the server that owns the run. */
   | 'run-owner-pid'
@@ -143,12 +146,10 @@ export const TABLE_CONTRACTS: readonly TableContract[] = [
       'by cleanupStalePidRows when the next server starts.',
     readers: ['hooks/lib/db_reader.py', 'src/infra/database/sqlite-engine.ts'],
     // F3 closed at v20: the PID column is now named `run_owner_pid`, so no column name means both
-    // a run owner and a workspace. Scope columns remain `workspace_id`/`organization_id`, bound by
-    // projectToHookView from the store's defaultScope (Tier 4) — run ownership and workspace scope
-    // are separate questions and now have separate names. `continuity_scope_id` (v33, R70) is the
-    // run's own scope, part of the row key with the PID and the chain id: one process serving two
-    // workspaces holds `chain-x#1` in each. It is not `workspace_id`, which stays the launch
-    // workspace.
+    // a run owner and a workspace. Since v38 `workspace_id` is the run's own workspace (NOT NULL),
+    // part of the row key with the PID and the chain id: one process serving two workspaces holds
+    // `chain-x#1` in each. Run ownership and workspace scope are separate questions with separate
+    // names; `continuity_scope_id` and `organization_id` were dropped at v38.
   },
   {
     table: 'kv_state',
@@ -156,8 +157,7 @@ export const TABLE_CONTRACTS: readonly TableContract[] = [
     posture: 'ephemeral',
     scope: 'workspace',
     retention: 'unbounded-justified',
-    retentionRationale:
-      'One row per (scope, key) discriminator, so growth is bounded by workspace count.',
+    retentionRationale: 'One row per (workspace, key) discriminator.',
     readers: [
       'src/engine/frameworks/framework-state-store.ts',
       'src/engine/gates/gate-state-store.ts',
@@ -172,31 +172,26 @@ export const TABLE_CONTRACTS: readonly TableContract[] = [
       {
         subject: 'key',
         reason:
-          'FALSE POSITIVE with the same cause as the two below, newly exposed by Tier 4.2. The ' +
-          "tracker's raw INSERT was the only statement naming this column as a literal; now that " +
-          'it goes through SqliteStateStore, the discriminator is bound from the PRAGMA-derived ' +
-          'column list and no literal names it. The column is unambiguously written — every ' +
-          'kv_state row in a live database has one.',
+          'FALSE POSITIVE, not a defect. SqliteStateStore.save names this column literally in its ' +
+          'INSERT column list, but the statement is `INSERT OR REPLACE INTO ${this.tableName}`, so ' +
+          'the gate finds no INSERT into the literal table name kv_state. The column is ' +
+          'unambiguously written — every kv_state row in a live database has one.',
         closedBy:
-          "Gate improvement: teach collectWrittenColumns to resolve the store's PRAGMA-derived " +
-          'column list. Same fix as organization_id/workspace_id below.',
-      },
-      {
-        subject: 'organization_id',
-        reason:
-          'FALSE POSITIVE, not a defect. SqliteStateStore assembles its column list at runtime ' +
-          'from PRAGMA table_info, so no literal INSERT names this column anywhere. It IS ' +
-          'written — tests/integration/database/sqlite-backend.test.ts asserts the canonical ' +
-          'identity columns after a scoped save.',
-        closedBy:
-          "Gate improvement: teach collectWrittenColumns to resolve the store's PRAGMA-derived " +
-          'column list. Until then this entry is what keeps the blind spot visible.',
+          'Gate improvement: resolve `${this.tableName}` to the owner contract’s table in ' +
+          'collectWrittenColumns (every SqliteStateStore caller passes tableName: kv_state). Same ' +
+          'fix as workspace_id below.',
       },
       {
         subject: 'workspace_id',
         reason:
-          'FALSE POSITIVE for the same reason as organization_id — dynamically assembled INSERT.',
-        closedBy: 'Gate improvement, as above.',
+          'FALSE POSITIVE, not a defect. SqliteStateStore.save names this column literally in its ' +
+          'INSERT column list, but the statement is `INSERT OR REPLACE INTO ${this.tableName}`, so ' +
+          'the gate finds no INSERT into the literal table name kv_state. It IS written — ' +
+          'tests/integration/database/sqlite-backend.test.ts asserts the identity columns after a ' +
+          'scoped save.',
+        closedBy:
+          'Gate improvement: resolve `${this.tableName}` to the owner contract’s table in ' +
+          'collectWrittenColumns. Until then this entry is what keeps the blind spot visible.',
       },
     ],
   },
@@ -250,8 +245,7 @@ export const TABLE_CONTRACTS: readonly TableContract[] = [
           'the subtree DELETE and the rename UPDATE. What Tier 6.1 removed is the DIVERGENCE, ' +
           'not the second writer: it uses node:sqlite against the engine-created schema, binds ' +
           'the same scope columns, and creates no DDL of its own (it reports a missing table ' +
-          'instead). It resolves no scope of its own — every function takes the tenant id as a ' +
-          'parameter — so it cannot drift from the owner on the axis this contract protects. ' +
+          'instead). Its callers supply the workspace for reads and the owner for writes. ' +
           'Retiring this needs the CLI to reach the server, not another rewrite of this module.',
         closedBy: 'A CLI-to-server transport, or an accepted permanent second writer',
       },
@@ -270,21 +264,15 @@ export const TABLE_CONTRACTS: readonly TableContract[] = [
           'a single writer would put this statement back inside the owner.',
       },
     ],
-    // Its key is `(tenant_id, resource_type, resource_id, version)`, UNIQUE since schema v28
-    // (`idx_version_history_key`). A version number identifies a row within one history and every
-    // reader selects by it, so a duplicate made `rollback` restore whichever row SQLite reached
-    // first. Both writers must therefore place a row at a version no row in that history holds —
-    // which is what the CLI's rename renumbers for.
+    // At v38 workspace_id replaced tenant_id in idx_version_history_key. Within a workspace,
+    // rollback identifies one row by resource type, resource id and version, regardless of owner.
+    // The CLI renumbers versions on rename to maintain that uniqueness.
     //
     // F6's divergent-DDL half is closed. The old `ensure_schema()` here created version_history
     // without organization_id/workspace_id and wrote no schema_version row, which left the engine
     // taking its "fresh database" path against an existing table — CREATE TABLE IF NOT EXISTS
     // no-opped, the scope columns stayed absent, and applySchema threw `no such column:
     // workspace_id`. Reproduced 2026-08-05; regression-tested in cli-schema-ownership.test.ts.
-    //
-    // Phantom exceptions removed by Tier 4: saveVersion now binds organization_id and workspace_id
-    // from the service's injected scope. They were still listed after the writers landed, and the
-    // gate said nothing — an exception suppresses its finding whether or not it is still true.
   },
   // v29: the content-addressed object store. Declared here, between version_history and the rest,
   // because DURABLE_TABLE_NAMES preserves this order and restoreDurableTables replays it — a child
@@ -297,9 +285,8 @@ export const TABLE_CONTRACTS: readonly TableContract[] = [
     // while version_history.tree_hash stayed non-NULL — a row pointing at a tree that is not
     // there. The bytes exist nowhere else once the file on disk has moved on.
     posture: 'durable',
-    // Per-workspace by owner ruling: the key is (tenant_id, hash), and tenant_id is the value the
-    // owning version_history row carries. Cross-workspace dedup is given up on purpose — one
-    // state.db serves every project on the machine.
+    // The object key includes the owning version_history row's tenant_id and workspace_id.
+    // Identical bytes in two workspaces stay separate in the shared database.
     scope: 'workspace',
     retention: 'unbounded-justified',
     retentionRationale:
@@ -315,8 +302,9 @@ export const TABLE_CONTRACTS: readonly TableContract[] = [
     // Same reasoning as `objects`, and the two must agree: an ephemeral manifest over a durable
     // blob store would lose every reference and leave the sweep looking at unreachable bytes.
     posture: 'durable',
-    // Its own tenant_id is not a second scope channel — it is one half of the composite foreign
-    // key into objects, and the only value it may hold is its parent version_history row's.
+    // Its own tenant_id and workspace_id are not a second scope channel — they are two thirds of
+    // the composite foreign key into objects, and the only values they may hold are its parent
+    // version_history row's.
     scope: 'workspace',
     retention: 'unbounded-justified',
     retentionRationale:

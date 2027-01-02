@@ -75,9 +75,9 @@ describe('startup referential check over the object store', () => {
 
     engine.run(
       `INSERT INTO version_history
-         (tenant_id, organization_id, workspace_id, resource_type, resource_id,
+         (tenant_id, workspace_id, resource_type, resource_id,
           version, snapshot, diff_summary, description, created_at, tree_hash)
-       VALUES ('ws', NULL, 'ws', 'prompt', 'subject', 1, ?, '', 'v1', ?, ?)`,
+       VALUES ('ws', 'ws', 'prompt', 'subject', 1, ?, '', 'v1', ?, ?)`,
       [JSON.stringify({ step: 'one' }), '2026-01-01T00:00:00.000Z', TREE_HASH]
     );
     const row = engine.queryOne<{ id: number }>(
@@ -92,16 +92,16 @@ describe('startup referential check over the object store', () => {
 
   function insertObject(engine: SqliteEngine): void {
     engine.run(
-      `INSERT INTO objects (tenant_id, hash, bytes, size, created_at)
-       VALUES ('ws', ?, ?, 4, '2026-01-01T00:00:00.000Z')`,
+      `INSERT INTO objects (tenant_id, workspace_id, hash, bytes, size, created_at)
+       VALUES ('ws', 'ws', ?, ?, 4, '2026-01-01T00:00:00.000Z')`,
       [OBJECT_HASH, new Uint8Array([1, 2, 3, 4])]
     );
   }
 
   function insertEntry(engine: SqliteEngine, versionRowId: number): void {
     engine.run(
-      `INSERT INTO version_entries (version_row_id, tenant_id, path, object_hash)
-       VALUES (?, 'ws', 'prompt.yaml', ?)`,
+      `INSERT INTO version_entries (version_row_id, tenant_id, workspace_id, path, object_hash)
+       VALUES (?, 'ws', 'ws', 'prompt.yaml', ?)`,
       [versionRowId, OBJECT_HASH]
     );
   }

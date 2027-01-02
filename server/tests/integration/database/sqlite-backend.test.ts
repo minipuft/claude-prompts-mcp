@@ -42,6 +42,10 @@ describe('SQLite State Backend', () => {
     // Clean up and create test directory
     await fs.rm(testDir, { recursive: true, force: true });
     await fs.mkdir(testDir, { recursive: true });
+    dbManager = await SqliteEngine.getInstance(mockLogger as any, {
+      dbPath: path.join(testDir, 'runtime-state', 'state.db'),
+    });
+    await dbManager.initialize();
   });
 
   afterAll(async () => {
@@ -53,11 +57,6 @@ describe('SQLite State Backend', () => {
 
   describe('SqliteEngine', () => {
     it('should initialize and create state.db', async () => {
-      dbManager = await SqliteEngine.getInstance(mockLogger as any, {
-        dbPath: path.join(testDir, 'runtime-state', 'state.db'),
-      });
-      await dbManager.initialize();
-
       // Verify state.db was created (node:sqlite writes directly to disk)
       const dbPath = path.join(testDir, 'runtime-state', 'state.db');
       const stat = await fs.stat(dbPath);
@@ -66,7 +65,7 @@ describe('SQLite State Backend', () => {
 
     it('should have correct schema version', async () => {
       const version = dbManager.getSchemaVersion();
-      expect(version).toBe(37);
+      expect(version).toBe(38);
     });
 
     // These exercise run/queryOne/transaction, not any particular table. They used `tenants`,
@@ -142,8 +141,8 @@ describe('SQLite State Backend', () => {
       expect(loaded).toEqual({ version: 2, data: 'updated' });
     });
 
-    it('should dual-read legacy tenant rows when workspace identity is requested', async () => {
-      const store = new SqliteStateStore<TestState>(
+    const createStore = (): SqliteStateStore<TestState> =>
+      new SqliteStateStore<TestState>(
         dbManager,
         {
           tableName: 'kv_state',
@@ -152,52 +151,83 @@ describe('SQLite State Backend', () => {
         },
         mockLogger as any
       );
+
+    it('should read a row by its workspace_id whatever tenant owns it', async () => {
+      const store = createStore();
 
       dbManager.run(`DELETE FROM kv_state WHERE key = 'framework'`);
       dbManager.run(
-        `INSERT INTO kv_state (tenant_id, key, state, updated_at)
-         VALUES (?, ?, ?, datetime('now'))`,
-        ['legacy-workspace', 'framework', JSON.stringify({ version: 9, data: 'legacy-only' })]
+        `INSERT INTO kv_state (tenant_id, workspace_id, key, state, updated_at)
+         VALUES (?, ?, ?, ?, datetime('now'))`,
+        [
+          'some-owner',
+          'owned-workspace',
+          'framework',
+          JSON.stringify({ version: 9, data: 'owned' }),
+        ]
       );
 
-      const loaded = await store.load({ workspaceId: 'legacy-workspace' });
-      expect(loaded).toEqual({ version: 9, data: 'legacy-only' });
+      expect(await store.load({ workspaceId: 'owned-workspace' })).toEqual({
+        version: 9,
+        data: 'owned',
+      });
+      // The owner's name is not a scope: asking for a workspace called after it finds nothing.
+      expect(await store.exists({ workspaceId: 'some-owner' })).toBe(false);
     });
 
-    it('should write canonical identity columns during save', async () => {
-      const store = new SqliteStateStore<TestState>(
-        dbManager,
-        {
-          tableName: 'kv_state',
-          key: 'framework',
-          defaultState: () => ({ version: 1, data: 'default' }),
-        },
-        mockLogger as any
-      );
+    it('should write workspace_id as the scope and tenant_id as the owner during save', async () => {
+      const store = createStore();
 
       dbManager.run(`DELETE FROM kv_state WHERE key = 'framework'`);
+      await store.save({ version: 5, data: 'canonical' }, { workspaceId: 'workspace-canonical' });
       await store.save(
-        { version: 5, data: 'canonical' },
+        { version: 6, data: 'owned' },
+        { workspaceId: 'workspace-owned', organizationId: 'org-canonical' }
+      );
+
+      const rows = dbManager.query<{ tenant_id: string; workspace_id: string }>(
+        `SELECT tenant_id, workspace_id FROM kv_state WHERE key = 'framework' ORDER BY workspace_id`
+      );
+      expect(rows).toEqual([
+        { tenant_id: 'local', workspace_id: 'workspace-canonical' },
+        { tenant_id: 'org-canonical', workspace_id: 'workspace-owned' },
+      ]);
+      const columns = dbManager.query<{ name: string }>(`PRAGMA table_info(kv_state)`);
+      expect(columns.map((column) => column.name)).not.toContain('organization_id');
+    });
+
+    it('should keep two workspaces apart and let a second owner share one workspace', async () => {
+      const store = createStore();
+      dbManager.run(`DELETE FROM kv_state WHERE key = 'framework'`);
+
+      await store.save({ version: 1, data: 'alpha' }, { workspaceId: 'ws-alpha' });
+      await store.save({ version: 2, data: 'beta' }, { workspaceId: 'ws-beta' });
+      expect((await store.load({ workspaceId: 'ws-alpha' })).data).toBe('alpha');
+      expect((await store.load({ workspaceId: 'ws-beta' })).data).toBe('beta');
+      expect((await store.load({ workspaceId: 'ws-unseen' })).data).toBe('default');
+
+      // Same workspace, another owner: one shared state, the later write wins the read.
+      await store.save(
+        { version: 3, data: 'alpha-by-org' },
         {
-          workspaceId: 'workspace-canonical',
-          organizationId: 'org-canonical',
+          workspaceId: 'ws-alpha',
+          organizationId: 'org-x',
         }
       );
-
-      const row = dbManager.queryOne<{
-        tenant_id: string;
-        organization_id: string | null;
-        workspace_id: string | null;
-      }>(
-        `SELECT tenant_id, organization_id, workspace_id FROM kv_state WHERE workspace_id = ? AND key = 'framework'`,
-        ['workspace-canonical']
+      expect(
+        dbManager.query(
+          "SELECT tenant_id FROM kv_state WHERE workspace_id = 'ws-alpha' AND key = 'framework'"
+        )
+      ).toEqual([{ tenant_id: 'org-x' }]);
+      expect((await store.load({ workspaceId: 'ws-alpha' })).data).toBe('alpha-by-org');
+      expect((await store.load({ workspaceId: 'ws-alpha', organizationId: 'org-y' })).data).toBe(
+        'alpha-by-org'
       );
 
-      expect(row).toEqual({
-        tenant_id: 'workspace-canonical',
-        organization_id: 'org-canonical',
-        workspace_id: 'workspace-canonical',
-      });
+      // Delete is scoped to the workspace and slot, not to the owner or to other workspaces.
+      await store.delete({ workspaceId: 'ws-alpha' });
+      expect(await store.exists({ workspaceId: 'ws-alpha' })).toBe(false);
+      expect((await store.load({ workspaceId: 'ws-beta' })).data).toBe('beta');
     });
   });
 });
@@ -350,9 +380,11 @@ describe('Schema version bump', () => {
     // A durable row: a resource snapshot backing rollback. Exists nowhere else.
     engine.run(
       `INSERT INTO version_history
-         (tenant_id, resource_type, resource_id, version, snapshot, diff_summary, description, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         (tenant_id, workspace_id, resource_type, resource_id, version, snapshot, diff_summary,
+          description, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
+        'local',
         'default',
         'prompt',
         'survives-bump',
@@ -454,8 +486,8 @@ describe('Schema version bump', () => {
     // AUTOINCREMENT key; skills_sync_manifests (a composite key) must also accept a new row.
     engine.run(
       `INSERT INTO version_history
-         (tenant_id, resource_type, resource_id, version, snapshot, created_at)
-       VALUES ('default', 'prompt', 'after-bump', 1, '{}', ?)`,
+         (tenant_id, workspace_id, resource_type, resource_id, version, snapshot, created_at)
+       VALUES ('local', 'default', 'prompt', 'after-bump', 1, '{}', ?)`,
       [new Date().toISOString()]
     );
     const allocated = engine.queryOne<{ id: number }>(
@@ -583,13 +615,9 @@ describe('Schema version bump', () => {
        */
       const SCOPE_INDEXES = [
         'idx_chain_sessions_workspace',
-        'idx_chain_sessions_organization',
         'idx_kv_state_workspace',
-        'idx_kv_state_organization',
         'idx_version_history_workspace',
-        'idx_version_history_organization',
         'idx_resource_changes_workspace',
-        'idx_resource_changes_organization',
       ];
 
       it('creates every scope index from applySchema alone, with no migration running', () => {
@@ -602,7 +630,7 @@ describe('Schema version bump', () => {
         }
       });
 
-      it('declares both scope columns on every table the migration used to ALTER', () => {
+      it('declares workspace_id, and no organization_id, on every table the migration used to ALTER', () => {
         // The ALTER was the compatibility path for databases predating these columns. It is dead
         // only because applySchema declares them and any older database is recreated through it.
         for (const table of [
@@ -616,7 +644,8 @@ describe('Schema version bump', () => {
             .query<{ name: string }>(`PRAGMA table_info(${table})`)
             .map((row) => row.name);
 
-          expect(columns).toContain('organization_id');
+          // v38 dropped organization_id: workspace_id is the one isolating column.
+          expect(columns).not.toContain('organization_id');
           expect(columns).toContain('workspace_id');
         }
       });

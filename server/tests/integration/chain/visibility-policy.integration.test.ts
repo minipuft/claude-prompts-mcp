@@ -433,10 +433,27 @@ describe('P6 named outputs — reserved namespace + the chain_history leak', () 
   });
 
   test('withholding chain_history removes the named output — the P5-F2 leak', async () => {
-    const render = await renderNamed(namedOutputSteps([withhold('chain_history')]), 1);
+    // Give the previous step a different answer so automatic input cannot mask a history leak.
+    const [first, last] = namedOutputSteps([withhold('chain_history')]);
+    const render = await new ChainOperatorExecutor(createLogger(), namedOutputPrompts).renderStep({
+      executionType: 'normal',
+      stepPrompts: [first!, { ...first!, stepNumber: 2 }, { ...last!, stepNumber: 3 }],
+      currentStepIndex: 2,
+      chainContext: {
+        ...namedOutputContext(),
+        step_results: { '1': NAMED_OUTPUT, '2': STEP2_OUTPUT },
+      },
+    });
+    expect(render.content).toContain(STEP2_OUTPUT);
+    expect(render.content).not.toContain(NAMED_OUTPUT);
+    expect(render.content).toContain('Named: []');
+  });
 
-    // Against the withheld VALUE, not against a banner: a render that announced the withholding
-    // and still leaked the bytes would pass a banner-only assertion.
+  test('withholding both channels leaves no copy, even for the immediate successor', async () => {
+    const render = await renderNamed(
+      namedOutputSteps([withhold('chain_history', 'previous_step_output')]),
+      1
+    );
     expect(render.content).not.toContain(NAMED_OUTPUT);
     expect(render.content).toContain('Named: []');
   });

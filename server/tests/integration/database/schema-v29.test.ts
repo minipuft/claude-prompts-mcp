@@ -77,9 +77,9 @@ describe('schema v29 — the content-addressed store', () => {
 
       engine.run(
         `INSERT INTO version_history
-           (tenant_id, organization_id, workspace_id, resource_type, resource_id,
+           (tenant_id, workspace_id, resource_type, resource_id,
             version, snapshot, diff_summary, description, created_at, tree_hash, tree_origin)
-         VALUES ('ws', NULL, 'ws', 'prompt', 'kept', 1, '{}', '', 'v1', ?, ?, ?)`,
+         VALUES ('ws', 'ws', 'prompt', 'kept', 1, '{}', '', 'v1', ?, ?, ?)`,
         ['2026-01-01T00:00:00.000Z', TREE_HASH, TREE_ORIGIN]
       );
       const row = engine.queryOne<{ id: number }>(
@@ -88,13 +88,13 @@ describe('schema v29 — the content-addressed store', () => {
       const versionRowId = Number(row?.id);
 
       engine.run(
-        `INSERT INTO objects (tenant_id, hash, bytes, size, created_at)
-         VALUES ('ws', ?, ?, ?, ?)`,
+        `INSERT INTO objects (tenant_id, workspace_id, hash, bytes, size, created_at)
+         VALUES ('ws', 'ws', ?, ?, ?, ?)`,
         [OBJECT_HASH, OBJECT_BYTES, OBJECT_BYTES.length, '2026-01-01T00:00:00.000Z']
       );
       engine.run(
-        `INSERT INTO version_entries (version_row_id, tenant_id, path, object_hash)
-         VALUES (?, 'ws', 'prompt.yaml', ?)`,
+        `INSERT INTO version_entries (version_row_id, tenant_id, workspace_id, path, object_hash)
+         VALUES (?, 'ws', 'ws', 'prompt.yaml', ?)`,
         [versionRowId, OBJECT_HASH]
       );
 

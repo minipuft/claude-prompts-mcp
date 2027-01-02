@@ -12,9 +12,6 @@
 
 import { z } from 'zod/v4';
 
-import * as retirementNotices from '#shared/utils/_generated/retirement-notices.js';
-import { retiredSpellingRefusal } from '#shared/utils/retirement-notice.js';
-
 // ============================================
 // Gate Schema
 // ============================================
@@ -222,22 +219,6 @@ export function validateFrameworkSchema(
 }
 
 /**
- * One refusal per phase whose `guards` still carry the retired `min_length`. Read from the document
- * as written: the schema drops a guard it does not declare, and declaring this one would publish it
- * in `phases.schema.json`.
- */
-function retiredGuardErrors(document: unknown, steps: readonly ProcessingStepYaml[]): string[] {
-  const raw = document as { processingSteps?: ReadonlyArray<{ guards?: object }> };
-  return steps
-    .filter((_, index) => 'min_length' in (raw.processingSteps?.[index]?.guards ?? {}))
-    .map(
-      (step) =>
-        `processingSteps.${step.id}.guards.min_length: ` +
-        retiredSpellingRefusal(retirementNotices.frameworkGuardMinLength)
-    );
-}
-
-/**
  * Validate a phases.yaml file against the schema.
  *
  * Checks structural validity and provides warnings for phase guard best practices
@@ -264,7 +245,6 @@ export function validatePhasesSchema(
 
   // Validate processing steps
   if (phases.processingSteps) {
-    errors.push(...retiredGuardErrors(data, phases.processingSteps));
     const orders = new Set<number>();
     for (const step of phases.processingSteps) {
       // Duplicate order check

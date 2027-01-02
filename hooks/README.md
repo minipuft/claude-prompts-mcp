@@ -111,9 +111,10 @@ fails on a direct read anywhere else. Other hosts' payloads are not claimed here
 
 **Conversation pause.** The tracker records a pause only from a `conversation_control` packet
 whose outcome is `paused`, `already-paused`, `claimed` or `resumed`, and stores the run's exact
-identity (run UUID, chain id, organization, workspace, continuity scope), the pause and what the
-run owes. A `refused` packet changes nothing. It never stores the reply text or the structured
-`message`, which carry the recovery token. A reply for a different chain does not overwrite a
+identity (run UUID, chain id, workspace and continuity scope), the pause and what the
+run owes. The packet can also name an organization. This identifies the owner and does not
+affect which run the hooks select. A `refused` packet changes nothing. The tracker never stores
+the reply text or the structured `message`, which carry the recovery token. A reply for a different chain does not overwrite a
 tracked pause. While a pause is tracked, every hook renders one directive (`Workflow paused for
 conversation at step N of M: <chain>. Discuss with the user; resume explicitly …`, from
 `format_pause_directive`) in place of the continue, fix and verdict instructions.

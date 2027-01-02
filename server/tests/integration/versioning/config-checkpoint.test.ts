@@ -52,10 +52,10 @@ const HAND_AUTHORED_JSONC = `{
 /**
  * Read back through the PRODUCTION reader, not a hand-built ref.
  *
- * A config row's tenant is a function of the config file's path (`configTenantId`, P4.109), so a
- * ref assembled here would have to restate that derivation — and a test that restates the thing it
- * is checking cannot fail when the derivation moves. `loadConfigHistory` is what `cpm config
- * history` calls.
+ * A config row's workspace is a function of the config file's path (`configWorkspaceId`, P4.109),
+ * so a ref assembled here would have to restate that derivation — and a test that restates the
+ * thing it is checking cannot fail when the derivation moves. `loadConfigHistory` is what `cpm
+ * config history` calls.
  */
 
 describe('a config write is recorded as a version', () => {

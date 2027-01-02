@@ -9,7 +9,7 @@ import { runChild } from './child-process.js';
 /**
  * The workspace id the CLI resolves for these fixtures. Pinned via
  * `identity.launchDefaults.workspaceId` in the workspace's config.json — the first source
- * `resolveTenantId()` consults — so the tenant is deterministic instead of derived from
+ * the resolver consults — so the workspace is deterministic instead of derived from
  * whatever CLAUDE_PROJECT_DIR/cwd the test process happens to run under.
  */
 const FIXTURE_SCOPE = 'cli-fixture-scope';
@@ -20,9 +20,8 @@ const FIXTURE_SCOPE = 'cli-fixture-scope';
  *
  * The DDL mirrors `SqliteEngine.applySchema()` (the sole schema owner — the CLI itself
  * no longer creates tables and refuses to run against a database without them). Rows are
- * written under FIXTURE_SCOPE because the CLI both filters reads by tenant_id and writes
- * rollback rows with `workspace_id = tenant_id`; the old seeder's scope-column-less
- * shape made every read return empty and every rollback INSERT throw.
+ * written under FIXTURE_SCOPE as `workspace_id` (the isolating column every CLI read filters
+ * on) with the owner `local` in `tenant_id`, the shape schema v38 gives them.
  */
 export function seedVersionHistory(
   workspace: string,
@@ -44,9 +43,8 @@ db = sqlite3.connect(sys.argv[1])
 db.execute("""
   CREATE TABLE IF NOT EXISTS version_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    tenant_id TEXT NOT NULL DEFAULT 'default',
-    organization_id TEXT,
-    workspace_id TEXT,
+    tenant_id TEXT NOT NULL DEFAULT 'local',
+    workspace_id TEXT NOT NULL,
     resource_type TEXT NOT NULL,
     resource_id TEXT NOT NULL,
     version INTEGER NOT NULL,
@@ -58,8 +56,8 @@ db.execute("""
 """)
 for v in json.loads(sys.argv[2]):
     db.execute(
-        "INSERT INTO version_history (tenant_id, organization_id, workspace_id, resource_type, resource_id, version, snapshot, diff_summary, description, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-        (sys.argv[5], None, sys.argv[5], sys.argv[3], sys.argv[4], v['version'], json.dumps(v['snapshot']), v.get('diff_summary',''), v['description'], '2025-06-13T08:00:00.000Z')
+        "INSERT INTO version_history (tenant_id, workspace_id, resource_type, resource_id, version, snapshot, diff_summary, description, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+        ('local', sys.argv[5], sys.argv[3], sys.argv[4], v['version'], json.dumps(v['snapshot']), v.get('diff_summary',''), v['description'], '2025-06-13T08:00:00.000Z')
     )
 db.commit()
 db.close()

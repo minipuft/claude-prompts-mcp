@@ -106,7 +106,7 @@ class ChainState(TypedDict, total=False):
     # "blocking" | "detached" — read off the server's rendered handoff (run_in_background value)
     delegation_mode: str
     # Conversation pause. `run_identity` comes only from an exact source: a control packet naming
-    # the run, or a state.db row matched on every identity field. `pause_custody` is "owned" (a
+    # the run, or a state.db row matched on UUID, chain and scope. `pause_custody` is "owned" (a
     # live server holds the pause), "retained" (its server stopped; the run waits for an explicit
     # claim) or "unconfirmed" (tracked, but no refresh could confirm it).
     run_identity: RunIdentity
@@ -132,6 +132,16 @@ def exact_run_identity(raw: object) -> RunIdentity | None:
     if not all(value is None or isinstance(value, str) for value in scopes):
         return None
     return cast(RunIdentity, {key: raw[key] for key in RunIdentity.__annotations__})
+
+
+def same_run_identity(left: RunIdentity, right: RunIdentity) -> bool:
+    """Only packets name an owner. The projection identifies the run by UUID, chain and workspace."""
+    return (
+        left["run_id"] == right["run_id"]
+        and left["chain_id"] == right["chain_id"]
+        and left["workspace_id"] == right["workspace_id"]
+        and left["continuity_scope_id"] == right["continuity_scope_id"]
+    )
 
 
 def pause_fields(pause: object, owed: object) -> ChainState:
@@ -162,12 +172,16 @@ def holds_pause_exemption(state: ChainState | None, bound: RunIdentity | None) -
     Only a pause a live server holds, on a run whose exact identity equals `bound`. Missing,
     legacy, partial or different identity, and a retained or unconfirmed pause, grant nothing.
     """
-    if not state or exact_run_identity(bound) is None:
+    if not state:
         return False
+    tracked = exact_run_identity(state.get("run_identity"))
+    target = exact_run_identity(bound)
     return (
         state.get("pause_custody") == "owned"
         and "conversation_pause" in state
-        and exact_run_identity(state.get("run_identity")) == bound
+        and tracked is not None
+        and target is not None
+        and same_run_identity(tracked, target)
     )
 
 

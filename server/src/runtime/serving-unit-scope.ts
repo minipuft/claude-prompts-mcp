@@ -15,7 +15,7 @@
  * toggle of the default row would reshape the surface for everyone.
  *
  * The derivation is deliberately the same one the per-call path uses
- * (`resolveRequestIdentity` → `resolveContinuityScopeId`), fed the context
+ * (`resolveRequestStateScope`), fed the context
  * re-shaped into the handler's `http` form. Duplicating the claim and header
  * precedence here instead would let the surface and the state it describes
  * drift apart.
@@ -23,12 +23,10 @@
 
 import type { StateStoreOptions } from '#shared/types/index.js';
 
-import { resolveRequestIdentity } from '#shared/utils/request-identity-resolver.js';
 import {
-  buildIdentityScope,
-  resolveContinuityScopeId,
-  DEFAULT_IDENTITY_SCOPE_ID,
-} from '#shared/utils/request-identity-scope.js';
+  resolveRequestStateScope,
+  type RequestIdentityResolverOptions,
+} from '#shared/utils/request-identity-resolver.js';
 
 /**
  * The subset of the SDK's `McpRequestContext` this needs.
@@ -49,49 +47,13 @@ export interface ServingUnitContext {
   requestInfo?: { headers?: unknown } | undefined;
 }
 
-/**
- * The workspace scope this serving unit should read state for.
- *
- * Returns `undefined` for the default scope, matching every other scope
- * consumer in this codebase: `undefined` means "the process default", and
- * passing it explicitly would be a different thing than omitting it.
- *
- * STDIO always lands here — it sets neither `authInfo` nor `requestInfo`, and
- * serves one workspace per process.
- *
- * `launchDefaultWorkspaceId` is what "the process default" actually IS, and passing it is
- * what makes the STDIO case correct rather than merely quiet. Returning bare `undefined`
- * resolves to the literal `'default'` key, while every WRITER — `system_control`,
- * `PromptExecutor` — uses `identity.launchDefaults.workspaceId`, derived from cwd whenever
- * nothing explicit is given. The two never coincided, so the gate parameters stayed
- * advertised with the system disabled: measured 2026-08-27, execution correctly refused
- * while `tools/list` still offered `gates`, `gate_verdict` and `gate_action`.
- */
+/** Translate the serving context to the same header and claim shape a tool receives. */
 export function resolveServingUnitScope(
-  ctx?: ServingUnitContext | undefined,
-  launchDefaultWorkspaceId?: string
+  ctx?: ServingUnitContext,
+  policy?: RequestIdentityResolverOptions
 ): StateStoreOptions | undefined {
-  if (ctx == null) {
-    return buildIdentityScope({ workspaceId: launchDefaultWorkspaceId });
-  }
-
-  // The factory receives the request as `requestInfo`; a handler receives the same request
-  // as `http.req`. Re-shaping it into the handler form keeps ONE reader of headers and claims.
-  const identity = resolveRequestIdentity({
-    http: { req: ctx.requestInfo, authInfo: ctx.authInfo },
-  });
-
-  // Emits all three keys, not just the resolved one. This function fed
-  // `servingUnitScope`, which decides whether the three gate parameters are advertised —
-  // and because it truncated, that read resolved to `'default'` and the surface never
-  // narrowed however the switch was set (measured 2026-08-27, row 1.5).
-  const requestScopeId = resolveContinuityScopeId(identity);
-  return buildIdentityScope({
-    continuityScopeId: requestScopeId,
-    workspaceId:
-      requestScopeId === DEFAULT_IDENTITY_SCOPE_ID
-        ? launchDefaultWorkspaceId
-        : identity.workspaceId,
-    organizationId: identity.organizationId,
-  });
+  return resolveRequestStateScope(
+    { http: { req: ctx?.requestInfo, authInfo: ctx?.authInfo } },
+    policy
+  );
 }

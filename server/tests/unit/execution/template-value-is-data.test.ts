@@ -5,8 +5,8 @@
  * caller-influenced strings into a Nunjucks render as context values:
  *
  *   - prompt arguments        -> `processTemplate(template, args)`
- *   - captured chain output   -> `templateContext['previous_step_output']`,
- *                                assigned in `chain-operator-executor.ts` and
+ *   - captured chain output   -> `templateContext['input']`,
+ *                                assigned in `step-inputs.ts` and
  *                                rendered by `renderTemplateString`
  *
  * Neither concatenates the value into the template STRING, so neither should
@@ -25,6 +25,20 @@ import { describe, expect, it } from '@jest/globals';
 import { processTemplate } from '../../../src/shared/utils/jsonUtils.js';
 
 describe('substituted values are data, not template source', () => {
+  it.each(['previous_message', 'previous_step_output'])(
+    'keeps %s literal and preserves explicit arguments and fallback',
+    (alias) => {
+      const template = `{{${alias}}}`;
+      const fallback = { [alias]: 'native context' };
+      expect(processTemplate(template, { input: '{{topic}}', topic: 'tea' }, fallback)).toBe(
+        '{{topic}}'
+      );
+      expect(processTemplate(template, { input: '' }, fallback)).toBe('');
+      expect(processTemplate(template, { input: 'new', [alias]: 'own' }, fallback)).toBe('own');
+      expect(processTemplate(template, {}, fallback)).toBe('native context');
+    }
+  );
+
   it('does not evaluate arithmetic supplied in an argument value', () => {
     const out = processTemplate('START {{payload}} END', { payload: '{{ 7*7 }}' });
 

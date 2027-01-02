@@ -13,7 +13,7 @@ module wins and this file is stale.
 
 Not 11, and not 13. `tenants` was deleted at v19 (F10); `chain_run_registry` was deleted at v22
 (P3 Tier 4), replaced by the two per-row tables below; `objects` and `version_entries` were added
-at v29. The schema is at v37. SQLite auto-creates `sqlite_sequence` for
+at v29. The schema is at v38. SQLite auto-creates `sqlite_sequence` for
 any table declaring `AUTOINCREMENT`; it is never declared in `applySchema()` and is excluded via
 `SQLITE_INTERNAL_TABLES`. A startup assert written against a raw `sqlite_master` count throws on
 every boot.
@@ -150,17 +150,13 @@ walks a parse-time one. Nullable with no DDL DEFAULT, NULL on every planned and 
 every contributed node whose step declared no gates. `chain_run_nodes` is `ephemeral`, so the bump
 drops and recreates it and no migration is written; no durable row was discarded.
 
-`chain_sessions.continuity_scope_id TEXT NOT NULL` arrived at v33 (P6.147), and `run_number` left.
-Run numbers are counted per continuity scope, so one HTTP server serving two workspaces holds
-`chain-x#1` in each. The old key `UNIQUE (run_owner_pid, chain_id, run_number)`, with `run_number` a
-literal 1, refused the second row; the persist transaction rolled back with it, and while both runs
-lived no run of that process reached `chain_runs` again. The key is now `(run_owner_pid, chain_id,
-continuity_scope_id)`: the run's own scope, with no DDL DEFAULT so a writer that omits it fails. It
-is not `workspace_id`, which stays the process's launch workspace. `run_number` had no reader but
-`v_execution_status` projecting it (none in `hooks/` or the three downstream repos), so the view
-lost that column too. The hooks loader still selects by chain id and PID liveness, so it tells two
-scopes' runs of one chain id apart by recency alone; `hooks/tests/test_db_reader.py` pins that.
-`chain_sessions` is `derived`, so the bump drops and recreates it; no durable row was discarded.
+`chain_sessions` is keyed `UNIQUE (run_owner_pid, chain_id, workspace_id)`. `workspace_id` is the run's
+own workspace: `TEXT NOT NULL` with no DDL DEFAULT, so a writer that omits it fails. One HTTP server
+serving two workspaces can hold `chain-x` in each, and both rows persist, because the key names the
+workspace. The table has no `run_number` and no `continuity_scope_id` column. The hooks loader
+(`hooks/lib/db_reader.py`) selects `workspace_id AS continuity_scope_id` and `NULL AS organization_id`
+so the dicts it returns to hooks keep their shape; `v_execution_status` projects `workspace_id` and
+no organization column. `chain_sessions` is `derived`, so a schema bump drops and recreates it.
 
 `chain_run_nodes.accepted_at_step INTEGER` arrived at v34 (P6.253). It holds the ordinal of the
 node a run stood on when a remainder node was accepted. The per-unknown-id remainder cap counts a
@@ -221,8 +217,7 @@ guarded by `json_valid`), so a caller in a DEFERRED transaction still writes fir
 sweep (`cleanupStaleSessions`) and run-history pruning (`pruneExcessRuns`) keep it too, and a
 clear refuses it until it is aborted. Only the dead owner's `chain_sessions` projection goes.
 Startup does not take the run over: `claimRunByToken()` routes a paused row to `claimPausedRun`,
-which requires the exact organization, workspace and continuity scope (NULL and `'default'`
-included), answers a mismatch as `unknown-token`, and writes only the owner and a successor token,
+which requires the exact workspace and continuity scope (NULL and `'default'` included), answers a mismatch as `unknown-token`, and writes only the owner and a successor token,
 so the next restart is recoverable the same way. A cancelled row keeps an inert pause and token.
 
 Every removal of an unfinished run goes through one record, `queueRemovedRun`: `clear`, the idle
@@ -313,7 +308,7 @@ forever: unreachable, because every reader resolves the resource before the row,
 the next resource created under that id. Both delete surfaces purge now, over one subtree predicate
 (`RESOURCE_SUBTREE_MATCH`, `modules/versioning/history-key.ts`) so a chain takes its steps'
 `chain/step` rows with it. The residual leak is cross-surface, not per-surface: rows written under a
-tenant id the other surface does not resolve are not reached by its delete.
+workspace id the other surface does not resolve are not reached by its delete.
 
 A schema bump treats the two kinds of table differently. `ephemeral` and `derived` tables are
 simply dropped and recreated from `applySchema()`. `durable` tables go through a snapshot: the
@@ -363,7 +358,7 @@ Covered by `tests/integration/database/schema-recreate-atomicity.test.ts`.
 
 ## The Object Store Is Additive — Schema v29
 
-`objects` holds raw file bytes keyed `(tenant_id, hash)`; `version_entries` is the manifest, one
+`objects` holds raw file bytes keyed `(tenant_id, workspace_id, hash)`; `version_entries` is the manifest, one
 row per `(version row, path)`, and it IS the tree. `version_history.tree_hash` is a nullable cache
 over that manifest — the manifest is authoritative — and NULL means the row is projection-only.
 
@@ -385,18 +380,17 @@ same widening `'category'` took at P4.7.
 
 Four things make it different from the four resource types, and all four are deliberate:
 
-- **Its `tenant_id` is not a workspace scope.** It is `config:` plus a 16-hex digest of the config
-  file's symlink-resolved directory (`shared/utils/config-scope.ts`), because config is the only
-  checkpointed thing whose writers do not share a working directory: `cpm` runs from the operator's
-  cwd and `system_control … persist: true` from the server's install path, and a cwd-derived scope
-  made those two tenants for one file. Every reader and writer calls that one function; a config
-  request reaching the generic workspace guess is refused by name, because the guess's correction
-  keys on `resource_type`/`resource_id` and every workspace's config shares the same pair — it
-  would serve another project's history. Two workspaces on one `state.db` are still two
-  directories, so they are still isolated. Rows written before this rule (between #347 and the fix,
-  both unreleased) are not re-keyed: the old tenant does not identify a config FILE and the rows
-  carry only a basename, so a re-key has no derivable target. The next write bridges the current
-  file as a fresh version 1.
+- **Its `workspace_id` is a location, not a workspace.** It is `config:` plus a 16-hex digest of the
+  config file's symlink-resolved directory (`shared/utils/config-scope.ts`, `configWorkspaceId`),
+  because config is the only checkpointed thing whose writers do not share a working directory:
+  `cpm` runs from the operator's cwd and `system_control … persist: true` from the server's install
+  path, and a cwd-derived workspace id made those two histories for one file. Every reader and
+  writer calls that one function; a config request reaching the generic workspace guess is refused
+  by name, because the guess's correction keys on `resource_type`/`resource_id` and every
+  workspace's config shares the same pair — it would serve another project's history. Two
+  workspaces on one `state.db` are still two directories, so they are still isolated. Config rows
+  that predate the digest carry only a basename, so the v38 upgrade filed them under
+  `legacy:<name>`; the next config write records the current file as a fresh version 1.
 
 - **It is not a `ResourceType`.** Only `cli-shared/version-history-types.ts`'s union gained the
   literal. The published `resource_manager` union did not: config stays read-only over MCP, as it
@@ -548,9 +542,9 @@ proposal to retire `snapshot` as a proposal to put a sweep in front of unrecover
 **Objects are keyed per workspace, not globally.** One `state.db` serves every project on the
 machine, so a global hash key would make one workspace's blob the storage for another's identical
 file. Cross-workspace dedup is what is given up; in exchange no surface exists, even in principle,
-on which one workspace could observe that another holds a given byte sequence. `tenant_id` here is
-the value the owning `version_history` row carries — resolved once and passed down, never
-re-derived in the store.
+on which one workspace could observe that another holds a given byte sequence. `tenant_id` and
+`workspace_id` here are the values the owning `version_history` row carries — resolved once and
+passed down, never re-derived in the store.
 
 **The foreign keys are declared, enforced, and now asserted — and the three are different
 things.** `rg "foreign_keys"` over `server/src` and `cli/src` used to return nothing, and the
@@ -592,12 +586,12 @@ edges out of the engine's own DDL and checks the declared restore order against 
 setting, so any opener that turns it off writes into the same file. The startup referential check
 is what finds what such an opener left behind.
 
-**Every path that removes rows of `version_history` or `version_entries` also sweeps that tenant's
+**Every path that removes rows of `version_history` or `version_entries` also sweeps that workspace's
 orphaned objects, in the SAME transaction.** An object is reachable only through
 `version_history → version_entries → objects`; nothing enumerates the table and there is no
 maintenance pass, so bytes whose last manifest row is gone are unreachable and unreclaimable. The
 sweep is `sweepUnreferencedObjects` (`cli-shared/object-store.ts`): `NOT EXISTS` against
-`version_entries`, scoped to one `tenant_id`, re-derived every time rather than tracked in a
+`version_entries`, scoped to one `workspace_id`, re-derived every time rather than tracked in a
 refcount column a crash could drift. Four callers, and the predicate has to name BOTH tables to
 find them all — one of the four deletes no `version_history` row at all:
 
@@ -657,7 +651,8 @@ resume. See [Recover a shared runtime](../guides/troubleshooting.md#recover-a-sh
 
 ## A Version Number Is an Identity, and Schema v28 Enforces It
 
-`idx_version_history_key` is UNIQUE on `(tenant_id, resource_type, resource_id, version)`. Every
+`idx_version_history_key` is UNIQUE on `(workspace_id, resource_type, resource_id, version)`: versions
+are numbered per workspace, and the owner is not part of the key. Every
 reader of `version_history` selects by version — `getVersion`, `compareVersions`, `rollback` — so
 two rows sharing one meant a rollback restored whichever row SQLite reached first.
 
@@ -758,48 +753,76 @@ produce a duplicate, and nothing was discarded. The engine now upgrades only fro
 upward, so a v28 database is refused rather than renumbered; the same repair on today's engine is a
 migration step.
 
-## `tenant_id` Means Three Things — Two of Them Are Not a Workspace
+## Identity Columns: `workspace_id` Isolates, `tenant_id` Names the Owner
 
-The PID meaning got its own name at v20. `chain_sessions` and `chain_runs` now declare
-`run_owner_pid`, so no column name carries both a run owner and a workspace.
+Three columns carry identity, and each answers one question.
 
-| Value               | Column          | Tables                                                          | Consequence                                             |
-| ------------------- | --------------- | --------------------------------------------------------------- | ------------------------------------------------------- |
-| Server PID          | `run_owner_pid` | `chain_sessions`, `chain_runs`                                  | Row dies with the process — a session key, not a tenant |
-| Workspace id        | `tenant_id`     | `kv_state`, `version_history`, `resource_changes`               | Genuine isolation (Tier 4)                              |
-| Literal `'default'` | `tenant_id`     | `execution_records`, and any table with no workspace configured | No isolation                                            |
-| Config file id      | `tenant_id`     | `version_history` rows with `resource_type = 'config'`          | `config:<digest>` — the file's directory, not a scope   |
+| Column          | Answers                  | Value                                                                                             | Tables                                                                                                                               |
+| --------------- | ------------------------ | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `workspace_id`  | where a row belongs      | `<label>-<8 hex>`, a config file's `config:<digest>`, or `legacy:<old tenant_id>`                 | `kv_state`, `version_history`, `objects`, `version_entries`, `chain_sessions`, `chain_runs`, `execution_records`, `resource_changes` |
+| `tenant_id`     | who owns the row         | `'local'` until authentication exists; the `--organization-id` flag or an HTTP organization claim | `kv_state`, `version_history`, `objects`, `version_entries`, `execution_records`, `resource_changes`                                 |
+| `run_owner_pid` | which process owns a run | the server PID                                                                                    | `chain_sessions`, `chain_runs`                                                                                                       |
 
-Three meanings share `tenant_id`, and a filter written against the wrong one is still not
-type-detectable — but the two that were furthest apart no longer collide, and the config one that
-joined at P4.109 is distinguishable at a glance, since nothing else in this column contains a
-colon. The rename was a clean
-break with no dual-write: zero downstream readers were measured across `minipuft-plugins`,
-`gemini-prompts` and `opencode-prompts`, and both tables are `derived`/`ephemeral` with rows
-DELETEd per-PID, so no old-format row could survive the bump that renamed them. `run_owner_pid`
-also carries **no `DEFAULT`** — a run owner is known at every write site, and a default of
-`'default'` would make the column name a lie for exactly the rows hardest to explain.
+No read selects rows by `tenant_id`: it is recorded on write, and where it sits in a key or a join
+(`objects`, `version_entries`) it is carried from the parent row. The workspace is the column a
+read or delete scopes by. `organization_id` exists in no table. `workspace_id` is
+`NOT NULL` with no DDL DEFAULT in `kv_state`, `version_history`, `objects`, `version_entries` and
+`chain_sessions`, so a writer that omits it fails; it is nullable in `chain_runs`,
+`execution_records` and `resource_changes`. `run_owner_pid` also carries **no `DEFAULT`** — a run
+owner is known at every write site, and a default of `'default'` would make the column name a lie
+for exactly the rows hardest to explain.
 
-## Workspace Isolation (Tier 4 — writers now conform)
+`resource_changes` records `workspace_id` on write, and its reader (`getChanges`) applies no
+workspace filter; the other scoped tables filter every read on it.
 
-Every table that declares scope columns also populates them. Until Tier 4 only `kv_state` did, and
-a startup migration backfilled the rest on the next boot — a treadmill against writers that never
-stopped emitting NULLs. `applyIdentityScopeMigration` was deleted once each writer conformed:
+An organization claim never becomes the workspace: `resolveContinuityScopeId` reads the
+`continuityScopeId` or `workspaceId` and falls back to `'default'`, and `resolveTenantId` reads
+`organizationId` and falls back to `'local'` (`shared/utils/request-identity-scope.ts`). In the
+`locked` identity mode the launch workspace always wins, and with none every request resolves to the
+`'default'` workspace; an organization only names the owner.
 
-| Table              | How its scope arrives                                                                                                    |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| `kv_state`         | `SqliteStateStore` — PRAGMA-derived column list                                                                          |
-| `resource_changes` | `defaultScope` on the tracker; the watcher fires with no request to thread                                               |
-| `chain_sessions`   | `defaultScope` on `ChainSessionStoreOptions`, bound in `projectToHookView`; the run's own scope in `continuity_scope_id` |
-| `chain_runs`       | merged `runScope` — PID decides `run_owner_pid`, workspace fills the scope columns                                       |
-| `chain_run_nodes`  | none of its own — scope travels via `session_id` to its `chain_runs` parent row                                          |
-| `version_history`  | scope injected into the service; all nine query sites bind it together                                                   |
+### How a workspace id is derived
 
-**`version_history` had to move reads and writes together.** Scoping the writes alone would have
-broken version numbering, because `MAX(version)` would read a different set than the INSERT wrote
-into. Rows predating the scoping cannot be attributed to a workspace and were dropped by the v18
-bump, which discarded them; that decision was made once, for that version, and no mechanism
-remains that discards durable rows.
+`deriveWorkspaceId` (`shared/utils/project-scope.ts`) returns `<label>-<8 hex>`. The hash is the
+sha256 of the real path of the git common directory, found by walking the filesystem with no child
+process: a `.git` directory is itself the common directory, and a `.git` file (a linked worktree)
+names a git directory whose `commondir` points at it. A repository's root, its subdirectories and
+its linked worktrees therefore share one id, and two projects whose folders share a name do not.
+Outside git the hash is taken over the real path of the directory. The label is the main checkout's
+folder name. The directory is `CLAUDE_PROJECT_DIR`, else the working directory. A `--workspace-id`
+flag or `identity.launchDefaults.workspaceId` is used verbatim and outranks the derivation.
+
+A config file's history is keyed by `configWorkspaceId` instead (see the config section above).
+
+### Rows written before the v38 upgrade
+
+The v38 step (`DURABLE_MIGRATIONS`, `durable-migrations.ts`) re-keys every `version_history`,
+`objects` and `version_entries` row to `tenant_id = 'local'` and `workspace_id = 'legacy:<old
+tenant_id>'`; a row already under `config:<digest>` keeps that value. The upgrade writes
+`<db>.v<previous-version>.bak` first. Nothing adopts a `legacy:` row: the migrating process cannot know which
+project root a basename named. `resource_manager` `history` and `compare` read one when called with
+`source_workspace: "legacy:<name>"`. That read looks the prompt up in today's catalog first, so the
+history of a renamed or deleted id stays in the file and is not reachable through the tool.
+
+The upgrade recreates `kv_state`. Framework selection and gate enablement start from configuration
+under the new workspace id. Finish active chains first because the upgrade also recreates run state.
+
+## Workspace Isolation: How Each Table's Scope Arrives
+
+Every table that declares scope columns populates them:
+
+| Table               | How its scope arrives                                                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `kv_state`          | `SqliteStateStore` binds the scope's tenant and workspace on save, and loads and deletes by workspace                          |
+| `resource_changes`  | `defaultScope` on the tracker; the watcher fires with no request to thread                                                     |
+| `chain_sessions`    | `defaultScope` on `ChainSessionStoreOptions`, bound in `projectToHookView`; the run's own workspace in `workspace_id`          |
+| `chain_runs`        | merged `runScope` — PID decides `run_owner_pid`, workspace fills `workspace_id`                                                |
+| `chain_run_nodes`   | none of its own — scope travels via `session_id` to its `chain_runs` parent row                                                |
+| `execution_records` | the append's scope: `resolveTenantId` for `tenant_id`, `resolveContinuityScopeId` for `workspace_id`; every read filters on it |
+| `version_history`   | scope injected into the service; every query binds `workspace_id`, every insert also binds the tenant                          |
+
+**`version_history` moves reads and writes together.** Scoping the writes alone would break version
+numbering, because `MAX(version)` would read a different set than the INSERT wrote into.
 
 ### Changing a Durable Table's Schema
 
@@ -832,7 +855,8 @@ A bump that touches no durable table still moves the lock's version (step 3) and
 ## `state.db` Is Shared Across Projects
 
 One file serves every project; isolation comes from `workspace_id`, not from separate databases.
-The scope id derives from `CLAUDE_PROJECT_DIR` → cwd basename unless `--workspace-id` is passed.
+The workspace id derives from the git common directory of `CLAUDE_PROJECT_DIR` → cwd unless
+`--workspace-id` is passed.
 Never commit `state.db`.
 
 ## Three Access Paths, Not One
@@ -864,7 +888,7 @@ rather than joining `state.db` itself. `validate:db-claim-order` fails on a call
 
 **No module outside `SqliteEngine.applySchema()` may create a table in `state.db`.** The CLI used
 to carry its own `ensure_schema()` predating the scope columns, so a `cpm` invocation before the
-server's first run created `version_history` without `organization_id`/`workspace_id` and wrote no
+server's first run created `version_history` without its scope columns and wrote no
 `schema_version` row. The engine then read version 0, took its fresh-database path, and
 `CREATE TABLE IF NOT EXISTS` no-opped against the existing table — leaving the columns absent and
 `applySchema()` throwing `no such column: workspace_id`. **The server could not boot at all.**

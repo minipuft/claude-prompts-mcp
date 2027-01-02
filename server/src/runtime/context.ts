@@ -45,7 +45,7 @@ export interface RuntimeFoundationDependencies {
 }
 
 export function applyRuntimeIdentityOverrides(
-  config: Config,
+  config: Pick<Config, 'identity'>,
   runtimeOptions: RuntimeLaunchOptions,
   derive: () => ProjectScopeDerivation | undefined = deriveProjectScopeId
 ): ProjectScopeDerivation | undefined {
@@ -157,12 +157,20 @@ export async function createRuntimeFoundation(
       schemaPath: path.join(serverRoot, 'config.schema.json'),
       projectConfigScope: projectConfigScopeOf(pathResolver, serverRoot),
     });
+  // Derive once per process, even when a later config temporarily names an explicit workspace.
+  let derivedProjectScope: ProjectScopeDerivation | undefined;
+  const derive = (): ProjectScopeDerivation | undefined =>
+    (derivedProjectScope ??= deriveProjectScopeId());
+  configManager.setLaunchIdentityResolver((identity) => {
+    const config = { identity };
+    applyRuntimeIdentityOverrides(config, options, derive);
+    return config.identity;
+  });
   await configManager.loadConfig();
   // The resolver chose the config file, so it learns that file's `paths.resources` and
   // `paths.writeTarget` only now. The loader has already refused an entry naming no directory and
   // a write target naming no listed folder, on both transports alike.
   pathResolver.readResourceLocationsFrom(() => configManager.getConfig().paths);
-  const derivedProjectScope = applyRuntimeIdentityOverrides(configManager.getConfig(), options);
 
   const serviceOrchestrator = dependencies.serviceOrchestrator ?? new ServiceOrchestrator();
 
@@ -207,7 +215,9 @@ export async function createRuntimeFoundation(
   const activeScopeId = configManager.getConfig().identity.launchDefaults.workspaceId;
   logger.info(
     `Project scope id: ${activeScopeId ?? 'default'} (source: ${
-      derivedProjectScope?.source ?? 'explicit configuration'
+      derivedProjectScope === undefined
+        ? 'explicit configuration'
+        : `${derivedProjectScope.source}, hashed from ${derivedProjectScope.idSource}`
     })`
   );
 

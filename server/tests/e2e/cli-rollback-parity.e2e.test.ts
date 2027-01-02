@@ -185,9 +185,7 @@ describe('cpm rollback matches resource_manager rollback (Streamable HTTP)', () 
             HOME: workspace,
             MCP_WORKSPACE: workspace,
             MCP_RUNTIME_ROOT: workspace,
-            // `version_history` is tenant-scoped, and both sides derive the tenant from
-            // `CLAUDE_PROJECT_DIR` → cwd. The server runs from `<repo>/server`; point the CLI at
-            // the same directory or it reads a different tenant and finds no version 1.
+            // Read the server's workspace history even though the CLI starts in a temporary folder.
             CLAUDE_PROJECT_DIR: SERVER_ROOT,
           }),
           cwd: workspace,

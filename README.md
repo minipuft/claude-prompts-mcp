@@ -216,31 +216,50 @@ Most users invoke these via `>>` syntax in conversation; hooks construct the act
 
 ## Compose Workflows
 
-### How to write a chain
+### How to pass one answer to the next prompt
+
+<!-- illustrative-prompts: release_note announcement -->
+
+This example uses two prompts you make. Start with `release_note` from [the first tutorial](docs/tutorials/build-first-prompt.md). The [chains walkthrough](docs/concepts/chains-lifecycle.md) adds `announcement` with one instruction.
+
+```text
+Turn this release note into a two-sentence post for the people who use the software.
+```
+
+Connect them with `-->`. The server passes the release note to `announcement` when Claude submits it. `%clean` leaves out the reasoning framework and review criteria.
+
+```text
+%clean >>release_note change:'Search results now load in pages of 50' --> >>announcement
+```
+
+Here’s one way that can go wrong.
+
+```text
+Release note
+- **Search:** Results now load 50 at a time, so long lists open faster.
+
+Announcement
+Search results now load 50 at a time. That means your long lists open faster.
+```
+
+The change said pages of 50. Nobody said faster. One guess in the release note became a promise in the announcement. [Catch it between steps](docs/concepts/chains-lifecycle.md#check-the-first-answer-before-it-goes-on).
+
+### Add a framework, a gate, or a handoff
 
 <!-- illustrative-prompts: security_scan implementation -->
 
-```
+```text
 >>review target:'src/auth/' ^ReACT :: 'cite sources'
   --> security_scan :: verify:"npm test"
   ==> implementation
 ```
 
-Read top-to-bottom:
-
-- `>>review target:'src/auth/'` runs the `review` prompt against your auth folder.
 - `^ReACT` overlays the ReACT reasoning framework on this step.
 - `:: 'cite sources'` adds a reminder. The AI judges its own answer against it, and nothing else checks; if it answers FAIL, the step waits for another try. To hold a step on more than the AI's word, use `verify:` or a gate that [runs a check or asks for evidence](docs/guides/gates.md#criterion-types).
-- `--> security_scan :: verify:"npm test"` chains to step 2. `npm test` runs on its answer, and the chain waits there until it passes.
+- `--> security_scan :: verify:"npm test"` receives the review and runs `npm test` on its answer; the chain waits there until it passes.
 - `==> implementation` hands the final step off to a client-native agent (a subagent in Claude Code).
 
-`review` ships with the server; `security_scan` and `implementation` stand in for prompts you write.
-
-A new server refuses every `verify:` command until [`MCP_SHELL_VERIFY_ALLOWLIST`](docs/guides/gates.md#allowlist-entry-format) lists it.
-
-For the full operator grammar and examples, see [MCP Tools Reference](docs/reference/mcp-tools.md).
-
-Two patterns extend the basic syntax. Chains also support context threading between steps and agent handoffs. See [Chains Lifecycle](docs/concepts/chains-lifecycle.md) and [MCP Tools Reference](docs/reference/mcp-tools.md).
+`review` ships with the server; `security_scan` and `implementation` stand in for prompts you write. A new server refuses every `verify:` command until [`MCP_SHELL_VERIFY_ALLOWLIST`](docs/guides/gates.md#allowlist-entry-format) lists it. Full operator grammar: [MCP Tools Reference](docs/reference/mcp-tools.md).
 
 ### Verification Loops
 

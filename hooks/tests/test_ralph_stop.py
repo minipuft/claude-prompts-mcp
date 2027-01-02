@@ -675,9 +675,8 @@ class TestStopEnforcesAnUnpausedWorkflowRun:
     def project(self, run, scope, pid=None, chain=CHAIN):
         doc = {"sessionId": run, "chainId": chain, "currentStep": 1, "totalSteps": 3, "runStatus": "working"}
         self.db.execute(
-            "INSERT INTO chain_sessions (run_owner_pid, workspace_id, continuity_scope_id, chain_id, state) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (str(pid or os.getpid()), scope, scope, chain, json.dumps(doc)),
+            "INSERT INTO chain_sessions (run_owner_pid, workspace_id, chain_id, state) VALUES (?, ?, ?, ?)",
+            (str(pid or os.getpid()), scope, chain, json.dumps(doc)),
         )
         self.db.commit()
 
@@ -765,15 +764,14 @@ class TestStopEnforcesAnUnpausedWorkflowRun:
     @pytest.mark.parametrize(
         ("row_scope", "enforced"),
         [
-            # The run's stored scope, as the server writes the row now: no organization.
             ({"continuityScopeId": "cwd", "workspaceId": "cwd"}, True),
-            # The request scope an earlier writer recorded, its organization falling back to the
-            # workspace: not the run's scope, so it stays refused exactly like a foreign row.
-            ({"continuityScopeId": "cwd", "workspaceId": "cwd", "organizationId": "cwd"}, False),
+            ({"continuityScopeId": "cwd", "workspaceId": "cwd", "organizationId": "org"}, True),
+            ({"continuityScopeId": "cwd", "workspaceId": "other", "organizationId": "org"}, False),
+            ({"continuityScopeId": "other", "workspaceId": "cwd", "organizationId": "org"}, False),
         ],
     )
     def test_the_loop_is_enforced_only_under_the_runs_stored_scope(self, row_scope, enforced):
-        self.project("run-a", "cwd")  # organization_id NULL, as the run registry stores it
+        self.project("run-a", "cwd")
         row = TestStopReadsRowsByExactIdentity.loop(
             "false", sessionId="workflow-run-run-a", runSessionId="run-a", chainId=self.CHAIN, scope=row_scope
         )

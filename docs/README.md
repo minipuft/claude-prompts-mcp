@@ -38,7 +38,7 @@ _I have a specific problem to solve._
 - **[Script Tools](guides/script-tools.md)**: Run Python scripts inside prompts.
 - **[Client Integration](guides/client-integration.md)**: Configure per-client MCP installation with `--client` presets.
 - **[MCP Contract Maintenance](guides/mcp-contract-maintenance.md)**: Keep schemas, contracts, generated metadata, routers, and services aligned.
-- **[Identity Scope](guides/identity-scope.md)**: Configure multi-tenant workspace/organization isolation.
+- **[Identity Scope](guides/identity-scope.md)**: Choose which state a workspace shares and check access before sharing a server.
 - **[Troubleshooting](guides/troubleshooting.md)**: Diagnose common errors.
 - **[Release Process](guides/release-process.md)**: How we ship updates.
 

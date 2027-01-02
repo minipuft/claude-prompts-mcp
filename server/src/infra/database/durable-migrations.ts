@@ -8,11 +8,16 @@
  * pure transform over the snapshot rows (never SQL), run between the snapshot and the restore, so
  * a rename is carried, and a removal declared in `droppedColumns`, rather than refused.
  *
+ * The registered steps live here too (`DURABLE_MIGRATIONS`), each one a frozen description of the
+ * rows as they were at the version it upgrades from.
+ *
  * This module decides three things and does no I/O: which steps apply to an upgrade
  * (`planDurableMigrations`), what the snapshot looks like after they ran
  * (`applyDurableMigrations`), and which snapshot columns would be lost without any step having
  * declared the loss (`undeclaredColumnLoss`).
  */
+
+import { LEGACY_WORKSPACE_PREFIX } from '#shared/utils/request-identity-scope.js';
 
 /**
  * One snapshot row. Values are `unknown` because that is what the engine's `SELECT *` yields and
@@ -38,6 +43,54 @@ export interface DurableMigration {
 /** Oldest schema version a migration path exists from; an older database is refused, not upgraded. */
 export const MIGRATION_FLOOR = 35;
 
+// v35–v37 stored the isolating key in tenant_id. A config file has a stable location,
+// but a folder name cannot identify a checkout, so preserve it for explicit legacy reads.
+function rekeyWorkspace(table: string, row: DurableRow): DurableRow {
+  const tenant = row['tenant_id'];
+  if (typeof tenant !== 'string' || tenant === '') {
+    throw new Error(
+      `Durable table ${table}: a row has no tenant_id (${String(tenant)}), so the v38 step cannot ` +
+        'determine its workspace. The upgrade was rolled back.'
+    );
+  }
+  // An experimental v36 used the new keys already. Re-keying those rows from their
+  // owner would combine unrelated projects under legacy:local, even for history without objects.
+  const alreadyScoped =
+    table === 'version_history' ? !('organization_id' in row) : 'workspace_id' in row;
+  if (alreadyScoped) {
+    throw new Error(
+      `Durable table ${table} is already workspace-scoped. Refusing to overwrite its workspace ids. ` +
+        'Restore the database backup from before the experimental workspace upgrade.'
+    );
+  }
+  const workspace = tenant.startsWith('config:') ? tenant : `${LEGACY_WORKSPACE_PREFIX}${tenant}`;
+  return { ...row, tenant_id: 'local', workspace_id: workspace };
+}
+
+const V38_REKEYED_TABLES = ['version_history', 'objects', 'version_entries'] as const;
+
+const V38_WORKSPACE_SCOPE: DurableMigration = {
+  toVersion: 38,
+  tables: V38_REKEYED_TABLES,
+  droppedColumns: { version_history: ['organization_id'] },
+  summary:
+    "Set tenant_id to 'local' and workspace_id to the config location or the prefixed prior scope. " +
+    'Drop organization_id from version_history.',
+  migrate(snapshot) {
+    const next = new Map(snapshot);
+    for (const table of V38_REKEYED_TABLES) {
+      const rows = snapshot.get(table);
+      if (rows !== undefined) {
+        next.set(
+          table,
+          rows.map((row) => rekeyWorkspace(table, row))
+        );
+      }
+    }
+    return next;
+  },
+};
+
 export const DURABLE_MIGRATIONS: readonly DurableMigration[] = [
   {
     toVersion: 37,
@@ -47,6 +100,7 @@ export const DURABLE_MIGRATIONS: readonly DurableMigration[] = [
     // The restore leaves a declared dropped column behind, so the rows need no rewrite.
     migrate: (snapshot) => snapshot,
   },
+  V38_WORKSPACE_SCOPE,
 ];
 
 export type MigrationPlan =
@@ -83,6 +137,21 @@ export function applyDurableMigrations(
   steps: readonly DurableMigration[]
 ): DurableSnapshot {
   return steps.reduce<DurableSnapshot>((current, step) => step.migrate(current), snapshot);
+}
+
+/**
+ * Every column any snapshot row carries, in first-seen order. The union rather than the first
+ * row's keys: a migration step may give some rows a key others lack, and a column only the later
+ * rows carry would otherwise be dropped without being counted as a loss.
+ */
+export function snapshotColumns(rows: readonly DurableRow[]): string[] {
+  const columns = new Set<string>();
+  for (const row of rows) {
+    for (const column of Object.keys(row)) {
+      columns.add(column);
+    }
+  }
+  return [...columns];
 }
 
 /**

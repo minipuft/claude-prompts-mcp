@@ -299,6 +299,19 @@ describe('ScriptReferenceResolver Integration', () => {
   });
 
   describe('Integration with processTemplateWithRefs', () => {
+    test('inline scripts receive the same unescaped input under both template aliases', async () => {
+      const input = 'Keep {{topic}} literal';
+      await processTemplateWithRefs('{{script:analyzer.count}}', { input }, {}, undefined, {
+        scriptResolver: resolver,
+      });
+      expect(mockExecutor.execute).toHaveBeenCalledWith(
+        expect.objectContaining({
+          inputs: { input, previous_message: input, previous_step_output: input },
+        }),
+        scripts['analyzer']
+      );
+    });
+
     test('processes both ref and script patterns', async () => {
       // This test verifies the integration point works
       const result = await processTemplateWithRefs(

@@ -60,6 +60,7 @@ import { formatAttempt } from '#shared/utils/attempt-number.js';
 import { nextExecutionId } from '#shared/utils/execution-record-id.js';
 import {
   buildIdentityScope,
+  projectHookScope,
   resolveContinuityScopeId,
 } from '#shared/utils/request-identity-scope.js';
 import { shellCommandText } from '#shared/utils/skip-sentences.js';
@@ -799,13 +800,7 @@ function workflowRunKey(context: PromptRequestContext): Omit<WorkflowVerifyIdent
   return { runSessionId: sessionId, chainId };
 }
 
-/**
- * The loop row records the run's own stored scope, the one `chain_runs` and the `chain_sessions`
- * projection hold: the store's storage namespace plus the run's continuity. A run is visible to
- * this call only when its continuity is the caller's (`getSession`), so the caller's resolved
- * continuity is the run's. The request scope is not used: its organization falls back to the
- * workspace while the run's is stored as given, and the Stop hook compares scopes exactly.
- */
+/** Stop matches each loop row against the run's hook projection and control packet. */
 function workflowIdentity(
   context: PromptRequestContext,
   sessions: ChainSessionService
@@ -813,7 +808,7 @@ function workflowIdentity(
   const stored = sessions.getConversationControlScope(
     resolveContinuityScopeId(context.getScopeOptions())
   );
-  return { ...workflowRunKey(context), scope: { ...buildIdentityScope(stored) } };
+  return { ...workflowRunKey(context), scope: { ...buildIdentityScope(projectHookScope(stored)) } };
 }
 
 /**

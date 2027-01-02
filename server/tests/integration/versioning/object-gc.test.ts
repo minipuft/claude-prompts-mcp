@@ -16,8 +16,9 @@
  *      hash is asserted present AND referenced twice, so "it survived" cannot be read off a sweep
  *      that deleted nothing, and the second prune proves the sweep deletes something;
  *   b. the same for `deleteHistory` (server) and for `cpm`'s `deleteVersionRows`;
- *   c. tenant isolation: tenant A's removal leaves tenant B's byte-identical object and its
- *      entries untouched — two rows over two `(tenant_id, hash)` keys (ruling R56);
+ *   c. workspace isolation: workspace A's removal leaves workspace B's byte-identical object and
+ *      its entries untouched, and deletes A's own copy although B still references the same hash
+ *      under the same owner — two rows over two `(tenant_id, workspace_id, hash)` keys (R56);
  *   d. the FK backstop: a hand-written `DELETE FROM objects` on a referenced hash RAISES;
  *   e. a rename re-keys rows only — entries and objects are byte-identical across it, compared as
  *      ONE value rather than field by field;
@@ -56,13 +57,13 @@ import {
   deleteVersionRows,
   renameHistoryResource,
 } from '../../../src/cli-shared/version-history.js';
-import { resolveTenantId } from '../../../src/cli-shared/version-history-scope.js';
+import { guessWorkspaceId } from '../../../src/cli-shared/version-history-scope.js';
 import { STATE_DB_WRITER_PRAGMAS } from '../../../src/shared/utils/runtime-state-location.js';
 
-const TENANT_A = 'gc-tenant-a';
-const TENANT_B = 'gc-tenant-b';
+const WORKSPACE_A = 'gc-workspace-a';
+const WORKSPACE_B = 'gc-workspace-b';
 
-/** The guidance both versions and both tenants share, byte for byte. */
+/** The guidance both versions and both workspaces share, byte for byte. */
 const SHARED_GUIDANCE = '# shared guidance, unchanged across every version\n';
 
 class FixedVersioningConfig implements VersioningConfigProvider {
@@ -95,12 +96,12 @@ function locatorOver(root: string): ResourceFileLocatorPort {
   };
 }
 
-function serviceFor(tenant: string, maxVersions: number): VersionHistoryService {
+function serviceFor(workspace: string, maxVersions: number): VersionHistoryService {
   return new VersionHistoryService({
     logger: ctx.logger as never,
     configManager: new FixedVersioningConfig(ctx.testDir, maxVersions),
     dbManager: ctx.dbManager,
-    scope: { workspaceId: tenant },
+    scope: { workspaceId: workspace },
     resourceFileLocator: locatorOver(gatesRoot),
   });
 }
@@ -112,34 +113,34 @@ async function writeGate(id: string, body: string): Promise<void> {
   await writeFile(path.join(dir, 'guidance.md'), SHARED_GUIDANCE);
 }
 
-const objects = (): Array<{ tenant_id: string; hash: string; size: number }> =>
-  ctx.dbManager.query('SELECT tenant_id, hash, size FROM objects ORDER BY tenant_id, hash');
+const objects = (): Array<{ workspace_id: string; hash: string; size: number }> =>
+  ctx.dbManager.query('SELECT workspace_id, hash, size FROM objects ORDER BY workspace_id, hash');
 
 const entries = (): Array<{
   version_row_id: number;
-  tenant_id: string;
+  workspace_id: string;
   path: string;
   object_hash: string;
 }> =>
   ctx.dbManager.query(
-    'SELECT version_row_id, tenant_id, path, object_hash FROM version_entries ORDER BY version_row_id, path'
+    'SELECT version_row_id, workspace_id, path, object_hash FROM version_entries ORDER BY version_row_id, path'
   );
 
 const historyRows = (): Array<{
   id: number;
-  tenant_id: string;
+  workspace_id: string;
   resource_id: string;
   version: number;
 }> =>
   ctx.dbManager.query(
-    'SELECT id, tenant_id, resource_id, version FROM version_history ORDER BY id'
+    'SELECT id, workspace_id, resource_id, version FROM version_history ORDER BY id'
   );
 
-/** How many manifest rows reference `hash` under `tenant` — read raw, never through a join. */
-function referenceCount(tenant: string, hash: string): number {
+/** How many manifest rows reference `hash` in `workspace` — read raw, never through a join. */
+function referenceCount(workspace: string, hash: string): number {
   const row = ctx.dbManager.queryOne<{ cnt: number }>(
-    'SELECT COUNT(*) AS cnt FROM version_entries WHERE tenant_id = ? AND object_hash = ?',
-    [tenant, hash]
+    'SELECT COUNT(*) AS cnt FROM version_entries WHERE workspace_id = ? AND object_hash = ?',
+    [workspace, hash]
   );
   return Number(row?.cnt ?? 0);
 }
@@ -167,7 +168,7 @@ afterEach(async () => {
 
 describe('objects are swept by every path that removes the rows referencing them', () => {
   it('keeps a shared object while one version still references it, and drops it with the last', async () => {
-    const service = serviceFor(TENANT_A, 2);
+    const service = serviceFor(WORKSPACE_A, 2);
     await writeGate('alpha', 'name: One\n');
     await service.saveVersion('gate', 'alpha', { body: 'one' }, { description: 'v1' });
     await writeGate('alpha', 'name: Two\n');
@@ -180,7 +181,7 @@ describe('objects are swept by every path that removes the rows referencing them
     // manifest rows point at it. Without this, "the object survived" is indistinguishable from a
     // sweep that never ran, and from an object that was never stored.
     expect(objects().filter((row) => row.hash === sharedHash)).toHaveLength(1);
-    expect(referenceCount(TENANT_A, sharedHash as string)).toBe(2);
+    expect(referenceCount(WORKSPACE_A, sharedHash as string)).toBe(2);
     const gateYamlV1 = entries().find((entry) => entry.path === 'gate.yaml')?.object_hash;
 
     // A third version with maxVersions 2 prunes v1. The shared guidance is still referenced by
@@ -190,7 +191,7 @@ describe('objects are swept by every path that removes the rows referencing them
 
     expect(historyRows().map((row) => row.version)).toEqual([2, 3]);
     expect(objects().filter((row) => row.hash === sharedHash)).toHaveLength(1);
-    expect(referenceCount(TENANT_A, sharedHash as string)).toBe(2);
+    expect(referenceCount(WORKSPACE_A, sharedHash as string)).toBe(2);
     // The sweep DELETED something — the other half of the control.
     expect(objects().filter((row) => row.hash === gateYamlV1)).toHaveLength(0);
     expect(referentialFindings()).toBe(0);
@@ -204,30 +205,37 @@ describe('objects are swept by every path that removes the rows referencing them
     expect(referentialFindings()).toBe(0);
   });
 
-  it('leaves another tenant byte-identical objects and entries untouched', async () => {
+  it("leaves another workspace's byte-identical objects untouched, and still sweeps its own", async () => {
     await writeGate('alpha', 'name: One\n');
-    await serviceFor(TENANT_A, 5).saveVersion('gate', 'alpha', { body: 'a' }, {});
-    await serviceFor(TENANT_B, 5).saveVersion('gate', 'alpha', { body: 'b' }, {});
+    await serviceFor(WORKSPACE_A, 5).saveVersion('gate', 'alpha', { body: 'a' }, {});
+    await serviceFor(WORKSPACE_B, 5).saveVersion('gate', 'alpha', { body: 'b' }, {});
 
-    // Byte-identical files, two tenants, two object rows over one hash value (ruling R56).
+    // Byte-identical files, two workspaces, one owner, two object rows over one hash value (R56).
     const before = objects();
     expect(before).toHaveLength(4);
-    expect(new Set(before.map((row) => row.tenant_id))).toEqual(new Set([TENANT_A, TENANT_B]));
-    const bHashes = before.filter((row) => row.tenant_id === TENANT_B);
-    const bEntries = entries().filter((entry) => entry.tenant_id === TENANT_B);
+    expect(new Set(before.map((row) => row.workspace_id))).toEqual(
+      new Set([WORKSPACE_A, WORKSPACE_B])
+    );
+    expect(
+      ctx.dbManager.query<{ tenant_id: string }>('SELECT DISTINCT tenant_id FROM objects')
+    ).toEqual([{ tenant_id: 'local' }]);
+    const bHashes = before.filter((row) => row.workspace_id === WORKSPACE_B);
+    const bEntries = entries().filter((entry) => entry.workspace_id === WORKSPACE_B);
     expect(bEntries).toHaveLength(2);
 
-    await serviceFor(TENANT_A, 5).deleteHistory('gate', 'alpha');
+    await serviceFor(WORKSPACE_A, 5).deleteHistory('gate', 'alpha');
 
-    expect(objects().filter((row) => row.tenant_id === TENANT_A)).toHaveLength(0);
-    expect(objects().filter((row) => row.tenant_id === TENANT_B)).toEqual(bHashes);
-    expect(entries().filter((entry) => entry.tenant_id === TENANT_B)).toEqual(bEntries);
+    // A's guidance object shares its hash and its owner with B's, which B still references. Swept
+    // anyway: a reference counts only under the object's own workspace.
+    expect(objects().filter((row) => row.workspace_id === WORKSPACE_A)).toHaveLength(0);
+    expect(objects().filter((row) => row.workspace_id === WORKSPACE_B)).toEqual(bHashes);
+    expect(entries().filter((entry) => entry.workspace_id === WORKSPACE_B)).toEqual(bEntries);
     expect(referentialFindings()).toBe(0);
   });
 
   it('sweeps on the cpm delete path too, against the same file', async () => {
     await writeGate('alpha', 'name: One\n');
-    await serviceFor(TENANT_A, 5).saveVersion('gate', 'alpha', { body: 'a' }, {});
+    await serviceFor(WORKSPACE_A, 5).saveVersion('gate', 'alpha', { body: 'a' }, {});
     expect(objects()).toHaveLength(2);
 
     // `cpm` opens `state.db` itself. The server's engine holds it too; both carry the same
@@ -247,29 +255,24 @@ describe('objects are swept by every path that removes the rows referencing them
     expect(referentialFindings()).toBe(0);
   });
 
-  it('still deletes rows on a pre-v29 database, where no store exists to sweep', async () => {
-    // `cpm` opens whatever `state.db` it finds, and one written by a server older than v29 has no
-    // `objects` table. Caught by the CLI suite rather than by this one: the first draft of the
-    // sweep threw `no such table: objects`, `runSqlite` turned that into `success: false`, and
-    // `cpm delete` reported success while every row stayed. The positive control is the case
-    // above, where the same call against a v29 database does remove objects.
+  it('still deletes rows on a projection-only database, where no store exists to sweep', async () => {
     const legacyDir = path.join(ctx.testDir, 'legacy');
     const legacyDb = path.join(legacyDir, 'runtime-state', 'state.db');
     await mkdir(path.dirname(legacyDb), { recursive: true });
     const raw = new DatabaseSync(legacyDb);
     raw.exec(`CREATE TABLE version_history (
-      id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL, organization_id TEXT,
-      workspace_id TEXT, resource_type TEXT NOT NULL, resource_id TEXT NOT NULL,
+      id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL,
+      workspace_id TEXT NOT NULL, resource_type TEXT NOT NULL, resource_id TEXT NOT NULL,
       version INTEGER NOT NULL, snapshot TEXT NOT NULL, diff_summary TEXT DEFAULT '',
       description TEXT DEFAULT '', created_at TEXT NOT NULL)`);
-    const legacyTenant = resolveTenantId(legacyDb);
+    const legacyWorkspace = guessWorkspaceId(legacyDb);
     raw
       .prepare(
         `INSERT INTO version_history
            (tenant_id, workspace_id, resource_type, resource_id, version, snapshot, created_at)
-         VALUES (?, ?, 'gate', 'alpha', 1, '{}', ?)`
+         VALUES ('local', ?, 'gate', 'alpha', 1, '{}', ?)`
       )
-      .run(legacyTenant, legacyTenant, new Date().toISOString());
+      .run(legacyWorkspace, new Date().toISOString());
     raw.close();
 
     const locations = withResourceLocations({ runtimeRoot: legacyDir });
@@ -291,14 +294,14 @@ describe('objects are swept by every path that removes the rows referencing them
 
   it('refuses a hand-written delete of a referenced object — the backstop, not the guard', async () => {
     await writeGate('alpha', 'name: One\n');
-    await serviceFor(TENANT_A, 5).saveVersion('gate', 'alpha', { body: 'a' }, {});
+    await serviceFor(WORKSPACE_A, 5).saveVersion('gate', 'alpha', { body: 'a' }, {});
     const live = objects()[0];
     expect(live).toBeDefined();
-    expect(referenceCount(TENANT_A, live?.hash as string)).toBeGreaterThan(0);
+    expect(referenceCount(WORKSPACE_A, live?.hash as string)).toBeGreaterThan(0);
 
     expect(() =>
-      ctx.dbManager.run('DELETE FROM objects WHERE tenant_id = ? AND hash = ?', [
-        live?.tenant_id,
+      ctx.dbManager.run('DELETE FROM objects WHERE workspace_id = ? AND hash = ?', [
+        live?.workspace_id,
         live?.hash,
       ])
     ).toThrow(/FOREIGN KEY/i);
@@ -306,11 +309,12 @@ describe('objects are swept by every path that removes the rows referencing them
     // The control for the refusal: the same statement on an UNreferenced object succeeds, so the
     // throw above is the constraint answering and not a malformed statement.
     ctx.dbManager.run(
-      `INSERT INTO objects (tenant_id, hash, bytes, size, created_at) VALUES (?, ?, ?, ?, ?)`,
-      [TENANT_A, 'sha256:deadbeef', Buffer.from('x'), 1, new Date().toISOString()]
+      `INSERT INTO objects (tenant_id, workspace_id, hash, bytes, size, created_at)
+       VALUES ('local', ?, ?, ?, ?, ?)`,
+      [WORKSPACE_A, 'sha256:deadbeef', Buffer.from('x'), 1, new Date().toISOString()]
     );
-    ctx.dbManager.run('DELETE FROM objects WHERE tenant_id = ? AND hash = ?', [
-      TENANT_A,
+    ctx.dbManager.run('DELETE FROM objects WHERE workspace_id = ? AND hash = ?', [
+      WORKSPACE_A,
       'sha256:deadbeef',
     ]);
     expect(objects().filter((row) => row.hash === 'sha256:deadbeef')).toHaveLength(0);
@@ -318,12 +322,12 @@ describe('objects are swept by every path that removes the rows referencing them
 
   it('leaves entries and objects byte-untouched across a rename', async () => {
     const dbPath = path.join(ctx.testDir, 'runtime-state', 'state.db');
-    // `renameSubtree` uses the CLI's UNcorrected tenant guess (unlike delete, which corrects), so
-    // the rows have to be written under that same scope or the rename moves nothing and the
+    // `renameSubtree` uses the CLI's UNcorrected workspace guess (unlike delete, which corrects),
+    // so the rows have to be written under that same scope or the rename moves nothing and the
     // assertions below hold vacuously.
-    const cliTenant = resolveTenantId(dbPath);
+    const cliWorkspace = guessWorkspaceId(dbPath);
     await writeGate('alpha', 'name: One\n');
-    await serviceFor(cliTenant, 5).saveVersion('gate', 'alpha', { body: 'a' }, {});
+    await serviceFor(cliWorkspace, 5).saveVersion('gate', 'alpha', { body: 'a' }, {});
 
     const entriesBefore = entries();
     const objectsBefore = objects();
@@ -348,7 +352,7 @@ describe('objects are swept by every path that removes the rows referencing them
 
   it('excludes a second writer for the whole sweep, and admits it afterwards', async () => {
     await writeGate('alpha', 'name: One\n');
-    await serviceFor(TENANT_A, 5).saveVersion('gate', 'alpha', { body: 'a' }, {});
+    await serviceFor(WORKSPACE_A, 5).saveVersion('gate', 'alpha', { body: 'a' }, {});
 
     const dbPath = path.join(ctx.testDir, 'runtime-state', 'state.db');
     const intruder = new DatabaseSync(dbPath);
@@ -440,16 +444,16 @@ describe('objects are swept by every path that removes the rows referencing them
 
   it('reports a planted orphan — the referential check sees something', async () => {
     await writeGate('alpha', 'name: One\n');
-    await serviceFor(TENANT_A, 5).saveVersion('gate', 'alpha', { body: 'a' }, {});
+    await serviceFor(WORKSPACE_A, 5).saveVersion('gate', 'alpha', { body: 'a' }, {});
     expect(referentialFindings()).toBe(0);
 
     // A row claiming a tree with no manifest rows is the downgrade shape the check exists to find.
     ctx.dbManager.run(
       `INSERT INTO version_history
-         (tenant_id, organization_id, workspace_id, resource_type, resource_id, version, snapshot,
+         (tenant_id, workspace_id, resource_type, resource_id, version, snapshot,
           diff_summary, description, created_at, tree_hash, tree_origin)
-       VALUES (?, NULL, ?, 'gate', 'orphan', 1, '{}', '', '', ?, 'sha256:aa', 'primary')`,
-      [TENANT_A, TENANT_A, new Date().toISOString()]
+       VALUES ('local', ?, 'gate', 'orphan', 1, '{}', '', '', ?, 'sha256:aa', 'primary')`,
+      [WORKSPACE_A, new Date().toISOString()]
     );
     expect(referentialFindings()).toBeGreaterThan(0);
   });

@@ -44,11 +44,10 @@ import type { FrameworkToolHandler } from '../../framework-manager/index.js';
 import type { GateManagerActionId, GateManagerInput } from '../../gate-manager/core/types.js';
 import type { GateToolHandler } from '../../gate-manager/index.js';
 
-import { resolveRequestIdentity } from '#shared/utils/request-identity-resolver.js';
 import {
-  buildIdentityScope,
-  resolveContinuityScopeId,
-} from '#shared/utils/request-identity-scope.js';
+  identityResolverOptions,
+  resolveRequestStateScope,
+} from '#shared/utils/request-identity-resolver.js';
 import { runWithRequestStateScope } from '#shared/utils/request-state-scope.js';
 
 /** Copy the supplied gate review metadata whole, preserving opaque association bytes. */
@@ -119,6 +118,7 @@ function forwardLocation(
  * ResourceManagerRouter routes requests to the appropriate handler
  */
 export class ResourceManagerRouter {
+  private readonly configManager: ResourceManagerDependencies['configManager'];
   private readonly logger: Logger;
   private readonly promptResourceHandler: PromptResourceHandlerPort;
   private readonly gateManager: GateToolHandler;
@@ -126,6 +126,7 @@ export class ResourceManagerRouter {
   private readonly categoryManager: CategoryToolHandler;
 
   constructor(deps: ResourceManagerDependencies) {
+    this.configManager = deps.configManager;
     this.logger = deps.logger;
     this.promptResourceHandler = deps.promptResourceHandler;
     this.gateManager = deps.gateManager;
@@ -222,14 +223,10 @@ export class ResourceManagerRouter {
       id: args.id,
     });
 
-    // The request's own workspace, when it names one: version history records under it and reads
-    // back only it (P4.131). A request naming none leaves the launch workspace in force.
-    const identity = resolveRequestIdentity(context);
-    const requestScope = buildIdentityScope({
-      continuityScopeId: resolveContinuityScopeId(identity),
-      workspaceId: identity.workspaceId,
-      organizationId: identity.organizationId,
-    });
+    const requestScope = resolveRequestStateScope(
+      context,
+      this.configManager === undefined ? undefined : identityResolverOptions(this.configManager)
+    );
 
     try {
       return await runWithRequestStateScope(requestScope, () =>

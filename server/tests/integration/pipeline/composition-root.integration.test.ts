@@ -553,18 +553,15 @@ describe('composition-root request-continuity handoff', () => {
     }
   );
 
-  test('default workspace with a known organization uses normalized organization continuity', async () => {
+  test('a different owner can claim in the same workspace, but an owner name cannot substitute for the workspace', async () => {
     const extra = sdk('default', 'scope-org');
     const run = await mint(extra);
-    expect(run.before.continuity).toBe('scope-org');
-    const refused = await promptEngine(
-      { claim_token: run.token },
-      sdk('default', 'scope-other-org')
-    );
+    expect(run.before.continuity).toBe('default');
+    const refused = await promptEngine({ claim_token: run.token }, sdk('scope-org', 'scope-org'));
     expect(refused.isError).toBe(true);
     expect(refused.text).toContain('Claim Refused**: request continuity');
     expect(await runFacts(run.sessionId)).toEqual(run.before);
-    await claim(run, extra);
+    await claim(run, sdk('default', 'scope-other-org'));
   });
 
   test('effective default identity retains the unfiltered claim policy', async () => {

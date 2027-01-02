@@ -36,7 +36,7 @@ import { resourceFileSet } from '../../../src/shared/utils/resource-file-set.js'
 import { rollbackVersion } from '../../../src/cli-shared/version-history.js';
 import { saveVersion } from '../../helpers/version-history-writer.js';
 import { isolateResourceLocations } from '../../helpers/resource-locations.js';
-import { resolveTenantId } from '../../../src/cli-shared/version-history-scope.js';
+import { guessWorkspaceId } from '../../../src/cli-shared/version-history-scope.js';
 import {
   DANGLING_ENTRY_SQL,
   EMPTY_TREE_SQL,
@@ -89,7 +89,7 @@ function restoreGate(entryPath: string, gatesRoot: string, yamlText: string) {
 /** The CLI writer reads `MCP_RUNTIME_ROOT`; every case here names it and nothing else. */
 const locations = isolateResourceLocations();
 
-/** A workspace with a v29 schema, a gate on disk, and two projection-only versions behind it. */
+/** A workspace with the current schema, a gate on disk, and two projection-only versions behind it. */
 async function setUpRollbackWorkspace(label: string): Promise<{
   workspace: string;
   dbPath: string;
@@ -157,7 +157,7 @@ describe('the two writers produce one checkpoint format', () => {
       expect('tree' in loaded).toBe(true);
       if (!('tree' in loaded)) return;
 
-      const cliTenant = resolveTenantId(path.join(ctx.testDir, 'runtime-state', 'state.db'));
+      const cliWorkspace = guessWorkspaceId(path.join(ctx.testDir, 'runtime-state', 'state.db'));
       saveVersion(
         ctx.testDir,
         'gate',
@@ -167,17 +167,17 @@ describe('the two writers produce one checkpoint format', () => {
       );
 
       const rows = ctx.dbManager.query<{
-        tenant_id: string;
+        workspace_id: string;
         description: string;
         tree_hash: string | null;
         tree_origin: string | null;
-      }>('SELECT tenant_id, description, tree_hash, tree_origin FROM version_history');
+      }>('SELECT workspace_id, description, tree_hash, tree_origin FROM version_history');
 
       const server = rows.find((row) => row.description === 'server');
       const cli = rows.find((row) => row.description === 'cli');
       expect(server?.tree_hash).toMatch(/^sha256:/);
-      // Two tenants, two object sets — and one tree_hash, because the hash is over content.
-      expect(cli?.tenant_id).toBe(cliTenant);
+      // Two workspaces, two object sets — and one tree_hash, because the hash is over content.
+      expect(cli?.workspace_id).toBe(cliWorkspace);
       expect(cli?.tree_hash).toBe(server?.tree_hash);
       expect(cli?.tree_origin).toBe(server?.tree_origin);
 
@@ -210,12 +210,7 @@ describe('the two writers produce one checkpoint format', () => {
     }
   });
 
-  it('still rolls back on a pre-v29 database, where there is no store to record into', async () => {
-    // `cpm` opens whatever `state.db` it finds, and one written by a server older than v29 has no
-    // `objects` table. Found by the CLI suite, not this one: the first draft threw
-    // `no such table: objects` inside the append's transaction, which rolled the rollback back and
-    // made `cpm rollback` exit 1 against a database that had worked the day before. The positive
-    // control is the case below, where the same call against a v29 database DOES record a tree.
+  it('still rolls back on a projection-only database, where there is no store to record into', async () => {
     const workspace = testScratchPath('cli-rollback-legacy');
     await rm(workspace, { recursive: true, force: true });
     await mkdir(path.join(workspace, 'runtime-state'), { recursive: true });
@@ -225,8 +220,8 @@ describe('the two writers produce one checkpoint format', () => {
 
     const seed = new DatabaseSync(dbPath);
     seed.exec(`CREATE TABLE version_history (
-      id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL, organization_id TEXT,
-      workspace_id TEXT, resource_type TEXT NOT NULL, resource_id TEXT NOT NULL,
+      id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL,
+      workspace_id TEXT NOT NULL, resource_type TEXT NOT NULL, resource_id TEXT NOT NULL,
       version INTEGER NOT NULL, snapshot TEXT NOT NULL, diff_summary TEXT DEFAULT '',
       description TEXT DEFAULT '', created_at TEXT NOT NULL)`);
     seed.close();

@@ -14,16 +14,16 @@
  * renumbers every assertion in those files. The fix is the one that matches what the function IS.
  *
  * WHAT IT SHARES WITH PRODUCTION. Everything below the row: `openStateDb` (the same pragmas and
- * the same missing-table refusal), `resolveTenantId` (the same scope derivation), and
- * `appendVersion` (the same transaction, numbering, unchanged-write equality test and prune). So
- * a test writing a row here exercises the production row writer; only the decision to record one
- * is the test's.
+ * the same missing-table refusal), `guessWorkspaceId` and `cliHistoryScope` (the same scope
+ * derivation), and `appendVersion` (the same transaction, numbering, unchanged-write equality test
+ * and prune). So a test writing a row here exercises the production row writer; only the decision
+ * to record one is the test's.
  */
 
 import { DEFAULT_MAX_VERSIONS } from '../../src/cli-shared/version-history-types.js';
 import { openStateDb } from '../../src/cli-shared/version-history.js';
 import { appendVersion } from '../../src/cli-shared/version-history-rows.js';
-import { resolveTenantId } from '../../src/cli-shared/version-history-scope.js';
+import { cliHistoryScope, guessWorkspaceId } from '../../src/cli-shared/version-history-scope.js';
 import { resolveStateDbPath } from '../../src/cli-shared/version-history-location.js';
 
 import type { LoadedTree } from '../../src/cli-shared/object-store.js';
@@ -69,7 +69,7 @@ export function saveVersion(
   try {
     const outcome = appendVersion(
       opened.db,
-      resolveTenantId(dbPath),
+      cliHistoryScope(guessWorkspaceId(dbPath)),
       {
         resource_type: resourceType,
         resource_id: resourceId,

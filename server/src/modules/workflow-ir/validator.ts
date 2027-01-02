@@ -85,15 +85,24 @@ export function validateWorkflowIR(
   const nodeIds = new Set(ir.nodes.map((node) => node.id));
 
   collectCapRejections(ir, serverCaps, rejections);
-  collectNodeRejections(ir.nodes, deps, rejections);
   collectEdgeRejections(ir, nodeIds, rejections);
   collectGateTargetRejections(ir, nodeIds, rejections);
 
   if (rejections.length > 0) {
+    collectNodeRejections(ir.nodes, deps, rejections, undefined);
     return { ok: false, rejections };
   }
 
+  // Only the first node in execution order needs an initial input. Edge errors can
+  // prevent ordering, in which case the submission is already invalid.
   const linearization = linearize(ir.nodes, ir.edges ?? []);
+  collectNodeRejections(
+    ir.nodes,
+    deps,
+    rejections,
+    linearization.ok ? linearization.order[0] : undefined
+  );
+  if (rejections.length > 0) return { ok: false, rejections };
   if (!linearization.ok) {
     return { ok: false, rejections: linearization.rejections };
   }
@@ -228,10 +237,16 @@ function collectCapRejections(
 function collectNodeRejections(
   nodes: readonly WorkflowNode[],
   deps: WorkflowValidatorDeps,
-  rejections: WorkflowRejection[]
+  rejections: WorkflowRejection[],
+  firstNode: string | undefined
 ): void {
   for (const node of nodes) {
-    collectPromptRejections(node, deps, rejections);
+    collectPromptRejections(
+      node,
+      deps,
+      rejections,
+      firstNode !== undefined && node.id !== firstNode
+    );
     collectVisibilityRejections(node, rejections);
   }
 }
@@ -240,7 +255,8 @@ function collectNodeRejections(
 function collectPromptRejections(
   node: WorkflowNode,
   deps: WorkflowValidatorDeps,
-  rejections: WorkflowRejection[]
+  rejections: WorkflowRejection[],
+  hasPrevious: boolean
 ): void {
   const prompt = deps.lookupPrompt(node.promptId);
   if (prompt === undefined) {
@@ -254,6 +270,7 @@ function collectPromptRejections(
 
   const supplied = node.args ?? {};
   for (const required of prompt.requiredArguments) {
+    if (required === 'input' && hasPrevious) continue;
     if (!(required in supplied)) {
       rejections.push({
         reason: 'required-argument-missing',
